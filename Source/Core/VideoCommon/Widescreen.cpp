@@ -173,7 +173,13 @@ void WidescreenManager::DoState(PointerWrap& p)
 
   if (p.IsReadMode())
   {
+    bool overridden_widescreen;
+
     m_was_orthographically_anamorphic = false;
     m_heuristic_state = HeuristicState::Inactive;
+    // A setting that overrides the flag overrides the state's too: no heuristic runs to
+    // correct it.
+    if (GetWidescreenOverride(&overridden_widescreen))
+      m_is_game_widescreen = overridden_widescreen;
   }
 }
