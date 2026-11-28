@@ -9,11 +9,6 @@
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
-/* The free memory below a GameCube executable, where a patch keeps code of its own and
- * Gecko codes go */
-#define LOW_MEMORY_BEGIN 0x80001800u
-#define LOW_MEMORY_END 0x80003000u
-
 /* 4:3 and 16:9 as single floats */
 #define ASPECT_4_3 0x3FAAAAABu
 #define ASPECT_16_9 0x3FE38E39u
@@ -174,7 +169,8 @@ uint32_t patch_manager_low_memory(const char *game_id)
     for (w = 0; w < game->patches[i].num_writes; w++)
     {
       const uint32_t address = game->patches[i].writes[w].address;
-      if (address >= LOW_MEMORY_BEGIN && address < LOW_MEMORY_END && (!lowest || address < lowest))
+      if (address >= PATCH_MANAGER_LOW_MEMORY_BEGIN && address < PATCH_MANAGER_LOW_MEMORY_END &&
+          (!lowest || address < lowest))
         lowest = address;
     }
   }

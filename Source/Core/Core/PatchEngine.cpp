@@ -288,7 +288,8 @@ static void LoadBuiltInPatches(const char* game_id)
       entry->value = source->writes[w].value;
       entry->comparand = source->writes[w].original;
       entry->type = PATCH_32BIT;
-      entry->conditional = 1;
+      entry->conditional = entry->address < PATCH_MANAGER_LOW_MEMORY_BEGIN ||
+                           entry->address >= PATCH_MANAGER_LOW_MEMORY_END;
     }
     patch.num_entries = source->num_writes;
     patch.cap_entries = source->num_writes;

@@ -14,8 +14,15 @@ extern "C" {
 /* The patch draws the game 16:9, so its picture goes out widescreen */
 #define PATCH_MANAGER_WIDESCREEN 1u
 
+/* The free memory below a GameCube executable, where a patch keeps code of its own and
+ * Gecko codes go */
+#define PATCH_MANAGER_LOW_MEMORY_BEGIN 0x80001800u
+#define PATCH_MANAGER_LOW_MEMORY_END 0x80003000u
+
 /* One 32-bit write, made only while the address holds the original word:
- * another revision of the game, or a word the game has replaced, is left alone. */
+ * another revision of the game, or a word the game has replaced, is left alone.
+ * A write to the free memory below the executable is always made: a savestate
+ * taken with an earlier version of the patch gets the current code. */
 typedef struct patch_manager_write
 {
   uint32_t address;
