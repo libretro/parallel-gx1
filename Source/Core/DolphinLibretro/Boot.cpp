@@ -39,6 +39,7 @@
 #include "DolphinLibretro/Audio.h"
 #include "DolphinLibretro/Common/Globals.h"
 #include "DolphinLibretro/Common/Options.h"
+#include "DolphinLibretro/Common/PatchManager.h"
 #include "DolphinLibretro/GBPlayerHLE.h"
 #include "DolphinLibretro/Input.h"
 #include "DolphinLibretro/Log.h"
@@ -240,6 +241,34 @@ static void generate_cht_from_ini(const char* file_name, size_t file_name_len)
   }
 
   INFO_LOG(BOOT, "Cheats: cht file created successfully at: %s", cheatFile);
+}
+
+// Offers the disc's built-in patches as core options and takes the ones turned on for this
+// boot; a widescreen one gives the picture out 16:9.
+static void SelectGamePatches(const BootParameters& boot_params)
+{
+  const auto* disc = std::get_if<BootParameters::Disc>(&boot_params.parameters);
+  const patch_manager_game_t* game;
+  uint32_t enabled = 0;
+  unsigned i;
+
+  patch_manager_select(nullptr, 0);
+  if (!disc || !disc->volume)
+    return;
+  game = patch_manager_find(disc->volume->GetGameID().c_str());
+  if (!game)
+    return;
+  Libretro::Options::SetPatchOptions(game);
+  for (i = 0; i < game->num_patches && i < 32; i++)
+  {
+    const patch_manager_patch_t* const patch = &game->patches[i];
+    if (!Libretro::GetOption<bool>(patch->key, false))
+      continue;
+    enabled |= 1u << i;
+    if (patch->flags & PATCH_MANAGER_WIDESCREEN)
+      Config::SetCurrent(Config::GFX_SUGGESTED_ASPECT_RATIO, AspectMode::ForceWide);
+  }
+  patch_manager_select(game, enabled);
 }
 
 // A region-free title runs in the fallback region, which follows the system locale and is PAL
@@ -1009,7 +1038,10 @@ bool retro_load_game(const struct retro_game_info* game)
   path_list_free(&normalized_game_paths);
 
   if (boot_params)
+  {
     Libretro::SetRegionFreeFallback(*boot_params);
+    Libretro::SelectGamePatches(*boot_params);
+  }
 
   if (!BootManager::BootCore(Core::System::GetInstance(), boot_params))
   {
@@ -1080,6 +1112,8 @@ bool retro_load_game_special(unsigned game_type, const struct retro_game_info* i
 void retro_unload_game(void)
 {
   auto& system = Core::System::GetInstance();
+
+  patch_manager_select(nullptr, 0);
 
   if (gbp_hle_active())
   {

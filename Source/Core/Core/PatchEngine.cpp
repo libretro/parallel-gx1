@@ -28,6 +28,7 @@
 #include "Core/PowerPC/MMU.h"
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/System.h"
+#include "DolphinLibretro/Common/PatchManager.h"
 
 void ApplyMemoryPatch(u8* value, size_t size, const u32 address, bool store_existing_value)
 {
@@ -258,6 +259,44 @@ static void LoadPatchSection(const Common::IniFile& ini)
                          offsetof(Patch, name), offsetof(Patch, enabled));
 }
 
+/* The game's built-in patches turned on, behind the INI ones: each write only while its word is
+ * the original. */
+static void LoadBuiltInPatches(const char* game_id)
+{
+  const patch_manager_game_t* game;
+  const uint32_t enabled = patch_manager_selected(game_id, &game);
+  unsigned i;
+
+  if (!enabled)
+    return;
+  for (i = 0; i < game->num_patches && i < 32; i++)
+  {
+    const patch_manager_patch_t* const source = &game->patches[i];
+    Patch patch = {};
+    unsigned w;
+
+    if (!(enabled & (1u << i)))
+      continue;
+    patch.entries =
+        static_cast<PatchEntry*>(std::malloc(source->num_writes * sizeof(*patch.entries)));
+    if (!patch.entries)
+      continue;
+    for (w = 0; w < source->num_writes; w++)
+    {
+      PatchEntry* const entry = &patch.entries[w];
+      entry->address = source->writes[w].address;
+      entry->value = source->writes[w].value;
+      entry->comparand = source->writes[w].original;
+      entry->type = PATCH_32BIT;
+      entry->conditional = 1;
+    }
+    patch.num_entries = source->num_writes;
+    patch.cap_entries = source->num_writes;
+    patch.enabled = true;
+    PatchKeep(&patch);
+  }
+}
+
 void LoadPatches()
 {
   const auto& sconfig = SConfig::GetInstance();
@@ -268,6 +307,7 @@ void LoadPatches()
 
   LoadPatchSection(globalIni);
   LoadPatchSection(localIni);
+  LoadBuiltInPatches(sconfig.GetGameID().c_str());
 
   {
     Gecko::GeckoCodeList gecko_codes = {};

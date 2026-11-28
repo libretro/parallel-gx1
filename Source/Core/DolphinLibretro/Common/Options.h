@@ -21,6 +21,8 @@ enum
   CACHED_OPTION_RAW_SIZE = 64
 };
 
+struct patch_manager_game;
+
 struct CachedOption
 {
   char raw[CACHED_OPTION_RAW_SIZE];
@@ -45,6 +47,9 @@ namespace Options
 {
 void Init();
 void SetVariables();
+// Offers the game's built-in patches as options of their own category, besides the others.
+void SetPatchOptions(const struct patch_manager_game* game);
+void FreePatchOptions();
 void RegisterCache();
 void CheckForUpdatedVariables();
 

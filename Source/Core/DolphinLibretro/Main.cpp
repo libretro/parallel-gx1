@@ -210,6 +210,7 @@ void retro_deinit(void)
   Libretro::g_emuthread_launched = false;
   parallel_for_deinit();
   http_service_deinit();
+  Libretro::Options::FreePatchOptions();
 #ifdef PERF_TEST
   if (perf_cb.perf_log)
     perf_cb.perf_log();

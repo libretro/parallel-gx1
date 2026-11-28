@@ -7,6 +7,7 @@
 
 #include <retro_atomic.h>
 #include "DolphinLibretro/Common/Options.h"
+#include "DolphinLibretro/Common/PatchManager.h"
 
 namespace Libretro
 {
@@ -25,6 +26,7 @@ static constexpr const char* CATEGORY_GFX_HACKS = "graphics_hacks";
 static constexpr const char* CATEGORY_GFX_GAMESPECIFIC = "graphics_gamespecific";
 static constexpr const char* CATEGORY_WIIMOTE = "wiimote";
 static constexpr const char* CATEGORY_RETROARCH_CORE = "retroarch_core";
+static constexpr const char* CATEGORY_PATCHES = "patches";
 
 // V2 Categories
 static const struct retro_core_option_v2_category option_cats[] = {
@@ -1618,6 +1620,64 @@ static void ParseValue(CachedOption* entry, const char* value)
   {
     entry->has_bool = true;
   }
+}
+
+/* The options with the loaded game's patches behind them, and the categories with
+ * theirs: made when the game loads, kept until the next one or deinit. */
+static retro_core_option_v2_definition* s_patch_defs;
+static retro_core_option_v2_category s_patch_cats[sizeof(option_cats) / sizeof(option_cats[0]) + 1];
+
+void SetPatchOptions(const struct patch_manager_game* game)
+{
+  const size_t num_cats = sizeof(option_cats) / sizeof(option_cats[0]) - 1;
+  struct retro_core_options_v2 options;
+  unsigned version = 0;
+  unsigned i;
+
+  if (!game || !game->num_patches || !environ_cb ||
+      !environ_cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) || version < 2)
+  {
+    return;
+  }
+
+  FreePatchOptions();
+  s_patch_defs = static_cast<retro_core_option_v2_definition*>(
+      malloc((OPTION_COUNT + game->num_patches + 1) * sizeof(*s_patch_defs)));
+  if (!s_patch_defs)
+    return;
+  memcpy(s_patch_defs, option_defs, OPTION_COUNT * sizeof(*s_patch_defs));
+  for (i = 0; i < game->num_patches; i++)
+  {
+    const patch_manager_patch_t* const patch = &game->patches[i];
+    retro_core_option_v2_definition* const def = &s_patch_defs[OPTION_COUNT + i];
+
+    memset(def, 0, sizeof(*def));
+    def->key = patch->key;
+    def->desc = patch->label;
+    def->info = patch->info;
+    def->category_key = CATEGORY_PATCHES;
+    def->values[0].value = "disabled";
+    def->values[1].value = "enabled";
+    def->default_value = "disabled";
+  }
+  memset(&s_patch_defs[OPTION_COUNT + game->num_patches], 0, sizeof(*s_patch_defs));
+
+  memcpy(s_patch_cats, option_cats, num_cats * sizeof(*s_patch_cats));
+  s_patch_cats[num_cats].key = CATEGORY_PATCHES;
+  s_patch_cats[num_cats].desc = "Patch Manager";
+  s_patch_cats[num_cats].info = "Built-in enhancement patches for the loaded game.";
+  memset(&s_patch_cats[num_cats + 1], 0, sizeof(*s_patch_cats));
+
+  options.categories = s_patch_cats;
+  options.definitions = s_patch_defs;
+  environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &options);
+  RegisterCache();
+}
+
+void FreePatchOptions()
+{
+  free(s_patch_defs);
+  s_patch_defs = nullptr;
 }
 
 void RegisterCache()
