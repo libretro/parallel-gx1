@@ -38,13 +38,6 @@
   {0x801EA458u, 0xBF000000u, 0xBF2AAAABu}  /* and map the full height */
 
 static const patch_manager_write_t g4be08_widescreen[] = {
-    /* the camera's and the view frustum's projections */
-    {0x801E699Cu, ASPECT_16_9, ASPECT_4_3},
-    {0x801EBB10u, ASPECT_16_9, ASPECT_4_3},
-    {0x801EE460u, ASPECT_16_9, ASPECT_4_3},
-    {0x801EE4A8u, ASPECT_16_9, ASPECT_4_3},
-    {0x801EE7E4u, ASPECT_16_9, ASPECT_4_3},
-    {0x801EE7E8u, ASPECT_16_9, ASPECT_4_3},
     /* the screen's projection onto water, reflections and the other screen textures */
     {0x801EA030u, ASPECT_16_9, ASPECT_4_3},
     {0x801EA088u, ASPECT_16_9, ASPECT_4_3},
@@ -57,22 +50,56 @@ static const patch_manager_write_t g4be08_widescreen[] = {
     {0x801EEC68u, ASPECT_16_9, ASPECT_4_3},
     {0x801EEE14u, ASPECT_16_9, ASPECT_4_3},
     {0x801EFA48u, ASPECT_16_9, ASPECT_4_3},
-    /* Before the 2D layer is drawn, its screen matrix's horizontal scale is set. The layer is
-     * drawn with the camera's projection: 3/4 keeps the HUD and 2D art at their shape, and 4/3
-     * while the binoculars or a scope are up has their mask cover the screen.
-     *   lwz r12,-0x7500(r13); lwz r11,0x5018(r12); andi. r11,r11,0x440; lis r11,0x3F40;
-     *   beq +12; lis r11,0x3FAA; ori r11,r11,0xAAAB; lis r12,0x802B; stw r11,0x173C(r12);
+    /* Before the 2D layer is drawn, the camera's aspect and the layer's horizontal scale are
+     * set for what is on screen. The layer is drawn with the camera's projection. In play the
+     * camera is 16:9 and 3/4 keeps the HUD at its shape. The inventory, the merchant and the
+     * other sub-screens place 3D models over 2D art: they are drawn as the game drew them, 4:3
+     * and scale 1, filling the screen. Anything else, the binoculars, a scope, the game over
+     * screen, a cutscene's overlays, is 16:9 with 4/3 so that the layer covers the screen.
+     *   lwz r12,-0x7500(r13); lwz r11,0x5018(r12); lis r10,0x3FAA; ori r10,r10,0xAAAB;
+     *   andis. r0,r11,4; beq wide; lis r11,0x3F80; b set;
+     * wide: andi. r0,r11,0x440; mr r11,r10; lis r10,0x3FE3; ori r10,r10,0x8E39; bne set;
+     *   lbz r0,0x20(r12); cmpwi r0,3; bne set; lwz r0,0x170(r12); cmpwi r0,0; bne set;
+     *   lis r11,0x3F40;
+     * set: stw r10 to the camera's and the view frustum's six aspects, 0x801E699C,
+     *   0x801EBB10, 0x801EE460, 0x801EE4A8, 0x801EE7E4, 0x801EE7E8; lis r12,0x802B;
+     *   stw r11,0x173C(r12);
      *   b <2D layer draw> */
     {0x80002F00u, 0x818D8B00u, 0x00000000u},
     {0x80002F04u, 0x816C5018u, 0x00000000u},
-    {0x80002F08u, 0x716B0440u, 0x00000000u},
-    {0x80002F0Cu, 0x3D603F40u, 0x00000000u},
-    {0x80002F10u, 0x4182000Cu, 0x00000000u},
-    {0x80002F14u, 0x3D603FAAu, 0x00000000u},
-    {0x80002F18u, 0x616BAAABu, 0x00000000u},
-    {0x80002F1Cu, 0x3D80802Bu, 0x00000000u},
-    {0x80002F20u, 0x916C173Cu, 0x00000000u},
-    {0x80002F24u, 0x48118C08u, 0x00000000u},
+    {0x80002F08u, 0x3D403FAAu, 0x00000000u},
+    {0x80002F0Cu, 0x614AAAABu, 0x00000000u},
+    {0x80002F10u, 0x75600004u, 0x00000000u},
+    {0x80002F14u, 0x4182000Cu, 0x00000000u},
+    {0x80002F18u, 0x3D603F80u, 0x00000000u},
+    {0x80002F1Cu, 0x48000034u, 0x00000000u},
+    {0x80002F20u, 0x71600440u, 0x00000000u},
+    {0x80002F24u, 0x7D4B5378u, 0x00000000u},
+    {0x80002F28u, 0x3D403FE3u, 0x00000000u},
+    {0x80002F2Cu, 0x614A8E39u, 0x00000000u},
+    {0x80002F30u, 0x40820020u, 0x00000000u},
+    {0x80002F34u, 0x880C0020u, 0x00000000u},
+    {0x80002F38u, 0x2C000003u, 0x00000000u},
+    {0x80002F3Cu, 0x40820014u, 0x00000000u},
+    {0x80002F40u, 0x800C0170u, 0x00000000u},
+    {0x80002F44u, 0x2C000000u, 0x00000000u},
+    {0x80002F48u, 0x40820008u, 0x00000000u},
+    {0x80002F4Cu, 0x3D603F40u, 0x00000000u},
+    {0x80002F50u, 0x3D80801Eu, 0x00000000u},
+    {0x80002F54u, 0x914C699Cu, 0x00000000u},
+    {0x80002F58u, 0x3D80801Fu, 0x00000000u},
+    {0x80002F5Cu, 0x914CBB10u, 0x00000000u},
+    {0x80002F60u, 0x3D80801Fu, 0x00000000u},
+    {0x80002F64u, 0x914CE460u, 0x00000000u},
+    {0x80002F68u, 0x3D80801Fu, 0x00000000u},
+    {0x80002F6Cu, 0x914CE4A8u, 0x00000000u},
+    {0x80002F70u, 0x3D80801Fu, 0x00000000u},
+    {0x80002F74u, 0x914CE7E4u, 0x00000000u},
+    {0x80002F78u, 0x3D80801Fu, 0x00000000u},
+    {0x80002F7Cu, 0x914CE7E8u, 0x00000000u},
+    {0x80002F80u, 0x3D80802Bu, 0x00000000u},
+    {0x80002F84u, 0x916C173Cu, 0x00000000u},
+    {0x80002F88u, 0x48118BA4u, 0x00000000u},
     {0x80122558u, 0x4BEE09A9u, 0x4BFF95D5u},
     G4BE08_NO_LETTERBOX};
 
@@ -80,8 +107,8 @@ static const patch_manager_write_t g4be08_no_letterbox[] = {G4BE08_NO_LETTERBOX}
 
 static const patch_manager_patch_t g4be08_patches[] = {
     {g4be08_widescreen, "dolphin_patch_g4be08_widescreen", "Widescreen 16:9",
-     "Draws the 3D scene 16:9, wider at the same height, with the HUD and 2D art at their "
-     "shape and no letterbox bars. Restart content to take effect.",
+     "Draws the 3D scene 16:9, wider at the same height, with the HUD at its shape and no "
+     "letterbox bars. Menus and full-screen art fill the screen. Restart content to take effect.",
      COUNT(g4be08_widescreen), PATCH_MANAGER_WIDESCREEN},
     {g4be08_no_letterbox, "dolphin_patch_g4be08_no_letterbox", "Remove Letterbox",
      "Removes the black bars in gameplay and in-engine cutscenes, showing the full 4:3 picture "
