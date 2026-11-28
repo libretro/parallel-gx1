@@ -9,28 +9,67 @@
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
+/* The free memory below a GameCube executable, where a patch keeps code of its own and
+ * Gecko codes go */
+#define LOW_MEMORY_BEGIN 0x80001800u
+#define LOW_MEMORY_END 0x80003000u
+
 /* 4:3 and 16:9 as single floats */
 #define ASPECT_4_3 0x3FAAAAABu
 #define ASPECT_16_9 0x3FE38E39u
 
-/* G4BE08 (NTSC-U). The letterbox is three things: the bars drawn over the
- * picture each frame, the HUD's own pair of bar sprites made at room start,
- * and the scissor that clips the 3D render to the strip between them. */
+/* G4BE08 (NTSC-U). The letterbox is the bars drawn over the picture each frame, the HUD's own
+ * pair of bar sprites made at room start, and a letterbox mode that clips the 3D render to the
+ * strip between them and has the screen effects cover that strip only: each test of the mode
+ * reads it as off. */
 #define G4BE08_NO_LETTERBOX                                                \
   {0x80171C7Cu, 0x48000280u, 0x41820280u}, /* bars: the no-bars exit */    \
+  {0x800BF2F0u, 0x60000000u, 0x4805AFF5u}, /* room start: no bar sprites */\
   {0x80123E2Cu, 0x480000A0u, 0x418200A0u}, /* scissor: the full screen */  \
-  {0x800BF2F0u, 0x60000000u, 0x4805AFF5u}  /* room start: no bar sprites */
+  {0x800FA860u, 0x70090000u, 0x70090800u}, /* the letterbox mode tests */  \
+  {0x80165E88u, 0x700B0000u, 0x700B0800u},                                 \
+  {0x801789A8u, 0x70090000u, 0x70090800u},                                 \
+  {0x80178DC8u, 0x70090000u, 0x70090800u},                                 \
+  {0x8017CADCu, 0x70090000u, 0x70090800u},                                 \
+  {0x80182FD4u, 0x70090000u, 0x70090800u}
 
 static const patch_manager_write_t g4be08_widescreen[] = {
-    /* the camera's, the view frustum's and the screen effects' projections */
+    /* the camera's and the view frustum's projections */
     {0x801E699Cu, ASPECT_16_9, ASPECT_4_3},
     {0x801EBB10u, ASPECT_16_9, ASPECT_4_3},
     {0x801EE460u, ASPECT_16_9, ASPECT_4_3},
     {0x801EE4A8u, ASPECT_16_9, ASPECT_4_3},
     {0x801EE7E4u, ASPECT_16_9, ASPECT_4_3},
     {0x801EE7E8u, ASPECT_16_9, ASPECT_4_3},
-    /* the HUD screen matrix's horizontal scale, 1 to 3/4: HUD and 2D art keep their shape */
-    {0x802B173Cu, 0x3F400000u, 0x3F800000u},
+    /* the screen's projection onto water, reflections and the other screen textures */
+    {0x801EA030u, ASPECT_16_9, ASPECT_4_3},
+    {0x801EA088u, ASPECT_16_9, ASPECT_4_3},
+    {0x801EA2A0u, ASPECT_16_9, ASPECT_4_3},
+    {0x801EA450u, ASPECT_16_9, ASPECT_4_3},
+    {0x801EC138u, ASPECT_16_9, ASPECT_4_3},
+    {0x801EC1B8u, ASPECT_16_9, ASPECT_4_3},
+    {0x801EE6CCu, ASPECT_16_9, ASPECT_4_3},
+    {0x801EEA78u, ASPECT_16_9, ASPECT_4_3},
+    {0x801EEC68u, ASPECT_16_9, ASPECT_4_3},
+    {0x801EEE14u, ASPECT_16_9, ASPECT_4_3},
+    {0x801EFA48u, ASPECT_16_9, ASPECT_4_3},
+    /* Before the 2D layer is drawn, its screen matrix's horizontal scale is set. The layer is
+     * drawn with the camera's projection: 3/4 keeps the HUD and 2D art at their shape, and 4/3
+     * while the binoculars or a scope are up has their mask cover the screen.
+     *   lwz r12,-0x7500(r13); lwz r11,0x5018(r12); andi. r11,r11,0x440; lis r11,0x3F40;
+     *   beq +12; lis r11,0x3FAA; ori r11,r11,0xAAAB; lis r12,0x802B; stw r11,0x173C(r12);
+     *   b <2D layer draw> */
+    {0x80002F00u, 0x818D8B00u, 0x00000000u},
+    {0x80002F04u, 0x816C5018u, 0x00000000u},
+    {0x80002F08u, 0x716B0440u, 0x00000000u},
+    {0x80002F0Cu, 0x3D603F40u, 0x00000000u},
+    {0x80002F10u, 0x4182000Cu, 0x00000000u},
+    {0x80002F14u, 0x3D603FAAu, 0x00000000u},
+    {0x80002F18u, 0x616BAAABu, 0x00000000u},
+    {0x80002F1Cu, 0x3D80802Bu, 0x00000000u},
+    {0x80002F20u, 0x916C173Cu, 0x00000000u},
+    {0x80002F24u, 0x48118C08u, 0x00000000u},
+    {0x80122558u, 0x4BEE09A9u, 0x4BFF95D5u},
     G4BE08_NO_LETTERBOX};
 
 static const patch_manager_write_t g4be08_no_letterbox[] = {G4BE08_NO_LETTERBOX};
@@ -87,4 +126,26 @@ uint32_t patch_manager_selected(const char *game_id, const patch_manager_game_t 
   if (!s_selected_game || !game_id || strncmp(game_id, s_selected_game->game_id, 6))
     return 0;
   return s_selected;
+}
+
+uint32_t patch_manager_low_memory(const char *game_id)
+{
+  const patch_manager_game_t *game;
+  const uint32_t enabled = patch_manager_selected(game_id, &game);
+  uint32_t lowest = 0;
+  unsigned i;
+  unsigned w;
+
+  for (i = 0; enabled && i < game->num_patches && i < 32; i++)
+  {
+    if (!(enabled & (1u << i)))
+      continue;
+    for (w = 0; w < game->patches[i].num_writes; w++)
+    {
+      const uint32_t address = game->patches[i].writes[w].address;
+      if (address >= LOW_MEMORY_BEGIN && address < LOW_MEMORY_END && (!lowest || address < lowest))
+        lowest = address;
+    }
+  }
+  return lowest;
 }

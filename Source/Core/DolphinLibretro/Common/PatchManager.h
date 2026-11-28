@@ -51,6 +51,10 @@ void patch_manager_select(const patch_manager_game_t *game, uint32_t enabled);
 /* The patches turned on for the game with this ID, 0 for another game */
 uint32_t patch_manager_selected(const char *game_id, const patch_manager_game_t **game);
 
+/* Where the code of the patches turned on for the game begins in the free memory below the
+ * executable, which Gecko codes fill from the other end; 0 when they keep none there */
+uint32_t patch_manager_low_memory(const char *game_id);
+
 #ifdef __cplusplus
 }
 #endif

@@ -10,6 +10,7 @@
 #include "Common/CommonTypes.h"
 
 #include "Core/Config/MainSettings.h"
+#include "Core/ConfigManager.h"
 #include "Core/Core.h"
 #include "Core/GeckoCodeHandler.h"
 #include "Core/HW/Memmap.h"
@@ -17,6 +18,7 @@
 #include "Core/PowerPC/MMU.h"
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/System.h"
+#include "DolphinLibretro/Common/PatchManager.h"
 
 namespace Gecko
 {
@@ -156,7 +158,12 @@ static Installation InstallCodeHandlerLocked()
 
   const u32 codelist_base_address =
       INSTALLER_BASE_ADDRESS + data_size - CODE_SIZE;
-  const u32 codelist_end_address = INSTALLER_END_ADDRESS;
+  // The list ends where the code of the built-in patches turned on begins
+  const u32 patch_code_address =
+      patch_manager_low_memory(SConfig::GetInstance().GetGameID().c_str());
+  const u32 codelist_end_address = (patch_code_address >= codelist_base_address + 2 * CODE_SIZE) ?
+                                       patch_code_address :
+                                       INSTALLER_END_ADDRESS;
 
   // Write a magic value to 'gameid' (codehandleronly does not actually read this).
   // This value will be read back and modified over time by HLE_Misc::GeckoCodeHandlerICacheFlush.
