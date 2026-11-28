@@ -21,7 +21,8 @@
 /* G4BE08 (NTSC-U). The letterbox is the bars drawn over the picture each frame, the HUD's own
  * pair of bar sprites made at room start, and a letterbox mode that clips the 3D render to the
  * strip between them and has the screen effects cover that strip only: each test of the mode
- * reads it as off. */
+ * reads it as off, and the water, which takes its copy of the screen from the strip without
+ * testing, takes the full screen. */
 #define G4BE08_NO_LETTERBOX                                                \
   {0x80171C7Cu, 0x48000280u, 0x41820280u}, /* bars: the no-bars exit */    \
   {0x800BF2F0u, 0x60000000u, 0x4805AFF5u}, /* room start: no bar sprites */\
@@ -31,7 +32,10 @@
   {0x801789A8u, 0x70090000u, 0x70090800u},                                 \
   {0x80178DC8u, 0x70090000u, 0x70090800u},                                 \
   {0x8017CADCu, 0x70090000u, 0x70090800u},                                 \
-  {0x80182FD4u, 0x70090000u, 0x70090800u}
+  {0x80182FD4u, 0x70090000u, 0x70090800u},                                 \
+  {0x8010163Cu, 0x38800000u, 0x38800038u}, /* water: copy from row 0 */    \
+  {0x801EA438u, 0x00000000u, 0x42600000u},                                 \
+  {0x801EA458u, 0xBF000000u, 0xBF2AAAABu}  /* and map the full height */
 
 static const patch_manager_write_t g4be08_widescreen[] = {
     /* the camera's and the view frustum's projections */
