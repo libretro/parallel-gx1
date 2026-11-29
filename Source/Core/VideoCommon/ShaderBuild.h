@@ -89,6 +89,16 @@ bool sb_set(const struct shader_build *sb, uint32_t l, uint32_t r);
 bool sb_op_set(const struct shader_build *sb, enum rslc_b_binop op, uint32_t l, uint32_t r);
 bool sb_do(const struct shader_build *sb, uint32_t e);
 
+/* The coordinate an indirect texture is read at. `coord` is the stage's fixed-point one, a
+ * 128th of a texel, `shift` what the stage's scale shifts it right by, `efb_scale` the
+ * console's pixels per pixel drawn, all int2 or float2 variables read through .xy. A texture
+ * of offsets drawn smaller than it is gives each of the console's pixels one texel, and the
+ * picture is made of that: with more pixels drawn than the console has, each reads the
+ * coordinate at the center of the console's pixel it is in. A texture drawn larger than it is,
+ * and any drawn at the console's size, is read at `coord`. `n` names the locals: 0 to 9. */
+uint32_t sb_ind_coord(const struct shader_build *sb, const struct rslc_var *coord,
+      const struct rslc_var *shift, const struct rslc_var *efb_scale, unsigned n);
+
 #ifdef __cplusplus
 }
 #endif

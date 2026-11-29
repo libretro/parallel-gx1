@@ -1631,6 +1631,8 @@ bool pb_fragment_body(struct ps_build* p, struct rslc_var* fin, struct rslc_var*
       "fixpoint_uv0", "fixpoint_uv1", "fixpoint_uv2", "fixpoint_uv3",
       "fixpoint_uv4", "fixpoint_uv5", "fixpoint_uv6", "fixpoint_uv7"};
   static const char* const iindtex_names[4] = {"iindtex0", "iindtex1", "iindtex2", "iindtex3"};
+  static const char* const ind_shift_names[4] = {"ind_shift0", "ind_shift1", "ind_shift2",
+                                                 "ind_shift3"};
   const struct shader_build* sb = p->sb;
   const pixel_shader_uid_data* uid_data = p->uid_data;
   const u32 num_stages = uid_data->genMode_numtevstages + 1;
@@ -1746,11 +1748,29 @@ bool pb_fragment_body(struct ps_build* p, struct rslc_var* fin, struct rslc_var*
       // to set the number of tex gens to 2 (bug 11462).
       if (texcoord >= uid_data->genMode_numtexgens)
         texcoord = 0;
-      sb_set(sb, pb_r(p, p->tempcoord),
-             sb_bin(sb, RSLC_B_SHR, pb_r(p, p->fixpoint_uv[texcoord]),
-                    sb_swz(sb,
-                           sb_idx(sb, pb_r(p, p->c.ps[PSU_INDTEXSCALE]), sb_i(sb, static_cast<int>(i / 2))),
-                           (i & 1) ? "zw" : "xy")));
+      if (p->host_config->above_native)
+      {
+        struct rslc_var* shift = rslc_b_local(
+            sb->b, ind_shift_names[i], sb->i[2],
+            sb_swz(sb,
+                   sb_idx(sb, pb_r(p, p->c.ps[PSU_INDTEXSCALE]),
+                          sb_i(sb, static_cast<int>(i / 2))),
+                   (i & 1) ? "zw" : "xy"),
+            false);
+        sb_set(sb, pb_r(p, p->tempcoord),
+               sb_bin(sb, RSLC_B_SHR,
+                      sb_ind_coord(sb, p->fixpoint_uv[texcoord], shift, p->c.ps[PSU_EFBSCALE], i),
+                      pb_r(p, shift)));
+      }
+      else
+      {
+        sb_set(sb, pb_r(p, p->tempcoord),
+               sb_bin(sb, RSLC_B_SHR, pb_r(p, p->fixpoint_uv[texcoord]),
+                      sb_swz(sb,
+                             sb_idx(sb, pb_r(p, p->c.ps[PSU_INDTEXSCALE]),
+                                    sb_i(sb, static_cast<int>(i / 2))),
+                             (i & 1) ? "zw" : "xy")));
+      }
       p->iindtex[i] = rslc_b_local(
           sb->b, iindtex_names[i], sb->i[3],
           sb_swz(sb, pb_sample(p, texmap, pb_r(p, p->tempcoord)), "abg"), false);

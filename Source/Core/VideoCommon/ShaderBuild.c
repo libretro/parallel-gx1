@@ -194,6 +194,72 @@ uint32_t sb_call(const struct shader_build *sb, const char *name, unsigned n, ..
    return rslc_b_builtin(sb->b, name, n ? a : NULL, n);
 }
 
+static struct rslc_var *sb_ind_local(const struct shader_build *sb, const char *stem,
+      unsigned n, uint32_t init)
+{
+   char     name[16];
+   unsigned k = 0;
+   while (stem[k] && k < sizeof(name) - 2)
+   {
+      name[k] = stem[k];
+      k++;
+   }
+   name[k]     = (char)('0' + n % 10);
+   name[k + 1] = '\0';
+   return rslc_b_local(sb->b, name, sb->f[2], init, false);
+}
+
+uint32_t sb_ind_coord(const struct shader_build *sb, const struct rslc_var *coord,
+      const struct rslc_var *shift, const struct rslc_var *efb_scale, unsigned n)
+{
+   static const char *const axes[2] = {"x", "y"};
+   struct rslc_var *uv, *dx, *dy, *nat, *off, *step;
+   uint32_t         at, coarse[2];
+   unsigned         k;
+
+   uv  = sb_ind_local(sb, "ind_uv", n, sb_con(sb, sb->f[2], 1, sb_ref(sb, coord)));
+   dx  = sb_ind_local(sb, "ind_dx", n, sb_call(sb, "dFdx", 1, sb_ref(sb, uv)));
+   dy  = sb_ind_local(sb, "ind_dy", n, sb_call(sb, "dFdy", 1, sb_ref(sb, uv)));
+   /* where the pixel is among the console's, and from it to the center of the one it is in */
+   nat = sb_ind_local(sb, "ind_nat", n,
+         sb_bin(sb, RSLC_B_MUL, sb_swz(sb, sb_bi(sb, "gl_FragCoord"), "xy"),
+               sb_swz(sb, sb_ref(sb, efb_scale), "xy")));
+   off = sb_ind_local(sb, "ind_off", n,
+         sb_bin(sb, RSLC_B_DIV,
+               sb_bin(sb, RSLC_B_SUB,
+                     sb_bin(sb, RSLC_B_ADD, sb_call(sb, "floor", 1, sb_ref(sb, nat)),
+                           sb_f(sb, 0.5)),
+                     sb_ref(sb, nat)),
+               sb_swz(sb, sb_ref(sb, efb_scale), "xy")));
+   /* how far the coordinate moves from one of the console's pixels to the next */
+   step = sb_ind_local(sb, "ind_step", n,
+         sb_bin(sb, RSLC_B_DIV,
+               sb_call(sb, "max", 2, sb_call(sb, "abs", 1, sb_ref(sb, dx)),
+                     sb_call(sb, "abs", 1, sb_ref(sb, dy))),
+               sb_swz(sb, sb_ref(sb, efb_scale), "xy")));
+   at = sb_con(sb, sb->i[2], 1,
+         sb_call(sb, "floor", 1,
+               sb_bin(sb, RSLC_B_ADD,
+                     sb_bin(sb, RSLC_B_ADD, sb_ref(sb, uv),
+                           sb_bin(sb, RSLC_B_ADD,
+                                 sb_bin(sb, RSLC_B_MUL, sb_ref(sb, dx),
+                                       sb_swz(sb, sb_ref(sb, off), "x")),
+                                 sb_bin(sb, RSLC_B_MUL, sb_ref(sb, dy),
+                                       sb_swz(sb, sb_ref(sb, off), "y")))),
+                     sb_f(sb, 0.5))));
+   /* a texel or more to a pixel of the console's, on either axis */
+   for (k = 0; k < 2; k++)
+      coarse[k] = sb_bin(sb, RSLC_B_GE, sb_swz(sb, sb_ref(sb, step), axes[k]),
+            sb_con(sb, sb->f[1], 1,
+                  sb_bin(sb, RSLC_B_SHL, sb_i(sb, 128),
+                        sb_swz(sb, sb_ref(sb, shift), axes[k]))));
+   return rslc_b_select(sb->b,
+         sb_bin(sb, RSLC_B_AND,
+               sb_bin(sb, RSLC_B_LT, sb_swz(sb, sb_ref(sb, efb_scale), "x"), sb_f(sb, 0.75)),
+               sb_bin(sb, RSLC_B_OR, coarse[0], coarse[1])),
+         at, sb_ref(sb, coord));
+}
+
 bool sb_set(const struct shader_build *sb, uint32_t l, uint32_t r)
 {
    return rslc_b_stmt(sb->b, rslc_b_expr(sb->b, rslc_b_assign(sb->b, RSLC_B_SET, l, r)));

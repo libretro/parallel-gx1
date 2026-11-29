@@ -942,7 +942,7 @@ void up_lookup_indirect(const struct up_build* u, struct rslc_var* indcoord, str
                         struct rslc_var* layer, struct rslc_var* const* fixpoint_uv)
 {
   const struct shader_build* sb = u->sb;
-  struct rslc_var *iref, *texcoord, *texmap, *uv;
+  struct rslc_var *iref, *texcoord, *texmap, *uv, *shift;
   uint32_t a[9];
   u32 i;
   // in_index_name is the indirect stage, not the tev stage
@@ -962,14 +962,30 @@ void up_lookup_indirect(const struct up_build* u, struct rslc_var* indcoord, str
   sb_swz(sb,                                                                                       \
          sb_idx(sb, UP_PSU(PSU_INDTEXSCALE), sb_bin(sb, RSLC_B_SHR, up_r(sb, bt), sb_i(sb, 1))),  \
          c)
-  rslc_b_stmt(sb->b,
-              rslc_b_if(sb->b,
-                        sb_bin(sb, RSLC_B_EQ,
-                               sb_bin(sb, RSLC_B_BAND, up_r(sb, bt), sb_u(sb, 1)), sb_u(sb, 0)),
-                        up_set_stmt(sb, up_r(sb, uv),
-                                    sb_bin(sb, RSLC_B_SHR, up_r(sb, uv), INDSCALE("xy"))),
-                        up_set_stmt(sb, up_r(sb, uv),
-                                    sb_bin(sb, RSLC_B_SHR, up_r(sb, uv), INDSCALE("zw")))));
+  if (u->host_config->above_native)
+  {
+    shift = rslc_b_local(sb->b, "ind_shift", sb->i[2],
+                         rslc_b_select(sb->b,
+                                       sb_bin(sb, RSLC_B_EQ,
+                                              sb_bin(sb, RSLC_B_BAND, up_r(sb, bt), sb_u(sb, 1)),
+                                              sb_u(sb, 0)),
+                                       INDSCALE("xy"), INDSCALE("zw")),
+                         false);
+    sb_set(sb, up_r(sb, uv),
+           sb_bin(sb, RSLC_B_SHR, sb_ind_coord(sb, uv, shift, u->c.ps[PSU_EFBSCALE], 0),
+                  up_r(sb, shift)));
+  }
+  else
+  {
+    rslc_b_stmt(sb->b,
+                rslc_b_if(sb->b,
+                          sb_bin(sb, RSLC_B_EQ,
+                                 sb_bin(sb, RSLC_B_BAND, up_r(sb, bt), sb_u(sb, 1)), sb_u(sb, 0)),
+                          up_set_stmt(sb, up_r(sb, uv),
+                                      sb_bin(sb, RSLC_B_SHR, up_r(sb, uv), INDSCALE("xy"))),
+                          up_set_stmt(sb, up_r(sb, uv),
+                                      sb_bin(sb, RSLC_B_SHR, up_r(sb, uv), INDSCALE("zw")))));
+  }
 #undef INDSCALE
   sb_set(sb, up_r(sb, indcoord),
          sb_swz(sb,
