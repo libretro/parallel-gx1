@@ -386,6 +386,16 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80001E1Cu, 0x83C10018u, 0x00000000u}, {0x80001E20u, 0x83E1001Cu, 0x00000000u},
     {0x80001E24u, 0x80010024u, 0x00000000u}, {0x80001E28u, 0x38210020u, 0x00000000u},
     {0x80001E2Cu, 0x7C0803A6u, 0x00000000u}, {0x80001E30u, 0x4E800020u, 0x00000000u},
+    /* a model's textures are stepped as it is set up for drawing, every field in 60 mode. A
+     * texture animation steps on the fields the game always ran */
+    {0x80001E34u, 0x818D8B00u, 0x00000000u}, {0x80001E38u, 0x896C0020u, 0x00000000u},
+    {0x80001E3Cu, 0x2C0B0003u, 0x00000000u}, {0x80001E40u, 0x40820028u, 0x00000000u},
+    {0x80001E44u, 0x816C0170u, 0x00000000u}, {0x80001E48u, 0x2C0B0000u, 0x00000000u},
+    {0x80001E4Cu, 0x4082001Cu, 0x00000000u}, {0x80001E50u, 0x3D608000u, 0x00000000u},
+    {0x80001E54u, 0x816B1FF8u, 0x00000000u}, {0x80001E58u, 0x716B0001u, 0x00000000u},
+    {0x80001E5Cu, 0x4182000Cu, 0x00000000u}, {0x80001E60u, 0x7C010800u, 0x00000000u},
+    {0x80001E64u, 0x4E800020u, 0x00000000u}, {0x80001E68u, 0x70090002u, 0x00000000u},
+    {0x80001E6Cu, 0x4E800020u, 0x00000000u},
     /* an object's move. The gun the player holds is an object, moved after him on the fields
      * the game always ran, so its own motion, a bolt or a rifle changing hands, stepped at 30
      * in hands that moved at 60. It is moved at half speed, like him, and on an added field
@@ -435,6 +445,7 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002070u, 0x48000CF0u, 0x00000000u}, {0x80002074u, 0x48000DECu, 0x00000000u},
     {0x80002078u, 0x4BFFFE68u, 0x00000000u}, {0x8000207Cu, 0x4BFFFEE0u, 0x00000000u},
     {0x80002080u, 0x4BFFFC3Cu, 0x00000000u}, {0x80002084u, 0x4BFFEF14u, 0x00000000u},
+    {0x80002088u, 0x4BFFFDACu, 0x00000000u}, {0x8000208Cu, 0x48000E08u, 0x00000000u},
     /* calls made only on the fields the game always ran them on: each puts the function
      * its hook replaced in CTR and goes on to the routine that makes the call or leaves it out */
     {0x80002100u, 0x3D808011u, 0x00000000u}, {0x80002104u, 0x618C8F68u, 0x00000000u},
@@ -911,6 +922,13 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002E80u, 0x816B1FF8u, 0x00000000u}, {0x80002E84u, 0x716B0001u, 0x00000000u},
     {0x80002E88u, 0x4C820020u, 0x00000000u}, {0x80002E8Cu, 0x9421FF98u, 0x00000000u},
     {0x80002E90u, 0x48041BBCu, 0x00000000u},
+    /* a scrolling texture moves half as far in 60 mode: f31 holds 2 */
+    {0x80002E94u, 0x818D8B00u, 0x00000000u}, {0x80002E98u, 0x896C0020u, 0x00000000u},
+    {0x80002E9Cu, 0x2C0B0003u, 0x00000000u}, {0x80002EA0u, 0x40820018u, 0x00000000u},
+    {0x80002EA4u, 0x816C0170u, 0x00000000u}, {0x80002EA8u, 0x2C0B0000u, 0x00000000u},
+    {0x80002EACu, 0x4082000Cu, 0x00000000u}, {0x80002EB0u, 0xEDADF824u, 0x00000000u},
+    {0x80002EB4u, 0xED8CF824u, 0x00000000u}, {0x80002EB8u, 0xED6B682Au, 0x00000000u},
+    {0x80002EBCu, 0x4E800020u, 0x00000000u},
     /* the hooks, each at the call or the function entry its routine stands in for */
     {0x80005A1Cu, 0x4BFFC618u, 0x9421FFB0u}, {0x80005C78u, 0x4BFFC3C0u, 0x9421FFD0u},
     {0x80044A48u, 0x4BFBD62Cu, 0x9421FF98u}, {0x80117528u, 0x4BEEAAD9u, 0x48001A41u},
@@ -930,7 +948,8 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x8012C37Cu, 0x4BED5CFCu, 0x9421FFF0u}, {0x80135250u, 0x4BECCDECu, 0x9421FF78u},
     {0x801375A0u, 0x4BECAAC8u, 0x9421FF00u}, {0x80138958u, 0x4BEC9714u, 0x9421FF10u},
     {0x80139C24u, 0x4BEC844Cu, 0x9421FF10u}, {0x8013E38Cu, 0x4BEC3CB8u, 0x38000002u},
-    {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u}};
+    {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u}, {0x801656CCu, 0x4BE9C9BDu, 0x70090002u},
+    {0x8016572Cu, 0x4BE9C961u, 0xED6B682Au}};
 
 static const patch_manager_patch_t g4be08_patches[] = {
     {g4be08_widescreen, "dolphin_patch_g4be08_widescreen", "Widescreen 16:9",
