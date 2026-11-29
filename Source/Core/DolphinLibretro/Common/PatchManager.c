@@ -132,6 +132,7 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002038u, 0x480005F8u, 0x00000000u}, {0x8000203Cu, 0x48000694u, 0x00000000u},
     {0x80002040u, 0x48000868u, 0x00000000u}, {0x80002044u, 0x48000894u, 0x00000000u},
     {0x80002048u, 0x480008BCu, 0x00000000u}, {0x8000204Cu, 0x480008E8u, 0x00000000u},
+    {0x80002050u, 0x4800091Cu, 0x00000000u},
     /* ten calls made only on the fields the game always ran them on: outside 60 mode, or
      * on an even field, each branches to the function its hook replaced */
     {0x80002100u, 0x818D8B00u, 0x00000000u}, {0x80002104u, 0x896C0020u, 0x00000000u},
@@ -421,9 +422,16 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002954u, 0x2C0C0000u, 0x00000000u}, {0x80002958u, 0x4082000Cu, 0x00000000u},
     {0x8000295Cu, 0x70000001u, 0x00000000u}, {0x80002960u, 0x4C820020u, 0x00000000u},
     {0x80002964u, 0x912B51F0u, 0x00000000u}, {0x80002968u, 0x4E800020u, 0x00000000u},
+    /* a looping motion a fraction past its last sequence frame: the engine takes the fraction
+     * as the motion frame, the loop's start, one step before it counts the loop, which a whole
+     * step never meets. At the player's half speed the last frame is held. */
+    {0x8000296Cu, 0x818D8B00u, 0x00000000u}, {0x80002970u, 0x816C0070u, 0x00000000u},
+    {0x80002974u, 0x3D803F80u, 0x00000000u}, {0x80002978u, 0x7C0B6000u, 0x00000000u},
+    {0x8000297Cu, 0x41820008u, 0x00000000u}, {0x80002980u, 0x481288C0u, 0x00000000u},
+    {0x80002984u, 0xEC0D02B2u, 0x00000000u}, {0x80002988u, 0x48128824u, 0x00000000u},
     /* the hooks: the eleven calls, the slow-motion tests, the player's move, the fields per
-     * frame, the frame count, the quick turn's fields, and the entries of the aim control, the
-     * camera move, the smoothing and the pad read */
+     * frame, the frame count, the quick turn's fields, the motion's last frame, and the entries
+     * of the aim control, the camera move, the smoothing and the pad read */
     {0x80005A1Cu, 0x4BFFC618u, 0x9421FFB0u}, {0x80005C78u, 0x4BFFC3C0u, 0x9421FFD0u},
     {0x80117528u, 0x4BEEAAD9u, 0x48001A41u}, {0x8011754Cu, 0x4BEEAAB9u, 0x48000EE1u},
     {0x80117550u, 0x4BEEAAB9u, 0x48034731u}, {0x8011755Cu, 0x4BEEAAEDu, 0x4BF9A3F5u},
@@ -435,8 +443,9 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x8011779Cu, 0x4BEEA879u, 0x4BFA7B9Du}, {0x8012250Cu, 0x4BEDFB41u, 0x912B51F0u},
     {0x80122534u, 0x4BEDFAE5u, 0x4BFF8615u}, {0x80122580u, 0x4BEDFA9Du, 0x4BFEFE4Du},
     {0x80122588u, 0x4BEDFA99u, 0x4BF01229u}, {0x80122594u, 0x4BEDFA91u, 0x4804F55Du},
-    {0x80122A84u, 0x4BEDF5BCu, 0x886D9988u}, {0x80135250u, 0x4BECCDECu, 0x9421FF78u},
-    {0x8013E38Cu, 0x4BEC3CB8u, 0x38000002u}, {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u},
+    {0x80122A84u, 0x4BEDF5BCu, 0x886D9988u}, {0x8012B1A8u, 0x4BED6EA8u, 0xEC0D02B2u},
+    {0x80135250u, 0x4BECCDECu, 0x9421FF78u}, {0x8013E38Cu, 0x4BEC3CB8u, 0x38000002u},
+    {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u},
 };
 
 static const patch_manager_patch_t g4be08_patches[] = {
