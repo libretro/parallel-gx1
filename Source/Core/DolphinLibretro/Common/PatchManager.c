@@ -1226,6 +1226,44 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u}, {0x801656CCu, 0x4BE9C9BDu, 0x70090002u},
     {0x8016572Cu, 0x4BE9C961u, 0xED6B682Au}};
 
+/* A villager's, a zealot's or a soldier's body lies where it fell until the dissolve it shares
+ * with the others near it comes round: a timer of the group's, asked after once the body is
+ * still. The question, timer 7 of 13, is always answered that it runs, and the body lies on.
+ * It keeps the enemy slot it had: the game hides a dissolved body, and frees it with the room. */
+static const patch_manager_write_t g4be08_bodies[] = {
+    /*   cmpwi r4,7; bne asked; li r3,1; blr;
+     * asked: or. r3,r3,r3; b <the timer test, past its first word> */
+    {0x80000E80u, 0x2C040007u, 0x00000000u},
+    {0x80000E84u, 0x4082000Cu, 0x00000000u},
+    {0x80000E88u, 0x38600001u, 0x00000000u},
+    {0x80000E8Cu, 0x4E800020u, 0x00000000u},
+    {0x80000E90u, 0x7C631B79u, 0x00000000u},
+    {0x80000E94u, 0x4800F114u, 0x00000000u},
+    {0x80000E98u, 0x3D208028u, 0x00000000u},
+    {0x8000FFA4u, 0x4BFF0EDCu, 0x7C631B79u},
+    /* A weapon dropped lies 90 frames and fades, and is taken away at once when it is out of
+     * view. Its slot is freed then, and enemies and what they hold share 60: the count stops
+     * while four or more are free, and runs as the game's when fewer are.
+     *   lis r9,0x8028; lwz r11,-0x20DC(r9); lwz r9,-0x20D0(r9);
+     * next: cmpwi r9,0; bge counted; addic r11,r11,-1; lwz r9,4(r9); b next;
+     * counted: cmpwi r11,4; mr r0,r10; bge keep; addi r0,r10,-1;
+     * keep: b <the count's store> */
+    {0x80000E9Cu, 0x8169DF24u, 0x00000000u},
+    {0x80000EA0u, 0x8129DF30u, 0x00000000u},
+    {0x80000EA4u, 0x2C090000u, 0x00000000u},
+    {0x80000EA8u, 0x40800010u, 0x00000000u},
+    {0x80000EACu, 0x316BFFFFu, 0x00000000u},
+    {0x80000EB0u, 0x81290004u, 0x00000000u},
+    {0x80000EB4u, 0x4BFFFFF0u, 0x00000000u},
+    {0x80000EB8u, 0x2C0B0004u, 0x00000000u},
+    {0x80000EBCu, 0x7D405378u, 0x00000000u},
+    {0x80000EC0u, 0x40800008u, 0x00000000u},
+    {0x80000EC4u, 0x380AFFFFu, 0x00000000u},
+    {0x80000EC8u, 0x48011724u, 0x00000000u},
+    {0x800125E8u, 0x4BFEE8B0u, 0x380AFFFFu},
+    {0x80012630u, 0x48000020u, 0x40810020u}, /* out of view: it stays */
+};
+
 static const patch_manager_patch_t g4be08_patches[] = {
     {g4be08_widescreen, "dolphin_patch_g4be08_widescreen", "Widescreen 16:9",
      "Draws the 3D scene 16:9, wider at the same height, with the HUD at its shape and no "
@@ -1241,6 +1279,10 @@ static const patch_manager_patch_t g4be08_patches[] = {
      "Cutscenes and menus stay at 30. Busy scenes need the CPU Clock Rate at 180%, which Auto "
      "sets. Restart content to take effect.",
      COUNT(g4be08_60fps), PATCH_MANAGER_FAST_CPU},
+    {g4be08_bodies, "dolphin_patch_g4be08_bodies", "Bodies Stay",
+     "Enemies' bodies and the weapons they drop stay on the ground instead of fading away, "
+     "until the room is left. Restart content to take effect.",
+     COUNT(g4be08_bodies), 0},
 };
 
 /* Sorted by game ID */
