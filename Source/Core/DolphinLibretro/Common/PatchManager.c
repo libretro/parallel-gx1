@@ -56,6 +56,8 @@
   {0x8010163Cu, 0x38800000u, 0x38800038u}, /* water: copy from row 0 */    \
   {0x801EA438u, 0x00000000u, 0x42600000u},                                 \
   {0x801EA458u, 0xBF000000u, 0xBF2AAAABu}, /* and map the full height */   \
+  {0x801EA01Cu, 0x00000000u, 0x42600000u}, /* an effect that bends the */  \
+  {0x801EA034u, 0xBF000000u, 0xBF2AAAABu}, /* picture: the same two */     \
   {0x80000ECCu, 0x3C608021u, 0x00000000u},                                 \
   {0x80000ED0u, 0x38633A0Cu, 0x00000000u},                                 \
   {0x80000ED4u, 0x8183004Cu, 0x00000000u},                                 \
