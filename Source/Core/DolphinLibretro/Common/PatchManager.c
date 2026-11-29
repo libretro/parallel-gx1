@@ -1313,6 +1313,18 @@ static const patch_manager_write_t g4be08_bodies[] = {
     {0x80012630u, 0x48000020u, 0x40810020u}, /* out of view: it stays */
 };
 
+/* What is drawn is what lies in the camera's view as far as a distance each room sets, some
+ * 40 metres in the open: past it a tree or a house is left out until the player is nearer.
+ * The view is built to twice the distance, where the far corners are worked out from it, each
+ * time the room or the angle of view changes:
+ *   lfs f0,0x10(r28); fadds f0,f0,f0; blr */
+static const patch_manager_write_t g4be08_enhance[] = {
+    {0x80000F08u, 0xC01C0010u, 0x00000000u},
+    {0x80000F0Cu, 0xEC00002Au, 0x00000000u},
+    {0x80000F10u, 0x4E800020u, 0x00000000u},
+    {0x8016F790u, 0x4BE91779u, 0xC01C0010u},
+};
+
 static const patch_manager_patch_t g4be08_patches[] = {
     {g4be08_widescreen, "dolphin_patch_g4be08_widescreen", "Widescreen 16:9",
      "Draws the 3D scene 16:9, wider at the same height, with the HUD at its shape and no "
@@ -1333,6 +1345,10 @@ static const patch_manager_patch_t g4be08_patches[] = {
      "until the room is left. Many bodies need the CPU Clock Rate at 250%, which Auto sets. "
      "Restart content to take effect.",
      COUNT(g4be08_bodies), PATCH_MANAGER_FASTER_CPU},
+    {g4be08_enhance, "dolphin_patch_g4be08_enhance", "Graphics Enhancements",
+     "Draws the scenery and everything in it to twice the distance, so that less of it appears "
+     "as the player nears it. Restart content to take effect.",
+     COUNT(g4be08_enhance), 0},
 };
 
 /* Sorted by game ID */
