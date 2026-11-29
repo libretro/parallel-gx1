@@ -286,7 +286,7 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002048u, 0x48000A24u, 0x00000000u}, {0x8000204Cu, 0x48000A50u, 0x00000000u},
     {0x80002050u, 0x48000A84u, 0x00000000u}, {0x80002054u, 0x48000AA0u, 0x00000000u},
     {0x80002058u, 0x4BFFF8A8u, 0x00000000u}, {0x8000205Cu, 0x48000AE0u, 0x00000000u},
-    {0x80002060u, 0x48000B1Cu, 0x00000000u},
+    {0x80002060u, 0x48000B1Cu, 0x00000000u}, {0x80002064u, 0x48000B58u, 0x00000000u},
     /* ten calls made only on the fields the game always ran them on: outside 60 mode, or
      * on an even field, each branches to the function its hook replaced */
     {0x80002100u, 0x818D8B00u, 0x00000000u}, {0x80002104u, 0x896C0020u, 0x00000000u},
@@ -660,7 +660,15 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002BA4u, 0x7D8903A6u, 0x00000000u}, {0x80002BA8u, 0x4E800421u, 0x00000000u},
     {0x80002BACu, 0x80010024u, 0x00000000u}, {0x80002BB0u, 0x38210020u, 0x00000000u},
     {0x80002BB4u, 0x7C0803A6u, 0x00000000u}, {0x80002BB8u, 0x4E800020u, 0x00000000u},
-    /* the hooks: the eleven calls, the slow-motion tests, the player's move, the fields per
+    /* a twelfth call, the sound's frame tick, which counts frames for its fades and for how
+     * soon a voice may repeat */
+    {0x80002BBCu, 0x818D8B00u, 0x00000000u}, {0x80002BC0u, 0x896C0020u, 0x00000000u},
+    {0x80002BC4u, 0x2C0B0003u, 0x00000000u}, {0x80002BC8u, 0x40820020u, 0x00000000u},
+    {0x80002BCCu, 0x816C0170u, 0x00000000u}, {0x80002BD0u, 0x2C0B0000u, 0x00000000u},
+    {0x80002BD4u, 0x40820014u, 0x00000000u}, {0x80002BD8u, 0x3D608000u, 0x00000000u},
+    {0x80002BDCu, 0x816B1FF8u, 0x00000000u}, {0x80002BE0u, 0x716B0001u, 0x00000000u},
+    {0x80002BE4u, 0x4C820020u, 0x00000000u}, {0x80002BE8u, 0x48053E30u, 0x00000000u},
+    /* the hooks: the twelve calls, the slow-motion tests, the player's move, the fields per
      * frame, the frame count, the quick turn's fields, the motion's last frame, the frame's
      * set-up and drawing, the camera's move, and the entries of the aim control, the camera's
      * move between set-ups, the smoothing and the pad read */
@@ -675,10 +683,11 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80117790u, 0x4BEEA881u, 0x4BF053B9u}, {0x8011779Cu, 0x4BEEA879u, 0x4BFA7B9Du},
     {0x801224F4u, 0x4BEDFB6Du, 0x4804396Du}, {0x8012250Cu, 0x4BEDFB41u, 0x912B51F0u},
     {0x80122534u, 0x4BEDFAE5u, 0x4BFF8615u}, {0x8012256Cu, 0x4BEDFAF1u, 0x480427C1u},
-    {0x80122580u, 0x4BEDFA9Du, 0x4BFEFE4Du}, {0x80122588u, 0x4BEDFA99u, 0x4BF01229u},
-    {0x80122594u, 0x4BEDFA91u, 0x4804F55Du}, {0x80122A84u, 0x4BEDF5BCu, 0x886D9988u},
-    {0x8012B1A8u, 0x4BED6EA8u, 0xEC0D02B2u}, {0x80135250u, 0x4BECCDECu, 0x9421FF78u},
-    {0x8013E38Cu, 0x4BEC3CB8u, 0x38000002u}, {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u},
+    {0x80122578u, 0x4BEDFAEDu, 0x4BF344A1u}, {0x80122580u, 0x4BEDFA9Du, 0x4BFEFE4Du},
+    {0x80122588u, 0x4BEDFA99u, 0x4BF01229u}, {0x80122594u, 0x4BEDFA91u, 0x4804F55Du},
+    {0x80122A84u, 0x4BEDF5BCu, 0x886D9988u}, {0x8012B1A8u, 0x4BED6EA8u, 0xEC0D02B2u},
+    {0x80135250u, 0x4BECCDECu, 0x9421FF78u}, {0x8013E38Cu, 0x4BEC3CB8u, 0x38000002u},
+    {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u},
 };
 
 static const patch_manager_patch_t g4be08_patches[] = {
