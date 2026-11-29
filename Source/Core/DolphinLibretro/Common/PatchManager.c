@@ -598,6 +598,18 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80001F74u, 0x40820014u, 0x00000000u}, {0x80001F78u, 0x3D608000u, 0x00000000u},
     {0x80001F7Cu, 0x816B1FF8u, 0x00000000u}, {0x80001F80u, 0x716B0001u, 0x00000000u},
     {0x80001F84u, 0x4C820020u, 0x00000000u}, {0x80001F88u, 0x4E800420u, 0x00000000u},
+    /* a motion that does not loop is held at its last frame once it is past it. At half speed
+     * the hold let it step off the frame again, forward and back every other field, and the
+     * step back passes for the motion's loop where a frame being crossed is watched for: at
+     * half speed it is held as soon as it is past the last frame at all */
+    {0x80001F8Cu, 0x812D8B00u, 0x00000000u}, {0x80001F90u, 0x81290070u, 0x00000000u},
+    {0x80001F94u, 0x3D403F80u, 0x00000000u}, {0x80001F98u, 0x7C895000u, 0x00000000u},
+    {0x80001F9Cu, 0xFDA06090u, 0x00000000u}, {0x80001FA0u, 0x41860020u, 0x00000000u},
+    {0x80001FA4u, 0x91410008u, 0x00000000u}, {0x80001FA8u, 0xC1A10008u, 0x00000000u},
+    {0x80001FACu, 0xEDAC682Au, 0x00000000u}, {0x80001FB0u, 0xFC0D0000u, 0x00000000u},
+    {0x80001FB4u, 0x40820010u, 0x00000000u}, {0x80001FB8u, 0x2C0D0000u, 0x00000000u},
+    {0x80001FBCu, 0x48000008u, 0x00000000u}, {0x80001FC0u, 0xFC0D0000u, 0x00000000u},
+    {0x80001FC4u, 0x481290C0u, 0x00000000u},
     /* the patch's own words, not written here: 0x80001FD4 the pass's r10, 0x80001FD8 the
      * camera an enemy handed over, 0x80001FDC where the effects are kept, 0x80001FE0 the pad's
      * six kept edges, 0x80001FF8 the field count, 0x80001FFC whether the in-between poses are
@@ -624,7 +636,7 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002080u, 0x4BFFFC3Cu, 0x00000000u}, {0x80002084u, 0x4BFFEF14u, 0x00000000u},
     {0x80002088u, 0x4BFFFDACu, 0x00000000u}, {0x8000208Cu, 0x48000E08u, 0x00000000u},
     {0x80002090u, 0x4BFFF870u, 0x00000000u}, {0x80002094u, 0x4BFFE904u, 0x00000000u},
-    {0x80002098u, 0x480000D8u, 0x00000000u},
+    {0x80002098u, 0x480000D8u, 0x00000000u}, {0x8000209Cu, 0x4BFFFEF0u, 0x00000000u},
     /* calls made only on the fields the game always ran them on: each puts the function
      * its hook replaced in CTR and goes on to the routine that makes the call or leaves it out */
     {0x80002100u, 0x3D808011u, 0x00000000u}, {0x80002104u, 0x618C8F68u, 0x00000000u},
@@ -1118,12 +1130,12 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x8012256Cu, 0x4BEDFAF1u, 0x480427C1u}, {0x80122578u, 0x4BEDFAEDu, 0x4BF344A1u},
     {0x80122580u, 0x4BEDFA9Du, 0x4BFEFE4Du}, {0x80122588u, 0x4BEDFA99u, 0x4BF01229u},
     {0x80122594u, 0x4BEDFA91u, 0x4804F55Du}, {0x801225B0u, 0x4BEDFA6Du, 0x4BFEFE1Du},
-    {0x80122A84u, 0x4BEDF5BCu, 0x886D9988u}, {0x8012B1A8u, 0x4BED6EA8u, 0xEC0D02B2u},
-    {0x8012C37Cu, 0x4BED5CFCu, 0x9421FFF0u}, {0x80135250u, 0x4BECCDECu, 0x9421FF78u},
-    {0x801375A0u, 0x4BECAAC8u, 0x9421FF00u}, {0x80138958u, 0x4BEC9714u, 0x9421FF10u},
-    {0x80139C24u, 0x4BEC844Cu, 0x9421FF10u}, {0x8013E38Cu, 0x4BEC3CB8u, 0x38000002u},
-    {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u}, {0x801656CCu, 0x4BE9C9BDu, 0x70090002u},
-    {0x8016572Cu, 0x4BE9C961u, 0xED6B682Au}};
+    {0x80122A84u, 0x4BEDF5BCu, 0x886D9988u}, {0x8012B080u, 0x4BED701Cu, 0xFC0C0000u},
+    {0x8012B1A8u, 0x4BED6EA8u, 0xEC0D02B2u}, {0x8012C37Cu, 0x4BED5CFCu, 0x9421FFF0u},
+    {0x80135250u, 0x4BECCDECu, 0x9421FF78u}, {0x801375A0u, 0x4BECAAC8u, 0x9421FF00u},
+    {0x80138958u, 0x4BEC9714u, 0x9421FF10u}, {0x80139C24u, 0x4BEC844Cu, 0x9421FF10u},
+    {0x8013E38Cu, 0x4BEC3CB8u, 0x38000002u}, {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u},
+    {0x801656CCu, 0x4BE9C9BDu, 0x70090002u}, {0x8016572Cu, 0x4BE9C961u, 0xED6B682Au}};
 
 static const patch_manager_patch_t g4be08_patches[] = {
     {g4be08_widescreen, "dolphin_patch_g4be08_widescreen", "Widescreen 16:9",
