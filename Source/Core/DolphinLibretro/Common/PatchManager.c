@@ -116,11 +116,12 @@ static const patch_manager_write_t g4be08_no_letterbox[] = {G4BE08_NO_LETTERBOX}
  * state with nothing stopped. In it the loop runs every field and reports one field per frame.
  * The player, the camera and the drawing run on every field, a rate applied per field moving
  * half as far; everything else runs on the fields it always did, the even ones of a field count
- * the patch keeps, and the game's own frame count advances on those only. Routines use r0, r11,
- * r12 and cr0, free at every hook. */
+ * the patch keeps, and the game's own frame count advances on those only. What moves on those
+ * fields only is drawn at in-between poses. A routine hooked inside a function uses r0, r11,
+ * r12 and cr0, free there; one that takes a call's place uses what a call may. */
 static const patch_manager_write_t g4be08_60fps[] = {
     /* where the patch's memory begins: after it, the camera an enemy handed over, the pad's
-     * six kept edges and the field count */
+     * six kept edges, the field count and whether the in-between poses are in */
     {0x80001FD4u, 0x4E800020u, 0x00000000u},
     /* a branch to each routine, at an address that stays as the routines change */
     {0x80002000u, 0x48000100u, 0x00000000u}, {0x80002004u, 0x4800012Cu, 0x00000000u},
@@ -134,6 +135,8 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002040u, 0x48000868u, 0x00000000u}, {0x80002044u, 0x48000894u, 0x00000000u},
     {0x80002048u, 0x480008BCu, 0x00000000u}, {0x8000204Cu, 0x480008E8u, 0x00000000u},
     {0x80002050u, 0x4800091Cu, 0x00000000u}, {0x80002054u, 0x48000938u, 0x00000000u},
+    {0x80002058u, 0x4800097Cu, 0x00000000u}, {0x8000205Cu, 0x48000B88u, 0x00000000u},
+    {0x80002060u, 0x48000BC4u, 0x00000000u},
     /* ten calls made only on the fields the game always ran them on: outside 60 mode, or
      * on an even field, each branches to the function its hook replaced */
     {0x80002100u, 0x818D8B00u, 0x00000000u}, {0x80002104u, 0x896C0020u, 0x00000000u},
@@ -442,10 +445,102 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x800029BCu, 0x800B1FD8u, 0x00000000u}, {0x800029C0u, 0x900C26FCu, 0x00000000u},
     {0x800029C4u, 0x4800000Cu, 0x00000000u}, {0x800029C8u, 0x800C26FCu, 0x00000000u},
     {0x800029CCu, 0x900B1FD8u, 0x00000000u}, {0x800029D0u, 0x480BBFC8u, 0x00000000u},
+    /* the in-between poses. Enemies, the other characters and objects move on the fields the
+     * game always ran; the player and what he holds are left out. With r10 0, before a frame
+     * is set up for drawing on such a field: each part's matrix is set half way to the one it
+     * had a frame ago, kept in the part's spare matrix, which the engine uses only while it
+     * blends one motion into another. No in-between pose is shown during a blend, nor for a
+     * part that moved over 500 units. With r10 1, after the frame is drawn at the start of the
+     * next loop: the matrices are put back, before anything moves. So they are seen a field
+     * late, moving every field. */
+    {0x800029D4u, 0x3D608000u, 0x00000000u}, {0x800029D8u, 0x2C0A0000u, 0x00000000u},
+    {0x800029DCu, 0x4182001Cu, 0x00000000u}, {0x800029E0u, 0x818B1FFCu, 0x00000000u},
+    {0x800029E4u, 0x2C0C0000u, 0x00000000u}, {0x800029E8u, 0x4D820020u, 0x00000000u},
+    {0x800029ECu, 0x39800000u, 0x00000000u}, {0x800029F0u, 0x918B1FFCu, 0x00000000u},
+    {0x800029F4u, 0x48000038u, 0x00000000u}, {0x800029F8u, 0x818D8B00u, 0x00000000u},
+    {0x800029FCu, 0x896C0020u, 0x00000000u}, {0x80002A00u, 0x2C0B0003u, 0x00000000u},
+    {0x80002A04u, 0x408201DCu, 0x00000000u}, {0x80002A08u, 0x816C0170u, 0x00000000u},
+    {0x80002A0Cu, 0x2C0B0000u, 0x00000000u}, {0x80002A10u, 0x408201D0u, 0x00000000u},
+    {0x80002A14u, 0x3D608000u, 0x00000000u}, {0x80002A18u, 0x818B1FF8u, 0x00000000u},
+    {0x80002A1Cu, 0x718C0001u, 0x00000000u}, {0x80002A20u, 0x4C820020u, 0x00000000u},
+    {0x80002A24u, 0x39800001u, 0x00000000u}, {0x80002A28u, 0x918B1FFCu, 0x00000000u},
+    {0x80002A2Cu, 0x3D208028u, 0x00000000u}, {0x80002A30u, 0x8129DF30u, 0x00000000u},
+    {0x80002A34u, 0x3D603F00u, 0x00000000u}, {0x80002A38u, 0x91610008u, 0x00000000u},
+    {0x80002A3Cu, 0xC0A10008u, 0x00000000u}, {0x80002A40u, 0x3D604874u, 0x00000000u},
+    {0x80002A44u, 0x616B2400u, 0x00000000u}, {0x80002A48u, 0x9161000Cu, 0x00000000u},
+    {0x80002A4Cu, 0xC0C1000Cu, 0x00000000u}, {0x80002A50u, 0x38600000u, 0x00000000u},
+    {0x80002A54u, 0x2C090000u, 0x00000000u}, {0x80002A58u, 0x4180001Cu, 0x00000000u},
+    {0x80002A5Cu, 0x2C030000u, 0x00000000u}, {0x80002A60u, 0x4C820020u, 0x00000000u},
+    {0x80002A64u, 0x38600001u, 0x00000000u}, {0x80002A68u, 0x3D208029u, 0x00000000u},
+    {0x80002A6Cu, 0x81298B38u, 0x00000000u}, {0x80002A70u, 0x4BFFFFE4u, 0x00000000u},
+    {0x80002A74u, 0x816D98C4u, 0x00000000u}, {0x80002A78u, 0x7D2C4B78u, 0x00000000u},
+    {0x80002A7Cu, 0x38E00020u, 0x00000000u}, {0x80002A80u, 0x7C0C5800u, 0x00000000u},
+    {0x80002A84u, 0x41820154u, 0x00000000u}, {0x80002A88u, 0x818C006Cu, 0x00000000u},
+    {0x80002A8Cu, 0x2C0C0000u, 0x00000000u}, {0x80002A90u, 0x4080000Cu, 0x00000000u},
+    {0x80002A94u, 0x34E7FFFFu, 0x00000000u}, {0x80002A98u, 0x4082FFE8u, 0x00000000u},
+    {0x80002A9Cu, 0x8969029Du, 0x00000000u}, {0x80002AA0u, 0x2C0B0000u, 0x00000000u},
+    {0x80002AA4u, 0x40820134u, 0x00000000u}, {0x80002AA8u, 0x816902A8u, 0x00000000u},
+    {0x80002AACu, 0x2C0B0000u, 0x00000000u}, {0x80002AB0u, 0x40800010u, 0x00000000u},
+    {0x80002AB4u, 0x896B00C5u, 0x00000000u}, {0x80002AB8u, 0x2C0B0000u, 0x00000000u},
+    {0x80002ABCu, 0x4082011Cu, 0x00000000u}, {0x80002AC0u, 0x810900F4u, 0x00000000u},
+    {0x80002AC4u, 0x2C080000u, 0x00000000u}, {0x80002AC8u, 0x40800110u, 0x00000000u},
+    {0x80002ACCu, 0x38A8000Cu, 0x00000000u}, {0x80002AD0u, 0x388800C4u, 0x00000000u},
+    {0x80002AD4u, 0x38C00000u, 0x00000000u}, {0x80002AD8u, 0x3960000Cu, 0x00000000u},
+    {0x80002ADCu, 0x7D6903A6u, 0x00000000u}, {0x80002AE0u, 0x2C0A0000u, 0x00000000u},
+    {0x80002AE4u, 0x41820038u, 0x00000000u}, {0x80002AE8u, 0x816800D0u, 0x00000000u},
+    {0x80002AECu, 0x81880070u, 0x00000000u}, {0x80002AF0u, 0x7C0B6000u, 0x00000000u},
+    {0x80002AF4u, 0x408200DCu, 0x00000000u}, {0x80002AF8u, 0x816800E0u, 0x00000000u},
+    {0x80002AFCu, 0x81880074u, 0x00000000u}, {0x80002B00u, 0x7C0B6000u, 0x00000000u},
+    {0x80002B04u, 0x408200CCu, 0x00000000u}, {0x80002B08u, 0x816800F0u, 0x00000000u},
+    {0x80002B0Cu, 0x81880078u, 0x00000000u}, {0x80002B10u, 0x7C0B6000u, 0x00000000u},
+    {0x80002B14u, 0x408200BCu, 0x00000000u}, {0x80002B18u, 0x480000A8u, 0x00000000u},
+    {0x80002B1Cu, 0x38E00000u, 0x00000000u}, {0x80002B20u, 0x816800D0u, 0x00000000u},
+    {0x80002B24u, 0x81880088u, 0x00000000u}, {0x80002B28u, 0x7C0B6000u, 0x00000000u},
+    {0x80002B2Cu, 0x40820068u, 0x00000000u}, {0x80002B30u, 0x816800E0u, 0x00000000u},
+    {0x80002B34u, 0x8188008Cu, 0x00000000u}, {0x80002B38u, 0x7C0B6000u, 0x00000000u},
+    {0x80002B3Cu, 0x40820058u, 0x00000000u}, {0x80002B40u, 0x816800F0u, 0x00000000u},
+    {0x80002B44u, 0x81880090u, 0x00000000u}, {0x80002B48u, 0x7C0B6000u, 0x00000000u},
+    {0x80002B4Cu, 0x40820048u, 0x00000000u}, {0x80002B50u, 0xC0080070u, 0x00000000u},
+    {0x80002B54u, 0xC0280088u, 0x00000000u}, {0x80002B58u, 0xECE00828u, 0x00000000u},
+    {0x80002B5Cu, 0xED2701F2u, 0x00000000u}, {0x80002B60u, 0xC0080074u, 0x00000000u},
+    {0x80002B64u, 0xC028008Cu, 0x00000000u}, {0x80002B68u, 0xECE00828u, 0x00000000u},
+    {0x80002B6Cu, 0xECE701F2u, 0x00000000u}, {0x80002B70u, 0xED29382Au, 0x00000000u},
+    {0x80002B74u, 0xC0080078u, 0x00000000u}, {0x80002B78u, 0xC0280090u, 0x00000000u},
+    {0x80002B7Cu, 0xECE00828u, 0x00000000u}, {0x80002B80u, 0xECE701F2u, 0x00000000u},
+    {0x80002B84u, 0xED29382Au, 0x00000000u}, {0x80002B88u, 0xFC093000u, 0x00000000u},
+    {0x80002B8Cu, 0x41810008u, 0x00000000u}, {0x80002B90u, 0x38E00001u, 0x00000000u},
+    {0x80002B94u, 0x7C05342Eu, 0x00000000u}, {0x80002B98u, 0x7C24342Eu, 0x00000000u},
+    {0x80002B9Cu, 0x7C04352Eu, 0x00000000u}, {0x80002BA0u, 0x2C070000u, 0x00000000u},
+    {0x80002BA4u, 0x41820010u, 0x00000000u}, {0x80002BA8u, 0xEC20082Au, 0x00000000u},
+    {0x80002BACu, 0xEC210172u, 0x00000000u}, {0x80002BB0u, 0x7C25352Eu, 0x00000000u},
+    {0x80002BB4u, 0x38C60004u, 0x00000000u}, {0x80002BB8u, 0x4200FFDCu, 0x00000000u},
+    {0x80002BBCu, 0x48000014u, 0x00000000u}, {0x80002BC0u, 0x7D64302Eu, 0x00000000u},
+    {0x80002BC4u, 0x7D65312Eu, 0x00000000u}, {0x80002BC8u, 0x38C60004u, 0x00000000u},
+    {0x80002BCCu, 0x4200FFF4u, 0x00000000u}, {0x80002BD0u, 0x810800F4u, 0x00000000u},
+    {0x80002BD4u, 0x4BFFFEF0u, 0x00000000u}, {0x80002BD8u, 0x81290004u, 0x00000000u},
+    {0x80002BDCu, 0x4BFFFE78u, 0x00000000u}, {0x80002BE0u, 0x4E800020u, 0x00000000u},
+    /* the frame's set-up for drawing, with the in-between poses put in before it */
+    {0x80002BE4u, 0x7C0802A6u, 0x00000000u}, {0x80002BE8u, 0x9421FFE0u, 0x00000000u},
+    {0x80002BECu, 0x90010024u, 0x00000000u}, {0x80002BF0u, 0x39400000u, 0x00000000u},
+    {0x80002BF4u, 0x3D808000u, 0x00000000u}, {0x80002BF8u, 0x618C2058u, 0x00000000u},
+    {0x80002BFCu, 0x7D8903A6u, 0x00000000u}, {0x80002C00u, 0x4E800421u, 0x00000000u},
+    {0x80002C04u, 0x3D808016u, 0x00000000u}, {0x80002C08u, 0x618C4D2Cu, 0x00000000u},
+    {0x80002C0Cu, 0x7D8903A6u, 0x00000000u}, {0x80002C10u, 0x4E800421u, 0x00000000u},
+    {0x80002C14u, 0x80010024u, 0x00000000u}, {0x80002C18u, 0x38210020u, 0x00000000u},
+    {0x80002C1Cu, 0x7C0803A6u, 0x00000000u}, {0x80002C20u, 0x4E800020u, 0x00000000u},
+    /* the frame's drawing, with the in-between poses taken out after it */
+    {0x80002C24u, 0x7C0802A6u, 0x00000000u}, {0x80002C28u, 0x9421FFE0u, 0x00000000u},
+    {0x80002C2Cu, 0x90010024u, 0x00000000u}, {0x80002C30u, 0x3D808016u, 0x00000000u},
+    {0x80002C34u, 0x618C5E60u, 0x00000000u}, {0x80002C38u, 0x7D8903A6u, 0x00000000u},
+    {0x80002C3Cu, 0x4E800421u, 0x00000000u}, {0x80002C40u, 0x39400001u, 0x00000000u},
+    {0x80002C44u, 0x3D808000u, 0x00000000u}, {0x80002C48u, 0x618C2058u, 0x00000000u},
+    {0x80002C4Cu, 0x7D8903A6u, 0x00000000u}, {0x80002C50u, 0x4E800421u, 0x00000000u},
+    {0x80002C54u, 0x80010024u, 0x00000000u}, {0x80002C58u, 0x38210020u, 0x00000000u},
+    {0x80002C5Cu, 0x7C0803A6u, 0x00000000u}, {0x80002C60u, 0x4E800020u, 0x00000000u},
     /* the hooks: the eleven calls, the slow-motion tests, the player's move, the fields per
-     * frame, the frame count, the quick turn's fields, the motion's last frame, the camera's
-     * move, and the entries of the aim control, the camera's move between set-ups, the
-     * smoothing and the pad read */
+     * frame, the frame count, the quick turn's fields, the motion's last frame, the frame's
+     * set-up and drawing, the camera's move, and the entries of the aim control, the camera's
+     * move between set-ups, the smoothing and the pad read */
     {0x80005A1Cu, 0x4BFFC618u, 0x9421FFB0u}, {0x80005C78u, 0x4BFFC3C0u, 0x9421FFD0u},
     {0x80117528u, 0x4BEEAAD9u, 0x48001A41u}, {0x8011754Cu, 0x4BEEAAB9u, 0x48000EE1u},
     {0x80117550u, 0x4BEEAAB9u, 0x48034731u}, {0x8011755Cu, 0x4BEEAAEDu, 0x4BF9A3F5u},
@@ -455,7 +550,8 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80117668u, 0x48000030u, 0x80095024u}, {0x801176E8u, 0x4BEEA96Du, 0x4BFA72B1u},
     {0x801176ECu, 0x4BEEA93Du, 0x812D8B00u}, {0x801176F0u, 0x48000030u, 0x80095024u},
     {0x80117790u, 0x4BEEA881u, 0x4BF053B9u}, {0x8011779Cu, 0x4BEEA879u, 0x4BFA7B9Du},
-    {0x8012250Cu, 0x4BEDFB41u, 0x912B51F0u}, {0x80122534u, 0x4BEDFAE5u, 0x4BFF8615u},
+    {0x801224F4u, 0x4BEDFB6Du, 0x4804396Du}, {0x8012250Cu, 0x4BEDFB41u, 0x912B51F0u},
+    {0x80122534u, 0x4BEDFAE5u, 0x4BFF8615u}, {0x8012256Cu, 0x4BEDFAF1u, 0x480427C1u},
     {0x80122580u, 0x4BEDFA9Du, 0x4BFEFE4Du}, {0x80122588u, 0x4BEDFA99u, 0x4BF01229u},
     {0x80122594u, 0x4BEDFA91u, 0x4804F55Du}, {0x80122A84u, 0x4BEDF5BCu, 0x886D9988u},
     {0x8012B1A8u, 0x4BED6EA8u, 0xEC0D02B2u}, {0x80135250u, 0x4BECCDECu, 0x9421FF78u},
@@ -473,9 +569,9 @@ static const patch_manager_patch_t g4be08_patches[] = {
      COUNT(g4be08_no_letterbox), 0},
     {g4be08_60fps, "dolphin_patch_g4be08_60fps", "60 FPS (Experimental)",
      "Runs play at 60 frames per second at the same game speed: the player, the camera and the "
-     "picture move every frame. Enemies, effects and the HUD still move 30 times per second, "
-     "and cutscenes and menus stay at 30. Busy scenes need the CPU Clock Rate at 150%, which "
-     "Auto sets. Restart content to take effect.",
+     "picture move every frame, and enemies are drawn at in-between poses. Effects and the HUD "
+     "still move 30 times per second, and cutscenes and menus stay at 30. Busy scenes need the "
+     "CPU Clock Rate at 150%, which Auto sets. Restart content to take effect.",
      COUNT(g4be08_60fps), PATCH_MANAGER_FAST_CPU},
 };
 
