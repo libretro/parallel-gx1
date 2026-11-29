@@ -23,7 +23,15 @@
  *   beq none; lwz r12,-0x7500(r13); lbz r11,0x20(r12); cmpwi r11,3; bne bars;
  *   lwz r12,0x5018(r12); andis. r12,r12,4; bne bars;
  * none: b <the no-bars exit>; bars: b <the bars>
- * The second write to the bars is for a savestate of an earlier version of the patch. */
+ * The second write to the bars is for a savestate of an earlier version of the patch.
+ * The side games draw a screen of flat pieces of their own, whose second and third pieces are
+ * a pair of bars: before it is drawn, when the two are there, each is made clear. The routine
+ * stands in for the screen's address being taken:
+ *   lis r3,0x8021; addi r3,r3,0x3A0C; lwz r12,0x4C(r3); lwz r11,0x138(r12);
+ *   rlwinm r11,r11,24,16,31; cmpwi r11,0x222; bne go; lwz r11,0x270(r12);
+ *   rlwinm r11,r11,24,16,31; cmpwi r11,0x322; bne go; li r0,0; stw r0,0x22C(r12);
+ *   stw r0,0x364(r12);
+ * go: blr */
 #define G4BE08_NO_LETTERBOX                                                \
   {0x80002EC0u, 0x41820020u, 0x00000000u},                                 \
   {0x80002EC4u, 0x818D8B00u, 0x00000000u},                                 \
@@ -47,7 +55,25 @@
   {0x80182FD4u, 0x70090000u, 0x70090800u},                                 \
   {0x8010163Cu, 0x38800000u, 0x38800038u}, /* water: copy from row 0 */    \
   {0x801EA438u, 0x00000000u, 0x42600000u},                                 \
-  {0x801EA458u, 0xBF000000u, 0xBF2AAAABu}  /* and map the full height */
+  {0x801EA458u, 0xBF000000u, 0xBF2AAAABu}, /* and map the full height */   \
+  {0x80000ECCu, 0x3C608021u, 0x00000000u},                                 \
+  {0x80000ED0u, 0x38633A0Cu, 0x00000000u},                                 \
+  {0x80000ED4u, 0x8183004Cu, 0x00000000u},                                 \
+  {0x80000ED8u, 0x816C0138u, 0x00000000u},                                 \
+  {0x80000EDCu, 0x556BC43Eu, 0x00000000u},                                 \
+  {0x80000EE0u, 0x2C0B0222u, 0x00000000u},                                 \
+  {0x80000EE4u, 0x40820020u, 0x00000000u},                                 \
+  {0x80000EE8u, 0x816C0270u, 0x00000000u},                                 \
+  {0x80000EECu, 0x556BC43Eu, 0x00000000u},                                 \
+  {0x80000EF0u, 0x2C0B0322u, 0x00000000u},                                 \
+  {0x80000EF4u, 0x40820010u, 0x00000000u},                                 \
+  {0x80000EF8u, 0x38000000u, 0x00000000u},                                 \
+  {0x80000EFCu, 0x900C022Cu, 0x00000000u},                                 \
+  {0x80000F00u, 0x900C0364u, 0x00000000u},                                 \
+  {0x80000F04u, 0x4E800020u, 0x00000000u},                                 \
+  {0x8001DC60u, 0x4BFE326Du, 0x38783A0Cu}, /* the side games: no bars */   \
+  {0x8001E534u, 0x4BFE2999u, 0x38793A0Cu},                                 \
+  {0x8001EB6Cu, 0x4BFE2361u, 0x38793A0Cu}
 
 static const patch_manager_write_t g4be08_widescreen[] = {
     /* the screen's projection onto water, reflections and the other screen textures */
