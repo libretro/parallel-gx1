@@ -943,7 +943,7 @@ uint32_t patch_manager_low_memory(const char *game_id)
     for (w = 0; w < game->patches[i].num_writes; w++)
     {
       const uint32_t address = game->patches[i].writes[w].address;
-      if (address >= PATCH_MANAGER_LOW_MEMORY_BEGIN && address < PATCH_MANAGER_LOW_MEMORY_END &&
+      if (address >= PATCH_MANAGER_GECKO_BEGIN && address < PATCH_MANAGER_LOW_MEMORY_END &&
           (!lowest || address < lowest))
         lowest = address;
     }

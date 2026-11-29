@@ -17,9 +17,10 @@ extern "C" {
  * CPU's clock is 150% where its rate is left on Auto */
 #define PATCH_MANAGER_FAST_CPU 2u
 
-/* The free memory below a GameCube executable, where a patch keeps code of its own and
- * Gecko codes go */
-#define PATCH_MANAGER_LOW_MEMORY_BEGIN 0x80001800u
+/* The free memory below a GameCube executable, where a patch keeps code of its own: the
+ * exception vectors the console has none for, then where Gecko codes go */
+#define PATCH_MANAGER_LOW_MEMORY_BEGIN 0x80000900u
+#define PATCH_MANAGER_GECKO_BEGIN 0x80001800u
 #define PATCH_MANAGER_LOW_MEMORY_END 0x80003000u
 
 /* One 32-bit write, made only while the address holds the original word:
@@ -65,8 +66,8 @@ uint32_t patch_manager_selected(const char *game_id, const patch_manager_game_t 
  * rate the patches turned on need */
 double patch_manager_cpu_clock(double clock);
 
-/* Where the code of the patches turned on for the game begins in the free memory below the
- * executable, which Gecko codes fill from the other end; 0 when they keep none there */
+/* Where the code of the patches turned on for the game begins in the memory Gecko codes go
+ * in, which they fill from the other end; 0 when the patches keep none there */
 uint32_t patch_manager_low_memory(const char *game_id);
 
 #ifdef __cplusplus
