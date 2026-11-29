@@ -1330,8 +1330,9 @@ static const patch_manager_patch_t g4be08_patches[] = {
      COUNT(g4be08_60fps), PATCH_MANAGER_FAST_CPU},
     {g4be08_bodies, "dolphin_patch_g4be08_bodies", "Bodies Stay",
      "Enemies' bodies and the weapons they drop stay on the ground instead of fading away, "
-     "until the room is left. Restart content to take effect.",
-     COUNT(g4be08_bodies), 0},
+     "until the room is left. Many bodies need the CPU Clock Rate at 250%, which Auto sets. "
+     "Restart content to take effect.",
+     COUNT(g4be08_bodies), PATCH_MANAGER_FASTER_CPU},
 };
 
 /* Sorted by game ID */
@@ -1380,15 +1381,22 @@ uint32_t patch_manager_selected(const char *game_id, const patch_manager_game_t 
 double patch_manager_cpu_clock(double clock)
 {
   unsigned i;
+  double need = 1.0;
 
   if (clock > 0.0)
     return clock;
   for (i = 0; s_selected_game && i < s_selected_game->num_patches && i < 32; i++)
   {
-    if ((s_selected & (1u << i)) && (s_selected_game->patches[i].flags & PATCH_MANAGER_FAST_CPU))
-      return 1.8;
+    const uint32_t flags = s_selected_game->patches[i].flags;
+
+    if (!(s_selected & (1u << i)))
+      continue;
+    if (flags & PATCH_MANAGER_FASTER_CPU)
+      need = 2.5;
+    else if ((flags & PATCH_MANAGER_FAST_CPU) && need < 1.8)
+      need = 1.8;
   }
-  return 1.0;
+  return need;
 }
 
 uint32_t patch_manager_low_memory(const char *game_id)
