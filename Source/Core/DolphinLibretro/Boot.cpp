@@ -244,7 +244,7 @@ static void generate_cht_from_ini(const char* file_name, size_t file_name_len)
 }
 
 // Offers the disc's built-in patches as core options and takes the ones turned on for this
-// boot; a widescreen one gives the picture out 16:9.
+// boot; a widescreen one gives the picture out 16:9, and an Auto CPU clock follows them.
 static void SelectGamePatches(const BootParameters& boot_params)
 {
   const auto* disc = std::get_if<BootParameters::Disc>(&boot_params.parameters);
@@ -269,6 +269,12 @@ static void SelectGamePatches(const BootParameters& boot_params)
       Config::SetCurrent(Config::GFX_SUGGESTED_ASPECT_RATIO, AspectMode::ForceWide);
   }
   patch_manager_select(game, enabled);
+  {
+    const double clock = patch_manager_cpu_clock(
+        Libretro::GetOption<double>(Libretro::Options::core::CPU_CLOCK_RATE, 0.0));
+    Config::SetCurrent(Config::MAIN_OVERCLOCK, static_cast<float>(clock));
+    Config::SetCurrent(Config::MAIN_OVERCLOCK_ENABLE, clock != 1.0);
+  }
 }
 
 // A region-free title runs in the fallback region, which follows the system locale and is PAL
@@ -653,7 +659,7 @@ bool retro_load_game(const struct retro_game_info* game)
 
   {
     // Overclock (cpu clock rate) — option values in option_defs used strings like "100%" etc.
-    double multiplier = Libretro::GetOption<double>(core::CPU_CLOCK_RATE, 1.0);
+    double multiplier = patch_manager_cpu_clock(Libretro::GetOption<double>(core::CPU_CLOCK_RATE, 0.0));
     Config::SetBase(Config::MAIN_OVERCLOCK, multiplier);
     Config::SetBase(Config::MAIN_OVERCLOCK_ENABLE, multiplier != 1.0);
   }

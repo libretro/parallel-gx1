@@ -39,6 +39,7 @@
 #include "Core/System.h"
 #include "DolphinLibretro/Audio.h"
 #include "DolphinLibretro/Common/Options.h"
+#include "DolphinLibretro/Common/PatchManager.h"
 #include "DolphinLibretro/GBPlayerHLE.h"
 #include "DolphinLibretro/Input.h"
 #include "DolphinLibretro/Log.h"
@@ -330,8 +331,8 @@ void retro_run(void)
 
   if (Libretro::Options::IsUpdated(Libretro::Options::core::CPU_CLOCK_RATE))
   {
-    double cpuClock = Libretro::Options::GetCached<double>(
-      Libretro::Options::core::CPU_CLOCK_RATE);
+    double cpuClock = patch_manager_cpu_clock(
+        Libretro::Options::GetCached<double>(Libretro::Options::core::CPU_CLOCK_RATE, 0.0));
     Config::SetCurrent(Config::MAIN_OVERCLOCK, cpuClock);
     Config::SetCurrent(Config::MAIN_OVERCLOCK_ENABLE, cpuClock != 1.0);
   }

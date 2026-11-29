@@ -451,8 +451,9 @@ static const patch_manager_patch_t g4be08_patches[] = {
     {g4be08_60fps, "dolphin_patch_g4be08_60fps", "60 FPS (Experimental)",
      "Runs play at 60 frames per second at the same game speed: the player, the camera and the "
      "picture move every frame. Enemies, effects and the HUD still move 30 times per second, "
-     "and cutscenes and menus stay at 30. Restart content to take effect.",
-     COUNT(g4be08_60fps), 0},
+     "and cutscenes and menus stay at 30. Busy scenes need the CPU Clock Rate at 150%, which "
+     "Auto sets. Restart content to take effect.",
+     COUNT(g4be08_60fps), PATCH_MANAGER_FAST_CPU},
 };
 
 /* Sorted by game ID */
@@ -496,6 +497,20 @@ uint32_t patch_manager_selected(const char *game_id, const patch_manager_game_t 
   if (!s_selected_game || !game_id || strncmp(game_id, s_selected_game->game_id, 6))
     return 0;
   return s_selected;
+}
+
+double patch_manager_cpu_clock(double clock)
+{
+  unsigned i;
+
+  if (clock > 0.0)
+    return clock;
+  for (i = 0; s_selected_game && i < s_selected_game->num_patches && i < 32; i++)
+  {
+    if ((s_selected & (1u << i)) && (s_selected_game->patches[i].flags & PATCH_MANAGER_FAST_CPU))
+      return 1.5;
+  }
+  return 1.0;
 }
 
 uint32_t patch_manager_low_memory(const char *game_id)

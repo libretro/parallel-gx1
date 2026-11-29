@@ -13,6 +13,9 @@ extern "C" {
 
 /* The patch draws the game 16:9, so its picture goes out widescreen */
 #define PATCH_MANAGER_WIDESCREEN 1u
+/* The patch has the game do more each frame than the console's CPU has time for: the emulated
+ * CPU's clock is 150% where its rate is left on Auto */
+#define PATCH_MANAGER_FAST_CPU 2u
 
 /* The free memory below a GameCube executable, where a patch keeps code of its own and
  * Gecko codes go */
@@ -57,6 +60,10 @@ void patch_manager_select(const patch_manager_game_t *game, uint32_t enabled);
 
 /* The patches turned on for the game with this ID, 0 for another game */
 uint32_t patch_manager_selected(const char *game_id, const patch_manager_game_t **game);
+
+/* The emulated CPU's clock, 1 for 100%: clock, the core option's rate, or with 0 for Auto the
+ * rate the patches turned on need */
+double patch_manager_cpu_clock(double clock);
 
 /* Where the code of the patches turned on for the game begins in the free memory below the
  * executable, which Gecko codes fill from the other end; 0 when they keep none there */
