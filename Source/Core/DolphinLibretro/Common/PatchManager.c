@@ -167,6 +167,29 @@ static const patch_manager_write_t g4be08_widescreen[] = {
     {0x80000E30u, 0x48072430u, 0x00000000u},
     {0x80171C74u, 0x4BE8F125u, 0x8BED9AA1u},
     {0x80171CE4u, 0x4BE8F0F1u, 0x4BF0157Du},
+    /* The messages are drawn with a projection of their own, 512 wide. In play outside a
+     * sub-screen it is given a sixth more on either side, which keeps the letters their shape
+     * and their place by the 2D layer's pieces. The word before the routine is 1/6:
+     *   lwz r12,-0x7500(r13); lbz r11,0x20(r12); cmpwi r11,3; bne go; lwz r11,0x5018(r12);
+     *   andis. r0,r11,4; bne go; lis r11,0x8000; lfs f0,0x0E34(r11); fsubs f7,f4,f3;
+     *   fmuls f7,f7,f0; fsubs f3,f3,f7; fadds f4,f4,f7;
+     * go: b <orthographic projection> */
+    {0x80000E34u, 0x3E2AAAABu, 0x00000000u},
+    {0x80000E38u, 0x818D8B00u, 0x00000000u},
+    {0x80000E3Cu, 0x896C0020u, 0x00000000u},
+    {0x80000E40u, 0x2C0B0003u, 0x00000000u},
+    {0x80000E44u, 0x40820028u, 0x00000000u},
+    {0x80000E48u, 0x816C5018u, 0x00000000u},
+    {0x80000E4Cu, 0x75600004u, 0x00000000u},
+    {0x80000E50u, 0x4082001Cu, 0x00000000u},
+    {0x80000E54u, 0x3D608000u, 0x00000000u},
+    {0x80000E58u, 0xC00B0E34u, 0x00000000u},
+    {0x80000E5Cu, 0xECE41828u, 0x00000000u},
+    {0x80000E60u, 0xECE70032u, 0x00000000u},
+    {0x80000E64u, 0xEC633828u, 0x00000000u},
+    {0x80000E68u, 0xEC84382Au, 0x00000000u},
+    {0x80000E6Cu, 0x48072E60u, 0x00000000u},
+    {0x8002483Cu, 0x4BFDC5FDu, 0x4804F491u},
     {0x80122558u, 0x4BEE09A9u, 0x4BFF95D5u},
     G4BE08_NO_LETTERBOX};
 
