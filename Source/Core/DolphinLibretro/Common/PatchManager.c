@@ -1151,7 +1151,7 @@ static const patch_manager_patch_t g4be08_patches[] = {
     {g4be08_60fps, "dolphin_patch_g4be08_60fps", "60 FPS (Experimental)",
      "Runs play at 60 frames per second at the same game speed: the player, the camera and the "
      "picture move every frame, and enemies and effects are drawn in between their own. "
-     "Cutscenes and menus stay at 30. Busy scenes need the CPU Clock Rate at 150%, which Auto "
+     "Cutscenes and menus stay at 30. Busy scenes need the CPU Clock Rate at 180%, which Auto "
      "sets. Restart content to take effect.",
      COUNT(g4be08_60fps), PATCH_MANAGER_FAST_CPU},
 };
@@ -1208,7 +1208,7 @@ double patch_manager_cpu_clock(double clock)
   for (i = 0; s_selected_game && i < s_selected_game->num_patches && i < 32; i++)
   {
     if ((s_selected & (1u << i)) && (s_selected_game->patches[i].flags & PATCH_MANAGER_FAST_CPU))
-      return 1.5;
+      return 1.8;
   }
   return 1.0;
 }
