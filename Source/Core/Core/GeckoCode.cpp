@@ -128,10 +128,22 @@ void SetActiveCodes(const GeckoCode* gcodes, size_t count)
 // NOTE: Refer to "codehandleronly.s" from Gecko OS.
 static Installation InstallCodeHandlerLocked()
 {
+  // The code of the built-in patches turned on begins here in the handler's memory
+  const u32 patch_code_address =
+      patch_manager_low_memory(SConfig::GetInstance().GetGameID().c_str());
   u8 mmio_addr = 0xCC;
   if (Core::System::GetInstance().IsWii())
   {
     mmio_addr = 0xCD;
+  }
+
+  // A patch whose code is where the handler or its first code goes leaves the codes out
+  if (patch_code_address &&
+      patch_code_address < INSTALLER_BASE_ADDRESS + GECKO_CODE_HANDLER_SIZE + 2 * CODE_SIZE)
+  {
+    NOTICE_LOG(ACTIONREPLAY, "GeckoCodes: left out, a built-in patch has its code at %08x",
+               patch_code_address);
+    return Installation::Failed;
   }
 
   // Install the code handler
@@ -159,11 +171,7 @@ static Installation InstallCodeHandlerLocked()
   const u32 codelist_base_address =
       INSTALLER_BASE_ADDRESS + data_size - CODE_SIZE;
   // The list ends where the code of the built-in patches turned on begins
-  const u32 patch_code_address =
-      patch_manager_low_memory(SConfig::GetInstance().GetGameID().c_str());
-  const u32 codelist_end_address = (patch_code_address >= codelist_base_address + 2 * CODE_SIZE) ?
-                                       patch_code_address :
-                                       INSTALLER_END_ADDRESS;
+  const u32 codelist_end_address = patch_code_address ? patch_code_address : INSTALLER_END_ADDRESS;
 
   // Write a magic value to 'gameid' (codehandleronly does not actually read this).
   // This value will be read back and modified over time by HLE_Misc::GeckoCodeHandlerICacheFlush.
