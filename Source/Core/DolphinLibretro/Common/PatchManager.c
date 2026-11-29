@@ -66,11 +66,13 @@ static const patch_manager_write_t g4be08_widescreen[] = {
      * set for what is on screen. The layer is drawn with the camera's projection. In play the
      * camera is 16:9 and 3/4 keeps the HUD at its shape. The inventory, the merchant and the
      * other sub-screens place 3D models over 2D art: they are drawn as the game drew them, 4:3
-     * and scale 1, filling the screen. Anything else, the binoculars, a scope, the game over
-     * screen, a cutscene's overlays, is 16:9 with 4/3 so that the layer covers the screen.
+     * and scale 1, filling the screen. The binoculars and a scope are 16:9 with scale 1, for a
+     * round lens. Anything else, the game over screen, a cutscene's overlays, is 16:9 with 4/3
+     * so that the layer covers the screen.
      *   lwz r12,-0x7500(r13); lwz r11,0x5018(r12); lis r10,0x3FAA; ori r10,r10,0xAAAB;
-     *   andis. r0,r11,4; beq wide; lis r11,0x3F80; b set;
-     * wide: andi. r0,r11,0x440; mr r11,r10; lis r10,0x3FE3; ori r10,r10,0x8E39; bne set;
+     *   andis. r0,r11,4; beq wide;
+     * lens: lis r11,0x3F80; b set;
+     * wide: andi. r0,r11,0x440; mr r11,r10; lis r10,0x3FE3; ori r10,r10,0x8E39; bne lens;
      *   lbz r0,0x20(r12); cmpwi r0,3; bne set; lwz r0,0x170(r12); cmpwi r0,0; bne set;
      *   lis r11,0x3F40;
      * set: stw r10 to the camera's and the view frustum's six aspects, 0x801E699C,
@@ -89,7 +91,7 @@ static const patch_manager_write_t g4be08_widescreen[] = {
     {0x80002F24u, 0x7D4B5378u, 0x00000000u},
     {0x80002F28u, 0x3D403FE3u, 0x00000000u},
     {0x80002F2Cu, 0x614A8E39u, 0x00000000u},
-    {0x80002F30u, 0x40820020u, 0x00000000u},
+    {0x80002F30u, 0x4082FFE8u, 0x00000000u},
     {0x80002F34u, 0x880C0020u, 0x00000000u},
     {0x80002F38u, 0x2C000003u, 0x00000000u},
     {0x80002F3Cu, 0x40820014u, 0x00000000u},
@@ -112,6 +114,59 @@ static const patch_manager_write_t g4be08_widescreen[] = {
     {0x80002F80u, 0x3D80802Bu, 0x00000000u},
     {0x80002F84u, 0x916C173Cu, 0x00000000u},
     {0x80002F88u, 0x48118BA4u, 0x00000000u},
+    /* Through the binoculars or a scope the lens leaves the sides of the screen open: the bars
+     * are drawn down them. Where the bars' opacity is read, in play with either up and no
+     * sub-screen, it is made full and the test that leaves the bars out is passed over:
+     *   lbz r31,-0x655F(r13); lwz r12,-0x7500(r13); lbz r11,0x20(r12); cmpwi r11,3; bne no;
+     *   lwz r11,0x5018(r12); andis. r0,r11,4; bne no; andi. r0,r11,0x440; beq no;
+     *   li r31,255; mflr r12; addi r12,r12,8; mtlr r12;
+     * no: blr */
+    {0x80000D98u, 0x8BED9AA1u, 0x00000000u},
+    {0x80000D9Cu, 0x818D8B00u, 0x00000000u},
+    {0x80000DA0u, 0x896C0020u, 0x00000000u},
+    {0x80000DA4u, 0x2C0B0003u, 0x00000000u},
+    {0x80000DA8u, 0x40820028u, 0x00000000u},
+    {0x80000DACu, 0x816C5018u, 0x00000000u},
+    {0x80000DB0u, 0x75600004u, 0x00000000u},
+    {0x80000DB4u, 0x4082001Cu, 0x00000000u},
+    {0x80000DB8u, 0x71600440u, 0x00000000u},
+    {0x80000DBCu, 0x41820014u, 0x00000000u},
+    {0x80000DC0u, 0x3BE000FFu, 0x00000000u},
+    {0x80000DC4u, 0x7D8802A6u, 0x00000000u},
+    {0x80000DC8u, 0x398C0008u, 0x00000000u},
+    {0x80000DCCu, 0x7D8803A6u, 0x00000000u},
+    {0x80000DD0u, 0x4E800020u, 0x00000000u},
+    /* and the matrix the bars are drawn with, the identity, turns them on their sides then: the
+     * top one's 56 rows become the left 64 columns of 512, the 512 columns the 448 rows:
+     *   the same tests, to no; twelve zero words at r3; 8/7 at 4(r3), 7/8 at 0x10(r3),
+     *   1 at 0x28(r3); blr;
+     * no: b <identity matrix> */
+    {0x80000DD4u, 0x818D8B00u, 0x00000000u},
+    {0x80000DD8u, 0x896C0020u, 0x00000000u},
+    {0x80000DDCu, 0x2C0B0003u, 0x00000000u},
+    {0x80000DE0u, 0x40820050u, 0x00000000u},
+    {0x80000DE4u, 0x816C5018u, 0x00000000u},
+    {0x80000DE8u, 0x75600004u, 0x00000000u},
+    {0x80000DECu, 0x40820044u, 0x00000000u},
+    {0x80000DF0u, 0x71600440u, 0x00000000u},
+    {0x80000DF4u, 0x4182003Cu, 0x00000000u},
+    {0x80000DF8u, 0x38000000u, 0x00000000u},
+    {0x80000DFCu, 0x3960000Cu, 0x00000000u},
+    {0x80000E00u, 0x7D6903A6u, 0x00000000u},
+    {0x80000E04u, 0x3983FFFCu, 0x00000000u},
+    {0x80000E08u, 0x940C0004u, 0x00000000u},
+    {0x80000E0Cu, 0x4200FFFCu, 0x00000000u},
+    {0x80000E10u, 0x3C003F92u, 0x00000000u},
+    {0x80000E14u, 0x60004925u, 0x00000000u},
+    {0x80000E18u, 0x90030004u, 0x00000000u},
+    {0x80000E1Cu, 0x3C003F60u, 0x00000000u},
+    {0x80000E20u, 0x90030010u, 0x00000000u},
+    {0x80000E24u, 0x3C003F80u, 0x00000000u},
+    {0x80000E28u, 0x90030028u, 0x00000000u},
+    {0x80000E2Cu, 0x4E800020u, 0x00000000u},
+    {0x80000E30u, 0x48072430u, 0x00000000u},
+    {0x80171C74u, 0x4BE8F125u, 0x8BED9AA1u},
+    {0x80171CE4u, 0x4BE8F0F1u, 0x4BF0157Du},
     {0x80122558u, 0x4BEE09A9u, 0x4BFF95D5u},
     G4BE08_NO_LETTERBOX};
 
