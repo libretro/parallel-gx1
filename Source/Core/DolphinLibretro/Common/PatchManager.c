@@ -18,19 +18,24 @@
  * strip between them and has the screen effects cover that strip only: each test of the mode
  * reads it as off, and the water, which takes its copy of the screen from the strip without
  * testing, takes the full screen. The inventory, the merchant and the other sub-screens keep
- * the bars drawn each frame, which hide what those screens leave above and below their art:
- *   beq none; lwz r12,-0x7500(r13); lwz r12,0x5018(r12); andis. r12,r12,4; bne bars;
+ * the bars drawn each frame, which hide what those screens leave above and below their art, and
+ * so does every state of the game loop but play, the pause menu among them:
+ *   beq none; lwz r12,-0x7500(r13); lbz r11,0x20(r12); cmpwi r11,3; bne bars;
+ *   lwz r12,0x5018(r12); andis. r12,r12,4; bne bars;
  * none: b <the no-bars exit>; bars: b <the bars>
  * The second write to the bars is for a savestate of an earlier version of the patch. */
 #define G4BE08_NO_LETTERBOX                                                \
-  {0x80002EC0u, 0x41820014u, 0x00000000u},                                 \
+  {0x80002EC0u, 0x41820020u, 0x00000000u},                                 \
   {0x80002EC4u, 0x818D8B00u, 0x00000000u},                                 \
-  {0x80002EC8u, 0x818C5018u, 0x00000000u},                                 \
-  {0x80002ECCu, 0x758C0004u, 0x00000000u},                                 \
-  {0x80002ED0u, 0x40820008u, 0x00000000u},                                 \
-  {0x80002ED4u, 0x4816F028u, 0x00000000u},                                 \
-  {0x80002ED8u, 0x4816EDA8u, 0x00000000u},                                 \
-  {0x80171C7Cu, 0x4BE91244u, 0x41820280u}, /* bars: on sub-screens only */ \
+  {0x80002EC8u, 0x896C0020u, 0x00000000u},                                 \
+  {0x80002ECCu, 0x2C0B0003u, 0x00000000u},                                 \
+  {0x80002ED0u, 0x40820014u, 0x00000000u},                                 \
+  {0x80002ED4u, 0x818C5018u, 0x00000000u},                                 \
+  {0x80002ED8u, 0x758C0004u, 0x00000000u},                                 \
+  {0x80002EDCu, 0x40820008u, 0x00000000u},                                 \
+  {0x80002EE0u, 0x4816F01Cu, 0x00000000u},                                 \
+  {0x80002EE4u, 0x4816ED9Cu, 0x00000000u},                                 \
+  {0x80171C7Cu, 0x4BE91244u, 0x41820280u}, /* bars: not in play */       \
   {0x80171C7Cu, 0x4BE91244u, 0x48000280u},                                 \
   {0x800BF2F0u, 0x60000000u, 0x4805AFF5u}, /* room start: no bar sprites */\
   {0x80123E2Cu, 0x480000A0u, 0x418200A0u}, /* scissor: the full screen */  \
