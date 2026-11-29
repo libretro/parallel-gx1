@@ -1277,26 +1277,23 @@ static const patch_manager_write_t g4be08_60fps[] = {
 
 /* A villager's, a zealot's or a soldier's body lies where it fell until the dissolve it shares
  * with the others near it comes round: a timer of the group's, asked after once the body is
- * still. The question, timer 7 of 13, is always answered that it runs, and the body lies on.
- * It keeps the enemy slot it had: the game hides a dissolved body, and frees it with the room. */
+ * still. The question, timer 7 of 13, is answered that it runs, and the body lies on. It keeps
+ * the enemy slot it had: the game hides a dissolved body, and frees it with the room.
+ * Every model drawn takes its matrices and its place in the drawing order from the frame's
+ * buffer, and with the buffer full the ones asked for last, the player among them, are left
+ * out. How full the last frame left it is kept at 0x80002FF8, as three times what was used
+ * less twice its size: over two thirds, the game's own answer is given and the bodies go.
+ * The two routines the hooks go to begin where they did, for a savestate that has the hooks. */
 static const patch_manager_write_t g4be08_bodies[] = {
-    /*   cmpwi r4,7; bne asked; li r3,1; blr;
-     * asked: or. r3,r3,r3; b <the timer test, past its first word> */
-    {0x80000E80u, 0x2C040007u, 0x00000000u},
-    {0x80000E84u, 0x4082000Cu, 0x00000000u},
-    {0x80000E88u, 0x38600001u, 0x00000000u},
-    {0x80000E8Cu, 0x4E800020u, 0x00000000u},
-    {0x80000E90u, 0x7C631B79u, 0x00000000u},
-    {0x80000E94u, 0x4800F114u, 0x00000000u},
-    {0x80000E98u, 0x3D208028u, 0x00000000u},
-    {0x8000FFA4u, 0x4BFF0EDCu, 0x7C631B79u},
+    /* b <the question's routine> */
+    {0x80000E80u, 0x480000D4u, 0x00000000u},
     /* A weapon dropped lies 90 frames and fades, and is taken away at once when it is out of
      * view. Its slot is freed then, and enemies and what they hold share 60: the count stops
-     * while four or more are free, and runs as the game's when fewer are.
+     * while four or more are free and the buffer has room, and runs as the game's otherwise.
      *   lis r9,0x8028; lwz r11,-0x20DC(r9); lwz r9,-0x20D0(r9);
      * next: cmpwi r9,0; bge counted; addic r11,r11,-1; lwz r9,4(r9); b next;
-     * counted: cmpwi r11,4; mr r0,r10; bge keep; addi r0,r10,-1;
-     * keep: b <the count's store> */
+     * counted: lis r9,0x8000; lwz r9,0x2FF8(r9); b <its second part> */
+    {0x80000E98u, 0x3D208028u, 0x00000000u},
     {0x80000E9Cu, 0x8169DF24u, 0x00000000u},
     {0x80000EA0u, 0x8129DF30u, 0x00000000u},
     {0x80000EA4u, 0x2C090000u, 0x00000000u},
@@ -1304,13 +1301,60 @@ static const patch_manager_write_t g4be08_bodies[] = {
     {0x80000EACu, 0x316BFFFFu, 0x00000000u},
     {0x80000EB0u, 0x81290004u, 0x00000000u},
     {0x80000EB4u, 0x4BFFFFF0u, 0x00000000u},
-    {0x80000EB8u, 0x2C0B0004u, 0x00000000u},
-    {0x80000EBCu, 0x7D405378u, 0x00000000u},
-    {0x80000EC0u, 0x40800008u, 0x00000000u},
-    {0x80000EC4u, 0x380AFFFFu, 0x00000000u},
-    {0x80000EC8u, 0x48011724u, 0x00000000u},
+    {0x80000EB8u, 0x3D208000u, 0x00000000u},
+    {0x80000EBCu, 0x81292FF8u, 0x00000000u},
+    {0x80000EC0u, 0x480000BCu, 0x00000000u},
+    /* before the frame's buffer is changed for the other one, how full it is:
+     *   lwz r12,-0x7500(r13); lwz r11,0x4F18(r12); cmpwi r11,0; beq go; lwz r9,0x4F1C(r12);
+     *   lwz r10,0x24(r12); mullw r10,r10,r9; add r11,r11,r10; lwz r10,0x4F10(r12);
+     *   subf r10,r11,r10; mulli r10,r10,3; slwi r9,r9,1; subf r10,r9,r10; lis r11,0x8000;
+     *   stw r10,0x2FF8(r11);
+     * go: b <the change of buffer> */
+    {0x80000F14u, 0x818D8B00u, 0x00000000u},
+    {0x80000F18u, 0x816C4F18u, 0x00000000u},
+    {0x80000F1Cu, 0x2C0B0000u, 0x00000000u},
+    {0x80000F20u, 0x41820030u, 0x00000000u},
+    {0x80000F24u, 0x812C4F1Cu, 0x00000000u},
+    {0x80000F28u, 0x814C0024u, 0x00000000u},
+    {0x80000F2Cu, 0x7D4A49D6u, 0x00000000u},
+    {0x80000F30u, 0x7D6B5214u, 0x00000000u},
+    {0x80000F34u, 0x814C4F10u, 0x00000000u},
+    {0x80000F38u, 0x7D4B5050u, 0x00000000u},
+    {0x80000F3Cu, 0x1D4A0003u, 0x00000000u},
+    {0x80000F40u, 0x5529083Cu, 0x00000000u},
+    {0x80000F44u, 0x7D495050u, 0x00000000u},
+    {0x80000F48u, 0x3D608000u, 0x00000000u},
+    {0x80000F4Cu, 0x914B2FF8u, 0x00000000u},
+    {0x80000F50u, 0x4816AA40u, 0x00000000u},
+    /* the question:
+     *   cmpwi r4,7; bne asked; lis r12,0x8000; lwz r12,0x2FF8(r12); cmpwi r12,0; bgt asked;
+     *   li r3,1; blr;
+     * asked: or. r3,r3,r3; b <the timer test, past its first word> */
+    {0x80000F54u, 0x2C040007u, 0x00000000u},
+    {0x80000F58u, 0x4082001Cu, 0x00000000u},
+    {0x80000F5Cu, 0x3D808000u, 0x00000000u},
+    {0x80000F60u, 0x818C2FF8u, 0x00000000u},
+    {0x80000F64u, 0x2C0C0000u, 0x00000000u},
+    {0x80000F68u, 0x4181000Cu, 0x00000000u},
+    {0x80000F6Cu, 0x38600001u, 0x00000000u},
+    {0x80000F70u, 0x4E800020u, 0x00000000u},
+    {0x80000F74u, 0x7C631B79u, 0x00000000u},
+    {0x80000F78u, 0x4800F030u, 0x00000000u},
+    /* the weapon's second part:
+     *   cmpwi r9,0; bgt count; cmpwi r11,4; mr r0,r10; bge keep;
+     * count: addi r0,r10,-1;
+     * keep: b <the count's store> */
+    {0x80000F7Cu, 0x2C090000u, 0x00000000u},
+    {0x80000F80u, 0x41810010u, 0x00000000u},
+    {0x80000F84u, 0x2C0B0004u, 0x00000000u},
+    {0x80000F88u, 0x7D405378u, 0x00000000u},
+    {0x80000F8Cu, 0x40800008u, 0x00000000u},
+    {0x80000F90u, 0x380AFFFFu, 0x00000000u},
+    {0x80000F94u, 0x48011658u, 0x00000000u},
+    {0x8000FFA4u, 0x4BFF0EDCu, 0x7C631B79u},
     {0x800125E8u, 0x4BFEE8B0u, 0x380AFFFFu},
     {0x80012630u, 0x48000020u, 0x40810020u}, /* out of view: it stays */
+    {0x801224F8u, 0x4BEDEA1Du, 0x48049499u},
 };
 
 /* What is drawn is what lies in the camera's view as far as a distance each room sets, some
