@@ -547,6 +547,34 @@ void retro_run(void)
     Libretro::environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &info);
   }
 
+  if (Libretro::Options::IsUpdated(
+          Libretro::Options::gfx_enhancements::FORCE_TEXTURE_FILTERING_MODE))
+    Config::SetBase(Config::GFX_ENHANCE_FORCE_TEXTURE_FILTERING,
+                    static_cast<TextureFilteringMode>(Libretro::Options::GetCached<int>(
+                        Libretro::Options::gfx_enhancements::FORCE_TEXTURE_FILTERING_MODE,
+                        static_cast<int>(TextureFilteringMode::Default))));
+  if (Libretro::Options::IsUpdated(Libretro::Options::gfx_enhancements::MAX_ANISOTROPY))
+    Config::SetBase(Config::GFX_ENHANCE_MAX_ANISOTROPY,
+                    static_cast<AnisotropicFilteringMode>(Libretro::Options::GetCached<int>(
+                        Libretro::Options::gfx_enhancements::MAX_ANISOTROPY,
+                        static_cast<int>(AnisotropicFilteringMode::Force1x))));
+  if (Libretro::Options::IsUpdated(Libretro::Options::gfx_enhancements::FORCE_TRUE_COLOR))
+    Config::SetBase(Config::GFX_ENHANCE_FORCE_TRUE_COLOR,
+                    Libretro::Options::GetCached<bool>(
+                        Libretro::Options::gfx_enhancements::FORCE_TRUE_COLOR, true));
+  if (Libretro::Options::IsUpdated(
+          Libretro::Options::gfx_enhancements::GFX_ENHANCE_DISABLE_COPY_FILTER))
+    Config::SetBase(Config::GFX_ENHANCE_DISABLE_COPY_FILTER,
+                    Libretro::Options::GetCached<bool>(
+                        Libretro::Options::gfx_enhancements::GFX_ENHANCE_DISABLE_COPY_FILTER,
+                        true));
+  if (Libretro::Options::IsUpdated(
+          Libretro::Options::gfx_enhancements::GFX_ARBITRARY_MIPMAP_DETECTION))
+    Config::SetBase(Config::GFX_ENHANCE_ARBITRARY_MIPMAP_DETECTION,
+                    Libretro::Options::GetCached<bool>(
+                        Libretro::Options::gfx_enhancements::GFX_ARBITRARY_MIPMAP_DETECTION,
+                        false));
+
   if (Libretro::Options::IsUpdated(Libretro::Options::gfx_hacks::EFB_TO_TEXTURE))
     Config::SetBase(Config::GFX_HACK_SKIP_EFB_COPY_TO_RAM, Libretro::Options::GetCached<bool>(Libretro::Options::gfx_hacks::EFB_TO_TEXTURE, true));
 
