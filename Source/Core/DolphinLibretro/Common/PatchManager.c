@@ -440,6 +440,20 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x800015E8u, 0x80010044u, 0x00000000u}, {0x800015ECu, 0x38210040u, 0x00000000u},
     {0x800015F0u, 0x7C0803A6u, 0x00000000u}, {0x800015F4u, 0x4E800020u, 0x00000000u},
     {0x800015F8u, 0x9421FFB0u, 0x00000000u}, {0x800015FCu, 0x48004424u, 0x00000000u},
+    /* a call of the loop's, and after it on an added field the side game's screen drawn again,
+     * when it was drawn on the field before */
+    {0x80001600u, 0x7C0802A6u, 0x00000000u}, {0x80001604u, 0x9421FFF0u, 0x00000000u},
+    {0x80001608u, 0x90010014u, 0x00000000u}, {0x8000160Cu, 0x3D80800Cu, 0x00000000u},
+    {0x80001610u, 0x618C5778u, 0x00000000u}, {0x80001614u, 0x7D8903A6u, 0x00000000u},
+    {0x80001618u, 0x4E800421u, 0x00000000u}, {0x8000161Cu, 0x3D808000u, 0x00000000u},
+    {0x80001620u, 0x816C1FF8u, 0x00000000u}, {0x80001624u, 0x71600001u, 0x00000000u},
+    {0x80001628u, 0x41820028u, 0x00000000u}, {0x8000162Cu, 0x814C2FF4u, 0x00000000u},
+    {0x80001630u, 0x314A0001u, 0x00000000u}, {0x80001634u, 0x7C0A5800u, 0x00000000u},
+    {0x80001638u, 0x40820018u, 0x00000000u}, {0x8000163Cu, 0x806C2FF0u, 0x00000000u},
+    {0x80001640u, 0x3D808011u, 0x00000000u}, {0x80001644u, 0x618CBB2Cu, 0x00000000u},
+    {0x80001648u, 0x7D8903A6u, 0x00000000u}, {0x8000164Cu, 0x4E800421u, 0x00000000u},
+    {0x80001650u, 0x80010014u, 0x00000000u}, {0x80001654u, 0x38210010u, 0x00000000u},
+    {0x80001658u, 0x7C0803A6u, 0x00000000u}, {0x8000165Cu, 0x4E800020u, 0x00000000u},
     /* the fades, stepped and drawn by one call. On an added field each fade under way is given
      * twice its steps and put at the odd one between the last drawn and the next, the call is
      * made, to draw them half a step on, and what it stepped is put back */
@@ -705,7 +719,8 @@ static const patch_manager_write_t g4be08_60fps[] = {
      * six kept edges, 0x80001FF8 the field count, 0x80001FFC whether the in-between poses are
      * in, 0x80002FC0 where the cloth grids' points are kept, 0x80002FE0 the
      * passes' r10, 0x80002FE4 the flat pieces kept on the last added field and 0x80002FE8
-     * which field, 0x80002FEC the pieces as they are while their midpoints are in */
+     * which field, 0x80002FEC the pieces as they are while their midpoints are in,
+     * 0x80002FF0 a side game's own screen of pieces and 0x80002FF4 the field it was drawn on */
     /* a branch to each routine, at an address that stays as the routines change */
     {0x80002000u, 0x48000100u, 0x00000000u}, {0x80002004u, 0x4800010Cu, 0x00000000u},
     {0x80002008u, 0x48000118u, 0x00000000u}, {0x8000200Cu, 0x48000124u, 0x00000000u},
@@ -727,7 +742,8 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002088u, 0x4BFFFDACu, 0x00000000u}, {0x8000208Cu, 0x48000E08u, 0x00000000u},
     {0x80002090u, 0x4BFFF870u, 0x00000000u}, {0x80002094u, 0x4BFFE904u, 0x00000000u},
     {0x80002098u, 0x480000D8u, 0x00000000u}, {0x8000209Cu, 0x48000554u, 0x00000000u},
-    {0x800020A0u, 0x48000AC0u, 0x00000000u},
+    {0x800020A0u, 0x48000AC0u, 0x00000000u}, {0x800020A4u, 0x48000154u, 0x00000000u},
+    {0x800020A8u, 0x4BFFF558u, 0x00000000u},
     /* calls made only on the fields the game always ran them on: each puts the function
      * its hook replaced in CTR and goes on to the routine that makes the call or leaves it out */
     {0x80002100u, 0x3D808011u, 0x00000000u}, {0x80002104u, 0x618C8F68u, 0x00000000u},
@@ -762,6 +778,11 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x800021E0u, 0x94040004u, 0x00000000u}, {0x800021E4u, 0x4200FFF8u, 0x00000000u},
     {0x800021E8u, 0x38C60138u, 0x00000000u}, {0x800021ECu, 0x38E70080u, 0x00000000u},
     {0x800021F0u, 0x3129FFFFu, 0x00000000u}, {0x800021F4u, 0x4BFFFFA0u, 0x00000000u},
+    /* a side game's clock and score are a screen of flat pieces of its own, drawn by the task
+     * that runs it, on the fields the game always ran: which screen and on which field is kept */
+    {0x800021F8u, 0x3D808000u, 0x00000000u}, {0x800021FCu, 0x816C1FF8u, 0x00000000u},
+    {0x80002200u, 0x906C2FF0u, 0x00000000u}, {0x80002204u, 0x916C2FF4u, 0x00000000u},
+    {0x80002208u, 0x48119924u, 0x00000000u},
     /* more calls made only on the fields the game always ran them on */
     {0x80002214u, 0x3D808002u, 0x00000000u}, {0x80002218u, 0x618C37B0u, 0x00000000u},
     {0x8000221Cu, 0x7D8903A6u, 0x00000000u}, {0x80002220u, 0x4BFFFE5Cu, 0x00000000u},
@@ -1205,6 +1226,8 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002EBCu, 0x4E800020u, 0x00000000u},
     /* the hooks, each at the call or the function entry its routine stands in for */
     {0x80005A1Cu, 0x4BFFC618u, 0x9421FFB0u}, {0x80005C78u, 0x4BFFC3C0u, 0x9421FFD0u},
+    {0x8000E03Cu, 0x4BFF4069u, 0x4810DAF1u}, {0x8001DC64u, 0x4BFE4441u, 0x480FDEC9u},
+    {0x8001E538u, 0x4BFE3B6Du, 0x480FD5F5u}, {0x8001EB70u, 0x4BFE3535u, 0x480FCFBDu},
     {0x80044A48u, 0x4BFBD62Cu, 0x9421FF98u}, {0x800B9750u, 0x4BF48950u, 0x9421FF58u},
     {0x80117528u, 0x4BEEAAD9u, 0x48001A41u}, {0x8011754Cu, 0x4BEEAAB9u, 0x48000EE1u},
     {0x80117550u, 0x4BEEAAB9u, 0x48034731u}, {0x8011755Cu, 0x4BEEAAEDu, 0x4BF9A3F5u},
@@ -1216,15 +1239,15 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80117790u, 0x4BEEA881u, 0x4BF053B9u}, {0x8011779Cu, 0x4BEEA879u, 0x4BFA7B9Du},
     {0x801224F4u, 0x4BEDFB6Du, 0x4804396Du}, {0x8012250Cu, 0x4BEDFB41u, 0x912B51F0u},
     {0x80122534u, 0x4BEDFAE5u, 0x4BFF8615u}, {0x8012256Cu, 0x4BEDFAF1u, 0x480427C1u},
-    {0x80122578u, 0x4BEDFAEDu, 0x4BF344A1u}, {0x80122580u, 0x4BEDFA9Du, 0x4BFEFE4Du},
-    {0x80122588u, 0x4BEDFA99u, 0x4BF01229u}, {0x80122594u, 0x4BEDFA91u, 0x4804F55Du},
-    {0x801225B0u, 0x4BEDFA6Du, 0x4BFEFE1Du}, {0x80122A84u, 0x4BEDF5BCu, 0x886D9988u},
-    {0x8012B080u, 0x4BED701Cu, 0xFC0C0000u}, {0x8012B1A8u, 0x4BED6EA8u, 0xEC0D02B2u},
-    {0x8012C37Cu, 0x4BED5CFCu, 0x9421FFF0u}, {0x80135250u, 0x4BECCDECu, 0x9421FF78u},
-    {0x801375A0u, 0x4BECAAC8u, 0x9421FF00u}, {0x80138958u, 0x4BEC9714u, 0x9421FF10u},
-    {0x80139C24u, 0x4BEC844Cu, 0x9421FF10u}, {0x8013E38Cu, 0x4BEC3CB8u, 0x38000002u},
-    {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u}, {0x801656CCu, 0x4BE9C9BDu, 0x70090002u},
-    {0x8016572Cu, 0x4BE9C961u, 0xED6B682Au}};
+    {0x80122574u, 0x4BEDFB35u, 0x4BFA3205u}, {0x80122578u, 0x4BEDFAEDu, 0x4BF344A1u},
+    {0x80122580u, 0x4BEDFA9Du, 0x4BFEFE4Du}, {0x80122588u, 0x4BEDFA99u, 0x4BF01229u},
+    {0x80122594u, 0x4BEDFA91u, 0x4804F55Du}, {0x801225B0u, 0x4BEDFA6Du, 0x4BFEFE1Du},
+    {0x80122A84u, 0x4BEDF5BCu, 0x886D9988u}, {0x8012B080u, 0x4BED701Cu, 0xFC0C0000u},
+    {0x8012B1A8u, 0x4BED6EA8u, 0xEC0D02B2u}, {0x8012C37Cu, 0x4BED5CFCu, 0x9421FFF0u},
+    {0x80135250u, 0x4BECCDECu, 0x9421FF78u}, {0x801375A0u, 0x4BECAAC8u, 0x9421FF00u},
+    {0x80138958u, 0x4BEC9714u, 0x9421FF10u}, {0x80139C24u, 0x4BEC844Cu, 0x9421FF10u},
+    {0x8013E38Cu, 0x4BEC3CB8u, 0x38000002u}, {0x8014415Cu, 0x4BEBDED4u, 0x9421FFC0u},
+    {0x801656CCu, 0x4BE9C9BDu, 0x70090002u}, {0x8016572Cu, 0x4BE9C961u, 0xED6B682Au}};
 
 /* A villager's, a zealot's or a soldier's body lies where it fell until the dissolve it shares
  * with the others near it comes round: a timer of the group's, asked after once the body is
