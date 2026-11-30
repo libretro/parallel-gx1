@@ -16,8 +16,6 @@ extern "C" {
 /* The patch has the game do more each frame than the console's CPU has time for: the emulated
  * CPU's clock is 180% where its rate is left on Auto */
 #define PATCH_MANAGER_FAST_CPU 2u
-/* The patch has it do more still: the clock is 250% on Auto */
-#define PATCH_MANAGER_FASTER_CPU 4u
 
 /* The free memory below a GameCube executable, where a patch keeps code of its own: the
  * exception vectors the console has none for, then where Gecko codes go */

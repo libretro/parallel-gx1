@@ -1484,9 +1484,9 @@ static const patch_manager_patch_t g4be08_patches[] = {
      COUNT(g4be08_60fps), PATCH_MANAGER_FAST_CPU},
     {g4be08_bodies, "dolphin_patch_g4be08_bodies", "Bodies Stay",
      "Enemies' bodies and the weapons they drop stay on the ground instead of fading away, "
-     "until the room is left. Many bodies need the CPU Clock Rate at 250%, which Auto sets. "
+     "until the room is left. Many bodies need the CPU Clock Rate at 180%, which Auto sets. "
      "Restart content to take effect.",
-     COUNT(g4be08_bodies), PATCH_MANAGER_FASTER_CPU},
+     COUNT(g4be08_bodies), PATCH_MANAGER_FAST_CPU},
     {g4be08_enhance, "dolphin_patch_g4be08_enhance", "Graphics Enhancements",
      "Draws the scenery and everything in it to twice the distance, so that less of it appears "
      "as the player nears it. Restart content to take effect.",
@@ -1549,9 +1549,7 @@ double patch_manager_cpu_clock(double clock)
 
     if (!(s_selected & (1u << i)))
       continue;
-    if (flags & PATCH_MANAGER_FASTER_CPU)
-      need = 2.5;
-    else if ((flags & PATCH_MANAGER_FAST_CPU) && need < 1.8)
+    if (flags & PATCH_MANAGER_FAST_CPU)
       need = 1.8;
   }
   return need;
