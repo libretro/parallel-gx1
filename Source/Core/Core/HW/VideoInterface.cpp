@@ -86,9 +86,13 @@ void VideoInterfaceManager::DoState(PointerWrap& p)
   p.Do(m_odd_field_first_hl);
   p.Do(m_even_field_last_hl);
   p.Do(m_odd_field_last_hl);
-  // A loaded state has the VI event on its very next half-line (PrepareForState).
+  // A loaded state has the VI event on its very next half-line (PrepareForState), and the
+  // refresh rate of this run's fields, not of the run it was made in.
   if (p.IsReadMode())
+  {
     m_half_line_clock_known = false;
+    UpdateRefreshRate();
+  }
 }
 
 // Executed after Init, before game boot
