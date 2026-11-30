@@ -1411,7 +1411,7 @@ static const patch_manager_write_t g4be08_60fps[] = {
  * The two routines the hooks go to begin where they did, for a savestate that has the hooks. */
 static const patch_manager_write_t g4be08_bodies[] = {
     /* b <the question's routine> */
-    {0x80000E80u, 0x480000D4u, 0x00000000u},
+    {0x80000E80u, 0x48000480u, 0x00000000u},
     /* A weapon dropped lies 90 frames and fades, and is taken away at once when it is out of
      * view. Its slot is freed then, and enemies and what they hold share 60: the count stops
      * while four or more are free and the buffer has room, and runs as the game's otherwise.
@@ -1451,20 +1451,68 @@ static const patch_manager_write_t g4be08_bodies[] = {
     {0x80000F48u, 0x3D608000u, 0x00000000u},
     {0x80000F4Cu, 0x914B2FF8u, 0x00000000u},
     {0x80000F50u, 0x4816AA40u, 0x00000000u},
-    /* the question:
-     *   cmpwi r4,7; bne asked; lis r12,0x8000; lwz r12,0x2FF8(r12); cmpwi r12,0; bgt asked;
-     *   li r3,1; blr;
+    /* the question, asked of the game:
+     *   cmpwi r4,7; bne asked; mflr r12; lis r11,0x8000; stw r12,0x2FB8(r11);
+     *   stw r3,0x2FBC(r11); bl asked; lis r11,0x8000; lwz r12,0x2FB8(r11); mtlr r12;
+     * while the timer runs, or with the buffer full, its answer is given:
+     *   cmpwi r3,0; bnelr; lwz r12,0x2FF8(r11); cmpwi r12,0; bgtlr;
+     * past that the body lies on:
+     *   li r3,1;
+     * A room that brings its enemies back in waits for each to say it is gone, and with
+     * the bodies lying none came. Where the caller's r31 is an enemy whose timers are the
+     * ones asked about, and whose own answer to the room is its byte at 0xA97, the body
+     * says so once the dissolve would have ended, and lies until the room takes it:
+     *   srwi r12,r31,23; addi r12,r12,-0x100; cmplwi r12,3; bgelr; lwz r12,0x990(r31);
+     *   lwz r11,0x2FBC(r11); cmpw r12,r11; bnelr; lwz r12,8(r31); lwz r12,0x9C(r12);
+     *   lwz r12,0(r12); xoris r12,r12,0x8803; cmpwi r12,0x0A97; bnelr; b <its second part>;
      * asked: or. r3,r3,r3; b <the timer test, past its first word> */
-    {0x80000F54u, 0x2C040007u, 0x00000000u},
-    {0x80000F58u, 0x4082001Cu, 0x00000000u},
-    {0x80000F5Cu, 0x3D808000u, 0x00000000u},
-    {0x80000F60u, 0x818C2FF8u, 0x00000000u},
-    {0x80000F64u, 0x2C0C0000u, 0x00000000u},
-    {0x80000F68u, 0x4181000Cu, 0x00000000u},
-    {0x80000F6Cu, 0x38600001u, 0x00000000u},
-    {0x80000F70u, 0x4E800020u, 0x00000000u},
-    {0x80000F74u, 0x7C631B79u, 0x00000000u},
-    {0x80000F78u, 0x4800F030u, 0x00000000u},
+    {0x80001300u, 0x2C040007u, 0x00000000u},
+    {0x80001304u, 0x40820078u, 0x00000000u},
+    {0x80001308u, 0x7D8802A6u, 0x00000000u},
+    {0x8000130Cu, 0x3D608000u, 0x00000000u},
+    {0x80001310u, 0x918B2FB8u, 0x00000000u},
+    {0x80001314u, 0x906B2FBCu, 0x00000000u},
+    {0x80001318u, 0x48000065u, 0x00000000u},
+    {0x8000131Cu, 0x3D608000u, 0x00000000u},
+    {0x80001320u, 0x818B2FB8u, 0x00000000u},
+    {0x80001324u, 0x7D8803A6u, 0x00000000u},
+    {0x80001328u, 0x2C030000u, 0x00000000u},
+    {0x8000132Cu, 0x4C820020u, 0x00000000u},
+    {0x80001330u, 0x818B2FF8u, 0x00000000u},
+    {0x80001334u, 0x2C0C0000u, 0x00000000u},
+    {0x80001338u, 0x4D810020u, 0x00000000u},
+    {0x8000133Cu, 0x38600001u, 0x00000000u},
+    {0x80001340u, 0x57EC4DFEu, 0x00000000u},
+    {0x80001344u, 0x398CFF00u, 0x00000000u},
+    {0x80001348u, 0x280C0003u, 0x00000000u},
+    {0x8000134Cu, 0x4C800020u, 0x00000000u},
+    {0x80001350u, 0x819F0990u, 0x00000000u},
+    {0x80001354u, 0x816B2FBCu, 0x00000000u},
+    {0x80001358u, 0x7C0C5800u, 0x00000000u},
+    {0x8000135Cu, 0x4C820020u, 0x00000000u},
+    {0x80001360u, 0x819F0008u, 0x00000000u},
+    {0x80001364u, 0x818C009Cu, 0x00000000u},
+    {0x80001368u, 0x818C0000u, 0x00000000u},
+    {0x8000136Cu, 0x6D8C8803u, 0x00000000u},
+    {0x80001370u, 0x2C0C0A97u, 0x00000000u},
+    {0x80001374u, 0x4C820020u, 0x00000000u},
+    {0x80001378u, 0x4BFFFBDCu, 0x00000000u},
+    {0x8000137Cu, 0x7C631B79u, 0x00000000u},
+    {0x80001380u, 0x4800EC28u, 0x00000000u},
+    /* its second part. The dissolve takes 63 frames: the body's own wait is set to them and
+     * a spare timer of its marks that, and when they are over the byte is set:
+     *   lwz r12,0x3E8(r31); cmpwi r12,0x40; li r12,0x40; bne wait; stb r12,0xA97(r31); blr;
+     * wait: stw r12,0x3E8(r31); li r12,63; stw r12,0x3E4(r31); blr */
+    {0x80000F54u, 0x819F03E8u, 0x00000000u},
+    {0x80000F58u, 0x2C0C0040u, 0x00000000u},
+    {0x80000F5Cu, 0x39800040u, 0x00000000u},
+    {0x80000F60u, 0x4082000Cu, 0x00000000u},
+    {0x80000F64u, 0x999F0A97u, 0x00000000u},
+    {0x80000F68u, 0x4E800020u, 0x00000000u},
+    {0x80000F6Cu, 0x919F03E8u, 0x00000000u},
+    {0x80000F70u, 0x3980003Fu, 0x00000000u},
+    {0x80000F74u, 0x919F03E4u, 0x00000000u},
+    {0x80000F78u, 0x4E800020u, 0x00000000u},
     /* the weapon's second part:
      *   cmpwi r9,0; bgt count; cmpwi r11,4; mr r0,r10; bge keep;
      * count: addi r0,r10,-1;
