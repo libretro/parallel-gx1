@@ -1835,12 +1835,12 @@ static const patch_manager_patch_t g4be08_patches[] = {
     {g4be08_60fps, "dolphin_patch_g4be08_60fps", "60 FPS (Experimental)",
      "Runs play at 60 frames per second at the same game speed: the player, the camera and the "
      "picture move every frame, and enemies and effects are drawn in between their own. "
-     "Cutscenes stay at 30. Busy scenes need the CPU Clock Rate at 190%, which Auto "
+     "Cutscenes stay at 30. Busy scenes need the CPU Clock Rate at 200%, which Auto "
      "sets. Restart content to take effect.",
      COUNT(g4be08_60fps), PATCH_MANAGER_FAST_CPU},
     {g4be08_bodies, "dolphin_patch_g4be08_bodies", "Bodies Stay",
      "Enemies' bodies and the weapons they drop stay on the ground instead of fading away, "
-     "until the room is left. Many bodies need the CPU Clock Rate at 190%, which Auto sets. "
+     "until the room is left. Many bodies need the CPU Clock Rate at 200%, which Auto sets. "
      "Restart content to take effect.",
      COUNT(g4be08_bodies), PATCH_MANAGER_FAST_CPU},
     {g4be08_enhance, "dolphin_patch_g4be08_enhance", "Graphics Enhancements",
@@ -1906,7 +1906,7 @@ double patch_manager_cpu_clock(double clock)
     if (!(s_selected & (1u << i)))
       continue;
     if (flags & PATCH_MANAGER_FAST_CPU)
-      need = 1.9;
+      need = 2.0;
   }
   return need;
 }

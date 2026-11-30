@@ -14,7 +14,7 @@ extern "C" {
 /* The patch draws the game 16:9, so its picture goes out widescreen */
 #define PATCH_MANAGER_WIDESCREEN 1u
 /* The patch has the game do more each frame than the console's CPU has time for: the emulated
- * CPU's clock is 190% where its rate is left on Auto */
+ * CPU's clock is 200% where its rate is left on Auto */
 #define PATCH_MANAGER_FAST_CPU 2u
 
 /* The free memory below a GameCube executable, where a patch keeps code of its own: the
