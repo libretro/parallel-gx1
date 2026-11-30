@@ -1145,9 +1145,9 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002030u, 0x4BFFFE58u, 0x00000000u}, {0x80002034u, 0x4BFFFCECu, 0x00000000u},
     {0x80002038u, 0x48000DB8u, 0x00000000u}, {0x8000203Cu, 0x4BFFE0C4u, 0x00000000u},
     {0x80002040u, 0x480005A4u, 0x00000000u}, {0x80002044u, 0x48000E4Cu, 0x00000000u},
-    {0x80002048u, 0x48000850u, 0x00000000u}, {0x8000204Cu, 0x48000510u, 0x00000000u},
+    {0x80002048u, 0x48000850u, 0x00000000u}, {0x8000204Cu, 0x48000A24u, 0x00000000u},
     {0x80002050u, 0x480007A8u, 0x00000000u}, {0x80002054u, 0x48000680u, 0x00000000u},
-    {0x80002058u, 0x480006B0u, 0x00000000u}, {0x8000205Cu, 0x48000774u, 0x00000000u},
+    {0x80002058u, 0x480006B0u, 0x00000000u}, {0x8000205Cu, 0x48000500u, 0x00000000u},
     {0x80002060u, 0x48000220u, 0x00000000u}, {0x80002064u, 0x48000844u, 0x00000000u},
     {0x80002068u, 0x4BFFF88Cu, 0x00000000u}, {0x8000206Cu, 0x4800084Cu, 0x00000000u},
     {0x80002070u, 0x48000854u, 0x00000000u}, {0x80002074u, 0x480006C8u, 0x00000000u},
@@ -1339,17 +1339,15 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002544u, 0xD0080108u, 0x00000000u}, {0x80002548u, 0xC008010Cu, 0x00000000u},
     {0x8000254Cu, 0xC0280104u, 0x00000000u}, {0x80002550u, 0xEC0100BAu, 0x00000000u},
     {0x80002554u, 0xD008010Cu, 0x00000000u}, {0x80002558u, 0x4E800020u, 0x00000000u},
-    /* the loop's count: the field count at 0x80001FF8 always, the game's frame count, which
-     * enemies and effects pace themselves by, on every field but an added one */
-    {0x8000255Cu, 0x3D808000u, 0x00000000u}, {0x80002560u, 0x800C1FF8u, 0x00000000u},
-    {0x80002564u, 0x30000001u, 0x00000000u}, {0x80002568u, 0x900C1FF8u, 0x00000000u},
-    {0x8000256Cu, 0x818B5018u, 0x00000000u}, {0x80002570u, 0x758C0004u, 0x00000000u},
-    {0x80002574u, 0x4082001Cu, 0x00000000u}, {0x80002578u, 0x898B0020u, 0x00000000u},
-    {0x8000257Cu, 0x2C0C0003u, 0x00000000u}, {0x80002580u, 0x40820018u, 0x00000000u},
-    {0x80002584u, 0x818B0170u, 0x00000000u}, {0x80002588u, 0x2C0C0000u, 0x00000000u},
-    {0x8000258Cu, 0x4082000Cu, 0x00000000u}, {0x80002590u, 0x70000001u, 0x00000000u},
-    {0x80002594u, 0x4C820020u, 0x00000000u}, {0x80002598u, 0x912B51F0u, 0x00000000u},
-    {0x8000259Cu, 0x4E800020u, 0x00000000u},
+    /* the frame's set-up for drawing, with the in-between poses put in before it, once the
+     * field count has begun */
+    {0x8000255Cu, 0x7C0802A6u, 0x00000000u}, {0x80002560u, 0x9421FFE0u, 0x00000000u},
+    {0x80002564u, 0x90010024u, 0x00000000u}, {0x80002568u, 0x3D808000u, 0x00000000u},
+    {0x8000256Cu, 0x818C1FF8u, 0x00000000u}, {0x80002570u, 0x2C0C0000u, 0x00000000u},
+    {0x80002574u, 0x4182000Cu, 0x00000000u}, {0x80002578u, 0x39400000u, 0x00000000u},
+    {0x8000257Cu, 0x4BFFFADDu, 0x00000000u}, {0x80002580u, 0x481627ADu, 0x00000000u},
+    {0x80002584u, 0x80010024u, 0x00000000u}, {0x80002588u, 0x38210020u, 0x00000000u},
+    {0x8000258Cu, 0x7C0803A6u, 0x00000000u}, {0x80002590u, 0x4E800020u, 0x00000000u},
     /* a menu screen's models were drawn at in-between poses on the field before, and have
      * been put back: their vertices are made again, by the game's own call, for each model
      * of the list the screen keeps them in */
@@ -1444,12 +1442,6 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x800027BCu, 0x4082000Cu, 0x00000000u}, {0x800027C0u, 0xEDADF824u, 0x00000000u},
     {0x800027C4u, 0xED8CF824u, 0x00000000u}, {0x800027C8u, 0xED6B682Au, 0x00000000u},
     {0x800027CCu, 0x4E800020u, 0x00000000u},
-    /* the frame's set-up for drawing, with the in-between poses put in before it */
-    {0x800027D0u, 0x7C0802A6u, 0x00000000u}, {0x800027D4u, 0x9421FFE0u, 0x00000000u},
-    {0x800027D8u, 0x90010024u, 0x00000000u}, {0x800027DCu, 0x39400000u, 0x00000000u},
-    {0x800027E0u, 0x4BFFF879u, 0x00000000u}, {0x800027E4u, 0x48162549u, 0x00000000u},
-    {0x800027E8u, 0x80010024u, 0x00000000u}, {0x800027ECu, 0x38210020u, 0x00000000u},
-    {0x800027F0u, 0x7C0803A6u, 0x00000000u}, {0x800027F4u, 0x4E800020u, 0x00000000u},
     /* a looping motion a fraction past its last sequence frame: the engine takes the fraction
      * as the motion frame, the loop's start, one step before it counts the loop, which a whole
      * step never meets. At the player's half speed the last frame is held. */
@@ -1545,6 +1537,20 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002A5Cu, 0x481190D1u, 0x00000000u}, {0x80002A60u, 0x80010014u, 0x00000000u},
     {0x80002A64u, 0x38210010u, 0x00000000u}, {0x80002A68u, 0x7C0803A6u, 0x00000000u},
     {0x80002A6Cu, 0x4E800020u, 0x00000000u},
+    /* the loop's count: the field count at 0x80001FF8 always, the game's frame count, which
+     * enemies and effects pace themselves by, on every field but an added one. The field
+     * count begins at 3: a savestate made without the patch has 0 in every word a field is
+     * kept in, and no count from 3 on is one or two fields on from that */
+    {0x80002A70u, 0x3D808000u, 0x00000000u}, {0x80002A74u, 0x800C1FF8u, 0x00000000u},
+    {0x80002A78u, 0x30000001u, 0x00000000u}, {0x80002A7Cu, 0x2C000001u, 0x00000000u},
+    {0x80002A80u, 0x40820008u, 0x00000000u}, {0x80002A84u, 0x38000003u, 0x00000000u},
+    {0x80002A88u, 0x900C1FF8u, 0x00000000u}, {0x80002A8Cu, 0x818B5018u, 0x00000000u},
+    {0x80002A90u, 0x758C0004u, 0x00000000u}, {0x80002A94u, 0x4082001Cu, 0x00000000u},
+    {0x80002A98u, 0x898B0020u, 0x00000000u}, {0x80002A9Cu, 0x2C0C0003u, 0x00000000u},
+    {0x80002AA0u, 0x40820018u, 0x00000000u}, {0x80002AA4u, 0x818B0170u, 0x00000000u},
+    {0x80002AA8u, 0x2C0C0000u, 0x00000000u}, {0x80002AACu, 0x4082000Cu, 0x00000000u},
+    {0x80002AB0u, 0x70000001u, 0x00000000u}, {0x80002AB4u, 0x4C820020u, 0x00000000u},
+    {0x80002AB8u, 0x912B51F0u, 0x00000000u}, {0x80002ABCu, 0x4E800020u, 0x00000000u},
     /* the screen's flat pieces: the gauges, prompts and counters. They are stepped on the fields
      * the game always ran and drawn a field later, like the models. With r10 0, before a frame
      * is set up for drawing: each piece's matrix, corners and colour are kept in the frame's
