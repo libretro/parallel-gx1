@@ -93,6 +93,8 @@ struct Patch
   u32 num_entries;
   u32 cap_entries;
   bool enabled;
+  /* a built-in patch: its writes below the executable are code the game runs */
+  bool built_in;
 };
 
 static Patch* s_on_frame;
@@ -294,6 +296,7 @@ static void LoadBuiltInPatches(const char* game_id)
     patch.num_entries = source->num_writes;
     patch.cap_entries = source->num_writes;
     patch.enabled = true;
+    patch.built_in = true;
     PatchKeep(&patch);
   }
 }
@@ -328,6 +331,82 @@ void LoadPatches()
     Core::DisplayMessage("%" PRIu64 " cheat(s) enabled", (u64)enabled_cheat_count);
 }
 
+static bool IsLowMemory(u32 address)
+{
+  return address >= PATCH_MANAGER_LOW_MEMORY_BEGIN && address < PATCH_MANAGER_LOW_MEMORY_END;
+}
+
+/* Whether a function with its stack frame at sp, or one that called it, returns below the
+ * executable: each frame begins with the one above it, which holds the return address. */
+static bool StackIsInLowMemory(u32 sp)
+{
+  u32 depth;
+  for (depth = 0; depth < 64; depth++)
+  {
+    u32 above;
+    if (!PowerPC::MMU::HostIsRAMAddress(sp))
+      break;
+    above = PowerPC::MMU::HostRead<u32>(sp);
+    if (above <= sp || !PowerPC::MMU::HostIsRAMAddress(above + 4))
+      break;
+    if (IsLowMemory(PowerPC::MMU::HostRead<u32>(above + 4)))
+      return true;
+    sp = above;
+  }
+  return false;
+}
+
+/* The same for a context the console's OS saved: where it resumes, its link register and
+ * its stack. */
+static bool ContextIsInLowMemory(u32 context)
+{
+  if (!PowerPC::MMU::HostIsRAMAddress(context) || !PowerPC::MMU::HostIsRAMAddress(context + 0x19C))
+    return false;
+  return IsLowMemory(PowerPC::MMU::HostRead<u32>(context + 0x198)) ||
+         IsLowMemory(PowerPC::MMU::HostRead<u32>(context + 0x84)) ||
+         StackIsInLowMemory(PowerPC::MMU::HostRead<u32>(context + 4));
+}
+
+/* Whether the game is in the code a patch keeps below the executable, or is to return there:
+ * the CPU as it is, the context an interrupt left and each of the OS's threads, which begin
+ * with their context. */
+static bool IsInLowMemory()
+{
+  const auto& ppc_state = Core::System::GetInstance().GetPPCState();
+  u32 thread;
+  u32 count;
+
+  if (IsLowMemory(ppc_state.pc) || IsLowMemory(ppc_state.spr[SPR_LR]) ||
+      StackIsInLowMemory(ppc_state.gpr[1]))
+    return true;
+  if (ContextIsInLowMemory(PowerPC::MMU::HostRead<u32>(0x800000D4)))
+    return true;
+  thread = PowerPC::MMU::HostRead<u32>(0x800000DC);
+  for (count = 0; count < 64; count++)
+  {
+    if (!PowerPC::MMU::HostIsRAMAddress(thread) || !PowerPC::MMU::HostIsRAMAddress(thread + 0x2FC))
+      break;
+    if (ContextIsInLowMemory(thread))
+      return true;
+    thread = PowerPC::MMU::HostRead<u32>(thread + 0x2FC);
+  }
+  return false;
+}
+
+/* Whether a built-in patch's code below the executable is not the code in memory: a savestate
+ * of an earlier version of the patch, or the patch just turned on. */
+static bool HasOtherCode(const Patch* patch)
+{
+  u32 e;
+  for (e = 0; e < patch->num_entries; e++)
+  {
+    const PatchEntry* const entry = &patch->entries[e];
+    if (!entry->conditional && PowerPC::MMU::HostRead<u32>(entry->address) != entry->value)
+      return true;
+  }
+  return false;
+}
+
 static void ApplyPatches()
 {
   u32 p;
@@ -336,6 +415,10 @@ static void ApplyPatches()
     const Patch* const patch = &s_on_frame[p];
     u32 e;
     if (!patch->enabled)
+      continue;
+    /* The code is changed once the game is out of it: until then the patch is left as it is in
+     * memory, whole */
+    if (patch->built_in && HasOtherCode(patch) && IsInLowMemory())
       continue;
     for (e = 0; e < patch->num_entries; e++)
     {
