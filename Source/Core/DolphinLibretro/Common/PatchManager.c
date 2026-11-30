@@ -66,6 +66,9 @@
   {0x801EEA64u, 0x00000000u, 0x42600000u}, /* heat and deep water: */      \
   {0x8020CEE0u, 0x3B124925u, 0x3B430C5Au}, /* row 0, and their matrix */   \
   {0x8020CEE4u, 0x00000000u, 0xBE2B020Cu},                                 \
+  {0x8016CC50u, 0x38800000u, 0x38800038u}, /* a model that bends the */    \
+  {0x801EE6E4u, 0x00000000u, 0x42600000u}, /* picture, water in a hall: */ \
+  {0x801EE6D4u, 0xBF000000u, 0xBF2AAAABu}, /* row 0 and the full height */ \
   {0x80000ECCu, 0x3C608021u, 0x00000000u},                                 \
   {0x80000ED0u, 0x38633A0Cu, 0x00000000u},                                 \
   {0x80000ED4u, 0x8183004Cu, 0x00000000u},                                 \
