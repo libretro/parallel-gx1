@@ -18,8 +18,9 @@ extern "C" {
 #define PATCH_MANAGER_FAST_CPU 2u
 
 /* The free memory below a GameCube executable, where a patch keeps code of its own: the
- * exception vectors the console has none for, then where Gecko codes go */
-#define PATCH_MANAGER_LOW_MEMORY_BEGIN 0x80000900u
+ * gaps between the exception vectors and the vectors the console has none for, then where
+ * Gecko codes go */
+#define PATCH_MANAGER_LOW_MEMORY_BEGIN 0x80000100u
 #define PATCH_MANAGER_GECKO_BEGIN 0x80001800u
 #define PATCH_MANAGER_LOW_MEMORY_END 0x80003000u
 

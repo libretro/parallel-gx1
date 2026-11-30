@@ -240,6 +240,28 @@ static const patch_manager_write_t g4be08_no_letterbox[] = {G4BE08_NO_LETTERBOX}
  * r12 and cr0, free there; one that takes a call's place uses what a call may. */
 static const patch_manager_write_t g4be08_60fps[] = {
     /* the routines that do not fit above the branches */
+    /* the move begins by setting how far from the camera the pieces are drawn, from the
+     * camera's angle of view, and a scope changes the angle every field: on a field the move
+     * is left out the distance is set, 240 over the tangent of half the angle */
+    {0x80000198u, 0x7C0802A6u, 0x00000000u}, {0x8000019Cu, 0x9421FFF0u, 0x00000000u},
+    {0x800001A0u, 0x90010014u, 0x00000000u}, {0x800001A4u, 0xC02C0134u, 0x00000000u},
+    {0x800001A8u, 0x3D20801Fu, 0x00000000u}, {0x800001ACu, 0xC009C044u, 0x00000000u},
+    {0x800001B0u, 0xEC210032u, 0x00000000u}, {0x800001B4u, 0xC009C048u, 0x00000000u},
+    {0x800001B8u, 0xEC210032u, 0x00000000u}, {0x800001BCu, 0x4805EC71u, 0x00000000u},
+    {0x800001C0u, 0x3D20801Fu, 0x00000000u}, {0x800001C4u, 0xC809C050u, 0x00000000u},
+    {0x800001C8u, 0xFC000824u, 0x00000000u}, {0x800001CCu, 0xFC000018u, 0x00000000u},
+    {0x800001D0u, 0xFC000050u, 0x00000000u}, {0x800001D4u, 0x3D20802Bu, 0x00000000u},
+    {0x800001D8u, 0xD0091768u, 0x00000000u}, {0x800001DCu, 0x80010014u, 0x00000000u},
+    {0x800001E0u, 0x38210010u, 0x00000000u}, {0x800001E4u, 0x7C0803A6u, 0x00000000u},
+    {0x800001E8u, 0x4E800020u, 0x00000000u},
+    /* the call of the flat pieces' move, made on the fields the game always ran */
+    {0x80000298u, 0x818D8B00u, 0x00000000u}, {0x8000029Cu, 0x896C0020u, 0x00000000u},
+    {0x800002A0u, 0x2C0B0003u, 0x00000000u}, {0x800002A4u, 0x40820020u, 0x00000000u},
+    {0x800002A8u, 0x816C0170u, 0x00000000u}, {0x800002ACu, 0x2C0B0000u, 0x00000000u},
+    {0x800002B0u, 0x40820014u, 0x00000000u}, {0x800002B4u, 0x3D608000u, 0x00000000u},
+    {0x800002B8u, 0x816B1FF8u, 0x00000000u}, {0x800002BCu, 0x716B0001u, 0x00000000u},
+    {0x800002C0u, 0x40820008u, 0x00000000u}, {0x800002C4u, 0x4E800420u, 0x00000000u},
+    {0x800002C8u, 0x48001E24u, 0x00000000u},
     /* the screen's flat pieces: the gauges, prompts and counters. They are stepped on the fields
      * the game always ran and drawn a field later, like the models. With r10 0, before a frame
      * is set up for drawing: each piece's matrix, corners and colour are kept in the frame's
@@ -946,6 +968,7 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x800020D0u, 0x48000D04u, 0x00000000u}, {0x800020D4u, 0x4BFFFEB8u, 0x00000000u},
     {0x800020D8u, 0x48000990u, 0x00000000u}, {0x800020DCu, 0x4BFFF624u, 0x00000000u},
     {0x800020E0u, 0x4BFFF344u, 0x00000000u}, {0x800020E4u, 0x4BFFF2B4u, 0x00000000u},
+    {0x800020E8u, 0x4BFFE1B0u, 0x00000000u}, {0x800020ECu, 0x4BFFE0ACu, 0x00000000u},
     /* calls made only on the fields the game always ran them on: each puts the function
      * its hook replaced in CTR and goes on to the routine that makes the call or leaves it out */
     {0x80002100u, 0x3D808011u, 0x00000000u}, {0x80002104u, 0x618C8F68u, 0x00000000u},
@@ -961,7 +984,7 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002150u, 0x3D80800Bu, 0x00000000u}, {0x80002154u, 0x618CF338u, 0x00000000u},
     {0x80002158u, 0x7D8903A6u, 0x00000000u}, {0x8000215Cu, 0x4BFFFF20u, 0x00000000u},
     {0x80002160u, 0x3D808011u, 0x00000000u}, {0x80002164u, 0x618CAB48u, 0x00000000u},
-    {0x80002168u, 0x7D8903A6u, 0x00000000u}, {0x8000216Cu, 0x4BFFFF10u, 0x00000000u},
+    {0x80002168u, 0x7D8903A6u, 0x00000000u}, {0x8000216Cu, 0x4BFFFF7Cu, 0x00000000u},
     /* the flat pieces put back */
     {0x80002170u, 0x3D008000u, 0x00000000u}, {0x80002174u, 0x80E82FECu, 0x00000000u},
     {0x80002178u, 0x2C070000u, 0x00000000u}, {0x8000217Cu, 0x4C800020u, 0x00000000u},
