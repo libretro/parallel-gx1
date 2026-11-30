@@ -58,9 +58,14 @@
   {0x801EA458u, 0xBF000000u, 0xBF2AAAABu}, /* and map the full height */   \
   {0x801EA01Cu, 0x00000000u, 0x42600000u}, /* an effect that bends the */  \
   {0x801EA034u, 0xBF000000u, 0xBF2AAAABu}, /* picture: the same two */     \
+  {0x80204C0Cu, 0x3B124925u, 0x3B430C5Au}, /* and the matrix it reads */   \
+  {0x80204C10u, 0x00000000u, 0xBE2B020Cu}, /* the picture back with */     \
   {0x800FDA14u, 0x38800000u, 0x38800038u}, /* still water: row 0 */       \
   {0x801EA28Cu, 0x00000000u, 0x42600000u},                                 \
   {0x801EA2A8u, 0xBF000000u, 0xBF2AAAABu}, /* and the full height */       \
+  {0x801EEA64u, 0x00000000u, 0x42600000u}, /* heat and deep water: */      \
+  {0x8020CEE0u, 0x3B124925u, 0x3B430C5Au}, /* row 0, and their matrix */   \
+  {0x8020CEE4u, 0x00000000u, 0xBE2B020Cu},                                 \
   {0x80000ECCu, 0x3C608021u, 0x00000000u},                                 \
   {0x80000ED0u, 0x38633A0Cu, 0x00000000u},                                 \
   {0x80000ED4u, 0x8183004Cu, 0x00000000u},                                 \
