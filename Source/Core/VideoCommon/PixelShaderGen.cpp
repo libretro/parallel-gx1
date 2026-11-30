@@ -1742,13 +1742,23 @@ bool pb_fragment_body(struct ps_build* p, struct rslc_var* fin, struct rslc_var*
     {
       u32 texcoord = uid_data->GetTevindirefCoord(i);
       const u32 texmap = uid_data->GetTevindirefMap(i);
+      /* offsets with a bias on all three hold the lie of a surface, a model's bump map: a
+       * pattern of the model's, not of the console's pixels */
+      bool surface = true;
+      u32 n;
       // Quirk: when the tex coord is not less than the number of tex gens (i.e. the tex coord
       // does not exist), then tex coord 0 is used (though sometimes glitchy effects happen on
       // console). This affects the Mario portrait in Luigi's Mansion, where the developers forgot
       // to set the number of tex gens to 2 (bug 11462).
       if (texcoord >= uid_data->genMode_numtexgens)
         texcoord = 0;
-      if (p->host_config->above_native)
+      for (n = 0; n < num_stages; n++)
+      {
+        const TevStageIndirect ti{.hex = uid_data->stagehash[n].tevind};
+        if (ti.IsActive() && ti.bt == i && ti.bias != IndTexBias::STU)
+          surface = false;
+      }
+      if (p->host_config->above_native && !surface)
       {
         struct rslc_var* shift = rslc_b_local(
             sb->b, ind_shift_names[i], sb->i[2],
@@ -1759,7 +1769,8 @@ bool pb_fragment_body(struct ps_build* p, struct rslc_var* fin, struct rslc_var*
             false);
         sb_set(sb, pb_r(p, p->tempcoord),
                sb_bin(sb, RSLC_B_SHR,
-                      sb_ind_coord(sb, p->fixpoint_uv[texcoord], shift, p->c.ps[PSU_EFBSCALE], i),
+                      sb_ind_coord(sb, p->fixpoint_uv[texcoord], shift,
+                                   p->c.ps[PSU_EFBSCALE], 0, i),
                       pb_r(p, shift)));
       }
       else

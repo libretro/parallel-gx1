@@ -939,7 +939,8 @@ void up_blend_leaf(const struct up_build* u, u32 i, const void* ctx)
 
 /* LookupIndirectTexture: indcoord from the indirect stage bt, in a block of its own */
 void up_lookup_indirect(const struct up_build* u, struct rslc_var* indcoord, struct rslc_var* bt,
-                        struct rslc_var* layer, struct rslc_var* const* fixpoint_uv)
+                        struct rslc_var* bias, struct rslc_var* layer,
+                        struct rslc_var* const* fixpoint_uv)
 {
   const struct shader_build* sb = u->sb;
   struct rslc_var *iref, *texcoord, *texmap, *uv, *shift;
@@ -972,7 +973,9 @@ void up_lookup_indirect(const struct up_build* u, struct rslc_var* indcoord, str
                                        INDSCALE("xy"), INDSCALE("zw")),
                          false);
     sb_set(sb, up_r(sb, uv),
-           sb_bin(sb, RSLC_B_SHR, sb_ind_coord(sb, uv, shift, u->c.ps[PSU_EFBSCALE], 0),
+           sb_bin(sb, RSLC_B_SHR,
+                  sb_ind_coord(sb, uv, shift, u->c.ps[PSU_EFBSCALE],
+                               sb_bin(sb, RSLC_B_EQ, up_r(sb, bias), sb_u(sb, 7)), 0),
                   up_r(sb, shift)));
   }
   else
@@ -1093,7 +1096,7 @@ void up_texturing(const struct up_build* u, struct rslc_var* s, struct rslc_var*
     struct rslc_var* indcoord = rslc_b_local(sb->b, "indcoord", sb->i[3], 0, false);
     struct rslc_var *mtxidx, *shift;
     uint32_t body, mtx_then;
-    up_lookup_indirect(u, indcoord, bt, layer, fixpoint_uv);
+    up_lookup_indirect(u, indcoord, bt, bias, layer, fixpoint_uv);
     rslc_b_stmt(sb->b,
                 rslc_b_if(sb->b, sb_bin(sb, RSLC_B_NE, up_r(sb, bs), sb_u(sb, 0)),
                           up_set_stmt(sb, sb_mem(sb, up_r(sb, s), ST_ALPHA_BUMP),

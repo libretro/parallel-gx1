@@ -95,9 +95,12 @@ bool sb_do(const struct shader_build *sb, uint32_t e);
  * of offsets drawn smaller than it is gives each of the console's pixels one texel, and the
  * picture is made of that: with more pixels drawn than the console has, each reads the
  * coordinate at the center of the console's pixel it is in. A texture drawn larger than it is,
- * and any drawn at the console's size, is read at `coord`. `n` names the locals: 0 to 9. */
+ * and any drawn at the console's size, is read at `coord`; so is one `surface` says holds the
+ * lie of a surface, a bool expression or 0 for none: its pattern is the model's, as fine as
+ * the pixels drawn. `n` names the locals: 0 to 9. */
 uint32_t sb_ind_coord(const struct shader_build *sb, const struct rslc_var *coord,
-      const struct rslc_var *shift, const struct rslc_var *efb_scale, unsigned n);
+      const struct rslc_var *shift, const struct rslc_var *efb_scale, uint32_t surface,
+      unsigned n);
 
 #ifdef __cplusplus
 }

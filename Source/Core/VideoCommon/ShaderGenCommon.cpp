@@ -128,6 +128,9 @@ std::string GetDiskShaderCacheFileName(APIType api_type, const char* type, bool 
     char suffix[16];
     snprintf(suffix, sizeof(suffix), "-%06X", static_cast<unsigned>(host_config.bits));
     filename += suffix;
+    /* which shaders the same settings make: raised when the generators change what they
+     * write, so that a cache of the old ones is left behind */
+    filename += "-g2";
 
 #if defined(__WEBOS__)
     // The webOS core option toggles binding layout, which changes the

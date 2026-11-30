@@ -210,11 +210,12 @@ static struct rslc_var *sb_ind_local(const struct shader_build *sb, const char *
 }
 
 uint32_t sb_ind_coord(const struct shader_build *sb, const struct rslc_var *coord,
-      const struct rslc_var *shift, const struct rslc_var *efb_scale, unsigned n)
+      const struct rslc_var *shift, const struct rslc_var *efb_scale, uint32_t surface,
+      unsigned n)
 {
    static const char *const axes[2] = {"x", "y"};
    struct rslc_var *uv, *dx, *dy, *nat, *off, *step;
-   uint32_t         at, coarse[2];
+   uint32_t         at, coarse[2], snap;
    unsigned         k;
 
    uv  = sb_ind_local(sb, "ind_uv", n, sb_con(sb, sb->f[2], 1, sb_ref(sb, coord)));
@@ -253,11 +254,12 @@ uint32_t sb_ind_coord(const struct shader_build *sb, const struct rslc_var *coor
             sb_con(sb, sb->f[1], 1,
                   sb_bin(sb, RSLC_B_SHL, sb_i(sb, 128),
                         sb_swz(sb, sb_ref(sb, shift), axes[k]))));
-   return rslc_b_select(sb->b,
-         sb_bin(sb, RSLC_B_AND,
-               sb_bin(sb, RSLC_B_LT, sb_swz(sb, sb_ref(sb, efb_scale), "x"), sb_f(sb, 0.75)),
-               sb_bin(sb, RSLC_B_OR, coarse[0], coarse[1])),
-         at, sb_ref(sb, coord));
+   snap = sb_bin(sb, RSLC_B_AND,
+         sb_bin(sb, RSLC_B_LT, sb_swz(sb, sb_ref(sb, efb_scale), "x"), sb_f(sb, 0.75)),
+         sb_bin(sb, RSLC_B_OR, coarse[0], coarse[1]));
+   if (surface)
+      snap = sb_bin(sb, RSLC_B_AND, snap, sb_un(sb, RSLC_B_NOT, surface));
+   return rslc_b_select(sb->b, snap, at, sb_ref(sb, coord));
 }
 
 bool sb_set(const struct shader_build *sb, uint32_t l, uint32_t r)
