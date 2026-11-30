@@ -330,8 +330,7 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80000CC8u, 0x2C050000u, 0x00000000u}, {0x80000CCCu, 0x41820010u, 0x00000000u},
     {0x80000CD0u, 0xEC00082Au, 0x00000000u}, {0x80000CD4u, 0xEC0000B2u, 0x00000000u},
     {0x80000CD8u, 0xD0030000u, 0x00000000u}, {0x80000CDCu, 0x4200FFE0u, 0x00000000u},
-    {0x80000CE0u, 0x80010014u, 0x00000000u}, {0x80000CE4u, 0x38210010u, 0x00000000u},
-    {0x80000CE8u, 0x7C0803A6u, 0x00000000u}, {0x80000CECu, 0x4E800020u, 0x00000000u},
+    {0x80000CE0u, 0x480013F0u, 0x00000000u},
     /* the effects' particles, with the pass's r10: each is set back half of its speed, its
      * size half of its growth and its angle half of its turn, and put back from a copy kept
      * in the frame's primitive buffer, at 0x80001FDC. One with no speed that has moved, a fly
@@ -545,6 +544,21 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x800016E0u, 0xFC001800u, 0x00000000u}, {0x800016E4u, 0x4181000Cu, 0x00000000u},
     {0x800016E8u, 0x4200FFE8u, 0x00000000u}, {0x800016ECu, 0x38A00001u, 0x00000000u},
     {0x800016F0u, 0x480009C0u, 0x00000000u},
+    /* after the camera's move, on an added field: the enemy's camera is the one it gave on
+     * the field before, as kept: what moved it again, a smoothing or a boat's own step, is
+     * left out, and it goes with the enemy, which is drawn a field late */
+    {0x80001798u, 0x3D608000u, 0x00000000u}, {0x8000179Cu, 0x818B1FF8u, 0x00000000u},
+    {0x800017A0u, 0x71800001u, 0x00000000u}, {0x800017A4u, 0x41820050u, 0x00000000u},
+    {0x800017A8u, 0x814B1FD8u, 0x00000000u}, {0x800017ACu, 0x2C0A0000u, 0x00000000u},
+    {0x800017B0u, 0x41820040u, 0x00000000u}, {0x800017B4u, 0x812B2FA4u, 0x00000000u},
+    {0x800017B8u, 0x7C0A4800u, 0x00000000u}, {0x800017BCu, 0x40820034u, 0x00000000u},
+    {0x800017C0u, 0x810B2FA8u, 0x00000000u}, {0x800017C4u, 0x39080001u, 0x00000000u},
+    {0x800017C8u, 0x7C086000u, 0x00000000u}, {0x800017CCu, 0x40820024u, 0x00000000u},
+    {0x800017D0u, 0x80ED8B00u, 0x00000000u}, {0x800017D4u, 0x38670114u, 0x00000000u},
+    {0x800017D8u, 0x388B2F88u, 0x00000000u}, {0x800017DCu, 0x38000006u, 0x00000000u},
+    {0x800017E0u, 0x7C0903A6u, 0x00000000u}, {0x800017E4u, 0x84040004u, 0x00000000u},
+    {0x800017E8u, 0x94030004u, 0x00000000u}, {0x800017ECu, 0x4200FFF8u, 0x00000000u},
+    {0x800017F0u, 0x480008E0u, 0x00000000u}, {0x800017F4u, 0x480008B8u, 0x00000000u},
     /* the fades, stepped and drawn by one call. On an added field each fade under way is given
      * twice its steps and put at the odd one between the last drawn and the next, the call is
      * made, to draw them half a step on, and what it stepped is put back */
@@ -845,7 +859,8 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x800020B0u, 0x4BFFEBE8u, 0x00000000u}, {0x800020B4u, 0x48000C84u, 0x00000000u},
     {0x800020B8u, 0x48000574u, 0x00000000u}, {0x800020BCu, 0x48000150u, 0x00000000u},
     {0x800020C0u, 0x4BFFFE08u, 0x00000000u}, {0x800020C4u, 0x4BFFFE0Cu, 0x00000000u},
-    {0x800020C8u, 0x48000D0Cu, 0x00000000u}, {0x800020CCu, 0x4BFFF2CCu, 0x00000000u},
+    {0x800020C8u, 0x4BFFF6D0u, 0x00000000u}, {0x800020CCu, 0x4BFFF2CCu, 0x00000000u},
+    {0x800020D0u, 0x48000D04u, 0x00000000u},
     /* calls made only on the fields the game always ran them on: each puts the function
      * its hook replaced in CTR and goes on to the routine that makes the call or leaves it out */
     {0x80002100u, 0x3D808011u, 0x00000000u}, {0x80002104u, 0x618C8F68u, 0x00000000u},
@@ -1306,23 +1321,22 @@ static const patch_manager_write_t g4be08_60fps[] = {
     {0x80002DC0u, 0x38840010u, 0x00000000u}, {0x80002DC4u, 0x4200FFDCu, 0x00000000u},
     {0x80002DC8u, 0x80010010u, 0x00000000u}, {0x80002DCCu, 0x7C0803A6u, 0x00000000u},
     {0x80002DD0u, 0x4E800020u, 0x00000000u},
-    /* after the camera's move, on an added field: the enemy's camera is the one it gave on
-     * the field before, as kept: what moved it again, a smoothing or a boat's own step, is
-     * left out, and it goes with the enemy, which is drawn a field late */
-    {0x80002DD4u, 0x3D608000u, 0x00000000u}, {0x80002DD8u, 0x818B1FF8u, 0x00000000u},
-    {0x80002DDCu, 0x71800001u, 0x00000000u}, {0x80002DE0u, 0x4182005Cu, 0x00000000u},
-    {0x80002DE4u, 0x814B1FD8u, 0x00000000u}, {0x80002DE8u, 0x2C0A0000u, 0x00000000u},
-    {0x80002DECu, 0x41820040u, 0x00000000u}, {0x80002DF0u, 0x812B2FA4u, 0x00000000u},
-    {0x80002DF4u, 0x7C0A4800u, 0x00000000u}, {0x80002DF8u, 0x40820034u, 0x00000000u},
-    {0x80002DFCu, 0x810B2FA8u, 0x00000000u}, {0x80002E00u, 0x39080001u, 0x00000000u},
-    {0x80002E04u, 0x7C086000u, 0x00000000u}, {0x80002E08u, 0x40820024u, 0x00000000u},
-    {0x80002E0Cu, 0x80ED8B00u, 0x00000000u}, {0x80002E10u, 0x38670114u, 0x00000000u},
-    {0x80002E14u, 0x388B2F88u, 0x00000000u}, {0x80002E18u, 0x38000006u, 0x00000000u},
-    {0x80002E1Cu, 0x7C0903A6u, 0x00000000u}, {0x80002E20u, 0x84040004u, 0x00000000u},
-    {0x80002E24u, 0x94030004u, 0x00000000u}, {0x80002E28u, 0x4200FFF8u, 0x00000000u},
-    {0x80002E2Cu, 0x80010014u, 0x00000000u}, {0x80002E30u, 0x38210010u, 0x00000000u},
-    {0x80002E34u, 0x7C0803A6u, 0x00000000u}, {0x80002E38u, 0x4E800020u, 0x00000000u},
-    {0x80002E3Cu, 0x4BFFF270u, 0x00000000u},
+    /* the camera's move ends by making the view from the camera: where the camera was
+     * changed after it, the view is made again from what it is now, as the move makes it */
+    {0x80002DD4u, 0x806D8B00u, 0x00000000u}, {0x80002DD8u, 0x38830124u, 0x00000000u},
+    {0x80002DDCu, 0x38630118u, 0x00000000u}, {0x80002DE0u, 0x3D808007u, 0x00000000u},
+    {0x80002DE4u, 0x618C3FC0u, 0x00000000u}, {0x80002DE8u, 0x7D8903A6u, 0x00000000u},
+    {0x80002DECu, 0x4E800421u, 0x00000000u}, {0x80002DF0u, 0x806D8B00u, 0x00000000u},
+    {0x80002DF4u, 0xD0230168u, 0x00000000u}, {0x80002DF8u, 0x38830118u, 0x00000000u},
+    {0x80002DFCu, 0x38A30138u, 0x00000000u}, {0x80002E00u, 0x38C30124u, 0x00000000u},
+    {0x80002E04u, 0x386300A4u, 0x00000000u}, {0x80002E08u, 0x3D808007u, 0x00000000u},
+    {0x80002E0Cu, 0x618C3860u, 0x00000000u}, {0x80002E10u, 0x7D8903A6u, 0x00000000u},
+    {0x80002E14u, 0x4E800421u, 0x00000000u}, {0x80002E18u, 0x3C608029u, 0x00000000u},
+    {0x80002E1Cu, 0x3863E238u, 0x00000000u}, {0x80002E20u, 0x3D808016u, 0x00000000u},
+    {0x80002E24u, 0x618CF620u, 0x00000000u}, {0x80002E28u, 0x7D8903A6u, 0x00000000u},
+    {0x80002E2Cu, 0x4E800421u, 0x00000000u}, {0x80002E30u, 0x80010014u, 0x00000000u},
+    {0x80002E34u, 0x38210010u, 0x00000000u}, {0x80002E38u, 0x7C0803A6u, 0x00000000u},
+    {0x80002E3Cu, 0x4E800020u, 0x00000000u},
     /* a looping motion a fraction past its last sequence frame: the engine takes the fraction
      * as the motion frame, the loop's start, one step before it counts the loop, which a whole
      * step never meets. At the player's half speed the last frame is held. */
