@@ -99,6 +99,8 @@ double g_core_refresh_rate{0};
 // Reset per game (see retro_run): the first refresh-rate settle after boot must not
 // trigger a mode-family reinit, only a real in-game 50<->60 switch should.
 static bool s_refresh_rate_settled = false;
+// The rate the frontend paces by: what it was last given with the AV info
+static double s_frontend_fps = 0.0;
 extern void reload_cheats_from_ini();
 extern unsigned msg_interface_version;
 
@@ -286,6 +288,15 @@ void retro_get_system_av_info(retro_system_av_info* info)
   double fps = system.GetVideoInterface().GetTargetRefreshRate();
   if (fps <= 0.0)
     fps = (retro_get_region() == RETRO_REGION_NTSC) ? (60.0 / 1.001) : 50.0;
+  // Before the game runs the console has no fields yet: a patch that changes how many it has
+  // a second gives the rate it will run at
+  if (!Libretro::g_emuthread_launched)
+  {
+    const double rate = patch_manager_field_rate();
+    if (rate != 1.0)
+      fps = ((retro_get_region() == RETRO_REGION_NTSC) ? (60.0 / 1.001) : 50.0) * rate;
+    Libretro::s_frontend_fps = fps;
+  }
   info->timing.fps = fps;
   info->timing.sample_rate = Libretro::Audio::GetSampleRate();
 }
@@ -503,15 +514,19 @@ void retro_run(void)
     retro_system_av_info info;
     retro_get_system_av_info(&info);
 
-    // 50<->60 switch needs a new CRT mode family: only SET_SYSTEM_AV_INFO carries
-    // the fps switchres uses, then SET_GEOMETRY rebuilds the surface its reinit drops.
+    // A rate other than the one the frontend paces by, a 50<->60 switch or a savestate of
+    // another rate, needs SET_SYSTEM_AV_INFO: only that carries the fps, which switchres
+    // uses too; then SET_GEOMETRY rebuilds the surface its reinit drops.
     // First settle after boot keeps the initial mode, so geometry-only (no reinit flash).
-    const bool crosses_50_60 =
-      Libretro::s_refresh_rate_settled && ((old_rate > 55.0) != (new_rate > 55.0));
+    const bool new_fps =
+      Libretro::s_refresh_rate_settled && fabs(new_rate - Libretro::s_frontend_fps) > 1.0;
     Libretro::s_refresh_rate_settled = true;
 
-    if (crosses_50_60)
+    if (new_fps)
+    {
+      Libretro::s_frontend_fps = new_rate;
       Libretro::environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
+    }
     Libretro::environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &info);
   }
 
