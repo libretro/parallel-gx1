@@ -262,7 +262,12 @@ static void SelectGamePatches(const BootParameters& boot_params)
   for (i = 0; i < game->num_patches && i < 32; i++)
   {
     const patch_manager_patch_t* const patch = &game->patches[i];
-    if (!Libretro::GetOption<bool>(patch->key, false))
+    if (!patch->value)
+    {
+      if (!Libretro::GetOption<bool>(patch->key, false))
+        continue;
+    }
+    else if (strcmp(Libretro::GetOption<const char*>(patch->key, "disabled"), patch->value))
       continue;
     enabled |= 1u << i;
     if (patch->flags & PATCH_MANAGER_WIDESCREEN)
@@ -274,6 +279,11 @@ static void SelectGamePatches(const BootParameters& boot_params)
         Libretro::GetOption<double>(Libretro::Options::core::CPU_CLOCK_RATE, 0.0));
     Config::SetCurrent(Config::MAIN_OVERCLOCK, static_cast<float>(clock));
     Config::SetCurrent(Config::MAIN_OVERCLOCK_ENABLE, clock != 1.0);
+  }
+  {
+    const double rate = patch_manager_field_rate();
+    Config::SetCurrent(Config::MAIN_VI_OVERCLOCK, static_cast<float>(rate));
+    Config::SetCurrent(Config::MAIN_VI_OVERCLOCK_ENABLE, rate != 1.0);
   }
 }
 

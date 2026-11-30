@@ -35,7 +35,10 @@ typedef struct patch_manager_write
   uint32_t original;
 } patch_manager_write_t;
 
-/* An enhancement the user turns on with its core option, read at boot */
+/* An enhancement the user turns on with its core option, read at boot. Patches that follow
+ * one another with one key are one option, named and described by the first: each is on with
+ * its own value of it, "enabled" where value is NULL, which the frontend shows as
+ * value_label where that is not NULL. */
 typedef struct patch_manager_patch
 {
   const patch_manager_write_t *writes;
@@ -44,6 +47,10 @@ typedef struct patch_manager_patch
   const char *info;
   unsigned num_writes;
   unsigned flags;
+  const char *value;
+  const char *value_label;
+  /* The console's fields a second the patch is made for, 0 for its own 60 */
+  unsigned fields;
 } patch_manager_patch_t;
 
 typedef struct patch_manager_game
@@ -66,6 +73,9 @@ uint32_t patch_manager_selected(const char *game_id, const patch_manager_game_t 
 /* The emulated CPU's clock, 1 for 100%: clock, the core option's rate, or with 0 for Auto the
  * rate the patches turned on need */
 double patch_manager_cpu_clock(double clock);
+
+/* How many times the console's own fields a second the patches turned on need: 1 for none */
+double patch_manager_field_rate(void);
 
 /* Where the code of the patches turned on for the game begins in the memory Gecko codes go
  * in, which they fill from the other end; 0 when the patches keep none there */

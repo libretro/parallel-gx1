@@ -1635,6 +1635,8 @@ void SetPatchOptions(const struct patch_manager_game* game)
   const size_t num_cats = sizeof(option_cats) / sizeof(option_cats[0]) - 1;
   struct retro_core_options_v2 options;
   unsigned version = 0;
+  unsigned num_defs = 0;
+  unsigned num_values = 0;
   unsigned i;
 
   if (!game || !game->num_patches || !environ_cb ||
@@ -1652,18 +1654,33 @@ void SetPatchOptions(const struct patch_manager_game* game)
   for (i = 0; i < game->num_patches; i++)
   {
     const patch_manager_patch_t* const patch = &game->patches[i];
-    retro_core_option_v2_definition* const def = &s_patch_defs[OPTION_COUNT + i];
+    retro_core_option_v2_definition* def = &s_patch_defs[OPTION_COUNT + num_defs];
 
+    /* another value of the option before it */
+    if (i && !strcmp(patch->key, game->patches[i - 1].key))
+    {
+      def--;
+      if (num_values + 1 < RETRO_NUM_CORE_OPTION_VALUES_MAX)
+      {
+        def->values[num_values].value = patch->value;
+        def->values[num_values].label = patch->value_label;
+        num_values++;
+      }
+      continue;
+    }
     memset(def, 0, sizeof(*def));
     def->key = patch->key;
     def->desc = patch->label;
     def->info = patch->info;
     def->category_key = CATEGORY_PATCHES;
     def->values[0].value = "disabled";
-    def->values[1].value = "enabled";
+    def->values[1].value = patch->value ? patch->value : "enabled";
+    def->values[1].label = patch->value_label;
     def->default_value = "disabled";
+    num_values = 2;
+    num_defs++;
   }
-  memset(&s_patch_defs[OPTION_COUNT + game->num_patches], 0, sizeof(*s_patch_defs));
+  memset(&s_patch_defs[OPTION_COUNT + num_defs], 0, sizeof(*s_patch_defs));
 
   memcpy(s_patch_cats, option_cats, num_cats * sizeof(*s_patch_cats));
   s_patch_cats[num_cats].key = CATEGORY_PATCHES;
