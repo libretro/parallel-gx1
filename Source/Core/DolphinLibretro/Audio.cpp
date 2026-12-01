@@ -28,20 +28,10 @@ double GetSampleRate()
   return s_reported_rate;
 }
 
-void PushFields()
+static void PushSealed()
 {
   const int16_t* samples;
   unsigned frames;
-  const unsigned divisor = field_audio_output_divisor();
-
-  /* The output is the DSP's DMA stream at its own rate, so a game switching that rate changes
-   * what the frontend resamples from. */
-  if (divisor && RateOf(divisor) != s_reported_rate)
-  {
-    retro_system_av_info info;
-    retro_get_system_av_info(&info);
-    environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
-  }
 
   while (field_audio_take(&samples, &frames))
   {
@@ -56,6 +46,32 @@ void PushFields()
     }
     field_audio_release();
   }
+}
+
+bool PushFieldsEarly()
+{
+  const unsigned divisor = field_audio_output_divisor();
+
+  /* A new rate is told with the video driver set up again, which is for the end of the run */
+  if (divisor && RateOf(divisor) != s_reported_rate)
+    return false;
+  PushSealed();
+  return true;
+}
+
+void PushFields()
+{
+  const unsigned divisor = field_audio_output_divisor();
+
+  /* The output is the DSP's DMA stream at its own rate, so a game switching that rate changes
+   * what the frontend resamples from. */
+  if (divisor && RateOf(divisor) != s_reported_rate)
+  {
+    retro_system_av_info info;
+    retro_get_system_av_info(&info);
+    environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
+  }
+  PushSealed();
 }
 }  // namespace Audio
 }  // namespace Libretro

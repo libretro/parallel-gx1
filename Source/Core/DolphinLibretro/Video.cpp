@@ -6,6 +6,8 @@
 #include "DolphinLibretro/Output.h"
 #include "DolphinLibretro/Video.h"
 
+#include "AudioCommon/FieldAudio.h"
+
 #include <cassert>
 #include <stdio.h>
 #include <string.h>
@@ -883,6 +885,12 @@ static void GpuThreadMain(void* data)
   retro_eventcount_notify(&s_gpu_from_gpu);
 }
 
+/* CPU thread: a field's audio is ready, which the frontend's thread may be waiting past */
+static void GpuThreadAudioSealed(void)
+{
+  retro_eventcount_notify(&s_gpu_from_gpu);
+}
+
 bool GpuThreadWanted()
 {
   return s_gpu_wanted;
@@ -907,6 +915,7 @@ void GpuThreadEnsure()
       return;
     }
     s_gpu_events_ready = true;
+    field_audio_set_sealed_hook(GpuThreadAudioSealed);
   }
   retro_atomic_store_release_int(&s_gpu_quit, 0);
   retro_atomic_store_release_int(&s_gpu_park, 0);
@@ -928,7 +937,19 @@ void GpuThreadStop()
   VideoCommon::g_frontend_takes_frames = false;
 }
 
-bool GpuThreadWaitField(int64_t wedge_us)
+/* The field has ended, the thread is going, or there is audio the caller asked to be woken for */
+static bool GpuThreadWaitOver(bool (*audio)(void))
+{
+  const int16_t* samples;
+  unsigned frames;
+
+  if (retro_atomic_load_acquire_int(&s_gpu_fields) != s_gpu_fields_seen ||
+      retro_atomic_load_acquire_int(&s_gpu_quit))
+    return true;
+  return audio && field_audio_take(&samples, &frames);
+}
+
+bool GpuThreadWaitField(int64_t wedge_us, bool (*audio)(void))
 {
   int fields;
 
@@ -937,20 +958,28 @@ bool GpuThreadWaitField(int64_t wedge_us)
   for (;;)
   {
     int key;
-    if (retro_atomic_load_acquire_int(&s_gpu_fields) != s_gpu_fields_seen ||
-        retro_atomic_load_acquire_int(&s_gpu_quit))
-      break;
-    key = retro_eventcount_prepare_wait(&s_gpu_from_gpu);
-    if (retro_atomic_load_acquire_int(&s_gpu_fields) != s_gpu_fields_seen ||
-        retro_atomic_load_acquire_int(&s_gpu_quit))
+    if (!GpuThreadWaitOver(audio))
     {
-      retro_eventcount_cancel_wait(&s_gpu_from_gpu);
-      break;
+      key = retro_eventcount_prepare_wait(&s_gpu_from_gpu);
+      if (GpuThreadWaitOver(audio))
+        retro_eventcount_cancel_wait(&s_gpu_from_gpu);
+      else if (!wedge_us)
+      {
+        retro_eventcount_commit_wait(&s_gpu_from_gpu, key);
+        continue;
+      }
+      else if (retro_eventcount_commit_wait_timeout(&s_gpu_from_gpu, key, wedge_us))
+        continue;
+      else
+        break; /* wedged: the frontend gets a repeat, the field a later run */
     }
-    if (!wedge_us)
-      retro_eventcount_commit_wait(&s_gpu_from_gpu, key);
-    else if (!retro_eventcount_commit_wait_timeout(&s_gpu_from_gpu, key, wedge_us))
-      break; /* wedged: the frontend gets a repeat, the field a later run */
+    if (retro_atomic_load_acquire_int(&s_gpu_fields) != s_gpu_fields_seen ||
+        retro_atomic_load_acquire_int(&s_gpu_quit))
+      break;
+    /* the CPU thread has sealed the field's audio and the GPU thread is still drawing it;
+     * audio that cannot go now waits for the end of the run */
+    if (!audio())
+      audio = nullptr;
   }
   fields = retro_atomic_load_acquire_int(&s_gpu_fields);
   const bool ended = fields != s_gpu_fields_seen;

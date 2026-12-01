@@ -77,8 +77,10 @@ enum
 };
 /* Waits for a field to end on the GPU thread since the last call, with 0
  * for as long as it takes, else until nothing has come for wedge_us; true
- * if one did. */
-bool GpuThreadWaitField(int64_t wedge_us);
+ * if one did. While it waits, audio (not NULL) is called on this thread each
+ * time the CPU thread has sealed a field's audio, until it returns false: the
+ * frontend gets the sound when it is made, however long the picture takes. */
+bool GpuThreadWaitField(int64_t wedge_us, bool (*audio)(void));
 /* Stops the GPU thread between two runs of its loop, so the frontend's
  * thread may use the video state, and lets it go again. */
 void GpuThreadPark();

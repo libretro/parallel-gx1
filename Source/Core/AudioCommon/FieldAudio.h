@@ -82,6 +82,10 @@ void field_audio_gba_set_rate_hz(unsigned gba, unsigned hz);
 /* Ends the field: frames is its length at the output rate, from
  * emulated time. Samples written past it open the next field. */
 void field_audio_seal(unsigned frames);
+/* Called on the CPU thread each time a field is sealed, so a retro_run
+ * that waits for something else can hand the field over at once; NULL
+ * for none. Set while no field runs. */
+void field_audio_set_sealed_hook(void (*hook)(void));
 
 /* retro_run: the oldest sealed field, if any (nonzero). Hand its
  * *frames stereo frames at *samples to the frontend, then release. */

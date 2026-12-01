@@ -46,6 +46,7 @@ static unsigned    s_dma_cursor;  /* next DMA frame in it */
 /* Frames a field was cut short by, the DMA not yet there: the next field
  * is that much longer. */
 static unsigned    s_owed;
+static void      (*s_sealed_hook)(void);
 static uint32_t    s_dma_divisor; /* the output rate */
 static field_mix_t s_mixes[FIELD_AUDIO_MIXES];
 
@@ -366,6 +367,13 @@ void field_audio_seal(unsigned frames)
    s_lengths[s_open] = frames;
    s_open            = (s_open + 1) % FIELD_RING;
    retro_atomic_fetch_add_int(&s_sealed, 1);
+   if (s_sealed_hook)
+      s_sealed_hook();
+}
+
+void field_audio_set_sealed_hook(void (*hook)(void))
+{
+   s_sealed_hook = hook;
 }
 
 int field_audio_take(const int16_t **samples, unsigned *frames)

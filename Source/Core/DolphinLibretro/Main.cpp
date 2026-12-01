@@ -138,7 +138,7 @@ void FinishFieldInFlight()
     /* the GPU thread finishes the field; parked then, until
      * ResumeAfterField, so this thread has the video state */
     while (Core::IsFieldInFlight() && Core::GetState(system) == Core::State::Running)
-      Libretro::Video::GpuThreadWaitField(Libretro::Video::FIELD_WEDGE_US);
+      Libretro::Video::GpuThreadWaitField(Libretro::Video::FIELD_WEDGE_US, nullptr);
     Libretro::Video::GpuThreadPark();
     return;
   }
@@ -678,7 +678,8 @@ void retro_run(void)
       /* the GPU thread runs the field, and EndFrame hands it over */
       Libretro::Video::GpuThreadEnsure();
       Core::RunField(system);
-      Libretro::Video::GpuThreadWaitField(Libretro::Video::FIELD_WEDGE_US);
+      Libretro::Video::GpuThreadWaitField(Libretro::Video::FIELD_WEDGE_US,
+                                          Libretro::Audio::PushFieldsEarly);
     }
     else
     {
@@ -703,6 +704,10 @@ void retro_run(void)
   }
 
   RETRO_PERFORMANCE_STOP(dolphin_main_func);
+
+  /* The field's audio before its picture: handing the picture over can take the frontend
+   * a while, and the sound is already late by then. */
+  Libretro::Audio::PushFieldsEarly();
 
   RETRO_PERFORMANCE_INIT(dolphin_end_frame);
   RETRO_PERFORMANCE_START(dolphin_end_frame);
