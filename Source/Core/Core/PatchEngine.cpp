@@ -269,6 +269,19 @@ static bool IsLowMemory(u32 address)
          (address >= PATCH_MANAGER_HIGH_MEMORY_BEGIN && address < PATCH_MANAGER_HIGH_MEMORY_END);
 }
 
+/* Whether the word at an address is a branch into that code: a built-in patch's hook as
+ * another version of it, or another of its rates, left it in a savestate */
+static bool IsPatchBranch(u32 address, u32 word)
+{
+  s32 offset;
+  if ((word >> 26) != 18 || (word & 2))
+    return false;
+  offset = static_cast<s32>(word & 0x03FFFFFCu);
+  if (offset & 0x02000000)
+    offset -= 0x04000000;
+  return IsLowMemory(address + static_cast<u32>(offset));
+}
+
 /* The game's built-in patches turned on, behind the INI ones: each write only while its word is
  * the original. */
 static void LoadBuiltInPatches(const char* game_id)
@@ -443,8 +456,15 @@ static void ApplyPatches()
         }
         break;
       case PATCH_32BIT:
-        if (!entry->conditional || PowerPC::MMU::HostRead<u32>(addr) == comparand)
+        if (!entry->conditional)
           ApplyMemoryPatch<u32>(value, addr);
+        else
+        {
+          /* A hook another version or rate of a built-in patch left is the patch's too */
+          const u32 word = PowerPC::MMU::HostRead<u32>(addr);
+          if (word == comparand || (patch->built_in && word != value && IsPatchBranch(addr, word)))
+            ApplyMemoryPatch<u32>(value, addr);
+        }
         break;
       default:
         break;
