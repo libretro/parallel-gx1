@@ -43,6 +43,9 @@ static unsigned    s_open;        /* the field being written */
  * the order the sources came in. Zero past the furthest cursor. */
 static int32_t     s_sums[FIELD_CAPACITY * 2];
 static unsigned    s_dma_cursor;  /* next DMA frame in it */
+/* Frames a field was cut short by, the DMA not yet there: the next field
+ * is that much longer. */
+static unsigned    s_owed;
 static uint32_t    s_dma_divisor; /* the output rate */
 static field_mix_t s_mixes[FIELD_AUDIO_MIXES];
 
@@ -118,6 +121,7 @@ void field_audio_reset(void)
 
    s_open       = 0;
    s_dma_cursor = 0;
+   s_owed       = 0;
    retro_atomic_store_release_int(&s_sealed, 0);
    retro_atomic_store_release_int(&s_released, 0);
 }
@@ -307,8 +311,20 @@ void field_audio_seal(unsigned frames)
    mix_gbas();
    field = s_fields[s_open];
 
+   /* The DMA comes in blocks of 8 frames, at times of its own: a field
+    * can end a few frames before the block that fills it. Ended there, so
+    * a frame of silence is not played in the middle of the sound, a click;
+    * the next field takes them. A stream that stopped plays silence. */
+   if (frames)
+      frames += s_owed;
+   s_owed = 0;
    if (frames > FIELD_AUDIO_MAX_FRAMES)
       frames = FIELD_AUDIO_MAX_FRAMES;
+   if (s_dma_cursor < frames && frames - s_dma_cursor <= FIELD_SLACK)
+   {
+      s_owed = frames - s_dma_cursor;
+      frames = s_dma_cursor;
+   }
 
    if (s_dma_cursor > frames)
       ahead = s_dma_cursor - frames;
@@ -333,6 +349,7 @@ void field_audio_seal(unsigned frames)
    {
       memset(s_sums, 0, sizeof(s_sums));
       s_dma_cursor = 0;
+      s_owed       = 0;
       for (i = 0; i < FIELD_AUDIO_MIXES; i++)
          s_mixes[i].cursor = 0;
       return;
