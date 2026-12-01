@@ -261,6 +261,14 @@ static void LoadPatchSection(const Common::IniFile& ini)
                          offsetof(Patch, name), offsetof(Patch, enabled));
 }
 
+/* Where a built-in patch keeps code of its own: below the executable, or the high memory a
+ * game leaves alone */
+static bool IsLowMemory(u32 address)
+{
+  return (address >= PATCH_MANAGER_LOW_MEMORY_BEGIN && address < PATCH_MANAGER_LOW_MEMORY_END) ||
+         (address >= PATCH_MANAGER_HIGH_MEMORY_BEGIN && address < PATCH_MANAGER_HIGH_MEMORY_END);
+}
+
 /* The game's built-in patches turned on, behind the INI ones: each write only while its word is
  * the original. */
 static void LoadBuiltInPatches(const char* game_id)
@@ -290,8 +298,7 @@ static void LoadBuiltInPatches(const char* game_id)
       entry->value = source->writes[w].value;
       entry->comparand = source->writes[w].original;
       entry->type = PATCH_32BIT;
-      entry->conditional = entry->address < PATCH_MANAGER_LOW_MEMORY_BEGIN ||
-                           entry->address >= PATCH_MANAGER_LOW_MEMORY_END;
+      entry->conditional = !IsLowMemory(entry->address);
     }
     patch.num_entries = source->num_writes;
     patch.cap_entries = source->num_writes;
@@ -329,11 +336,6 @@ void LoadPatches()
   const size_t enabled_cheat_count = ActionReplay::CountEnabledCodes() + Gecko::CountEnabledCodes();
   if (enabled_cheat_count > 0)
     Core::DisplayMessage("%" PRIu64 " cheat(s) enabled", (u64)enabled_cheat_count);
-}
-
-static bool IsLowMemory(u32 address)
-{
-  return address >= PATCH_MANAGER_LOW_MEMORY_BEGIN && address < PATCH_MANAGER_LOW_MEMORY_END;
 }
 
 /* Whether a function with its stack frame at sp, or one that called it, returns below the

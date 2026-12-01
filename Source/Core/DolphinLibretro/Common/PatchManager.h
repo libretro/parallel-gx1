@@ -24,10 +24,16 @@ extern "C" {
 #define PATCH_MANAGER_GECKO_BEGIN 0x80001800u
 #define PATCH_MANAGER_LOW_MEMORY_END 0x80003000u
 
+/* The memory above G4BE08's heap, which the game ends at 0x817F4000 and the OS's arena only
+ * at 0x817FA460: nothing is ever made there, and a patch keeps more code of its own there,
+ * written as the memory below the executable is */
+#define PATCH_MANAGER_HIGH_MEMORY_BEGIN 0x817F4000u
+#define PATCH_MANAGER_HIGH_MEMORY_END 0x817FA000u
+
 /* One 32-bit write, made only while the address holds the original word:
  * another revision of the game, or a word the game has replaced, is left alone.
- * A write to the free memory below the executable is always made: a savestate
- * taken with an earlier version of the patch gets the current code. */
+ * A write to the free memory below the executable, or to the high memory above, is always
+ * made: a savestate taken with an earlier version of the patch gets the current code. */
 typedef struct patch_manager_write
 {
   uint32_t address;
