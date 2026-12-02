@@ -4915,23 +4915,48 @@ static const patch_manager_write_t g4be08_enhance[] = {
  * The loop that draws the shadows on the objects marked to receive them takes a piece of the
  * room as well: an object the room's model file made (kind 2) of the plain drawing order (3),
  * alive and drawn, that casts none itself. A piece of another order, one whose texture cuts
- * its shape out, a plant or a fence, would be darkened over its whole card.
- *   lwz r0,0(r31); andi. r9,r0,0x81; cmpwi r9,0x81; beq take; andi. r9,r0,0x13; cmpwi r9,3;
- *   bne next; lhz r9,0x12E(r31); cmpwi r9,0x203; bne next;
- * take: mr r3,r31; mr r4,r29; bl <draw>; next: lwz r31,4(r31); cmpwi r31,0; bne loop */
+ * its shape out, a plant or a fence, would be darkened over its whole card. A receiver is
+ * drawn a step nearer the camera than it lies, the step at -0x7364(r13), so that a patch laid
+ * on a floor shows over it; a piece of the room is the floor itself, and the step would put
+ * its shadow over what lies on it, a body or a foot: for a piece the step is 0, and put back
+ * after it. The loop over the characters after it, in fewer words, gives the room:
+ *   lwz r0,0(r31); lwz r30,-0x7364(r13); andi. r9,r0,0x81; cmpwi r9,0x81; beq take;
+ *   andi. r9,r0,0x13; cmpwi r9,3; bne next; lhz r9,0x12E(r31); cmpwi r9,0x203; bne next;
+ *   li r0,0; stw r0,-0x7364(r13);
+ * take: mr r3,r31; mr r4,r29; bl <draw>; stw r30,-0x7364(r13);
+ * next: lwz r31,4(r31); cmpwi r31,0; bne loop
+ * The writes after those are for a savestate of the patch's first version. */
 static const patch_manager_write_t g4be08_shadows[] = {
     {0x80159814u, 0x895F0029u, 0x700B0080u}, {0x80159818u, 0x7C005038u, 0x41820010u},
     {0x8015981Cu, 0x70000080u, 0x881F0029u}, {0x80159820u, 0x40820060u, 0x700A0080u},
     {0x80159824u, 0x397F0078u, 0x4082005Cu}, {0x80159828u, 0x880B0002u, 0x397F0078u},
     {0x8015982Cu, 0x3400FFFBu, 0x880B0002u}, {0x80159830u, 0x40820008u, 0x2C000005u},
-    {0x80159834u, 0x980B0002u, 0x4182004Cu},
-    {0x8015C028u, 0x801F0000u, 0x3BDE0001u}, {0x8015C02Cu, 0x70090081u, 0x7FE3FB78u},
-    {0x8015C030u, 0x2C090081u, 0x80030000u}, {0x8015C034u, 0x4182001Cu, 0x70090001u},
-    {0x8015C038u, 0x70090013u, 0x41820014u}, {0x8015C03Cu, 0x2C090003u, 0x70090080u},
-    {0x8015C040u, 0x4082001Cu, 0x4182000Cu}, {0x8015C044u, 0xA13F012Eu, 0x7FA4EB78u},
-    {0x8015C048u, 0x2C090203u, 0x4BFFFE19u}, {0x8015C04Cu, 0x40820010u, 0x2C1F0000u},
-    {0x8015C050u, 0x7FE3FB78u, 0x41820018u}, {0x8015C054u, 0x7FA4EB78u, 0x2C1E0000u},
-    {0x8015C058u, 0x4BFFFE09u, 0x4182FFD0u}, {0x8015C064u, 0x4082FFC4u, 0x4082FFC8u},
+    {0x80159834u, 0x980B0002u, 0x4182004Cu}, {0x8015C024u, 0x41820054u, 0x41820044u},
+    {0x8015C028u, 0x801F0000u, 0x3BDE0001u}, {0x8015C02Cu, 0x83CD8C9Cu, 0x7FE3FB78u},
+    {0x8015C030u, 0x70090081u, 0x80030000u}, {0x8015C034u, 0x2C090081u, 0x70090001u},
+    {0x8015C038u, 0x41820024u, 0x41820014u}, {0x8015C03Cu, 0x70090013u, 0x70090080u},
+    {0x8015C040u, 0x2C090003u, 0x4182000Cu}, {0x8015C044u, 0x40820028u, 0x7FA4EB78u},
+    {0x8015C048u, 0xA13F012Eu, 0x4BFFFE19u}, {0x8015C04Cu, 0x2C090203u, 0x2C1F0000u},
+    {0x8015C050u, 0x4082001Cu, 0x41820018u}, {0x8015C054u, 0x38000000u, 0x2C1E0000u},
+    {0x8015C058u, 0x900D8C9Cu, 0x4182FFD0u}, {0x8015C05Cu, 0x7FE3FB78u, 0x83FF0004u},
+    {0x8015C060u, 0x7FA4EB78u, 0x2C1F0000u}, {0x8015C064u, 0x4BFFFDFDu, 0x4082FFC8u},
+    {0x8015C068u, 0x93CD8C9Cu, 0x3D208028u}, {0x8015C06Cu, 0x83FF0004u, 0x3BC00000u},
+    {0x8015C070u, 0x2C1F0000u, 0x83E9DF30u}, {0x8015C074u, 0x4082FFB4u, 0x2C1F0000u},
+    {0x8015C078u, 0x3D208028u, 0x41820044u}, {0x8015C07Cu, 0x83E9DF30u, 0x3BDE0001u},
+    {0x8015C080u, 0x2C1F0000u, 0x801F0000u}, {0x8015C084u, 0x41820038u, 0x70090001u},
+    {0x8015C088u, 0x801F0000u, 0x41820018u}, {0x8015C08Cu, 0x70090081u, 0x70090080u},
+    {0x8015C090u, 0x2C090081u, 0x41820010u}, {0x8015C094u, 0x40820010u, 0x7FE3FB78u},
+    {0x8015C098u, 0x7FE3FB78u, 0x7FA4EB78u}, {0x8015C09Cu, 0x7FA4EB78u, 0x4BFFFDC5u},
+    {0x8015C0A0u, 0x4BFFFDC1u, 0x2C1F0000u}, {0x8015C0A4u, 0x83FF0004u, 0x41820018u},
+    {0x8015C0A8u, 0x2C1F0000u, 0x2C1E0000u}, {0x8015C0ACu, 0x4082FFDCu, 0x4182FFD0u},
+    {0x8015C0B0u, 0x4800000Cu, 0x83FF0004u},
+    {0x8015C02Cu, 0x83CD8C9Cu, 0x70090081u}, {0x8015C030u, 0x70090081u, 0x2C090081u},
+    {0x8015C034u, 0x2C090081u, 0x4182001Cu}, {0x8015C038u, 0x41820024u, 0x70090013u},
+    {0x8015C03Cu, 0x70090013u, 0x2C090003u}, {0x8015C040u, 0x2C090003u, 0x4082001Cu},
+    {0x8015C044u, 0x40820028u, 0xA13F012Eu}, {0x8015C048u, 0xA13F012Eu, 0x2C090203u},
+    {0x8015C04Cu, 0x2C090203u, 0x40820010u}, {0x8015C050u, 0x4082001Cu, 0x7FE3FB78u},
+    {0x8015C054u, 0x38000000u, 0x7FA4EB78u}, {0x8015C058u, 0x900D8C9Cu, 0x4BFFFE09u},
+    {0x8015C064u, 0x4BFFFDFDu, 0x4082FFC4u},
 };
 
 static const patch_manager_patch_t g4be08_patches[] = {
