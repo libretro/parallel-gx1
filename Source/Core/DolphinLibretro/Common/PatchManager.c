@@ -17,9 +17,12 @@
  * pair of bar sprites made at room start, and a letterbox mode that clips the 3D render to the
  * strip between them and has the screen effects cover that strip only: each test of the mode
  * reads it as off, and the water, which takes its copy of the screen from the strip without
- * testing, takes the full screen. The inventory, the merchant and the other sub-screens keep
- * the bars drawn each frame, which hide what those screens leave above and below their art, and
- * so does every state of the game loop but play, the pause menu among them:
+ * testing, takes the full screen. A fade is a piece drawn over the strip alone, from row 56 to
+ * as far from the bottom: row 0 stands in for it, so that a scene fades in and out whole and
+ * not as a dark box with the picture above and below it. The inventory, the merchant and the
+ * other sub-screens keep the bars drawn each frame, which hide what those screens leave above
+ * and below their art, and so does every state of the game loop but play, the pause menu among
+ * them:
  *   beq none; lwz r12,-0x7500(r13); lbz r11,0x20(r12); cmpwi r11,3; bne bars;
  *   lwz r12,0x5018(r12); andis. r12,r12,4; bne bars;
  * none: b <the no-bars exit>; bars: b <the bars>
@@ -69,6 +72,7 @@
   {0x8016CC50u, 0x38800000u, 0x38800038u}, /* a model that bends the */    \
   {0x801EE6E4u, 0x00000000u, 0x42600000u}, /* picture, water in a hall: */ \
   {0x801EE6D4u, 0xBF000000u, 0xBF2AAAABu}, /* row 0 and the full height */ \
+  {0x801EBB2Cu, 0x00000000u, 0x42600000u}, /* a fade: from row 0 */       \
   {0x80000ECCu, 0x3C608021u, 0x00000000u},                                 \
   {0x80000ED0u, 0x38633A0Cu, 0x00000000u},                                 \
   {0x80000ED4u, 0x8183004Cu, 0x00000000u},                                 \
