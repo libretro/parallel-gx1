@@ -4994,6 +4994,19 @@ static const patch_manager_write_t g4be08_shadows[] = {
     {0x8015C058u, 0x900D8C9Cu, 0x4BFFFE09u}, {0x8015C064u, 0x4BFFFDFDu, 0x4082FFC4u},
 };
 
+/* A projected shadow can also be laid over the model that cast it, so that an arm darkens the
+ * side under it: the model is drawn into a second texture for that. The engine does it for a
+ * model marked for it (0x04000000 in its flags) under a shadow light that asks for it (a byte
+ * of the light's), and in play neither is so. Where the frame's shadows are set up, the
+ * test of that mark on a character is one of the mark that it casts a shadow (0x10):
+ *   andis. r9,r0,0x400 -> andi. r9,r0,0x10
+ * and where a model is given its shadows from the fit and parallel lights, the branch past a
+ * light that does not ask is taken out. So every character that casts a shadow has its own
+ * laid over it. Each counts as a shadow more of the 24 the game makes at once. */
+static const patch_manager_write_t g4be08_selfshadow[] = {
+    {0x80159974u, 0x70090010u, 0x74090400u}, {0x80159B7Cu, 0x60000000u, 0x418200F4u},
+};
+
 static const patch_manager_patch_t g4be08_patches[] = {
     {g4be08_widescreen, "dolphin_patch_g4be08_widescreen", "Widescreen 16:9",
      "Draws the 3D scene 16:9, wider at the same height, with the HUD at its shape and no "
@@ -5029,6 +5042,12 @@ static const patch_manager_patch_t g4be08_patches[] = {
      "drawn every frame: many enemies need the CPU Clock Rate at 200%, which Auto sets. "
      "Restart content to take effect.",
      COUNT(g4be08_shadows), PATCH_MANAGER_FAST_CPU | PATCH_MANAGER_FAST_GPU},
+    {g4be08_selfshadow, "dolphin_patch_g4be08_selfshadow", "Self Shadows",
+     "Characters and enemies that cast a shadow also cast it on themselves, an arm darkening "
+     "the side under it. In play this needs Real Shadows turned on as well; in the game's own "
+     "scenes it works by itself. Each one counts as another shadow of the 24 the game makes at "
+     "once, and is drawn every frame. Restart content to take effect.",
+     COUNT(g4be08_selfshadow), PATCH_MANAGER_FAST_CPU | PATCH_MANAGER_FAST_GPU},
 };
 
 /* Sorted by game ID */
