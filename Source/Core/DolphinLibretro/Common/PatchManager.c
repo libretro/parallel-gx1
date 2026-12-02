@@ -4941,6 +4941,12 @@ static const patch_manager_write_t g4be08_enhance[] = {
  * And where a receiver is tested against a shadow's cone, a light's range of 0, which passed
  * every receiver, counts as 11845, the range the game gives such a light where it gives one:
  *   lfs f0,0x1C(r9); fcmpu cr0,f0,f13; bne on; lis r11,0x8180; lfs f0,-0x6004(r11)
+ * An enemy that has died is drawn as one that fades, without a mark in the depth of the
+ * picture, and a shadow on the ground under it, its own first of all, shows through it as a
+ * black shape over the body. A third routine there, before a character of the loop is given
+ * its shadows, passes over one that had health (+0x322) and has none (+0x320):
+ *   lha r0,0x322(r31); cmpwi r0,0; ble go; lha r0,0x320(r31); cmpwi r0,0; bgt go; b <next>
+ * go: mr r3,r31; b <on>
  * The writes after those are for a savestate of the patch's first version. */
 static const patch_manager_write_t g4be08_shadows[] = {
     {0x817F9F00u, 0x812D98C4u, 0x00000000u}, {0x817F9F04u, 0x2C090000u, 0x00000000u},
@@ -4957,8 +4963,13 @@ static const patch_manager_write_t g4be08_shadows[] = {
     {0x817F9F58u, 0x4A95FB68u, 0x00000000u}, {0x817F9F5Cu, 0xC009001Cu, 0x00000000u},
     {0x817F9F60u, 0xFC006800u, 0x00000000u}, {0x817F9F64u, 0x4082000Cu, 0x00000000u},
     {0x817F9F68u, 0x3D608180u, 0x00000000u}, {0x817F9F6Cu, 0xC00B9FFCu, 0x00000000u},
-    {0x817F9F70u, 0x4A961E38u, 0x00000000u}, {0x817F9FF8u, 0x4D5693A4u, 0x00000000u},
-    {0x817F9FFCu, 0x46391400u, 0x00000000u},
+    {0x817F9F70u, 0x4A961E38u, 0x00000000u}, {0x817F9F74u, 0xA81F0322u, 0x00000000u},
+    {0x817F9F78u, 0x2C000000u, 0x00000000u}, {0x817F9F7Cu, 0x40810014u, 0x00000000u},
+    {0x817F9F80u, 0xA81F0320u, 0x00000000u}, {0x817F9F84u, 0x2C000000u, 0x00000000u},
+    {0x817F9F88u, 0x41810008u, 0x00000000u}, {0x817F9F8Cu, 0x4A95FA14u, 0x00000000u},
+    {0x817F9F90u, 0x7FE3FB78u, 0x00000000u}, {0x817F9F94u, 0x4A95F9BCu, 0x00000000u},
+    {0x817F9FF8u, 0x4D5693A4u, 0x00000000u}, {0x817F9FFCu, 0x46391400u, 0x00000000u},
+    {0x8015994Cu, 0x496A0628u, 0x7FE3FB78u},
     {0x801597ECu, 0x3BC00002u, 0x3BDE0001u}, {0x80159814u, 0x895F0029u, 0x700B0080u},
     {0x80159818u, 0x7C005038u, 0x41820010u}, {0x8015981Cu, 0x70000080u, 0x881F0029u},
     {0x80159820u, 0x40820060u, 0x700A0080u}, {0x80159824u, 0x397F0078u, 0x4082005Cu},
