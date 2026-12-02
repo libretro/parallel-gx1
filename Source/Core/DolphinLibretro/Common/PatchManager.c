@@ -4903,106 +4903,169 @@ static const patch_manager_write_t g4be08_enhance[] = {
 };
 
 /* The game has projected shadows: a model is drawn from a shadow light into a texture, and the
- * texture is laid over the models that receive it. Scenes use them; in play a character has a
- * round blot under the feet, from a shadow light of the kind for those (5), and nothing in a
- * room is marked to receive but a patch here and there.
- * A shadow light of kind 5 is made one of the plain kind (0) as the frame's shadows are set
- * up, in the place of the test that left it out, and given the soft edge the engine has, two
- * passes of it; the test of a light put out with the others in a blackout, before it, is
- * kept, in fewer words, and the loop's end, which counted its turns to no purpose, gives the
- * room for the rest (r30, the count, holds the passes):
- *   lbz r10,0x29(r31); and r0,r0,r10; andi. r0,r0,0x80; bne next; addi r11,r31,0x78;
- *   lbz r0,2(r11); addic. r0,r0,-5; bne on; stb r0,2(r11); stb r30,0xA(r11)
- * So the characters the blots were under cast shadows, and no blot is drawn.
- * The loop that draws the shadows on the objects marked to receive them takes a piece of the
- * room as well: an object the room's model file made (kind 2) of the plain drawing order (3),
- * alive and drawn, that casts none itself. A piece of another order, one whose texture cuts
- * its shape out, a plant or a fence, would be darkened over its whole card. A receiver is
- * drawn a step nearer the camera than it lies, the step at -0x7364(r13), so that a patch laid
- * on a floor shows over it; a piece of the room is the floor itself, and the step would put
- * its shadow over what lies on it, a body or a foot: for a piece the step is 0, and put back
- * after it. The loop over the characters after it, in fewer words, gives the room:
- *   lwz r0,0(r31); lwz r30,-0x7364(r13); andi. r9,r0,0x81; cmpwi r9,0x81; beq take;
- *   andi. r9,r0,0x13; cmpwi r9,3; bne next; lhz r9,0x12E(r31); cmpwi r9,0x203; bne next;
- *   li r0,0; stw r0,-0x7364(r13);
- * take: mr r3,r31; mr r4,r29; bl <draw>; stw r30,-0x7364(r13);
- * next: lwz r31,4(r31); cmpwi r31,0; bne loop
- * A blot light may reach the whole room (a range of 0): every character in it would be drawn
- * into a texture, and every piece of the room drawn again under each, seen or not. Two
- * routines at the top of the high memory, with their numbers after them, keep it to what is
- * near. In play, not in an event, a model casts a shadow from such a light only within 15 m
- * of the player, by their matrices over the ground; the routine stands before the function
- * that gives a model its shadows from the fit and parallel lights:
- *   lwz r9,-0x673C(r13); cmpwi r9,0; bge go; lwz r11,-0x7500(r13); lwz r11,0x5018(r11);
- *   andi. r11,r11,0x1000; bne go; lfs f0,0x18(r3); lfs f1,0x18(r9); fsubs f0,f0,f1;
- *   fmuls f0,f0,f0; lfs f1,0x38(r3); lfs f2,0x38(r9); fsubs f1,f1,f2; fmadds f0,f1,f1,f0;
- *   lis r11,0x8180; lfs f1,-0x6008(r11); fcmpu cr0,f0,f1; ble go; li r3,0; blr
- * go: stwu r1,-0x68(r1); b <the function>
- * And where a receiver is tested against a shadow's cone, a light's range of 0, which passed
- * every receiver, counts as 11845, the range the game gives such a light where it gives one:
- *   lfs f0,0x1C(r9); fcmpu cr0,f0,f13; bne on; lis r11,0x8180; lfs f0,-0x6004(r11)
- * An enemy that has died is drawn as one that fades, without a mark in the depth of the
- * picture, and a shadow on the ground under it, its own first of all, shows through it as a
- * black shape over the body. A third routine there, before a character of the loop is given
- * its shadows, passes over one that had health (+0x322) and has none (+0x320):
- *   lha r0,0x322(r31); cmpwi r0,0; ble go; lha r0,0x320(r31); cmpwi r0,0; bgt go; b <next>
- * go: mr r3,r31; b <on>
- * The writes after those are for a savestate of the patch's first version. */
+ * texture is laid over the models that receive it, which are drawn again for it. Scenes use
+ * them; in play a character has a round blot under the feet, from a shadow light of the kind
+ * for those (5), drawn as a flat piece on the ground under each foot.
+ * The patch has play make the texture and lay it on the ground as the blots are laid: a flat
+ * piece, with the texture's place on it worked out from where its corners are. Nothing of the
+ * room is drawn again, so a shadow costs its model drawn once more and four corners.
+ * Its routines stand in the high memory, from 0x817F9A00, their numbers before 0x817F9E00:
+ * - As the frame's shadows are set up, a shadow light of kind 5 is given a kind of its own,
+ *   6, and the engine's soft edge of two passes: the test that left kind 5 out is a branch
+ *   to the routine, and the test of a light put out with the others in a blackout, before
+ *   it, is kept in fewer words to give it room. Kind 6 is none the game knows: such a light
+ *   has its characters drawn into textures as a plain one (0) has, but the textures are
+ *   laid on no receiver and no blot is drawn. A light an earlier version of the patch made
+ *   plain, with two passes, is taken for one of these.
+ * - Before a model is given its shadows from the fit and parallel lights: in play, not in
+ *   an event, an object gets none (the call is not from the loop over the characters), nor
+ *   a character over 15 m from the player. A blot light may reach the whole room, and every
+ *   character in it would be drawn into a texture.
+ * - Before a character of that loop is given its shadows: in play, one that had health
+ *   (+0x322) and has none (+0x320) gets none. A dead enemy is drawn as one that fades,
+ *   without a mark in the depth of the picture, and a shadow under it would show through.
+ * - In the place of the call that puts the making of such a shadow's texture in the frame's
+ *   list: it is left out when the shadow's place in the table already has a texture made
+ *   for that model in that frame of the game. With Unlocked FPS the picture is drawn two,
+ *   three or four times a frame, in which an enemy has one pose. The count of frames
+ *   (+0x51F0) and the model are kept as one word in the place's last model entry (+0x20), of
+ *   which such a shadow uses the first alone. A model's own shadow on itself is made every
+ *   time: the engine lists those as it makes them.
+ * - At the start of the routine that draws the shadows on the receivers: for each shadow of
+ *   a light of kind 6, not a model's own, the piece on the ground. Its height is the
+ *   model's, with the blots' 50 over it; its middle is where the light's line to the model
+ *   meets that height; its half width the distance from the light times the light's angle,
+ *   times 0.014, about twice what the texture covers there. The game's routine for a blot
+ *   is called with the shadow's texture and no size, for all it sets up; then the
+ *   texture's place is taken from the corners themselves through the shadow's own matrix
+ *   (+0x58), as a receiver's is, and the four corners are sent.
+ * The writes to the game's own code after those bring a savestate of an earlier version of
+ * the patch to this one: the words those versions changed, back to the game's or on to
+ * these. */
 static const patch_manager_write_t g4be08_shadows[] = {
-    {0x817F9F00u, 0x812D98C4u, 0x00000000u}, {0x817F9F04u, 0x2C090000u, 0x00000000u},
-    {0x817F9F08u, 0x4080004Cu, 0x00000000u}, {0x817F9F0Cu, 0x816D8B00u, 0x00000000u},
-    {0x817F9F10u, 0x816B5018u, 0x00000000u}, {0x817F9F14u, 0x716B1000u, 0x00000000u},
-    {0x817F9F18u, 0x4082003Cu, 0x00000000u}, {0x817F9F1Cu, 0xC0030018u, 0x00000000u},
-    {0x817F9F20u, 0xC0290018u, 0x00000000u}, {0x817F9F24u, 0xEC000828u, 0x00000000u},
-    {0x817F9F28u, 0xEC000032u, 0x00000000u}, {0x817F9F2Cu, 0xC0230038u, 0x00000000u},
-    {0x817F9F30u, 0xC0490038u, 0x00000000u}, {0x817F9F34u, 0xEC211028u, 0x00000000u},
-    {0x817F9F38u, 0xEC01007Au, 0x00000000u}, {0x817F9F3Cu, 0x3D608180u, 0x00000000u},
-    {0x817F9F40u, 0xC02B9FF8u, 0x00000000u}, {0x817F9F44u, 0xFC000800u, 0x00000000u},
-    {0x817F9F48u, 0x4081000Cu, 0x00000000u}, {0x817F9F4Cu, 0x38600000u, 0x00000000u},
-    {0x817F9F50u, 0x4E800020u, 0x00000000u}, {0x817F9F54u, 0x9421FF98u, 0x00000000u},
-    {0x817F9F58u, 0x4A95FB68u, 0x00000000u}, {0x817F9F5Cu, 0xC009001Cu, 0x00000000u},
-    {0x817F9F60u, 0xFC006800u, 0x00000000u}, {0x817F9F64u, 0x4082000Cu, 0x00000000u},
-    {0x817F9F68u, 0x3D608180u, 0x00000000u}, {0x817F9F6Cu, 0xC00B9FFCu, 0x00000000u},
-    {0x817F9F70u, 0x4A961E38u, 0x00000000u}, {0x817F9F74u, 0xA81F0322u, 0x00000000u},
-    {0x817F9F78u, 0x2C000000u, 0x00000000u}, {0x817F9F7Cu, 0x40810014u, 0x00000000u},
-    {0x817F9F80u, 0xA81F0320u, 0x00000000u}, {0x817F9F84u, 0x2C000000u, 0x00000000u},
-    {0x817F9F88u, 0x41810008u, 0x00000000u}, {0x817F9F8Cu, 0x4A95FA14u, 0x00000000u},
-    {0x817F9F90u, 0x7FE3FB78u, 0x00000000u}, {0x817F9F94u, 0x4A95F9BCu, 0x00000000u},
-    {0x817F9FF8u, 0x4D5693A4u, 0x00000000u}, {0x817F9FFCu, 0x46391400u, 0x00000000u},
-    {0x8015994Cu, 0x496A0628u, 0x7FE3FB78u},
-    {0x801597ECu, 0x3BC00002u, 0x3BDE0001u}, {0x80159814u, 0x895F0029u, 0x700B0080u},
-    {0x80159818u, 0x7C005038u, 0x41820010u}, {0x8015981Cu, 0x70000080u, 0x881F0029u},
-    {0x80159820u, 0x40820060u, 0x700A0080u}, {0x80159824u, 0x397F0078u, 0x4082005Cu},
-    {0x80159828u, 0x880B0002u, 0x397F0078u}, {0x8015982Cu, 0x3400FFFBu, 0x880B0002u},
-    {0x80159830u, 0x40820008u, 0x2C000005u}, {0x80159834u, 0x48000050u, 0x4182004Cu},
-    {0x80159880u, 0x48000010u, 0x2C1F0000u}, {0x80159884u, 0x980B0002u, 0x41820018u},
-    {0x80159888u, 0x9BCB000Au, 0x2C1E0000u}, {0x8015988Cu, 0x4BFFFFACu, 0x4182FF60u},
-    {0x80159ABCu, 0x496A0444u, 0x9421FF98u}, {0x8015BDA4u, 0x4969E1B8u, 0xC009001Cu},
-    {0x8015C024u, 0x41820054u, 0x41820044u}, {0x8015C028u, 0x801F0000u, 0x3BDE0001u},
-    {0x8015C02Cu, 0x83CD8C9Cu, 0x7FE3FB78u}, {0x8015C030u, 0x70090081u, 0x80030000u},
-    {0x8015C034u, 0x2C090081u, 0x70090001u}, {0x8015C038u, 0x41820024u, 0x41820014u},
-    {0x8015C03Cu, 0x70090013u, 0x70090080u}, {0x8015C040u, 0x2C090003u, 0x4182000Cu},
-    {0x8015C044u, 0x40820028u, 0x7FA4EB78u}, {0x8015C048u, 0xA13F012Eu, 0x4BFFFE19u},
-    {0x8015C04Cu, 0x2C090203u, 0x2C1F0000u}, {0x8015C050u, 0x4082001Cu, 0x41820018u},
-    {0x8015C054u, 0x38000000u, 0x2C1E0000u}, {0x8015C058u, 0x900D8C9Cu, 0x4182FFD0u},
-    {0x8015C05Cu, 0x7FE3FB78u, 0x83FF0004u}, {0x8015C060u, 0x7FA4EB78u, 0x2C1F0000u},
-    {0x8015C064u, 0x4BFFFDFDu, 0x4082FFC8u}, {0x8015C068u, 0x93CD8C9Cu, 0x3D208028u},
-    {0x8015C06Cu, 0x83FF0004u, 0x3BC00000u}, {0x8015C070u, 0x2C1F0000u, 0x83E9DF30u},
-    {0x8015C074u, 0x4082FFB4u, 0x2C1F0000u}, {0x8015C078u, 0x3D208028u, 0x41820044u},
-    {0x8015C07Cu, 0x83E9DF30u, 0x3BDE0001u}, {0x8015C080u, 0x2C1F0000u, 0x801F0000u},
-    {0x8015C084u, 0x41820038u, 0x70090001u}, {0x8015C088u, 0x801F0000u, 0x41820018u},
-    {0x8015C08Cu, 0x70090081u, 0x70090080u}, {0x8015C090u, 0x2C090081u, 0x41820010u},
-    {0x8015C094u, 0x40820010u, 0x7FE3FB78u}, {0x8015C098u, 0x7FE3FB78u, 0x7FA4EB78u},
-    {0x8015C09Cu, 0x7FA4EB78u, 0x4BFFFDC5u}, {0x8015C0A0u, 0x4BFFFDC1u, 0x2C1F0000u},
-    {0x8015C0A4u, 0x83FF0004u, 0x41820018u}, {0x8015C0A8u, 0x2C1F0000u, 0x2C1E0000u},
-    {0x8015C0ACu, 0x4082FFDCu, 0x4182FFD0u}, {0x8015C0B0u, 0x4800000Cu, 0x83FF0004u},
-    {0x80159834u, 0x48000050u, 0x980B0002u}, {0x8015C02Cu, 0x83CD8C9Cu, 0x70090081u},
-    {0x8015C030u, 0x70090081u, 0x2C090081u}, {0x8015C034u, 0x2C090081u, 0x4182001Cu},
-    {0x8015C038u, 0x41820024u, 0x70090013u}, {0x8015C03Cu, 0x70090013u, 0x2C090003u},
-    {0x8015C040u, 0x2C090003u, 0x4082001Cu}, {0x8015C044u, 0x40820028u, 0xA13F012Eu},
-    {0x8015C048u, 0xA13F012Eu, 0x2C090203u}, {0x8015C04Cu, 0x2C090203u, 0x40820010u},
-    {0x8015C050u, 0x4082001Cu, 0x7FE3FB78u}, {0x8015C054u, 0x38000000u, 0x7FA4EB78u},
-    {0x8015C058u, 0x900D8C9Cu, 0x4BFFFE09u}, {0x8015C064u, 0x4BFFFDFDu, 0x4082FFC4u},
+    {0x817F9A00u, 0x2C000005u, 0x00000000u}, {0x817F9A04u, 0x41820018u, 0x00000000u},
+    {0x817F9A08u, 0x2C000000u, 0x00000000u}, {0x817F9A0Cu, 0x40820020u, 0x00000000u},
+    {0x817F9A10u, 0x880B000Au, 0x00000000u}, {0x817F9A14u, 0x2C000002u, 0x00000000u},
+    {0x817F9A18u, 0x40820014u, 0x00000000u}, {0x817F9A1Cu, 0x38000006u, 0x00000000u},
+    {0x817F9A20u, 0x980B0002u, 0x00000000u}, {0x817F9A24u, 0x38000002u, 0x00000000u},
+    {0x817F9A28u, 0x980B000Au, 0x00000000u}, {0x817F9A2Cu, 0x4A95FE0Cu, 0x00000000u},
+    {0x817F9A30u, 0x812D98C4u, 0x00000000u}, {0x817F9A34u, 0x2C090000u, 0x00000000u},
+    {0x817F9A38u, 0x40800060u, 0x00000000u}, {0x817F9A3Cu, 0x816D8B00u, 0x00000000u},
+    {0x817F9A40u, 0x816B5018u, 0x00000000u}, {0x817F9A44u, 0x716B1000u, 0x00000000u},
+    {0x817F9A48u, 0x40820050u, 0x00000000u}, {0x817F9A4Cu, 0x7C0802A6u, 0x00000000u},
+    {0x817F9A50u, 0x3D608016u, 0x00000000u}, {0x817F9A54u, 0x396B99BCu, 0x00000000u},
+    {0x817F9A58u, 0x7C005840u, 0x00000000u}, {0x817F9A5Cu, 0x40800034u, 0x00000000u},
+    {0x817F9A60u, 0xC0030018u, 0x00000000u}, {0x817F9A64u, 0xC0290018u, 0x00000000u},
+    {0x817F9A68u, 0xEC000828u, 0x00000000u}, {0x817F9A6Cu, 0xEC000032u, 0x00000000u},
+    {0x817F9A70u, 0xC0230038u, 0x00000000u}, {0x817F9A74u, 0xC0490038u, 0x00000000u},
+    {0x817F9A78u, 0xEC211028u, 0x00000000u}, {0x817F9A7Cu, 0xEC01007Au, 0x00000000u},
+    {0x817F9A80u, 0x3D608180u, 0x00000000u}, {0x817F9A84u, 0xC02B9DFCu, 0x00000000u},
+    {0x817F9A88u, 0xFC000800u, 0x00000000u}, {0x817F9A8Cu, 0x4081000Cu, 0x00000000u},
+    {0x817F9A90u, 0x38600000u, 0x00000000u}, {0x817F9A94u, 0x4E800020u, 0x00000000u},
+    {0x817F9A98u, 0x9421FF98u, 0x00000000u}, {0x817F9A9Cu, 0x4A960024u, 0x00000000u},
+    {0x817F9AA0u, 0x812D8B00u, 0x00000000u}, {0x817F9AA4u, 0x80095018u, 0x00000000u},
+    {0x817F9AA8u, 0x70001000u, 0x00000000u}, {0x817F9AACu, 0x40820020u, 0x00000000u},
+    {0x817F9AB0u, 0xA81F0322u, 0x00000000u}, {0x817F9AB4u, 0x2C000000u, 0x00000000u},
+    {0x817F9AB8u, 0x40810014u, 0x00000000u}, {0x817F9ABCu, 0xA81F0320u, 0x00000000u},
+    {0x817F9AC0u, 0x2C000000u, 0x00000000u}, {0x817F9AC4u, 0x41810008u, 0x00000000u},
+    {0x817F9AC8u, 0x4A95FED8u, 0x00000000u}, {0x817F9ACCu, 0x7FE3FB78u, 0x00000000u},
+    {0x817F9AD0u, 0x4A95FE80u, 0x00000000u}, {0x817F9AD4u, 0x2C1C0000u, 0x00000000u},
+    {0x817F9AD8u, 0x40820034u, 0x00000000u}, {0x817F9ADCu, 0x812D8B00u, 0x00000000u},
+    {0x817F9AE0u, 0x812951F0u, 0x00000000u}, {0x817F9AE4u, 0x5529D00Au, 0x00000000u},
+    {0x817F9AE8u, 0x57AA01FAu, 0x00000000u}, {0x817F9AECu, 0x7D295378u, 0x00000000u},
+    {0x817F9AF0u, 0x815F0020u, 0x00000000u}, {0x817F9AF4u, 0x913F0020u, 0x00000000u},
+    {0x817F9AF8u, 0x7C095000u, 0x00000000u}, {0x817F9AFCu, 0x40820010u, 0x00000000u},
+    {0x817F9B00u, 0x815F00D0u, 0x00000000u}, {0x817F9B04u, 0x2C0A0000u, 0x00000000u},
+    {0x817F9B08u, 0x4C820020u, 0x00000000u}, {0x817F9B0Cu, 0x4A97534Cu, 0x00000000u},
+    {0x817F9B10u, 0x9421FFD0u, 0x00000000u}, {0x817F9B14u, 0x7C0802A6u, 0x00000000u},
+    {0x817F9B18u, 0x90010034u, 0x00000000u}, {0x817F9B1Cu, 0x7C7D1B78u, 0x00000000u},
+    {0x817F9B20u, 0x3BC00000u, 0x00000000u}, {0x817F9B24u, 0x800D9A30u, 0x00000000u},
+    {0x817F9B28u, 0x7C1E0040u, 0x00000000u}, {0x817F9B2Cu, 0x40800160u, 0x00000000u},
+    {0x817F9B30u, 0x1FFE00D4u, 0x00000000u}, {0x817F9B34u, 0x7FFFEA14u, 0x00000000u},
+    {0x817F9B38u, 0x813F0000u, 0x00000000u}, {0x817F9B3Cu, 0x8809007Au, 0x00000000u},
+    {0x817F9B40u, 0x2C000006u, 0x00000000u}, {0x817F9B44u, 0x40820140u, 0x00000000u},
+    {0x817F9B48u, 0x881F0024u, 0x00000000u}, {0x817F9B4Cu, 0x2C000000u, 0x00000000u},
+    {0x817F9B50u, 0x40820134u, 0x00000000u}, {0x817F9B54u, 0x801F00D0u, 0x00000000u},
+    {0x817F9B58u, 0x2C000000u, 0x00000000u}, {0x817F9B5Cu, 0x41820128u, 0x00000000u},
+    {0x817F9B60u, 0x813F0004u, 0x00000000u}, {0x817F9B64u, 0x3D608180u, 0x00000000u},
+    {0x817F9B68u, 0xC0290098u, 0x00000000u}, {0x817F9B6Cu, 0xC00B9DF0u, 0x00000000u},
+    {0x817F9B70u, 0xEC21002Au, 0x00000000u}, {0x817F9B74u, 0xC05F008Cu, 0x00000000u},
+    {0x817F9B78u, 0xEC611028u, 0x00000000u}, {0x817F9B7Cu, 0xC09F00A4u, 0x00000000u},
+    {0x817F9B80u, 0xEC632024u, 0x00000000u}, {0x817F9B84u, 0xD021000Cu, 0x00000000u},
+    {0x817F9B88u, 0xC0BF00A0u, 0x00000000u}, {0x817F9B8Cu, 0xC0DF0088u, 0x00000000u},
+    {0x817F9B90u, 0xECA530FAu, 0x00000000u}, {0x817F9B94u, 0xD0A10008u, 0x00000000u},
+    {0x817F9B98u, 0xC0BF00A8u, 0x00000000u}, {0x817F9B9Cu, 0xC0DF0090u, 0x00000000u},
+    {0x817F9BA0u, 0xECA530FAu, 0x00000000u}, {0x817F9BA4u, 0xD0A10010u, 0x00000000u},
+    {0x817F9BA8u, 0xC0DF00ACu, 0x00000000u}, {0x817F9BACu, 0xECC600F2u, 0x00000000u},
+    {0x817F9BB0u, 0xC00B9DF4u, 0x00000000u}, {0x817F9BB4u, 0xECC60032u, 0x00000000u},
+    {0x817F9BB8u, 0xD0C10014u, 0x00000000u}, {0x817F9BBCu, 0x387F00B0u, 0x00000000u},
+    {0x817F9BC0u, 0x38810008u, 0x00000000u}, {0x817F9BC4u, 0xEC210828u, 0x00000000u},
+    {0x817F9BC8u, 0xC04B9DF8u, 0x00000000u}, {0x817F9BCCu, 0x4A993F35u, 0x00000000u},
+    {0x817F9BD0u, 0x387F0058u, 0x00000000u}, {0x817F9BD4u, 0x3880001Eu, 0x00000000u},
+    {0x817F9BD8u, 0x38A00000u, 0x00000000u}, {0x817F9BDCu, 0x4A899D79u, 0x00000000u},
+    {0x817F9BE0u, 0x38600000u, 0x00000000u}, {0x817F9BE4u, 0x38800000u, 0x00000000u},
+    {0x817F9BE8u, 0x38A00000u, 0x00000000u}, {0x817F9BECu, 0x38C0001Eu, 0x00000000u},
+    {0x817F9BF0u, 0x38E00000u, 0x00000000u}, {0x817F9BF4u, 0x3900007Du, 0x00000000u},
+    {0x817F9BF8u, 0x4A896A95u, 0x00000000u}, {0x817F9BFCu, 0x38600080u, 0x00000000u},
+    {0x817F9C00u, 0x38800000u, 0x00000000u}, {0x817F9C04u, 0x38A00004u, 0x00000000u},
+    {0x817F9C08u, 0x4A896DC1u, 0x00000000u}, {0x817F9C0Cu, 0x3D20CC01u, 0x00000000u},
+    {0x817F9C10u, 0xC0210008u, 0x00000000u}, {0x817F9C14u, 0xC041000Cu, 0x00000000u},
+    {0x817F9C18u, 0xC0610010u, 0x00000000u}, {0x817F9C1Cu, 0xC0810014u, 0x00000000u},
+    {0x817F9C20u, 0xECA12028u, 0x00000000u}, {0x817F9C24u, 0xECC1202Au, 0x00000000u},
+    {0x817F9C28u, 0xECE32028u, 0x00000000u}, {0x817F9C2Cu, 0xED03202Au, 0x00000000u},
+    {0x817F9C30u, 0xEC000028u, 0x00000000u}, {0x817F9C34u, 0xD0A98000u, 0x00000000u},
+    {0x817F9C38u, 0xD0498000u, 0x00000000u}, {0x817F9C3Cu, 0xD0E98000u, 0x00000000u},
+    {0x817F9C40u, 0xD0098000u, 0x00000000u}, {0x817F9C44u, 0xD0098000u, 0x00000000u},
+    {0x817F9C48u, 0xD0C98000u, 0x00000000u}, {0x817F9C4Cu, 0xD0498000u, 0x00000000u},
+    {0x817F9C50u, 0xD0E98000u, 0x00000000u}, {0x817F9C54u, 0xD0098000u, 0x00000000u},
+    {0x817F9C58u, 0xD0098000u, 0x00000000u}, {0x817F9C5Cu, 0xD0C98000u, 0x00000000u},
+    {0x817F9C60u, 0xD0498000u, 0x00000000u}, {0x817F9C64u, 0xD1098000u, 0x00000000u},
+    {0x817F9C68u, 0xD0098000u, 0x00000000u}, {0x817F9C6Cu, 0xD0098000u, 0x00000000u},
+    {0x817F9C70u, 0xD0A98000u, 0x00000000u}, {0x817F9C74u, 0xD0498000u, 0x00000000u},
+    {0x817F9C78u, 0xD1098000u, 0x00000000u}, {0x817F9C7Cu, 0xD0098000u, 0x00000000u},
+    {0x817F9C80u, 0xD0098000u, 0x00000000u}, {0x817F9C84u, 0x3BDE0001u, 0x00000000u},
+    {0x817F9C88u, 0x4BFFFE9Cu, 0x00000000u}, {0x817F9C8Cu, 0x80010034u, 0x00000000u},
+    {0x817F9C90u, 0x7C0803A6u, 0x00000000u}, {0x817F9C94u, 0x38210030u, 0x00000000u},
+    {0x817F9C98u, 0x3D208028u, 0x00000000u}, {0x817F9C9Cu, 0x4E800020u, 0x00000000u},
+    {0x817F9DF0u, 0x42480000u, 0x00000000u}, {0x817F9DF4u, 0x3C656042u, 0x00000000u},
+    {0x817F9DF8u, 0x437F0000u, 0x00000000u}, {0x817F9DFCu, 0x4D5693A4u, 0x00000000u},
+    {0x80159814u, 0x895F0029u, 0x700B0080u}, {0x80159818u, 0x7C005038u, 0x41820010u},
+    {0x8015981Cu, 0x70000080u, 0x881F0029u}, {0x80159820u, 0x40820060u, 0x700A0080u},
+    {0x80159824u, 0x397F0078u, 0x4082005Cu}, {0x80159828u, 0x880B0002u, 0x397F0078u},
+    {0x8015982Cu, 0x496A01D4u, 0x880B0002u}, {0x8015994Cu, 0x496A0154u, 0x7FE3FB78u},
+    {0x80159ABCu, 0x4969FF74u, 0x9421FF98u}, {0x80159D50u, 0x4969FD85u, 0x48015109u},
+    {0x8015C014u, 0x4969DAFDu, 0x7C7D1B78u},
+    {0x801597ECu, 0x3BDE0001u, 0x3BC00002u}, {0x8015982Cu, 0x496A01D4u, 0x3400FFFBu},
+    {0x80159830u, 0x2C000005u, 0x40820008u}, {0x80159834u, 0x4182004Cu, 0x48000050u},
+    {0x80159834u, 0x4182004Cu, 0x980B0002u}, {0x80159880u, 0x2C1F0000u, 0x48000010u},
+    {0x80159884u, 0x41820018u, 0x980B0002u}, {0x80159888u, 0x2C1E0000u, 0x9BCB000Au},
+    {0x8015988Cu, 0x4182FF60u, 0x4BFFFFACu}, {0x8015994Cu, 0x496A0154u, 0x496A0628u},
+    {0x80159ABCu, 0x4969FF74u, 0x496A0444u}, {0x8015BDA4u, 0xC009001Cu, 0x4969E1B8u},
+    {0x8015C024u, 0x41820044u, 0x41820054u}, {0x8015C028u, 0x3BDE0001u, 0x801F0000u},
+    {0x8015C02Cu, 0x7FE3FB78u, 0x70090081u}, {0x8015C02Cu, 0x7FE3FB78u, 0x83CD8C9Cu},
+    {0x8015C030u, 0x80030000u, 0x2C090081u}, {0x8015C030u, 0x80030000u, 0x70090081u},
+    {0x8015C034u, 0x70090001u, 0x2C090081u}, {0x8015C034u, 0x70090001u, 0x4182001Cu},
+    {0x8015C038u, 0x41820014u, 0x41820024u}, {0x8015C038u, 0x41820014u, 0x70090013u},
+    {0x8015C03Cu, 0x70090080u, 0x2C090003u}, {0x8015C03Cu, 0x70090080u, 0x70090013u},
+    {0x8015C040u, 0x4182000Cu, 0x2C090003u}, {0x8015C040u, 0x4182000Cu, 0x4082001Cu},
+    {0x8015C044u, 0x7FA4EB78u, 0x40820028u}, {0x8015C044u, 0x7FA4EB78u, 0xA13F012Eu},
+    {0x8015C048u, 0x4BFFFE19u, 0x2C090203u}, {0x8015C048u, 0x4BFFFE19u, 0xA13F012Eu},
+    {0x8015C04Cu, 0x2C1F0000u, 0x2C090203u}, {0x8015C04Cu, 0x2C1F0000u, 0x40820010u},
+    {0x8015C050u, 0x41820018u, 0x4082001Cu}, {0x8015C050u, 0x41820018u, 0x7FE3FB78u},
+    {0x8015C054u, 0x2C1E0000u, 0x38000000u}, {0x8015C054u, 0x2C1E0000u, 0x7FA4EB78u},
+    {0x8015C058u, 0x4182FFD0u, 0x4BFFFE09u}, {0x8015C058u, 0x4182FFD0u, 0x900D8C9Cu},
+    {0x8015C05Cu, 0x83FF0004u, 0x7FE3FB78u}, {0x8015C060u, 0x2C1F0000u, 0x7FA4EB78u},
+    {0x8015C064u, 0x4082FFC8u, 0x4082FFC4u}, {0x8015C064u, 0x4082FFC8u, 0x4BFFFDFDu},
+    {0x8015C068u, 0x3D208028u, 0x93CD8C9Cu}, {0x8015C06Cu, 0x3BC00000u, 0x83FF0004u},
+    {0x8015C070u, 0x83E9DF30u, 0x2C1F0000u}, {0x8015C074u, 0x2C1F0000u, 0x4082FFB4u},
+    {0x8015C078u, 0x41820044u, 0x3D208028u}, {0x8015C07Cu, 0x3BDE0001u, 0x83E9DF30u},
+    {0x8015C080u, 0x801F0000u, 0x2C1F0000u}, {0x8015C084u, 0x70090001u, 0x41820038u},
+    {0x8015C088u, 0x41820018u, 0x801F0000u}, {0x8015C08Cu, 0x70090080u, 0x70090081u},
+    {0x8015C090u, 0x41820010u, 0x2C090081u}, {0x8015C094u, 0x7FE3FB78u, 0x40820010u},
+    {0x8015C098u, 0x7FA4EB78u, 0x7FE3FB78u}, {0x8015C09Cu, 0x4BFFFDC5u, 0x7FA4EB78u},
+    {0x8015C0A0u, 0x2C1F0000u, 0x4BFFFDC1u}, {0x8015C0A4u, 0x41820018u, 0x83FF0004u},
+    {0x8015C0A8u, 0x2C1E0000u, 0x2C1F0000u}, {0x8015C0ACu, 0x4182FFD0u, 0x4082FFDCu},
+    {0x8015C0B0u, 0x83FF0004u, 0x4800000Cu},
 };
 
 /* A projected shadow can also be laid over the model that cast it, so that an arm darkens the
@@ -5048,11 +5111,10 @@ static const patch_manager_patch_t g4be08_patches[] = {
      "as the player nears it. Restart content to take effect.",
      COUNT(g4be08_enhance), 0},
     {g4be08_shadows, "dolphin_patch_g4be08_shadows", "Real Shadows",
-     "Characters and enemies cast the projected shadows the game's own scenes use, on the "
-     "ground and the scenery, in place of the round blots under their feet. Each shadow is "
-     "drawn every frame: many enemies need the CPU Clock Rate at 200%, which Auto sets. "
-     "Restart content to take effect.",
-     COUNT(g4be08_shadows), PATCH_MANAGER_FAST_CPU | PATCH_MANAGER_FAST_GPU},
+     "Characters and enemies cast the projected shadows the game's own scenes use, laid on "
+     "the ground under them, in place of the round blots under their feet. Restart content "
+     "to take effect.",
+     COUNT(g4be08_shadows), 0},
     {g4be08_selfshadow, "dolphin_patch_g4be08_selfshadow", "Self Shadows",
      "Characters and enemies that cast a shadow also cast it on themselves, an arm darkening "
      "the side under it. In play this needs Real Shadows turned on as well; in the game's own "
