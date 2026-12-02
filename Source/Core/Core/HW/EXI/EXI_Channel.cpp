@@ -193,12 +193,22 @@ void CEXIChannel::RemoveDevices()
     EXIDevice_Destroy(device);
     device = nullptr;
   }
+  for (auto& device : m_ready_devices)
+  {
+    EXIDevice_Destroy(device);
+    device = nullptr;
+  }
 }
 
 void CEXIChannel::AddDevice(const EXIDeviceType device_type, const int device_num)
 {
-  AddDevice(EXIDevice_Create(m_system, device_type, m_channel_id, m_memcard_header_data),
-            device_num);
+  IEXIDevice* device = m_ready_devices[device_num];
+
+  if (device && device->m_device_type == device_type)
+    m_ready_devices[device_num] = nullptr;
+  else
+    device = EXIDevice_Create(m_system, device_type, m_channel_id, m_memcard_header_data);
+  AddDevice(device, device_num);
 }
 
 void CEXIChannel::AddDevice(IEXIDevice* device, const int device_num, bool notify_presence_changed)
@@ -305,6 +315,12 @@ void CEXIChannel::DoState(PointerWrap& p)
       // the new device type are identical in this case. I assume there is a reason we have this
       // grace period when switching in the GUI.
       AddDevice(EXIDeviceType::None, device_index);
+      // The card is made now, with the state: making it reads its folder from the disk and
+      // builds the whole card, which a second later would be the CPU thread stopping in the
+      // middle of a field for it. The change then only puts it in.
+      EXIDevice_Destroy(m_ready_devices[device_index]);
+      m_ready_devices[device_index] = EXIDevice_Create(
+          m_system, EXIDeviceType::MemoryCardFolder, m_channel_id, m_memcard_header_data);
       m_system.GetExpansionInterface().ChangeDevice(
           m_channel_id, device_index, EXIDeviceType::MemoryCardFolder, CoreTiming::FromThread::CPU);
     }

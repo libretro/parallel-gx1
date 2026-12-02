@@ -126,5 +126,8 @@ private:
   };
 
   IEXIDevice* m_devices[NUM_DEVICES] = {};  // owned
+  // owned: a device made ahead of the change that puts it in, where making it then would be
+  // work on the CPU thread in the middle of a field
+  IEXIDevice* m_ready_devices[NUM_DEVICES] = {};
 };
 }  // namespace ExpansionInterface
