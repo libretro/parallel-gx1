@@ -4925,13 +4925,44 @@ static const patch_manager_write_t g4be08_enhance[] = {
  *   li r0,0; stw r0,-0x7364(r13);
  * take: mr r3,r31; mr r4,r29; bl <draw>; stw r30,-0x7364(r13);
  * next: lwz r31,4(r31); cmpwi r31,0; bne loop
+ * A blot light may reach the whole room (a range of 0): every character in it would be drawn
+ * into a texture, and every piece of the room drawn again under each, seen or not. Two
+ * routines at the top of the high memory, with their numbers after them, keep it to what is
+ * near. In play, not in an event, a model casts a shadow from such a light only within 15 m
+ * of the player, by their matrices over the ground; the routine stands before the function
+ * that gives a model its shadows from the fit and parallel lights:
+ *   lwz r9,-0x673C(r13); cmpwi r9,0; bge go; lwz r11,-0x7500(r13); lwz r11,0x5018(r11);
+ *   andi. r11,r11,0x1000; bne go; lfs f0,0x18(r3); lfs f1,0x18(r9); fsubs f0,f0,f1;
+ *   fmuls f0,f0,f0; lfs f1,0x38(r3); lfs f2,0x38(r9); fsubs f1,f1,f2; fmadds f0,f1,f1,f0;
+ *   lis r11,0x8180; lfs f1,-0x6008(r11); fcmpu cr0,f0,f1; ble go; li r3,0; blr
+ * go: stwu r1,-0x68(r1); b <the function>
+ * And where a receiver is tested against a shadow's cone, a light's range of 0, which passed
+ * every receiver, counts as 11845, the range the game gives such a light where it gives one:
+ *   lfs f0,0x1C(r9); fcmpu cr0,f0,f13; bne on; lis r11,0x8180; lfs f0,-0x6004(r11)
  * The writes after those are for a savestate of the patch's first version. */
 static const patch_manager_write_t g4be08_shadows[] = {
+    {0x817F9F00u, 0x812D98C4u, 0x00000000u}, {0x817F9F04u, 0x2C090000u, 0x00000000u},
+    {0x817F9F08u, 0x4080004Cu, 0x00000000u}, {0x817F9F0Cu, 0x816D8B00u, 0x00000000u},
+    {0x817F9F10u, 0x816B5018u, 0x00000000u}, {0x817F9F14u, 0x716B1000u, 0x00000000u},
+    {0x817F9F18u, 0x4082003Cu, 0x00000000u}, {0x817F9F1Cu, 0xC0030018u, 0x00000000u},
+    {0x817F9F20u, 0xC0290018u, 0x00000000u}, {0x817F9F24u, 0xEC000828u, 0x00000000u},
+    {0x817F9F28u, 0xEC000032u, 0x00000000u}, {0x817F9F2Cu, 0xC0230038u, 0x00000000u},
+    {0x817F9F30u, 0xC0490038u, 0x00000000u}, {0x817F9F34u, 0xEC211028u, 0x00000000u},
+    {0x817F9F38u, 0xEC01007Au, 0x00000000u}, {0x817F9F3Cu, 0x3D608180u, 0x00000000u},
+    {0x817F9F40u, 0xC02B9FF8u, 0x00000000u}, {0x817F9F44u, 0xFC000800u, 0x00000000u},
+    {0x817F9F48u, 0x4081000Cu, 0x00000000u}, {0x817F9F4Cu, 0x38600000u, 0x00000000u},
+    {0x817F9F50u, 0x4E800020u, 0x00000000u}, {0x817F9F54u, 0x9421FF98u, 0x00000000u},
+    {0x817F9F58u, 0x4A95FB68u, 0x00000000u}, {0x817F9F5Cu, 0xC009001Cu, 0x00000000u},
+    {0x817F9F60u, 0xFC006800u, 0x00000000u}, {0x817F9F64u, 0x4082000Cu, 0x00000000u},
+    {0x817F9F68u, 0x3D608180u, 0x00000000u}, {0x817F9F6Cu, 0xC00B9FFCu, 0x00000000u},
+    {0x817F9F70u, 0x4A961E38u, 0x00000000u}, {0x817F9FF8u, 0x4D5693A4u, 0x00000000u},
+    {0x817F9FFCu, 0x46391400u, 0x00000000u},
     {0x80159814u, 0x895F0029u, 0x700B0080u}, {0x80159818u, 0x7C005038u, 0x41820010u},
     {0x8015981Cu, 0x70000080u, 0x881F0029u}, {0x80159820u, 0x40820060u, 0x700A0080u},
     {0x80159824u, 0x397F0078u, 0x4082005Cu}, {0x80159828u, 0x880B0002u, 0x397F0078u},
     {0x8015982Cu, 0x3400FFFBu, 0x880B0002u}, {0x80159830u, 0x40820008u, 0x2C000005u},
-    {0x80159834u, 0x980B0002u, 0x4182004Cu}, {0x8015C024u, 0x41820054u, 0x41820044u},
+    {0x80159834u, 0x980B0002u, 0x4182004Cu}, {0x80159ABCu, 0x496A0444u, 0x9421FF98u},
+    {0x8015BDA4u, 0x4969E1B8u, 0xC009001Cu}, {0x8015C024u, 0x41820054u, 0x41820044u},
     {0x8015C028u, 0x801F0000u, 0x3BDE0001u}, {0x8015C02Cu, 0x83CD8C9Cu, 0x7FE3FB78u},
     {0x8015C030u, 0x70090081u, 0x80030000u}, {0x8015C034u, 0x2C090081u, 0x70090001u},
     {0x8015C038u, 0x41820024u, 0x41820014u}, {0x8015C03Cu, 0x70090013u, 0x70090080u},
