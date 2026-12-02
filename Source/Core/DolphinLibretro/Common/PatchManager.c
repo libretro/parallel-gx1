@@ -5007,6 +5007,18 @@ double patch_manager_field_rate(void)
   return 1.0;
 }
 
+double patch_manager_gpu_clock(void)
+{
+  unsigned i;
+
+  for (i = 0; s_selected_game && i < s_selected_game->num_patches && i < 32; i++)
+  {
+    if ((s_selected & (1u << i)) && (s_selected_game->patches[i].flags & PATCH_MANAGER_FAST_GPU))
+      return 2.0 * patch_manager_field_rate();
+  }
+  return 1.0;
+}
+
 uint32_t patch_manager_low_memory(const char *game_id)
 {
   const patch_manager_game_t *game;

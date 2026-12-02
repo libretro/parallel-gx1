@@ -16,6 +16,9 @@ extern "C" {
 /* The patch has the game do more each frame than the console's CPU has time for: the emulated
  * CPU's clock is 200% where its rate is left on Auto */
 #define PATCH_MANAGER_FAST_CPU 2u
+/* The patch has the game draw more each frame than the console's GPU has time for: where the
+ * emulated GPU's time is counted, on one core, its clock is 200% */
+#define PATCH_MANAGER_FAST_GPU 4u
 
 /* The free memory below a GameCube executable, where a patch keeps code of its own: the
  * gaps between the exception vectors and the vectors the console has none for, then where
@@ -82,6 +85,10 @@ double patch_manager_cpu_clock(double clock);
 
 /* How many times the console's own fields a second the patches turned on need: 1 for none */
 double patch_manager_field_rate(void);
+
+/* The emulated GPU's clock the patches turned on need, 1 for 100%: what a patch that draws
+ * more needs, for each field the display shows of the console's own */
+double patch_manager_gpu_clock(void);
 
 /* Where the code of the patches turned on for the game begins in the memory Gecko codes go
  * in, which they fill from the other end; 0 when the patches keep none there */

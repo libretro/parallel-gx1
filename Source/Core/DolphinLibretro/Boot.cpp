@@ -285,6 +285,8 @@ static void SelectGamePatches(const BootParameters& boot_params)
     Config::SetCurrent(Config::MAIN_VI_OVERCLOCK, static_cast<float>(rate));
     Config::SetCurrent(Config::MAIN_VI_OVERCLOCK_ENABLE, rate != 1.0);
   }
+  Config::SetCurrent(Config::MAIN_SYNC_GPU_OVERCLOCK,
+                     static_cast<float>(patch_manager_gpu_clock()));
 }
 
 // A region-free title runs in the fallback region, which follows the system locale and is PAL
