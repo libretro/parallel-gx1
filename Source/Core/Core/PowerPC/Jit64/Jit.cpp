@@ -344,13 +344,48 @@ void Jit64::RestoreFastmemAccesses()
   m_num_fastmem_sites = 0;
 }
 
+/* What is kept by the address of a load or store in code that is free to be written over goes: the
+ * maps would otherwise keep an entry for every address code was ever at, and grow to that. By
+ * address where little was freed, by a pass over a map where much was. */
+#define FORGET_FREED_CODE(name, map)                                                               \
+  do                                                                                               \
+  {                                                                                                \
+    if (!(map).count)                                                                              \
+      break;                                                                                       \
+    if (freed * 2 <= (map).mask + 1)                                                               \
+    {                                                                                              \
+      for (const auto& [from, to] : blocks.GetRangesToFreeNear())                                  \
+      {                                                                                            \
+        const u8* at;                                                                              \
+        for (at = from; at < to; at++)                                                             \
+          name##_erase(&(map), at);                                                                \
+      }                                                                                            \
+    }                                                                                              \
+    else                                                                                           \
+    {                                                                                              \
+      size_t slot = 0;                                                                             \
+      while (slot <= (map).mask)                                                                   \
+      {                                                                                            \
+        uintptr_t key;                                                                             \
+        /* an entry erased leaves another, or none, in its slot */                                 \
+        if (name##_slot_key(&(map), slot, &key) &&                                                 \
+            m_free_ranges_near.contains(reinterpret_cast<u8*>(key)))                               \
+          name##_erase(&(map), reinterpret_cast<const void*>(key));                                \
+        else                                                                                       \
+          slot++;                                                                                  \
+      }                                                                                            \
+    }                                                                                              \
+  } while (0)
+
 void Jit64::FreeRanges()
 {
+  size_t freed = 0;
   // Check if any code blocks have been freed in the block cache and transfer this information to
   // the local rangesets to allow overwriting them with new code.
   for (const auto& [from, to] : blocks.GetRangesToFreeNear())
   {
     u32 i = 0;
+    freed += to - from;
     // code to be written over is not put back
     while (i < m_num_fastmem_sites)
     {
@@ -361,6 +396,8 @@ void Jit64::FreeRanges()
     }
     m_free_ranges_near.insert(from, to);
   }
+  FORGET_FREED_CODE(back_patch_infos, m_back_patch_info);
+  FORGET_FREED_CODE(exception_handlers, m_exception_handler_at_loc);
   for (const auto& [from, to] : blocks.GetRangesToFreeFar())
     m_free_ranges_far.insert(from, to);
   blocks.ClearRangesToFree();

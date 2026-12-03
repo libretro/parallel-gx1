@@ -45,6 +45,11 @@ public:
   size_t size() const { return m_count; }
   const Range* begin() const { return m_ranges; }
   const Range* end() const { return m_ranges + m_count; }
+  bool contains(u8* address) const
+  {
+    const size_t i = FirstEndingAtOrAfter(address);
+    return i < m_count && m_ranges[i].from <= address && address < m_ranges[i].to;
+  }
 
   Largest by_size_begin() const
   {

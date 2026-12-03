@@ -3,9 +3,9 @@
 #pragma once
 
 /* A map from a code address to a value of one type, in one block: open
- * addressing, linear probing. Entries are added and found, never taken
- * out one by one, only all at once by clear, which keeps the block: once
- * it has grown to what the code cache holds, adding allocates nothing.
+ * addressing, linear probing. Entries are added, found and erased; clear
+ * takes them all out and keeps the block: once it has grown to what the
+ * code cache holds, adding allocates nothing.
  * Any address but ~0 is a key, null included. A slot holds its key plus
  * one, so a free one is zero: a block comes zeroed from calloc, its pages
  * untouched until entries land in them, however much room it has.
@@ -15,10 +15,12 @@
  *   trampolines_init(&m, 4096);
  *   TrampolineInfo* info = trampolines_get(&m, address);  (added, zeroed)
  *   TrampolineInfo* found = trampolines_find(&m, address); (NULL if not)
+ *   trampolines_erase(&m, address);                        (if there)
  *   trampolines_clear(&m);
  *   trampolines_free(&m);
  *
- * A pointer from get or find stays good until the next get adds.
+ * A pointer from get or find stays good until the next get adds or the
+ * next erase.
  * The value is one C copies by assignment. Not thread safe. */
 
 #include <stdint.h>
@@ -127,6 +129,33 @@
     free(m->values);                                                                               \
     *m = larger;                                                                                   \
     return true;                                                                                   \
+  }                                                                                                \
+                                                                                                   \
+  /* @address's entry goes, if there is one: the entries after it that it was in the way of move   \
+   * up, so that each is still found from its own slot */                                          \
+  static inline void name##_erase(name##_t* m, const void* address)                                \
+  {                                                                                                \
+    const uintptr_t key = reinterpret_cast<uintptr_t>(address);                                    \
+    size_t i, j;                                                                                   \
+    if (!m->keys)                                                                                  \
+      return;                                                                                      \
+    for (i = name##_slot(key, m->mask); m->keys[i] != key + 1; i = (i + 1) & m->mask)              \
+    {                                                                                              \
+      if (m->keys[i] == CODE_PTR_MAP_FREE)                                                         \
+        return;                                                                                    \
+    }                                                                                              \
+    for (j = (i + 1) & m->mask; m->keys[j] != CODE_PTR_MAP_FREE; j = (j + 1) & m->mask)            \
+    {                                                                                              \
+      /* the entry at j stays where its own slot is after i and up to j, going round */            \
+      const size_t home = name##_slot(m->keys[j] - 1, m->mask);                                    \
+      if (i <= j ? (home > i && home <= j) : (home > i || home <= j))                              \
+        continue;                                                                                  \
+      m->keys[i] = m->keys[j];                                                                     \
+      m->values[i] = m->values[j];                                                                 \
+      i = j;                                                                                       \
+    }                                                                                              \
+    m->keys[i] = CODE_PTR_MAP_FREE;                                                                \
+    m->count--;                                                                                    \
   }                                                                                                \
                                                                                                    \
   /* Whether @slot holds an entry, and its key in @key if so */                                    \
