@@ -77,6 +77,11 @@ void PowerPCManager::DoState(PointerWrap& p)
 
   u32 old_sr[16];
   memcpy(old_sr, m_ppc_state.sr, sizeof(old_sr));
+  /* what the BAT tables are made of: the eight pairs of each kind, and HID4's SBE */
+  u32 old_bats[2 * 16 + 1];
+  memcpy(old_bats, &m_ppc_state.spr[SPR_IBAT0U], 16 * sizeof(u32));
+  memcpy(old_bats + 16, &m_ppc_state.spr[SPR_IBAT4U], 16 * sizeof(u32));
+  old_bats[32] = m_ppc_state.spr[SPR_HID4];
 
   p.DoArray(m_ppc_state.gpr);
   p.Do(m_ppc_state.pc);
@@ -118,8 +123,15 @@ void PowerPCManager::DoState(PointerWrap& p)
     RoundingModeUpdated(m_ppc_state);
     RecalculateAllFeatureFlags(m_ppc_state);
 
-    mmu.IBATUpdated();
-    mmu.DBATUpdated();
+    /* the JIT's blocks were compiled with the BAT mapping: they go where a loaded state has
+     * another, and are only suspended (JitInterface::DoState) where it has the same */
+    u32 new_bats[2 * 16 + 1];
+    memcpy(new_bats, &m_ppc_state.spr[SPR_IBAT0U], 16 * sizeof(u32));
+    memcpy(new_bats + 16, &m_ppc_state.spr[SPR_IBAT4U], 16 * sizeof(u32));
+    new_bats[32] = m_ppc_state.spr[SPR_HID4];
+    const bool bats_changed = memcmp(old_bats, new_bats, sizeof(old_bats)) != 0;
+    mmu.IBATUpdated(bats_changed);
+    mmu.DBATUpdated(bats_changed);
   }
   else
   {

@@ -139,6 +139,9 @@ public:
   // Used by interpreter to read instructions, uses iCache
   u32 Read_Opcode(u32 address);
   TryReadInstResult TryReadInstruction(u32 address);
+  // What TryReadInstruction would read, with the instruction cache left as it is; false where
+  // the address has no translation
+  bool PeekInstruction(u32 address, u32* hex);
 
   template <std::unsigned_integral T>
   T Read(u32 address);
@@ -165,8 +168,10 @@ public:
   void PageTableUpdated();
   static void PageTableUpdatedFromJit(MMU* mmu);
   bool MapPageForFastmemFault(u32 address, bool* missing);
-  void DBATUpdated();
-  void IBATUpdated();
+  // flush: the blocks compiled with the mapping before go; without, the caller knows the BAT
+  // registers are what they were
+  void DBATUpdated(bool flush = true);
+  void IBATUpdated(bool flush = true);
 
   // Result changes based on the BAT registers and MSR.DR.  Returns whether
   // it's safe to optimize a read or write to this address to an unguarded

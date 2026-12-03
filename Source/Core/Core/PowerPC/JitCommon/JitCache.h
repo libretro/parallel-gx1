@@ -166,6 +166,20 @@ struct JitBlock : public JitBlockData
   // back before it compiles that address, wherever its page is in RAM now, if the code there is
   // the same.
   u64 code_hash = 0;
+  // The instructions it was made from as they were fetched, which is through the emulated
+  // instruction cache: where from, as runs of effective addresses, and a hash of the words. A
+  // block is taken back only where a fetch would give those words now, and the fetches are
+  // then made, so that the instruction cache is left as a compile would leave it. No runs:
+  // more of them than fit, or two lines of the code in one of the cache's sets, and such a
+  // block is not suspended.
+  static constexpr u32 FETCH_RUNS = 4;
+  u32 fetch_from[FETCH_RUNS];
+  u32 fetch_count[FETCH_RUNS];
+  u32 num_fetch_runs = 0;
+  u64 fetch_hash = 0;
+  // Compiled with what profiling found of the gather pipe writes in it: an exception check
+  // after them that a compile without it would not have made
+  bool learned_fifo = false;
   JitBlock* next_suspended = nullptr;
   JitBlock* prev_suspended = nullptr;
   // In the cache's list of all suspended blocks, oldest first
@@ -271,6 +285,9 @@ public:
   void Init();
   void Shutdown();
   void Clear();
+  // Every block suspended, its code kept: each is taken back where its code is in RAM again
+  // at its address, as one the game invalidated is. For when all of RAM may have changed.
+  void SuspendAll();
 
   // Code Cache
   u8** GetEntryPoints();
@@ -325,6 +342,10 @@ private:
   bool TranslateCodeAddress(u32 em_address, CPUEmuFeatureFlags feature_flags,
                             u32* physical_address);
   JitBlock* FindBlock(u32 em_address, u32 physical_address, CPUEmuFeatureFlags feature_flags);
+  void NoteFetches(JitBlock& block, const PPCAnalyst::CodeBlock& code_block,
+                   const PPCAnalyst::CodeOp* code_buffer);
+  bool FetchesMatch(const JitBlock& block);
+  void FetchAgain(const JitBlock& block);
 
   // Fast but risky block lookup based on fast_block_map.
   size_t FastLookupIndexForAddress(u32 address, u32 msr);

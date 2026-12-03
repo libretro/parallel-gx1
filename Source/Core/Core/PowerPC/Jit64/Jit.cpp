@@ -1004,6 +1004,8 @@ bool Jit64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
       // Gather pipe writes using a non-immediate address are discovered by profiling.
       const u32 prev_address = m_code_buffer[i - 1].address;
       bool gatherPipeIntCheck = address_set_contains(&js.fifoWriteAddresses, prev_address);
+      if (gatherPipeIntCheck)
+        js.curBlock->learned_fifo = true;
 
       // Gather pipe writes using an immediate address are explicitly tracked.
       if (jo.optimizeGatherPipe &&

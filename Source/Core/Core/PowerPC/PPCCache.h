@@ -85,6 +85,9 @@ struct InstructionCache : public Cache
   InstructionCache() = default;
   ~InstructionCache();
   u32 ReadInstruction(Memory::MemoryManager& memory, PowerPC::PowerPCState& ppc_state, u32 addr);
+  // What ReadInstruction would give, with the cache left as it is
+  u32 PeekInstruction(Memory::MemoryManager& memory, const PowerPC::PowerPCState& ppc_state,
+                      u32 addr) const;
   void Invalidate(Memory::MemoryManager& memory, JitInterface& jit_interface, u32 addr);
   void Init(Memory::MemoryManager& memory);
   void Reset(JitInterface& jit_interface);

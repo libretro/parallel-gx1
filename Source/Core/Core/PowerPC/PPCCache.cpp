@@ -376,6 +376,30 @@ u32 InstructionCache::ReadInstruction(Memory::MemoryManager& memory,
   return Common::swap32(value);
 }
 
+u32 InstructionCache::PeekInstruction(Memory::MemoryManager& memory,
+                                      const PowerPC::PowerPCState& ppc_state, u32 addr) const
+{
+  const u32 line = addr & ~31u;
+  const u32 set = (line >> 5) & 0x7f;
+  u32 way, value;
+
+  if (!HID0(ppc_state).ICE || m_disable_icache)
+    return memory.Read_U32(addr);
+
+  /* way + 1, 0 for none */
+  if (line & CACHE_VMEM_BIT)
+    way = lookup_table_vmem[(line & memory.GetFakeVMemMask()) >> 5];
+  else if (line & CACHE_EXRAM_BIT)
+    way = lookup_table_ex[(line & memory.GetExRamMask()) >> 5];
+  else
+    way = lookup_table[(line & memory.GetRamMask()) >> 5];
+  /* a line not in the cache is read from memory, into the cache or past a locked one */
+  if (!way)
+    return memory.Read_U32(addr);
+  memcpy(&value, reinterpret_cast<const u8*>(data[set][way - 1]) + (addr - line), sizeof(value));
+  return Common::swap32(value);
+}
+
 void InstructionCache::Invalidate(Memory::MemoryManager& memory, JitInterface& jit_interface,
                                   u32 addr)
 {

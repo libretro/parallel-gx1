@@ -425,6 +425,30 @@ void JitBaseBlockCache::Clear()
     m_entry_points_arena.Clear();
 }
 
+void JitBaseBlockCache::SuspendAll()
+{
+  size_t i;
+  /* what was learned of the code at an address is not known of what is there now */
+  address_set_clear(&m_jit.js.fifoWriteAddresses);
+  address_set_clear(&m_jit.js.pairedQuantizeAddresses);
+  address_set_clear(&m_jit.js.noSpeculativeConstantsAddresses);
+  for (i = 0; i < m_blocks_made; i++)
+  {
+    JitBlock* const block = BlockAt(i);
+    if (!block->in_use || block->suspended)
+      continue;
+    /* one compiled with what profiling found is not what a compile makes now */
+    if (!(block->code_hash && !block->learned_fifo && SuspendBlock(*block)))
+    {
+      DestroyBlock(*block);
+      LeavePhysicalLists(block);
+      ReleaseBlock(block);
+    }
+  }
+  /* a block taken back sets its own again */
+  valid_block.ClearAll();
+}
+
 u8** JitBaseBlockCache::GetEntryPoints()
 {
   return m_entry_points_ptr;
@@ -452,6 +476,9 @@ JitBlock* JitBaseBlockCache::AllocateBlock(u32 em_address)
   b.linkData.arena = &m_link_arena;
   b.fast_block_map_index = 0;
   b.code_hash = 0;
+  b.num_fetch_runs = 0;
+  b.fetch_hash = 0;
+  b.learned_fifo = false;
   b.second_page_ea = 0;
   b.second_page_pa = 0;
   b.two_pages = false;
@@ -526,7 +553,9 @@ void JitBaseBlockCache::FinalizeBlock(JitBlock& block, bool block_link,
 
   block.physical_addresses = code_block.m_physical_addresses;
   FindSecondPage(block, code_block, code_buffer);
-  if (!HashCode(block, block.physicalAddress & ~PAGE_OFFSET_MASK, block.second_page_pa,
+  NoteFetches(block, code_block, code_buffer);
+  if (!block.num_fetch_runs ||
+      !HashCode(block, block.physicalAddress & ~PAGE_OFFSET_MASK, block.second_page_pa,
                 &block.code_hash))
     block.code_hash = 0;
 
@@ -572,6 +601,136 @@ void JitBaseBlockCache::FinalizeBlock(JitBlock& block, bool block_link,
 }
 
 /* The physical address the code at the effective address is at, false when it does not translate */
+/* One fetched instruction, for a sum that does not depend on the order of them */
+static u64 FetchTerm(u32 address, u32 word)
+{
+  u64 x = (static_cast<u64>(address) << 32) | word;
+  x ^= x >> 33;
+  x *= 0xFF51AFD7ED558CCDull;
+  x ^= x >> 33;
+  x *= 0xC4CEB9FE1A85EC53ull;
+  return x ^ (x >> 33);
+}
+
+void JitBaseBlockCache::NoteFetches(JitBlock& block, const PPCAnalyst::CodeBlock& code_block,
+                                    const PPCAnalyst::CodeOp* code_buffer)
+{
+  /* the line of the code in each of the instruction cache's sets, the line's number + 1 */
+  u32 line_in_set[128];
+  u32 runs = 0, i, r;
+  u64 hash = 0;
+
+  memset(line_in_set, 0, sizeof(line_in_set));
+  block.num_fetch_runs = 0;
+  block.fetch_hash = 0;
+  for (i = 0; i < code_block.m_num_instructions; i++)
+  {
+    const u32 address = code_buffer[i].address;
+    /* fetched before, where the code runs back into itself: once is enough */
+    for (r = 0; r < runs; r++)
+    {
+      if (address >= block.fetch_from[r] &&
+          address < block.fetch_from[r] + 4 * block.fetch_count[r])
+        break;
+    }
+    if (r < runs)
+      continue;
+    hash += FetchTerm(address, code_buffer[i].inst.hex);
+    /* two lines of the code in one set: a fetch of the one could put the other out, and the
+     * cache after the fetches would depend on their order and on how often they are made */
+    {
+      const u32 line = address >> 5;
+      if (line_in_set[line & 0x7f] && line_in_set[line & 0x7f] != line + 1)
+        return;
+      line_in_set[line & 0x7f] = line + 1;
+    }
+    /* at the end of a run, or before the start of one; else a run of its own */
+    for (r = 0; r < runs; r++)
+    {
+      if (address == block.fetch_from[r] + 4 * block.fetch_count[r])
+      {
+        block.fetch_count[r]++;
+        break;
+      }
+      if (address + 4 == block.fetch_from[r])
+      {
+        block.fetch_from[r] = address;
+        block.fetch_count[r]++;
+        break;
+      }
+    }
+    if (r < runs)
+    {
+      /* grown up to another run: the two are one */
+      u32 o;
+      for (o = 0; o < runs; o++)
+      {
+        const u32 first = block.fetch_from[o] < block.fetch_from[r] ? o : r;
+        const u32 second = first == o ? r : o;
+        if (o == r ||
+            block.fetch_from[first] + 4 * block.fetch_count[first] != block.fetch_from[second])
+          continue;
+        block.fetch_count[first] += block.fetch_count[second];
+        runs--;
+        block.fetch_from[second] = block.fetch_from[runs];
+        block.fetch_count[second] = block.fetch_count[runs];
+        break;
+      }
+    }
+    else
+    {
+      if (runs == JitBlock::FETCH_RUNS)
+        return;
+      block.fetch_from[runs] = address;
+      block.fetch_count[runs] = 1;
+      runs++;
+    }
+  }
+  if (!runs)
+    return;
+  block.num_fetch_runs = runs;
+  block.fetch_hash = hash;
+}
+
+/* Whether a fetch of each of the block's instructions would give the word it was made from. Runs
+ * that grew into each other share addresses, each of which counts once. */
+bool JitBaseBlockCache::FetchesMatch(const JitBlock& block)
+{
+  u32 r, i;
+  u64 hash = 0;
+  for (r = 0; r < block.num_fetch_runs; r++)
+  {
+    for (i = 0; i < block.fetch_count[r]; i++)
+    {
+      const u32 address = block.fetch_from[r] + 4 * i;
+      u32 word, o;
+      bool counted = false;
+      /* an address of an earlier run was counted with it */
+      for (o = 0; o < r && !counted; o++)
+        counted = address >= block.fetch_from[o] &&
+                  address < block.fetch_from[o] + 4 * block.fetch_count[o];
+      if (counted)
+        continue;
+      if (!m_jit.m_mmu.PeekInstruction(address, &word))
+        return false;
+      hash += FetchTerm(address, word);
+    }
+  }
+  return hash == block.fetch_hash;
+}
+
+/* The fetches a compile of the block would make. An address two runs share is fetched twice: the
+ * same word both times, and the cache after as after once. */
+void JitBaseBlockCache::FetchAgain(const JitBlock& block)
+{
+  u32 r, i;
+  for (r = 0; r < block.num_fetch_runs; r++)
+  {
+    for (i = 0; i < block.fetch_count[r]; i++)
+      m_jit.m_mmu.TryReadInstruction(block.fetch_from[r] + 4 * i);
+  }
+}
+
 bool JitBaseBlockCache::TranslateCodeAddress(u32 addr, CPUEmuFeatureFlags feature_flags,
                                              u32* physical_address)
 {
@@ -809,8 +968,10 @@ JitBlock* JitBaseBlockCache::ResumeSuspendedBlock(u32 addr, u32 physical_address
       second_page = second_pa;
     }
     if ((!b->two_pages || second_valid) && b->code_hash &&
-        HashCode(*b, first_page, second_page, &hash) && hash == b->code_hash)
+        HashCode(*b, first_page, second_page, &hash) && hash == b->code_hash &&
+        FetchesMatch(*b))
     {
+      FetchAgain(*b);
       LeaveSuspended(*b);
       if (b->entry_closed)
         WriteOpenEntry(*b);

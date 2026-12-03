@@ -599,6 +599,22 @@ TryReadInstResult MMU::TryReadInstruction(u32 address)
   return TryReadInstResult{true, from_bat, hex, address};
 }
 
+bool MMU::PeekInstruction(u32 address, u32* hex)
+{
+  if (m_ppc_state.msr.IR)
+  {
+    const auto tlb_addr = TranslateAddress<XCheckTLBFlag::Opcode>(address);
+    if (!tlb_addr.Success())
+      return false;
+    address = tlb_addr.address;
+  }
+  if (m_memory.GetFakeVMEM() && ((address & 0xFE000000) == 0x7E000000))
+    *hex = Common::swap32(&m_memory.GetFakeVMEM()[address & m_memory.GetFakeVMemMask()]);
+  else
+    *hex = m_ppc_state.iCache.PeekInstruction(m_memory, m_ppc_state, address);
+  return true;
+}
+
 u32 MMU::HostRead_Instruction(const u32 address)
 {
   return Core::System::GetInstance()
@@ -1867,7 +1883,7 @@ void MMU::UpdateFakeMMUBat(BatTable& bat_table, u32 start_addr)
   }
 }
 
-void MMU::DBATUpdated()
+void MMU::DBATUpdated(bool flush)
 {
   memset(m_dbat_table, 0, sizeof(m_dbat_table));
   UpdateBATs(m_dbat_table, SPR_DBAT0U);
@@ -1892,10 +1908,11 @@ void MMU::DBATUpdated()
 #endif
 
   // IsOptimizable*Address and dcbz depends on the BAT mapping, so we need a flush here.
-  m_system.GetJitInterface().ClearSafe();
+  if (flush)
+    m_system.GetJitInterface().ClearSafe();
 }
 
-void MMU::IBATUpdated()
+void MMU::IBATUpdated(bool flush)
 {
   memset(m_ibat_table, 0, sizeof(m_ibat_table));
   UpdateBATs(m_ibat_table, SPR_IBAT0U);
@@ -1908,7 +1925,8 @@ void MMU::IBATUpdated()
     UpdateFakeMMUBat(m_ibat_table, 0x40000000);
     UpdateFakeMMUBat(m_ibat_table, 0x70000000);
   }
-  m_system.GetJitInterface().ClearSafe();
+  if (flush)
+    m_system.GetJitInterface().ClearSafe();
 }
 
 // Translate effective address using BAT or PAT.  Returns 0 if the address cannot be translated.

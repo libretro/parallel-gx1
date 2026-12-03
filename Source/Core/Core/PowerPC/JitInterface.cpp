@@ -37,8 +37,14 @@ JitInterface::~JitInterface()
 
 void JitInterface::DoState(PointerWrap& p)
 {
+  /* A loaded state may hold other code: the blocks are suspended, not thrown away, and each is
+   * taken back where a fetch of its code gives what it was made from, the fetches made as a
+   * compile would make them. What runs after a load is then what a cleared cache would have
+   * compiled from the state, and nothing of what was compiled before it shows. A frontend that
+   * runs ahead or rolls back loads a state a frame old every frame, and nearly all of the
+   * code is the same. */
   if (m_jit && p.IsReadMode())
-    m_jit->ClearCache();
+    m_jit->GetBlockCache()->SuspendAll();
 }
 
 CPUCoreBase* JitInterface::InitJitCore(PowerPC::CPUCore core)
