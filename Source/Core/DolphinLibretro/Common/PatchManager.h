@@ -19,6 +19,10 @@ extern "C" {
 /* The patch has the game draw more each frame than the console's GPU has time for: where the
  * emulated GPU's time is counted, on one core, its clock is 200% */
 #define PATCH_MANAGER_FAST_GPU 4u
+/* The patch has the game do a frame's drawing once for each of the console's fields: the
+ * emulated CPU's clock, left on Auto, is 100% for each field of the game's frame, 200% at
+ * 60 fields a second */
+#define PATCH_MANAGER_FIELD_CPU 8u
 
 /* The free memory below a GameCube executable, where a patch keeps code of its own: the
  * gaps between the exception vectors and the vectors the console has none for, then where
