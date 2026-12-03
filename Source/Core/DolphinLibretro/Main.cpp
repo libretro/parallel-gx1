@@ -53,6 +53,7 @@
 #include "VideoCommon/Present.h"
 #include "VideoCommon/TextureConfig.h"
 #include "VideoCommon/VertexManagerBase.h"
+#include "VideoCommon/VideoBackendKind.h"
 #include "VideoCommon/VideoCommon.h"
 #include "VideoCommon/VideoConfig.h"
 #include "VideoCommon/Widescreen.h"
@@ -453,7 +454,9 @@ void retro_run(void)
     return;
   }
 
-  if (g_gfx && Config::Get(Config::MAIN_GFX_BACKEND) == "OGL")
+  /* by the backend's kind: its name is a string the config hands out a copy of, and the
+   * software renderer's is too long to be kept in the string itself */
+  if (g_gfx && g_video_backend_kind == VIDEO_BACKEND_OGL)
   {
     static_cast<OGL::OGLGfx*>(g_gfx)
         ->SetSystemFrameBuffer((GLuint)Libretro::Video::hw_render.get_current_framebuffer());
