@@ -45,6 +45,19 @@ public:
   size_t size() const { return m_count; }
   const Range* begin() const { return m_ranges; }
   const Range* end() const { return m_ranges + m_count; }
+  /* Room for that many ranges before it has to grow */
+  bool reserve(size_t ranges)
+  {
+    Range* grown;
+    if (ranges <= m_cap)
+      return true;
+    grown = static_cast<Range*>(realloc(m_ranges, ranges * sizeof(*grown)));
+    if (!grown)
+      return false;
+    m_ranges = grown;
+    m_cap = ranges;
+    return true;
+  }
   bool contains(u8* address) const
   {
     const size_t i = FirstEndingAtOrAfter(address);

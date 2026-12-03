@@ -277,6 +277,11 @@ void Jit64::Init()
 {
   InitFastmemArena();
 
+  /* blocks destroyed and compiled again leave the free code in pieces: room for them from the
+   * start, not found by growing in play */
+  m_free_ranges_near.reserve(FREE_RANGES_RESERVED);
+  m_free_ranges_far.reserve(FREE_RANGES_RESERVED);
+
   RefreshConfig();
 
   EnableBlockLink();

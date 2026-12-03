@@ -279,6 +279,7 @@ private:
 
   Jit64AsmRoutineManager asm_routines{*this};
 
+  static constexpr size_t FREE_RANGES_RESERVED = 4096;
   FreeRangeSet m_free_ranges_near;
   FreeRangeSet m_free_ranges_far;
 
