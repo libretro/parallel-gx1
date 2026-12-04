@@ -128,7 +128,7 @@ static void cp_fetch_last_block(Core::System& system)
   const cp_fifo_t* const fifo = &system.GetCommandProcessor().fifo;
   const u32 distance = cp_load_reg(&fifo->CPReadWriteDistance);
   if (distance && distance <= GATHER_PIPE_SIZE &&
-      cp_load_reg(&fifo->bFF_GPReadEnable) && !fifo_at_breakpoint(system))
+      cp_load_reg(&fifo->bFF_GPReadEnable) && !fifo_at_breakpoint(fifo))
   {
     fifo_wait_for_gpu_to_take_fifo(&system.GetFifo());
   }
@@ -580,7 +580,7 @@ void cp_set_status_register(command_processor_t* cp)
       !cp_load_reg(&fifo->CPReadWriteDistance) ||
       (cp_load_reg(&fifo->CPReadPointer) == cp_load_reg(&fifo->CPWritePointer));
   cp->cp_status_reg.CommandIdle = !cp_load_reg(&fifo->CPReadWriteDistance) ||
-                                  fifo_at_breakpoint(*cp->system) ||
+                                  fifo_at_breakpoint(fifo) ||
                                   !cp_load_reg(&fifo->bFF_GPReadEnable);
   cp->cp_status_reg.UnderflowLoWatermark = cp_load_reg(&fifo->bFF_LoWatermark);
   cp->cp_status_reg.OverflowHiWatermark = cp_load_reg(&fifo->bFF_HiWatermark);

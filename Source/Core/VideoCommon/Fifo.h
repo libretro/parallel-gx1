@@ -18,6 +18,8 @@
 #include "VideoCommon/GpuLoop.h"
 
 class PointerWrap;
+typedef struct command_processor command_processor_t;
+typedef struct cp_fifo cp_fifo_t;
 
 namespace Core
 {
@@ -51,6 +53,8 @@ enum
 typedef struct fifo_manager
 {
   Core::System* system;
+  /* the system's, the GPU's side of which this is */
+  command_processor_t* cp;
 
   gpu_loop_t gpu_loop;
   /* the thread that runs the loop: what one turn has to tell fifo_run_gpu_loop */
@@ -106,8 +110,8 @@ typedef struct fifo_manager
   float config_sync_gpu_overclock;
 } fifo_manager_t;
 
-/* Made with the system, before Init; gone with it */
-void fifo_construct(fifo_manager_t* fifo, Core::System* system);
+/* Made with the system and after its @cp, before Init; gone with it */
+void fifo_construct(fifo_manager_t* fifo, Core::System* system, command_processor_t* cp);
 void fifo_destroy(fifo_manager_t* fifo);
 
 void fifo_init(fifo_manager_t* fifo);
@@ -166,4 +170,4 @@ void fifo_reset_video_buffer(fifo_manager_t* fifo);
 void fifo_stop_gpu_loop(fifo_manager_t* fifo);
 
 /* Whether the GPU's read pointer is at an enabled breakpoint */
-bool fifo_at_breakpoint(Core::System& system);
+bool fifo_at_breakpoint(const cp_fifo_t* cp_fifo);
