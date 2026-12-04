@@ -114,6 +114,15 @@ work over through atomics and eventcounts, and nothing waits on a clock.
   taken it or cannot (`WaitForGpuToTakeFifo`), whether or not the GPU
   loop is running yet: a game that saves its FIFO there and puts it
   back later would otherwise have that block run twice.
+- **The GPU loop is `GpuLoop.c`.** It runs a step when signalled and
+  parks on an eventcount when a step after the last signal found
+  nothing. It takes what is in the FIFO in one piece, short of where a
+  block at a time would have stopped or changed what the CP reports
+  (the breakpoint, a watermark crossed). The CPU thread does not wake
+  it for every gather pipe block: a block signals once a kilobyte is
+  waiting, and anything that waits for the GPU or asks it something
+  signals what is left first, as does every sixteenth slice of the CPU's
+  time. A new path that waits for the GPU signals before it waits.
 
 ## No allocations mid-game
 

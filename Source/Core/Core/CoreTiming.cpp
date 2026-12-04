@@ -443,6 +443,9 @@ void CoreTimingManager::Advance()
 {
   CPUThreadConfigCallback::CheckForConfigChanges();
 
+  /* what went into the FIFO a block at a time without the GPU being told */
+  m_system.GetFifo().SignalBurst();
+
   MoveEvents();
 
   auto& power_pc = m_system.GetPowerPC();

@@ -505,6 +505,12 @@ void FifoManager::WaitForGpuToTakeFifo()
   if (!m_system.IsDualCoreMode() || m_use_deterministic_gpu_thread || m_config_sync_gpu)
     return;
 
+  /* blocks the loop was not told of yet */
+  if (m_burst_waits)
+  {
+    m_burst_waits = false;
+    gpu_loop_signal(&m_gpu_loop);
+  }
   gpu_loop_wait_until(&m_gpu_loop, FifoTakenOrHeld, this);
 }
 
@@ -513,6 +519,12 @@ void FifoManager::FlushGpu()
   if (!m_system.IsDualCoreMode() || m_use_deterministic_gpu_thread)
     return;
 
+  /* blocks the loop was not told of yet */
+  if (m_burst_waits)
+  {
+    m_burst_waits = false;
+    gpu_loop_signal(&m_gpu_loop);
+  }
   gpu_loop_wait(&m_gpu_loop);
 }
 
@@ -524,9 +536,26 @@ bool AtBreakpoint(Core::System& system)
          (LoadReg(&fifo.CPReadPointer) == LoadReg(&fifo.CPBreakpoint));
 }
 
+void FifoManager::RunGpuBurst()
+{
+  if (m_system.IsDualCoreMode() && !m_use_deterministic_gpu_thread && !m_config_sync_gpu &&
+      LoadReg(&m_system.GetCommandProcessor().GetFifo().CPReadWriteDistance) < BURST_SIGNAL_AT)
+  {
+    if (!m_burst_waits)
+    {
+      m_burst_waits = true;
+      m_burst_slices = 0;
+    }
+    return;
+  }
+  RunGpu();
+}
+
 void FifoManager::RunGpu()
 {
   const bool is_dual_core = m_system.IsDualCoreMode();
+
+  m_burst_waits = false;
 
   // wake up GPU thread
   if (is_dual_core && !m_use_deterministic_gpu_thread)

@@ -72,6 +72,18 @@ public:
    * CPU to take first, paused). The GPU loop need not be running yet. */
   void WaitForGpuToTakeFifo();
   void RunGpu();
+  /* The CPU thread, a block of the gather pipe gone into the FIFO. Dual core, the GPU loop is
+   * signalled once BURST_SIGNAL_AT is waiting for it, not for each block: a loop that keeps up
+   * runs dry after every one, parks, and is woken by the next, a system call on the CPU thread
+   * each time, hundreds in a field. Less than that is signalled by what waits for the GPU or
+   * asks it something (they all signal), and by SignalBurst, every BURST_SLICES-th slice of the
+   * CPU's time at the latest. */
+  void RunGpuBurst();
+  void SignalBurst()
+  {
+    if (m_burst_waits && ++m_burst_slices >= BURST_SLICES)
+      RunGpu();
+  }
   /* Runs the GPU until the CPU thread ends the field (GPU_LOOP_FIELD),
    * InterruptGpuLoop is called (GPU_LOOP_INTERRUPTED), or, with wedge_us
    * not 0, nothing at all comes for that long (GPU_LOOP_WEDGED): a guard
@@ -157,6 +169,12 @@ private:
   void SetSeenPtr(u8* ptr) { retro_atomic_store_release_ptr(&m_video_buffer_seen_ptr, ptr); }
   bool m_syncing_suspended = false;
 
+  // The CPU thread: blocks have gone into the FIFO that the GPU loop was not signalled for,
+  // and for how many slices.
+  static constexpr u32 BURST_SIGNAL_AT = 0x400;
+  static constexpr u32 BURST_SLICES = 16;
+  bool m_burst_waits = false;
+  u32 m_burst_slices = 0;
   Common::Event m_sync_wakeup_event;
 
   Config::ConfigChangedCallbackID m_config_callback_id;

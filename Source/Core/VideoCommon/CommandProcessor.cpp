@@ -398,7 +398,7 @@ void CommandProcessorManager::GatherPipeBursted()
 
   retro_atomic_fetch_add_seq_cst_int(&m_fifo.CPReadWriteDistance, GPFifo::GATHER_PIPE_SIZE);
 
-  m_system.GetFifo().RunGpu();
+  m_system.GetFifo().RunGpuBurst();
 
   ASSERT_MSG(COMMANDPROCESSOR,
              LoadReg(&m_fifo.CPReadWriteDistance) <=
