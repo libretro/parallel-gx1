@@ -425,20 +425,23 @@ void JitBaseBlockCache::Clear()
     m_entry_points_arena.Clear();
 }
 
-void JitBaseBlockCache::SuspendAll()
+void JitBaseBlockCache::SuspendAll(bool forget_learned)
 {
   size_t i;
-  /* what was learned of the code at an address is not known of what is there now */
-  address_set_clear(&m_jit.js.fifoWriteAddresses);
-  address_set_clear(&m_jit.js.pairedQuantizeAddresses);
-  address_set_clear(&m_jit.js.noSpeculativeConstantsAddresses);
+  if (forget_learned)
+  {
+    /* what was learned of the code at an address is not known of what is there now */
+    address_set_clear(&m_jit.js.fifoWriteAddresses);
+    address_set_clear(&m_jit.js.pairedQuantizeAddresses);
+    address_set_clear(&m_jit.js.noSpeculativeConstantsAddresses);
+  }
   for (i = 0; i < m_blocks_made; i++)
   {
     JitBlock* const block = BlockAt(i);
     if (!block->in_use || block->suspended)
       continue;
-    /* one compiled with what profiling found is not what a compile makes now */
-    if (!(block->code_hash && !block->learned_fifo && SuspendBlock(*block)))
+    /* one compiled with what profiling found is not what a compile makes with that forgotten */
+    if (!(block->code_hash && !(forget_learned && block->learned_fifo) && SuspendBlock(*block)))
     {
       DestroyBlock(*block);
       LeavePhysicalLists(block);

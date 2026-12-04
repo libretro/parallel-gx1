@@ -83,7 +83,7 @@ void Cache::Reset()
 void InstructionCache::Reset(JitInterface& jit_interface)
 {
   Cache::Reset();
-  jit_interface.ClearSafe();
+  jit_interface.SuspendAll();
 }
 
 Cache::~Cache()

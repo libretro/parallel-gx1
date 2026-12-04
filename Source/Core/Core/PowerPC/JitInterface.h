@@ -58,6 +58,10 @@ public:
   // the JIT'ed code.
   void ClearSafe();
 
+  // The emulated instruction cache was emptied: the code is fetched again, and what is fetched
+  // can differ from what the blocks were made from. Okay to run from inside a JIT'ed block.
+  void SuspendAll();
+
   // If "forced" is true, a recompile is being requested on code that hasn't been modified.
   void InvalidateICache(u32 address, u32 size, bool forced);
   void InvalidateICacheLine(u32 address);

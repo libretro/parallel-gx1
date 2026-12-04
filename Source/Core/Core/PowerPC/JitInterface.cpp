@@ -44,7 +44,7 @@ void JitInterface::DoState(PointerWrap& p)
    * runs ahead or rolls back loads a state a frame old every frame, and nearly all of the
    * code is the same. */
   if (m_jit && p.IsReadMode())
-    m_jit->GetBlockCache()->SuspendAll();
+    m_jit->GetBlockCache()->SuspendAll(true);
 }
 
 CPUCoreBase* JitInterface::InitJitCore(PowerPC::CPUCore core)
@@ -177,6 +177,17 @@ void JitInterface::ClearSafe()
 {
   if (m_jit)
     m_jit->GetBlockCache()->Clear();
+}
+
+void JitInterface::SuspendAll()
+{
+  /* As on a loaded state: each block is taken back where the fetches of its code give what it
+   * was made from, made as a compile would make them. The game is the one that ran before, so
+   * what profiling found of its code stays, and a compile makes what it made before the
+   * flush. A game can flush its instruction cache frame after frame, with the code the same
+   * each time. */
+  if (m_jit)
+    m_jit->GetBlockCache()->SuspendAll(false);
 }
 
 void JitInterface::InvalidateICache(u32 address, u32 size, bool forced)

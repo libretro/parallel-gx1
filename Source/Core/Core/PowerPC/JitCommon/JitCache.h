@@ -289,7 +289,9 @@ public:
   void Clear();
   // Every block suspended, its code kept: each is taken back where its code is in RAM again
   // at its address, as one the game invalidated is. For when all of RAM may have changed.
-  void SuspendAll();
+  // With what profiling found of the code forgotten, the blocks made with it go: a loaded state
+  // runs as it does from a cleared cache. Kept, a compile makes what it made before.
+  void SuspendAll(bool forget_learned);
 
   // Code Cache
   u8** GetEntryPoints();
