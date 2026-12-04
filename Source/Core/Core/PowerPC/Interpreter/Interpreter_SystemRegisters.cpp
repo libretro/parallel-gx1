@@ -262,10 +262,10 @@ void Interpreter::mfspr(Interpreter& interpreter, UGeckoInstruction inst)
     // The bottom, read-only bit checks if the buffer is not empty.
     // GXRedirectWriteGatherPipe and GXRestoreWriteGatherPipe (used for display lists) wait for
     // this bit to be cleared before writing to SPR_WPAR again (with a value of 0x0c00800 (aka
-    // GPFifo::GATHER_PIPE_PHYSICAL_ADDRESS)).
+    // GATHER_PIPE_PHYSICAL_ADDRESS)).
     // Currently, we always treat the buffer as not empty, as the exact behavior is unclear
     // (and games that use display lists will hang if the bit doesn't eventually become zero).
-    if (interpreter.m_system.GetGPFifo().IsBNE())
+    if (gp_fifo_is_bne(&interpreter.m_system.GetGPFifo()))
       ppc_state.spr[index] |= 1;
     else
       ppc_state.spr[index] &= ~1;
@@ -391,10 +391,10 @@ void Interpreter::mtspr(Interpreter& interpreter, UGeckoInstruction inst)
     break;
 
   case SPR_WPAR:
-    ASSERT_MSG(POWERPC, ppc_state.spr[SPR_WPAR] == GPFifo::GATHER_PIPE_PHYSICAL_ADDRESS,
+    ASSERT_MSG(POWERPC, ppc_state.spr[SPR_WPAR] == GATHER_PIPE_PHYSICAL_ADDRESS,
                "Gather pipe changed to unexpected address %08x @ PC %08x", ppc_state.spr[SPR_WPAR],
                ppc_state.pc);
-    interpreter.m_system.GetGPFifo().ResetGatherPipe();
+    gp_fifo_reset_gather_pipe(&interpreter.m_system.GetGPFifo());
     break;
 
   // Graphics Quantization Registers

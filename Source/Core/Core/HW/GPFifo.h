@@ -3,6 +3,13 @@
 
 #pragma once
 
+/* The write gather pipe: what the CPU writes to GATHER_PIPE_PHYSICAL_ADDRESS gathers here, and
+ * goes into the FIFO in emulated RAM a block of GATHER_PIPE_SIZE at a time. More room than one
+ * block, for the JIT's fast writes; overfilling it is no problem up to the real limit, the
+ * update sends it in blocks. A plain struct and functions on it, as everything here is to be. */
+
+#include <stddef.h>
+
 #include "Common/CommonTypes.h"
 
 class PointerWrap;
@@ -12,57 +19,38 @@ namespace Core
 class System;
 }
 
-namespace GPFifo
+#define GATHER_PIPE_PHYSICAL_ADDRESS 0x0C008000u
+#define GATHER_PIPE_SIZE 32u
+#define GATHER_PIPE_EXTRA_SIZE (GATHER_PIPE_SIZE * 16)
+
+typedef struct gp_fifo
 {
-// This address is configurable in the WPAR SPR, but all games put it at this address
-// (and presumably the hardware backing this system uses this address).
-constexpr u32 GATHER_PIPE_PHYSICAL_ADDRESS = 0x0C008000;
+  alignas(GATHER_PIPE_SIZE) u8 gather_pipe[GATHER_PIPE_EXTRA_SIZE];
+  Core::System* system;
+} gp_fifo_t;
 
-constexpr u32 GATHER_PIPE_SIZE = 32;
-constexpr u32 GATHER_PIPE_EXTRA_SIZE = GATHER_PIPE_SIZE * 16;
+/* Made with the system, before Init */
+void gp_fifo_construct(gp_fifo_t* gp, Core::System* system);
 
-class GPFifoManager final
+void gp_fifo_init(gp_fifo_t* gp);
+void gp_fifo_do_state(gp_fifo_t* gp, PointerWrap& p);
+
+void gp_fifo_reset_gather_pipe(gp_fifo_t* gp);
+/* What has gathered goes into the FIFO, in whole blocks */
+void gp_fifo_update_gather_pipe(gp_fifo_t* gp);
+/* The same, where a whole block has gathered */
+void gp_fifo_fast_check_gather_pipe(gp_fifo_t* gp);
+
+/* Whether the buffer is not empty (WPAR's BNE bit). When the hardware sets it is not clear: the
+ * 750CL manual has software read it to see that outstanding transfers are done, and
+ * GXRedirectWriteGatherPipe and GXRestoreWriteGatherPipe (display lists) wait for it to clear,
+ * so it cannot be any data in the FIFO; maybe more than a block pending transfer. Never set,
+ * which keeps games that use display lists from hanging. */
+static inline bool gp_fifo_is_bne(const gp_fifo_t* gp)
 {
-public:
-  explicit GPFifoManager(Core::System& system);
+  return false;
+}
 
-  // Init
-  void Init();
-  void DoState(PointerWrap& p);
-
-  // ResetGatherPipe
-  void ResetGatherPipe();
-  void UpdateGatherPipe();
-  void CheckGatherPipe();
-  void FastCheckGatherPipe();
-
-  bool IsBNE() const;
-
-  // Write
-  void Write8(u8 value);
-  void Write16(u16 value);
-  void Write32(u32 value);
-  void Write64(u64 value);
-
-  // These expect pre-byteswapped values
-  // Also there's an upper limit of about 512 per batch
-  // Most likely these should be inlined into JIT instead
-  void FastWrite8(u8 value);
-  void FastWrite16(u16 value);
-  void FastWrite32(u32 value);
-  void FastWrite64(u64 value);
-
-private:
-  size_t GetGatherPipeCount();
-  void SetGatherPipeCount(size_t size);
-
-  // More room for the fastmodes
-  alignas(GATHER_PIPE_SIZE) u8 m_gather_pipe[GATHER_PIPE_EXTRA_SIZE]{};
-
-  Core::System& m_system;
-};
-
-// For use from the JIT.
-void UpdateGatherPipe(GPFifoManager& gpfifo);
-void FastCheckGatherPipe(GPFifoManager& gpfifo);
-}  // namespace GPFifo
+void gp_fifo_write8(gp_fifo_t* gp, u8 value);
+void gp_fifo_write16(gp_fifo_t* gp, u16 value);
+void gp_fifo_write32(gp_fifo_t* gp, u32 value);

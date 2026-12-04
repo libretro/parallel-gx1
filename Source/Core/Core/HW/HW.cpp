@@ -45,7 +45,7 @@ void Init(Core::System& system, const Sram* override_sram)
   system.GetMemoryInterface().Init();
   system.GetDSP().Init(Config::Get(Config::MAIN_DSP_HLE));
   system.GetDVDInterface().Init();
-  system.GetGPFifo().Init();
+  gp_fifo_init(&system.GetGPFifo());
   system.GetCPU().Init(Config::Get(Config::MAIN_CPU_CORE));
   system.GetSystemTimers().Init();
 
@@ -94,7 +94,7 @@ void DoState(Core::System& system, PointerWrap& p)
   p.DoMarker("DSP");
   system.GetDVDInterface().DoState(p);
   p.DoMarker("DVDInterface");
-  system.GetGPFifo().DoState(p);
+  gp_fifo_do_state(&system.GetGPFifo(), p);
   p.DoMarker("GPFifo");
   system.GetExpansionInterface().DoState(p);
   p.DoMarker("ExpansionInterface");

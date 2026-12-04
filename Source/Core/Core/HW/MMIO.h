@@ -48,7 +48,7 @@ const u32 NUM_MMIOS = NUM_BLOCKS * BLOCK_SIZE;
 // interface.
 inline bool IsMMIOAddress(u32 address, bool is_wii)
 {
-  if (address == GPFifo::GATHER_PIPE_PHYSICAL_ADDRESS)
+  if (address == GATHER_PIPE_PHYSICAL_ADDRESS)
     return false;  // WG Pipe
   if ((address & 0xFFFF0000) == 0x0C000000)
     return true;  // GameCube MMIOs

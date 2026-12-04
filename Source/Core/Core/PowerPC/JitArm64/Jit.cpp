@@ -350,9 +350,9 @@ void JitArm64::Cleanup()
     static_assert(PPCSTATE_OFF(gather_pipe_ptr) + 8 == PPCSTATE_OFF(gather_pipe_base_ptr));
     LDP(IndexType::Signed, ARM64Reg::X0, ARM64Reg::X1, PPC_REG, PPCSTATE_OFF(gather_pipe_ptr));
     SUB(ARM64Reg::X0, ARM64Reg::X0, ARM64Reg::X1);
-    CMP(ARM64Reg::X0, GPFifo::GATHER_PIPE_SIZE);
+    CMP(ARM64Reg::X0, GATHER_PIPE_SIZE);
     FixupBranch exit = B(CC_LT);
-    ABI_CallFunction(&GPFifo::UpdateGatherPipe, &m_system.GetGPFifo());
+    ABI_CallFunction(&gp_fifo_update_gather_pipe, &m_system.GetGPFifo());
     SetJumpTarget(exit);
   }
 
@@ -1159,7 +1159,7 @@ bool JitArm64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
         js.curBlock->learned_fifo = true;
 
       if (jo.optimizeGatherPipe &&
-          (js.fifoBytesSinceCheck >= GPFifo::GATHER_PIPE_SIZE || js.mustCheckFifo))
+          (js.fifoBytesSinceCheck >= GATHER_PIPE_SIZE || js.mustCheckFifo))
       {
         js.fifoBytesSinceCheck = 0;
         js.mustCheckFifo = false;
@@ -1171,7 +1171,7 @@ bool JitArm64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
 
         ABI_PushRegisters(regs_in_use);
         m_float_emit.ABI_PushRegisters(fprs_in_use, ARM64Reg::X30);
-        ABI_CallFunction(&GPFifo::FastCheckGatherPipe, &m_system.GetGPFifo());
+        ABI_CallFunction(&gp_fifo_fast_check_gather_pipe, &m_system.GetGPFifo());
         m_float_emit.ABI_PopRegisters(fprs_in_use, ARM64Reg::X30);
         ABI_PopRegisters(regs_in_use);
 

@@ -407,26 +407,26 @@ void MMU::WriteToHardware(u32 em_address, const u32 data, const u32 size)
   // writes which do not exactly match the masking behave differently, but Pac-Man World 3's writes
   // happen to behave correctly.
   if (flag == XCheckTLBFlag::Write &&
-      (em_address & 0xFFFFF000) == GPFifo::GATHER_PIPE_PHYSICAL_ADDRESS)
+      (em_address & 0xFFFFF000) == GATHER_PIPE_PHYSICAL_ADDRESS)
   {
     switch (size)
     {
     case 1:
-      m_system.GetGPFifo().Write8(static_cast<u8>(data));
+      gp_fifo_write8(&m_system.GetGPFifo(), static_cast<u8>(data));
       return;
     case 2:
-      m_system.GetGPFifo().Write16(static_cast<u16>(data));
+      gp_fifo_write16(&m_system.GetGPFifo(), static_cast<u16>(data));
       return;
     case 4:
-      m_system.GetGPFifo().Write32(data);
+      gp_fifo_write32(&m_system.GetGPFifo(), data);
       return;
     default:
       // Some kind of misaligned write. TODO: Does this match how the actual hardware handles it?
-      auto& gpfifo = m_system.GetGPFifo();
+      gp_fifo_t* const gpfifo = &m_system.GetGPFifo();
       for (size_t i = size * 8; i > 0;)
       {
         i -= 8;
-        gpfifo.Write8(static_cast<u8>(data >> i));
+        gp_fifo_write8(gpfifo, static_cast<u8>(data >> i));
       }
       return;
     }
@@ -1000,7 +1000,7 @@ bool MMU::IsOptimizableGatherPipeWrite(u32 address) const
     return false;
 
   // Check whether the translated address equals the address in WPAR.
-  return address == GPFifo::GATHER_PIPE_PHYSICAL_ADDRESS;
+  return address == GATHER_PIPE_PHYSICAL_ADDRESS;
 }
 
 TranslateResult MMU::JitCache_TranslateAddress(u32 address)

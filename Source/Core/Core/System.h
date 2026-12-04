@@ -44,10 +44,7 @@ class ExpansionInterfaceManager;
 }
 typedef struct fifo_manager fifo_manager_t;
 class FifoPlayer;
-namespace GPFifo
-{
-class GPFifoManager;
-}
+typedef struct gp_fifo gp_fifo_t;
 namespace IOS::HLE
 {
 class EmulationKernel;
@@ -156,7 +153,7 @@ public:
   fifo_manager_t& GetFifo() const;
   FifoPlayer& GetFifoPlayer() const;
   GeometryShaderManager& GetGeometryShaderManager() const;
-  GPFifo::GPFifoManager& GetGPFifo() const;
+  gp_fifo_t& GetGPFifo() const;
   HSP::HSPManager& GetHSP() const;
   Interpreter& GetInterpreter() const;
   JitInterface& GetJitInterface() const;

@@ -302,10 +302,10 @@ void* fifo_pop_aux_buffer(fifo_manager_t* fifo, size_t size)
  * longer than a run of that much. Sync GPU counts ticks a block at a time. */
 static u32 fifo_blocks_to_take(fifo_manager_t* fifo, u32 read_ptr)
 {
-  const u32 most = 0x2000 / GPFifo::GATHER_PIPE_SIZE;
+  const u32 most = 0x2000 / GATHER_PIPE_SIZE;
   const cp_fifo_t& cp_fifo = fifo->system->GetCommandProcessor().fifo;
   const u32 distance = cp_load_reg(&cp_fifo.CPReadWriteDistance);
-  u32 blocks = distance / GPFifo::GATHER_PIPE_SIZE;
+  u32 blocks = distance / GATHER_PIPE_SIZE;
 
   if (fifo->config_sync_gpu || blocks <= 1)
     return 1;
@@ -321,23 +321,23 @@ static u32 fifo_blocks_to_take(fifo_manager_t* fifo, u32 read_ptr)
     if (breakpoint >= read_ptr)
       before = breakpoint - read_ptr;
     else if (breakpoint >= base && read_ptr <= end)
-      before = end + GPFifo::GATHER_PIPE_SIZE - read_ptr + breakpoint - base;
-    if (before != 0xFFFFFFFF && before % GPFifo::GATHER_PIPE_SIZE == 0 &&
-        before / GPFifo::GATHER_PIPE_SIZE < blocks)
+      before = end + GATHER_PIPE_SIZE - read_ptr + breakpoint - base;
+    if (before != 0xFFFFFFFF && before % GATHER_PIPE_SIZE == 0 &&
+        before / GATHER_PIPE_SIZE < blocks)
     {
-      blocks = before / GPFifo::GATHER_PIPE_SIZE;
+      blocks = before / GATHER_PIPE_SIZE;
     }
   }
   if (distance > cp_fifo.CPHiWatermark)
   {
-    const u32 to_high = (distance - cp_fifo.CPHiWatermark + GPFifo::GATHER_PIPE_SIZE - 1) /
-                        GPFifo::GATHER_PIPE_SIZE;
+    const u32 to_high = (distance - cp_fifo.CPHiWatermark + GATHER_PIPE_SIZE - 1) /
+                        GATHER_PIPE_SIZE;
     if (to_high < blocks)
       blocks = to_high;
   }
   if (distance >= cp_fifo.CPLoWatermark)
   {
-    const u32 to_low = (distance - cp_fifo.CPLoWatermark) / GPFifo::GATHER_PIPE_SIZE + 1;
+    const u32 to_low = (distance - cp_fifo.CPLoWatermark) / GATHER_PIPE_SIZE + 1;
     if (to_low < blocks)
       blocks = to_low;
   }
@@ -349,7 +349,7 @@ static u32 fifo_blocks_to_take(fifo_manager_t* fifo, u32 read_ptr)
  * is. */
 static u32 fifo_read_data(fifo_manager_t* fifo, u32 read_ptr, u32 blocks)
 {
-  const size_t size = (size_t)blocks * GPFifo::GATHER_PIPE_SIZE;
+  const size_t size = (size_t)blocks * GATHER_PIPE_SIZE;
   const cp_fifo_t& cp_fifo = fifo->system->GetCommandProcessor().fifo;
   Memory::MemoryManager& memory = fifo->system->GetMemory();
   u8* write_ptr = fifo_write_ptr(fifo);
@@ -371,17 +371,17 @@ static u32 fifo_read_data(fifo_manager_t* fifo, u32 read_ptr, u32 blocks)
     const u32 end = cp_load_reg(&cp_fifo.CPEnd);
     /* up to the FIFO's last block in one piece */
     u32 run = blocks;
-    if (read_ptr <= end && (end - read_ptr) / GPFifo::GATHER_PIPE_SIZE + 1 < run)
-      run = (end - read_ptr) / GPFifo::GATHER_PIPE_SIZE + 1;
+    if (read_ptr <= end && (end - read_ptr) / GATHER_PIPE_SIZE + 1 < run)
+      run = (end - read_ptr) / GATHER_PIPE_SIZE + 1;
     else if (read_ptr > end)
       run = 1;
-    memory.CopyFromEmu(write_ptr, read_ptr, (size_t)run * GPFifo::GATHER_PIPE_SIZE);
-    write_ptr += (size_t)run * GPFifo::GATHER_PIPE_SIZE;
-    read_ptr += (run - 1) * GPFifo::GATHER_PIPE_SIZE;
+    memory.CopyFromEmu(write_ptr, read_ptr, (size_t)run * GATHER_PIPE_SIZE);
+    write_ptr += (size_t)run * GATHER_PIPE_SIZE;
+    read_ptr += (run - 1) * GATHER_PIPE_SIZE;
     if (read_ptr == end)
       read_ptr = cp_load_reg(&cp_fifo.CPBase);
     else
-      read_ptr += GPFifo::GATHER_PIPE_SIZE;
+      read_ptr += GATHER_PIPE_SIZE;
     blocks -= run;
   }
   fifo_set_write_ptr(fifo, write_ptr);
@@ -392,7 +392,7 @@ static u32 fifo_read_data(fifo_manager_t* fifo, u32 read_ptr, u32 blocks)
 static void fifo_read_data_on_cpu(fifo_manager_t* fifo, u32 read_ptr)
 {
   u8* write_ptr = fifo_write_ptr(fifo);
-  if (GPFifo::GATHER_PIPE_SIZE >
+  if (GATHER_PIPE_SIZE >
       (size_t)(fifo->video_buffer + FIFO_VIDEO_BUFFER_SIZE - write_ptr))
   {
     /* It cannot wrap around while the GPU is working on the data: rare, as fifo_sync_gpu goes
@@ -410,19 +410,19 @@ static void fifo_read_data_on_cpu(fifo_manager_t* fifo, u32 read_ptr)
     write_ptr = fifo_write_ptr(fifo);
     {
       const size_t existing_len = write_ptr - fifo->video_buffer_pp_read_ptr;
-      if (GPFifo::GATHER_PIPE_SIZE > (size_t)(FIFO_VIDEO_BUFFER_SIZE - existing_len))
+      if (GATHER_PIPE_SIZE > (size_t)(FIFO_VIDEO_BUFFER_SIZE - existing_len))
       {
         PanicAlert("FIFO out of bounds (existing %" PRIu64 " + new %u > %u)", (u64)existing_len,
-                   (unsigned)GPFifo::GATHER_PIPE_SIZE, (unsigned)FIFO_VIDEO_BUFFER_SIZE);
+                   (unsigned)GATHER_PIPE_SIZE, (unsigned)FIFO_VIDEO_BUFFER_SIZE);
         return;
       }
     }
   }
-  fifo->system->GetMemory().CopyFromEmu(write_ptr, read_ptr, GPFifo::GATHER_PIPE_SIZE);
+  fifo->system->GetMemory().CopyFromEmu(write_ptr, read_ptr, GATHER_PIPE_SIZE);
   fifo->video_buffer_pp_read_ptr = opcode_decoder_preprocess_fifo(
-      fifo->video_buffer_pp_read_ptr, write_ptr + GPFifo::GATHER_PIPE_SIZE);
+      fifo->video_buffer_pp_read_ptr, write_ptr + GATHER_PIPE_SIZE);
   /* the GPU loop polls it */
-  fifo_set_write_ptr(fifo, write_ptr + GPFifo::GATHER_PIPE_SIZE);
+  fifo_set_write_ptr(fifo, write_ptr + GATHER_PIPE_SIZE);
 }
 
 void fifo_reset_video_buffer(fifo_manager_t* fifo)
@@ -498,7 +498,7 @@ static void fifo_gpu_loop_step(void* user)
 
       cp_store_reg(&cp_fifo.CPReadPointer, read_ptr);
       retro_atomic_fetch_add_seq_cst_int(&cp_fifo.CPReadWriteDistance,
-                                         -(int)(blocks * GPFifo::GATHER_PIPE_SIZE));
+                                         -(int)(blocks * GATHER_PIPE_SIZE));
       if (write_ptr == fifo->video_buffer_read_ptr)
         cp_store_reg(&cp_fifo.SafeCPReadPointer, cp_load_reg(&cp_fifo.CPReadPointer));
 
@@ -668,9 +668,9 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
     if (cp_load_reg(&cp_fifo.CPReadPointer) == cp_load_reg(&cp_fifo.CPEnd))
       cp_store_reg(&cp_fifo.CPReadPointer, cp_load_reg(&cp_fifo.CPBase));
     else
-      retro_atomic_fetch_add_int(&cp_fifo.CPReadPointer, GPFifo::GATHER_PIPE_SIZE);
+      retro_atomic_fetch_add_int(&cp_fifo.CPReadPointer, GATHER_PIPE_SIZE);
 
-    retro_atomic_fetch_sub_int(&cp_fifo.CPReadWriteDistance, GPFifo::GATHER_PIPE_SIZE);
+    retro_atomic_fetch_sub_int(&cp_fifo.CPReadWriteDistance, GATHER_PIPE_SIZE);
   }
 
   cp_set_status_from_gpu(command_processor);

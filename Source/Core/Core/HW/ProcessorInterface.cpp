@@ -121,7 +121,7 @@ void ProcessorInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
                    if ((val & 1) != 0)
                    {
                      // TODO: Is this still necessary now that we reset the CP registers?
-                     system.GetGPFifo().ResetGatherPipe();
+                     gp_fifo_reset_gather_pipe(&system.GetGPFifo());
 
                      // Reset some CP registers. This may trigger an ad-hoc GPU time slice.
                      cp_reset_fifo(&system.GetCommandProcessor());
@@ -132,7 +132,7 @@ void ProcessorInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
                      // AsyncRequests is in passthrough mode, so this will be safely and immediately
                      // called on the CPU thread.
 
-                     // NOTE: GPFifo::ResetGatherPipe() only affects
+                     // NOTE: gp_fifo_reset_gather_pipe() only affects
                      // CPU state, so we can call it directly
 
                      async_requests_push(ResetVideoBufferOnGPU, nullptr, 0);

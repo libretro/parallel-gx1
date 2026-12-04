@@ -3,8 +3,8 @@
 
 #include "Core/HW/GPFifo.h"
 
-#include <cstddef>
-#include <cstring>
+#include <stddef.h>
+#include <string.h>
 
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
@@ -16,182 +16,130 @@
 #include "Core/System.h"
 #include "VideoCommon/CommandProcessor.h"
 
-namespace GPFifo
+/* Ways it could go faster: not linked to the FIFO, written to memory a word at a time; linked,
+ * through a fast wrapping buffer, not written to memory. Which is decided as it runs, so the
+ * same block would need both: two versions of each such block compiled. */
+
+static size_t gp_fifo_count(gp_fifo_t* gp)
 {
-GPFifoManager::GPFifoManager(Core::System& system) : m_system(system)
-{
+  return gp->system->GetPPCState().gather_pipe_ptr - gp->gather_pipe;
 }
 
-// 32 Byte gather pipe with extra space
-// Overfilling is no problem (up to the real limit), CheckGatherPipe will blast the
-// contents in nicely sized chunks
-//
-// Other optimizations to think about:
-// - If the GP is NOT linked to the FIFO, just blast to memory byte by word
-// - If the GP IS linked to the FIFO, use a fast wrapping buffer and skip writing to memory
-//
-// Both of these should actually work! Only problem is that we have to decide at run time,
-// the same function could use both methods. Compile 2 different versions of each such block?
-
-size_t GPFifoManager::GetGatherPipeCount()
+static void gp_fifo_set_count(gp_fifo_t* gp, size_t size)
 {
-  return m_system.GetPPCState().gather_pipe_ptr - m_gather_pipe;
+  gp->system->GetPPCState().gather_pipe_ptr = gp->gather_pipe + size;
 }
 
-void GPFifoManager::SetGatherPipeCount(size_t size)
+void gp_fifo_construct(gp_fifo_t* gp, Core::System* system)
 {
-  m_system.GetPPCState().gather_pipe_ptr = m_gather_pipe + size;
+  memset(gp->gather_pipe, 0, sizeof(gp->gather_pipe));
+  gp->system = system;
 }
 
-void GPFifoManager::DoState(PointerWrap& p)
+void gp_fifo_do_state(gp_fifo_t* gp, PointerWrap& p)
 {
-  p.Do(m_gather_pipe);
-  u32 pipe_count = static_cast<u32>(GetGatherPipeCount());
+  u32 pipe_count;
+  p.Do(gp->gather_pipe);
+  pipe_count = (u32)gp_fifo_count(gp);
   p.Do(pipe_count);
-  SetGatherPipeCount(pipe_count);
+  gp_fifo_set_count(gp, pipe_count);
 }
 
-void GPFifoManager::Init()
+void gp_fifo_init(gp_fifo_t* gp)
 {
-  ResetGatherPipe();
-  m_system.GetPPCState().gather_pipe_base_ptr = m_gather_pipe;
-  memset(m_gather_pipe, 0, sizeof(m_gather_pipe));
+  gp_fifo_reset_gather_pipe(gp);
+  gp->system->GetPPCState().gather_pipe_base_ptr = gp->gather_pipe;
+  memset(gp->gather_pipe, 0, sizeof(gp->gather_pipe));
 }
 
-bool GPFifoManager::IsBNE() const
+void gp_fifo_reset_gather_pipe(gp_fifo_t* gp)
 {
-  // TODO: It's not clear exactly when the BNE (buffer not empty) bit is set.
-  // The PPC 750cl manual says in section 2.1.2.12 "Write Pipe Address Register (WPAR)" (page 78):
-  // "A mfspr WPAR is used to read the BNE bit to check for any outstanding data transfers."
-  // In section 9.4.2 "Write Gather Pipe Operation" (page 327) it says:
-  // "Software can check WPAR[BNE] to determine if the buffer is empty or not."
-  // On page 327, it also says "The only way for software to flush out a partially full 32 byte
-  // block is to fill up the block with dummy data,."
-  // On page 328, it says: "Before disabling the write gather pipe, the WPAR[BNE] bit should be
-  // tested to insure that all outstanding transfers from the buffer to the bus have completed."
-  //
-  // GXRedirectWriteGatherPipe and GXRestoreWriteGatherPipe (used for display lists) wait for
-  // the bit to be 0 before continuing, so it can't be a case of any data existing in the FIFO;
-  // it might be a case of over 32 bytes being stored pending transfer to memory? For now, always
-  // return false since that prevents hangs in games that use display lists.
-  return false;
+  gp_fifo_set_count(gp, 0);
 }
 
-void GPFifoManager::ResetGatherPipe()
+void gp_fifo_update_gather_pipe(gp_fifo_t* gp)
 {
-  SetGatherPipeCount(0);
-}
-
-void GPFifoManager::UpdateGatherPipe()
-{
-  auto& system = m_system;
-  auto& memory = system.GetMemory();
-  auto& processor_interface = system.GetProcessorInterface();
-
-  size_t pipe_count = GetGatherPipeCount();
+  Core::System* const system = gp->system;
+  Memory::MemoryManager& memory = system->GetMemory();
+  ProcessorInterface::ProcessorInterfaceManager& processor_interface =
+      system->GetProcessorInterface();
+  size_t pipe_count = gp_fifo_count(gp);
   size_t processed;
+
   for (processed = 0; pipe_count >= GATHER_PIPE_SIZE; processed += GATHER_PIPE_SIZE)
   {
-    // copy the GatherPipe
-    memory.CopyToEmu(processor_interface.m_fifo_cpu_write_pointer, m_gather_pipe + processed,
+    memory.CopyToEmu(processor_interface.m_fifo_cpu_write_pointer, gp->gather_pipe + processed,
                      GATHER_PIPE_SIZE);
     pipe_count -= GATHER_PIPE_SIZE;
 
-    // increase the CPUWritePointer
+    /* the CPU's write pointer moves on */
     if (processor_interface.m_fifo_cpu_write_pointer == processor_interface.m_fifo_cpu_end)
       processor_interface.m_fifo_cpu_write_pointer = processor_interface.m_fifo_cpu_base;
     else
       processor_interface.m_fifo_cpu_write_pointer += GATHER_PIPE_SIZE;
 
-    cp_gather_pipe_bursted(&system.GetCommandProcessor());
+    cp_gather_pipe_bursted(&system->GetCommandProcessor());
   }
 
-  // move back the spill bytes
-  memmove(m_gather_pipe, m_gather_pipe + processed, pipe_count);
-  SetGatherPipeCount(pipe_count);
+  /* the bytes past the last block back to the start */
+  memmove(gp->gather_pipe, gp->gather_pipe + processed, pipe_count);
+  gp_fifo_set_count(gp, pipe_count);
 }
 
-void GPFifoManager::FastCheckGatherPipe()
+void gp_fifo_fast_check_gather_pipe(gp_fifo_t* gp)
 {
-  if (GetGatherPipeCount() >= GATHER_PIPE_SIZE)
+  if (gp_fifo_count(gp) >= GATHER_PIPE_SIZE)
+    gp_fifo_update_gather_pipe(gp);
+}
+
+static void gp_fifo_check_gather_pipe(gp_fifo_t* gp)
+{
+  if (gp_fifo_count(gp) >= GATHER_PIPE_SIZE)
   {
-    UpdateGatherPipe();
+    gp_fifo_update_gather_pipe(gp);
+    /* where slow FIFO writes are, for the JIT to check after them */
+    gp->system->GetJitInterface().CompileExceptionCheck(JitInterface::ExceptionType::FIFOWrite);
   }
 }
 
-void GPFifoManager::CheckGatherPipe()
+/* Byteswapped as given */
+static void gp_fifo_fast_write8(gp_fifo_t* gp, u8 value)
 {
-  if (GetGatherPipeCount() >= GATHER_PIPE_SIZE)
-  {
-    UpdateGatherPipe();
-
-    // Profile where slow FIFO writes are occurring.
-    m_system.GetJitInterface().CompileExceptionCheck(JitInterface::ExceptionType::FIFOWrite);
-  }
-}
-
-void GPFifoManager::Write8(const u8 value)
-{
-  FastWrite8(value);
-  CheckGatherPipe();
-}
-
-void GPFifoManager::Write16(const u16 value)
-{
-  FastWrite16(value);
-  CheckGatherPipe();
-}
-
-void GPFifoManager::Write32(const u32 value)
-{
-  FastWrite32(value);
-  CheckGatherPipe();
-}
-
-void GPFifoManager::Write64(const u64 value)
-{
-  FastWrite64(value);
-  CheckGatherPipe();
-}
-
-void GPFifoManager::FastWrite8(const u8 value)
-{
-  auto& ppc_state = m_system.GetPPCState();
+  PowerPC::PowerPCState& ppc_state = gp->system->GetPPCState();
   *ppc_state.gather_pipe_ptr = value;
   ppc_state.gather_pipe_ptr += sizeof(u8);
 }
 
-void GPFifoManager::FastWrite16(u16 value)
+static void gp_fifo_fast_write16(gp_fifo_t* gp, u16 value)
 {
+  PowerPC::PowerPCState& ppc_state = gp->system->GetPPCState();
   value = Common::swap16(value);
-  auto& ppc_state = m_system.GetPPCState();
-  std::memcpy(ppc_state.gather_pipe_ptr, &value, sizeof(u16));
+  memcpy(ppc_state.gather_pipe_ptr, &value, sizeof(u16));
   ppc_state.gather_pipe_ptr += sizeof(u16);
 }
 
-void GPFifoManager::FastWrite32(u32 value)
+static void gp_fifo_fast_write32(gp_fifo_t* gp, u32 value)
 {
+  PowerPC::PowerPCState& ppc_state = gp->system->GetPPCState();
   value = Common::swap32(value);
-  auto& ppc_state = m_system.GetPPCState();
-  std::memcpy(ppc_state.gather_pipe_ptr, &value, sizeof(u32));
+  memcpy(ppc_state.gather_pipe_ptr, &value, sizeof(u32));
   ppc_state.gather_pipe_ptr += sizeof(u32);
 }
 
-void GPFifoManager::FastWrite64(u64 value)
+void gp_fifo_write8(gp_fifo_t* gp, u8 value)
 {
-  value = Common::swap64(value);
-  auto& ppc_state = m_system.GetPPCState();
-  std::memcpy(ppc_state.gather_pipe_ptr, &value, sizeof(u64));
-  ppc_state.gather_pipe_ptr += sizeof(u64);
+  gp_fifo_fast_write8(gp, value);
+  gp_fifo_check_gather_pipe(gp);
 }
 
-void UpdateGatherPipe(GPFifoManager& gpfifo)
+void gp_fifo_write16(gp_fifo_t* gp, u16 value)
 {
-  gpfifo.UpdateGatherPipe();
+  gp_fifo_fast_write16(gp, value);
+  gp_fifo_check_gather_pipe(gp);
 }
 
-void FastCheckGatherPipe(GPFifoManager& gpfifo)
+void gp_fifo_write32(gp_fifo_t* gp, u32 value)
 {
-  gpfifo.FastCheckGatherPipe();
+  gp_fifo_fast_write32(gp, value);
+  gp_fifo_check_gather_pipe(gp);
 }
-}  // namespace GPFifo

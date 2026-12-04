@@ -447,7 +447,7 @@ void FifoPlayer::WriteFifo(const u8* data, u32 start, u32 end)
 
   auto& cpu = m_system.GetCPU();
   auto& core_timing = m_system.GetCoreTiming();
-  auto& gpfifo = m_system.GetGPFifo();
+  gp_fifo_t* const gpfifo = &m_system.GetGPFifo();
   auto& ppc_state = m_system.GetPPCState();
 
   // Write up to 256 bytes at a time
@@ -467,7 +467,7 @@ void FifoPlayer::WriteFifo(const u8* data, u32 start, u32 end)
     ppc_state.gather_pipe_ptr += burstEnd - written;
     written = burstEnd;
 
-    gpfifo.Write8(data[written++]);
+    gp_fifo_write8(gpfifo, data[written++]);
 
     // Advance core timing
     u32 elapsedCycles = u32(((u64)written * m_CyclesPerFrame) / m_FrameFifoSize);
@@ -663,15 +663,15 @@ void FifoPlayer::WritePI(u32 address, u32 value)
 
 void FifoPlayer::FlushWGP()
 {
-  auto& gpfifo = m_system.GetGPFifo();
+  gp_fifo_t* const gpfifo = &m_system.GetGPFifo();
 
   // Send 31 0s through the WGP
   for (int i = 0; i < 7; ++i)
-    gpfifo.Write32(0);
-  gpfifo.Write16(0);
-  gpfifo.Write8(0);
+    gp_fifo_write32(gpfifo, 0);
+  gp_fifo_write16(gpfifo, 0);
+  gp_fifo_write8(gpfifo, 0);
 
-  gpfifo.ResetGatherPipe();
+  gp_fifo_reset_gather_pipe(gpfifo);
 }
 
 void FifoPlayer::WaitForGPUInactive()
@@ -690,42 +690,42 @@ void FifoPlayer::WaitForGPUInactive()
 
 void FifoPlayer::LoadBPReg(u8 reg, u32 value)
 {
-  auto& gpfifo = m_system.GetGPFifo();
+  gp_fifo_t* const gpfifo = &m_system.GetGPFifo();
 
-  gpfifo.Write8(0x61);  // load BP reg
+  gp_fifo_write8(gpfifo, 0x61);  // load BP reg
 
   u32 cmd = (reg << 24) & 0xff000000;
   cmd |= (value & 0x00ffffff);
-  gpfifo.Write32(cmd);
+  gp_fifo_write32(gpfifo, cmd);
 }
 
 void FifoPlayer::LoadCPReg(u8 reg, u32 value)
 {
-  auto& gpfifo = m_system.GetGPFifo();
+  gp_fifo_t* const gpfifo = &m_system.GetGPFifo();
 
-  gpfifo.Write8(0x08);  // load CP reg
-  gpfifo.Write8(reg);
-  gpfifo.Write32(value);
+  gp_fifo_write8(gpfifo, 0x08);  // load CP reg
+  gp_fifo_write8(gpfifo, reg);
+  gp_fifo_write32(gpfifo, value);
 }
 
 void FifoPlayer::LoadXFReg(u16 reg, u32 value)
 {
-  auto& gpfifo = m_system.GetGPFifo();
+  gp_fifo_t* const gpfifo = &m_system.GetGPFifo();
 
-  gpfifo.Write8(0x10);                      // load XF reg
-  gpfifo.Write32((reg & 0x0fff) | 0x1000);  // load 4 bytes into reg
-  gpfifo.Write32(value);
+  gp_fifo_write8(gpfifo, 0x10);                      // load XF reg
+  gp_fifo_write32(gpfifo, (reg & 0x0fff) | 0x1000);  // load 4 bytes into reg
+  gp_fifo_write32(gpfifo, value);
 }
 
 void FifoPlayer::LoadXFMem16(u16 address, const u32* data)
 {
-  auto& gpfifo = m_system.GetGPFifo();
+  gp_fifo_t* const gpfifo = &m_system.GetGPFifo();
 
   // Loads 16 * 4 bytes in xf memory starting at address
-  gpfifo.Write8(0x10);                              // load XF reg
-  gpfifo.Write32(0x000f0000 | (address & 0xffff));  // load 16 * 4 bytes into address
+  gp_fifo_write8(gpfifo, 0x10);                              // load XF reg
+  gp_fifo_write32(gpfifo, 0x000f0000 | (address & 0xffff));  // load 16 * 4 bytes into address
   for (int i = 0; i < 16; ++i)
-    gpfifo.Write32(data[i]);
+    gp_fifo_write32(gpfifo, data[i]);
 }
 
 bool FifoPlayer::ShouldLoadBP(u8 address)

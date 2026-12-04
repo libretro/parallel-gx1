@@ -127,7 +127,7 @@ static void cp_fetch_last_block(Core::System& system)
 {
   const cp_fifo_t* const fifo = &system.GetCommandProcessor().fifo;
   const u32 distance = cp_load_reg(&fifo->CPReadWriteDistance);
-  if (distance && distance <= GPFifo::GATHER_PIPE_SIZE &&
+  if (distance && distance <= GATHER_PIPE_SIZE &&
       cp_load_reg(&fifo->bFF_GPReadEnable) && !fifo_at_breakpoint(system))
   {
     fifo_wait_for_gpu_to_take_fifo(&system.GetFifo());
@@ -428,7 +428,7 @@ void cp_gather_pipe_bursted(command_processor_t* cp)
   if (cp_load_reg(&fifo->CPWritePointer) == cp_load_reg(&fifo->CPEnd))
     cp_store_reg(&fifo->CPWritePointer, cp_load_reg(&fifo->CPBase));
   else
-    retro_atomic_fetch_add_int(&fifo->CPWritePointer, GPFifo::GATHER_PIPE_SIZE);
+    retro_atomic_fetch_add_int(&fifo->CPWritePointer, GATHER_PIPE_SIZE);
 
   if (cp->cp_ctrl_reg.GPReadEnable && cp->cp_ctrl_reg.GPLinkEnable)
   {
@@ -441,7 +441,7 @@ void cp_gather_pipe_bursted(command_processor_t* cp)
   if (cp_load_reg(&fifo->bFF_HiWatermark) != 0)
     cp->system->GetCoreTiming().ForceExceptionCheck(0);
 
-  retro_atomic_fetch_add_seq_cst_int(&fifo->CPReadWriteDistance, GPFifo::GATHER_PIPE_SIZE);
+  retro_atomic_fetch_add_seq_cst_int(&fifo->CPReadWriteDistance, GATHER_PIPE_SIZE);
 
   fifo_run_gpu_burst(&cp->system->GetFifo());
 

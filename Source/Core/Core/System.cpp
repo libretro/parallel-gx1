@@ -88,7 +88,11 @@ struct System::Impl
     OwnedFifo& operator=(const OwnedFifo&) = delete;
   } m_fifo;
   GeometryShaderManager m_geometry_shader_manager;
-  GPFifo::GPFifoManager m_gp_fifo;
+  struct OwnedGPFifo
+  {
+    gp_fifo_t gp;
+    explicit OwnedGPFifo(System& system) { gp_fifo_construct(&gp, &system); }
+  } m_gp_fifo;
   HSP::HSPManager m_hsp;
   IOS::HLE::USB::InfinityBase m_infinity_base;
   IOS::HLE::USB::SkylanderPortal m_skylander_portal;
@@ -198,9 +202,9 @@ GeometryShaderManager& System::GetGeometryShaderManager() const
   return m_impl->m_geometry_shader_manager;
 }
 
-GPFifo::GPFifoManager& System::GetGPFifo() const
+gp_fifo_t& System::GetGPFifo() const
 {
-  return m_impl->m_gp_fifo;
+  return m_impl->m_gp_fifo.gp;
 }
 
 HSP::HSPManager& System::GetHSP() const
