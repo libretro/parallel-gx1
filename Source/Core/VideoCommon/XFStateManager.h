@@ -3,84 +3,41 @@
 
 #pragma once
 
+/* What of XF memory changed since the vertex shader constants were last made from it: flags,
+ * set as XF is written and cleared as the constants take each change, and ranges as a [first,
+ * last) pair, -1 for none. A plain struct and functions on it, as everything here is to be. */
 
-#include "Common/BitSet.h"
+#include "Common/CommonTypes.h"
 
 class PointerWrap;
 
-// This class manages how XF state changes over
-// a period of time (typically a single draw call)
-class XFStateManager
+typedef struct xf_state
 {
-public:
-  void Init();
-  void DoState(PointerWrap& p);
+  bool tex_matrices_changed[2];
+  bool pos_normal_matrix_changed;
+  bool projection_changed;
+  bool viewport_changed;
+  bool tex_mtx_info_changed;
+  bool lighting_config_changed;
+  /* a bit for each of the ambient colors (0, 1) and the material colors (2, 3) */
+  u32 materials_changed;
+  int minmax_transform_matrices_changed[2];
+  int minmax_normal_matrices_changed[2];
+  int minmax_post_transform_matrices_changed[2];
+  int minmax_lights_changed[2];
+} xf_state_t;
 
-  void InvalidateXFRange(int start, int end);
+void xf_state_init(xf_state_t* xf);
+void xf_state_do_state(xf_state_t* xf, PointerWrap& p);
 
-  void SetTexMatrixChangedA(u32 value);
-  bool DidTexMatrixAChange() const { return m_tex_matrices_changed[0]; }
-  void ResetTexMatrixAChange();
+/* XF memory from start up to end written */
+void xf_state_invalidate_range(xf_state_t* xf, int start, int end);
+/* The CP's matrix index registers written */
+void xf_state_set_tex_matrix_changed_a(xf_state_t* xf, u32 value);
+void xf_state_set_tex_matrix_changed_b(xf_state_t* xf, u32 value);
 
-  void SetTexMatrixChangedB(u32 value);
-  bool DidTexMatrixBChange() const { return m_tex_matrices_changed[1]; }
-  void ResetTexMatrixBChange();
-
-  bool DidPosNormalChange() const { return m_pos_normal_matrix_changed; }
-  void ResetPosNormalChange();
-
-  void SetProjectionChanged();
-  bool DidProjectionChange() const { return m_projection_changed; }
-  void ResetProjection();
-
-  void SetViewportChanged();
-  bool DidViewportChange() const { return m_viewport_changed; }
-  void ResetViewportChange();
-
-  void SetTexMatrixInfoChanged(int index);
-  bool DidTexMatrixInfoChange() const { return m_tex_mtx_info_changed; }
-  void ResetTexMatrixInfoChange();
-
-  void SetLightingConfigChanged();
-  bool DidLightingConfigChange() const { return m_lighting_config_changed; }
-  void ResetLightingConfigChange();
-
-  const int* GetLightsChanged() const { return m_minmax_lights_changed; }
-  void ResetLightsChanged();
-
-  void SetMaterialColorChanged(int index);
-  const BitSet32& GetMaterialChanges() const { return m_materials_changed; }
-  void ResetMaterialChanges();
-
-  const int* GetPerVertexTransformMatrixChanges() const
-  {
-    return m_minmax_transform_matrices_changed;
-  }
-  void ResetPerVertexTransformMatrixChanges();
-
-  const int* GetPerVertexNormalMatrixChanges() const
-  {
-    return m_minmax_normal_matrices_changed;
-  }
-  void ResetPerVertexNormalMatrixChanges();
-
-  const int* GetPostTransformMatrixChanges() const
-  {
-    return m_minmax_post_transform_matrices_changed;
-  }
-  void ResetPostTransformMatrixChanges();
-
-private:
-  // track changes
-  bool m_tex_matrices_changed[2] = {};
-  bool m_pos_normal_matrix_changed = false;
-  bool m_projection_changed = false;
-  bool m_viewport_changed = false;
-  bool m_tex_mtx_info_changed = false;
-  bool m_lighting_config_changed = false;
-  BitSet32 m_materials_changed;
-  int m_minmax_transform_matrices_changed[2] = {};
-  int m_minmax_normal_matrices_changed[2] = {};
-  int m_minmax_post_transform_matrices_changed[2] = {};
-  int m_minmax_lights_changed[2] = {};
-};
+/* A range's change taken */
+static inline void xf_state_reset_range(int minmax[2])
+{
+  minmax[0] = minmax[1] = -1;
+}

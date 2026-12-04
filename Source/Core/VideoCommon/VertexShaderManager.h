@@ -10,7 +10,7 @@
 
 class PointerWrap;
 struct PortableVertexDeclaration;
-class XFStateManager;
+typedef struct xf_state xf_state_t;
 
 // Head-tracked camera for the libretro core's immersive VR mode.
 struct LibretroVRCamera
@@ -51,9 +51,9 @@ public:
   void DoState(PointerWrap& p);
 
   // constant management
-  void SetProjectionMatrix(XFStateManager& xf_state_manager);
+  void SetProjectionMatrix(xf_state_t* xf_state);
   void SetConstants(const char* const* textures, u32 num_textures,
-                    XFStateManager& xf_state_manager);
+                    xf_state_t* xf_state);
 
   // data: 3 floats representing the X, Y and Z vertex model coordinates and the posmatrix index.
   // out:  4 floats which will be initialized with the corresponding clip space coordinates

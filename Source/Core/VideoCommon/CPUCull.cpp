@@ -155,7 +155,7 @@ bool CPUCull::AreAllVerticesCulled(VertexLoaderBase* loader, OpcodeDecoder::Prim
 
   // transform functions need the projection matrix to transform to clip space
   auto& system = Core::System::GetInstance();
-  system.GetVertexShaderManager().SetProjectionMatrix(system.GetXFStateManager());
+  system.GetVertexShaderManager().SetProjectionMatrix(&system.GetXFState());
 
   static constexpr Common::EnumMap<CullMode, CullMode::All> cullmode_invert = {
       CullMode::None, CullMode::Front, CullMode::Back, CullMode::All};

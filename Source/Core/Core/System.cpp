@@ -117,7 +117,7 @@ struct System::Impl
   SystemTimers::SystemTimersManager m_system_timers;
   IOS::HLE::USBScanner m_usb_scanner;
   VertexShaderManager m_vertex_shader_manager;
-  XFStateManager m_xf_state_manager;
+  xf_state_t m_xf_state_manager;
   VideoInterface::VideoInterfaceManager m_video_interface;
   Interpreter m_interpreter;
   JitInterface m_jit_interface;
@@ -323,7 +323,7 @@ VertexShaderManager& System::GetVertexShaderManager() const
   return m_impl->m_vertex_shader_manager;
 }
 
-XFStateManager& System::GetXFStateManager() const
+xf_state_t& System::GetXFState() const
 {
   return m_impl->m_xf_state_manager;
 }

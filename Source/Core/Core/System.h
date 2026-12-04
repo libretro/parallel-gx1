@@ -14,7 +14,7 @@ class PixelShaderManager;
 struct Sram;
 class VertexShaderManager;
 struct VideoEvents;
-class XFStateManager;
+typedef struct xf_state xf_state_t;
 
 namespace AudioInterface
 {
@@ -171,7 +171,7 @@ public:
   void ShutdownUSBScanner();
 #endif
   VertexShaderManager& GetVertexShaderManager() const;
-  XFStateManager& GetXFStateManager() const;
+  xf_state_t& GetXFState() const;
   VideoInterface::VideoInterfaceManager& GetVideoInterface() const;
   VideoCommon::CustomResourceManager& GetCustomResourceManager() const;
   VideoEvents& GetVideoEvents() const;

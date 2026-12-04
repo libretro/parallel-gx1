@@ -180,13 +180,13 @@ Common::Matrix44 VertexShaderManager::LoadProjectionMatrix()
   return corrected_matrix;
 }
 
-void VertexShaderManager::SetProjectionMatrix(XFStateManager& xf_state_manager)
+void VertexShaderManager::SetProjectionMatrix(xf_state_t* xf_state)
 {
-  if (xf_state_manager.DidProjectionChange()
+  if (xf_state->projection_changed
       || LibretroVRCameraChanged()
   )
   {
-    xf_state_manager.ResetProjection();
+    xf_state->projection_changed = false;
     auto corrected_matrix = LoadProjectionMatrix();
     memcpy(constants.projection, corrected_matrix.data, 4 * sizeof(float4));
   }
@@ -225,7 +225,7 @@ bool VertexShaderManager::UseVertexDepthRange()
 // Syncs the shader constant buffers with xfmem
 // TODO: A cleaner way to control the matrices without making a mess in the parameters field
 void VertexShaderManager::SetConstants(const char* const* textures, u32 num_textures,
-                                       XFStateManager& xf_state_manager)
+                                       xf_state_t* xf_state)
 {
   if (constants.missing_color_hex != g_ActiveConfig.iMissingColorValue)
   {
@@ -243,7 +243,7 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
   }
 
   const int* const per_vertex_transform_matrix_changes =
-      xf_state_manager.GetPerVertexTransformMatrixChanges();
+      xf_state->minmax_transform_matrices_changed;
   if (per_vertex_transform_matrix_changes[0] >= 0)
   {
     int startn = per_vertex_transform_matrix_changes[0] / 4;
@@ -251,11 +251,11 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
     memcpy(constants.transformmatrices[startn], &xfmem.posMatrices[startn * 4],
            (endn - startn) * sizeof(float4));
     dirty = true;
-    xf_state_manager.ResetPerVertexTransformMatrixChanges();
+    xf_state_reset_range(xf_state->minmax_transform_matrices_changed);
   }
 
   const int* const per_vertex_normal_matrices_changed =
-      xf_state_manager.GetPerVertexNormalMatrixChanges();
+      xf_state->minmax_normal_matrices_changed;
   if (per_vertex_normal_matrices_changed[0] >= 0)
   {
     int startn = per_vertex_normal_matrices_changed[0] / 3;
@@ -265,10 +265,11 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
       memcpy(constants.normalmatrices[i], &xfmem.normalMatrices[3 * i], 12);
     }
     dirty = true;
-    xf_state_manager.ResetPerVertexNormalMatrixChanges();
+    xf_state_reset_range(xf_state->minmax_normal_matrices_changed);
   }
 
-  const int* const post_transform_matrices_changed = xf_state_manager.GetPostTransformMatrixChanges();
+  const int* const post_transform_matrices_changed =
+      xf_state->minmax_post_transform_matrices_changed;
   if (post_transform_matrices_changed[0] >= 0)
   {
     int startn = post_transform_matrices_changed[0] / 4;
@@ -276,10 +277,10 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
     memcpy(constants.posttransformmatrices[startn], &xfmem.postMatrices[startn * 4],
            (endn - startn) * sizeof(float4));
     dirty = true;
-    xf_state_manager.ResetPostTransformMatrixChanges();
+    xf_state_reset_range(xf_state->minmax_post_transform_matrices_changed);
   }
 
-  const int* const light_changes = xf_state_manager.GetLightsChanged();
+  const int* const light_changes = xf_state->minmax_lights_changed;
   if (light_changes[0] >= 0)
   {
     // TODO: Outdated comment
@@ -338,11 +339,13 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
     }
     dirty = true;
 
-    xf_state_manager.ResetLightsChanged();
+    xf_state_reset_range(xf_state->minmax_lights_changed);
   }
 
-  for (int i : xf_state_manager.GetMaterialChanges())
+  for (int i = 0; i < 4; i++)
   {
+    if (!(xf_state->materials_changed & (1u << i)))
+      continue;
     u32 data = i >= 2 ? xfmem.matColor[i - 2] : xfmem.ambColor[i];
     constants.materials[i][0] = (data >> 24) & 0xFF;
     constants.materials[i][1] = (data >> 16) & 0xFF;
@@ -350,11 +353,11 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
     constants.materials[i][3] = data & 0xFF;
     dirty = true;
   }
-  xf_state_manager.ResetMaterialChanges();
+  xf_state->materials_changed = 0;
 
-  if (xf_state_manager.DidPosNormalChange())
+  if (xf_state->pos_normal_matrix_changed)
   {
-    xf_state_manager.ResetPosNormalChange();
+    xf_state->pos_normal_matrix_changed = false;
     const float* pos = &xfmem.posMatrices[g_main_cp_state.matrix_index_a.PosNormalMtxIdx * 4];
     const float* norm =
         &xfmem.normalMatrices[3 * (g_main_cp_state.matrix_index_a.PosNormalMtxIdx & 31)];
@@ -366,9 +369,9 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
     dirty = true;
   }
 
-  if (xf_state_manager.DidTexMatrixAChange())
+  if (xf_state->tex_matrices_changed[0])
   {
-    xf_state_manager.ResetTexMatrixAChange();
+    xf_state->tex_matrices_changed[0] = false;
     const float* const pos_matrix_ptrs[4] = {
         &xfmem.posMatrices[g_main_cp_state.matrix_index_a.Tex0MtxIdx * 4],
         &xfmem.posMatrices[g_main_cp_state.matrix_index_a.Tex1MtxIdx * 4],
@@ -383,9 +386,9 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
     dirty = true;
   }
 
-  if (xf_state_manager.DidTexMatrixBChange())
+  if (xf_state->tex_matrices_changed[1])
   {
-    xf_state_manager.ResetTexMatrixBChange();
+    xf_state->tex_matrices_changed[1] = false;
     const float* const pos_matrix_ptrs[4] = {
         &xfmem.posMatrices[g_main_cp_state.matrix_index_b.Tex4MtxIdx * 4],
         &xfmem.posMatrices[g_main_cp_state.matrix_index_b.Tex5MtxIdx * 4],
@@ -400,9 +403,9 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
     dirty = true;
   }
 
-  if (xf_state_manager.DidViewportChange())
+  if (xf_state->viewport_changed)
   {
-    xf_state_manager.ResetViewportChange();
+    xf_state->viewport_changed = false;
 
     // The console GPU places the pixel center at 7/12 unless antialiasing
     // is enabled, while D3D and OpenGL place it at 0.5. See the comment
@@ -475,12 +478,12 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
       have_projection_actions = have_projection_actions || projection_actions[i].count != 0;
   }
 
-  if (xf_state_manager.DidProjectionChange() ||
+  if (xf_state->projection_changed ||
       have_projection_actions || m_projection_graphics_mod_change
       || LibretroVRCameraChanged()
   )
   {
-    xf_state_manager.ResetProjection();
+    xf_state->projection_changed = false;
     m_projection_graphics_mod_change = have_projection_actions;
 
     auto corrected_matrix = LoadProjectionMatrix();
@@ -496,9 +499,9 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
     dirty = true;
   }
 
-  if (xf_state_manager.DidTexMatrixInfoChange())
+  if (xf_state->tex_mtx_info_changed)
   {
-    xf_state_manager.ResetTexMatrixInfoChange();
+    xf_state->tex_mtx_info_changed = false;
     constants.xfmem_dualTexInfo = xfmem.dualTexTrans.enabled;
     for (size_t i = 0; i < std::size(xfmem.texMtxInfo); i++)
       constants.xfmem_pack1[i][0] = xfmem.texMtxInfo[i].hex;
@@ -508,9 +511,9 @@ void VertexShaderManager::SetConstants(const char* const* textures, u32 num_text
     dirty = true;
   }
 
-  if (xf_state_manager.DidLightingConfigChange())
+  if (xf_state->lighting_config_changed)
   {
-    xf_state_manager.ResetLightingConfigChange();
+    xf_state->lighting_config_changed = false;
 
     for (size_t i = 0; i < 2; i++)
     {

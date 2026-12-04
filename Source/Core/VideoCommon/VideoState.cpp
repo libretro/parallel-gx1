@@ -101,7 +101,7 @@ void VideoCommon_DoState(PointerWrap& p)
   g_widescreen->DoState(p);
   p.DoMarker("Widescreen");
 
-  system.GetXFStateManager().DoState(p);
+  xf_state_do_state(&system.GetXFState(), p);
   p.DoMarker("XFStateManager");
 
   // Refresh state.

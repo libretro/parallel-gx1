@@ -49,7 +49,7 @@ void BPInit()
   bpmem.bpMask = 0xFFFFFF;
 }
 
-static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager& xf_state_manager,
+static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_state,
                       GeometryShaderManager& geometry_shader_manager, const BPCmd& bp,
                       int cycles_into_future)
 {
@@ -134,7 +134,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager& 
   case BPMEM_SCISSORTL:      // Scissor Rectable Top, Left
   case BPMEM_SCISSORBR:      // Scissor Rectable Bottom, Right
   case BPMEM_SCISSOROFFSET:  // Scissor Offset
-    xf_state_manager.SetViewportChanged();
+    xf_state->viewport_changed = true;
     geometry_shader_manager.SetViewportChanged();
     return;
   case BPMEM_LINEPTWIDTH:  // Line Width
@@ -808,7 +808,7 @@ void LoadBPReg(u8 reg, u32 value, int cycles_into_future)
   if (reg != BPMEM_BP_MASK)
     bpmem.bpMask = 0xFFFFFF;
 
-  BPWritten(system.GetPixelShaderManager(), system.GetXFStateManager(),
+  BPWritten(system.GetPixelShaderManager(), &system.GetXFState(),
             system.GetGeometryShaderManager(), bp, cycles_into_future);
 }
 

@@ -495,7 +495,7 @@ void VertexManagerBase::Flush()
   auto& pixel_shader_manager = system.GetPixelShaderManager();
   auto& geometry_shader_manager = system.GetGeometryShaderManager();
   auto& vertex_shader_manager = system.GetVertexShaderManager();
-  auto& xf_state_manager = system.GetXFStateManager();
+  xf_state_t* const xf_state = &system.GetXFState();
 
   if (g_ActiveConfig.bGraphicMods)
   {
@@ -557,7 +557,7 @@ void VertexManagerBase::Flush()
   }
   g_libretro_vr_camera.draw_textured = vr_textured;
   g_libretro_vr_camera.draw_samples_copy = vr_samples_copy;
-  vertex_shader_manager.SetConstants(texture_names, num_texture_names, xf_state_manager);
+  vertex_shader_manager.SetConstants(texture_names, num_texture_names, xf_state);
   if (!bpmem.genMode.zfreeze)
   {
     // Must be done after VertexShaderManager::SetConstants()

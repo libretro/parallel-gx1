@@ -44,12 +44,12 @@ static DOLPHIN_FORCE_INLINE void opcode_cp(u8 command, u32 value, bool preproces
     if (sub_command == MATINDEX_A)
     {
       VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
-      Core::System::GetInstance().GetXFStateManager().SetTexMatrixChangedA(value);
+      xf_state_set_tex_matrix_changed_a(&Core::System::GetInstance().GetXFState(), value);
     }
     else if (sub_command == MATINDEX_B)
     {
       VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
-      Core::System::GetInstance().GetXFStateManager().SetTexMatrixChangedB(value);
+      xf_state_set_tex_matrix_changed_b(&Core::System::GetInstance().GetXFState(), value);
     }
     else if (sub_command == VCD_LO || sub_command == VCD_HI)
     {

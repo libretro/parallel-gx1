@@ -20,13 +20,13 @@
 #include "VideoCommon/XFMemory.h"
 #include "VideoCommon/XFStateManager.h"
 
-static void XFMemWritten(XFStateManager& xf_state_manager, u32 transferSize, u32 baseAddress)
+static void XFMemWritten(xf_state_t* xf_state, u32 transferSize, u32 baseAddress)
 {
   g_vertex_manager->Flush();
-  xf_state_manager.InvalidateXFRange(baseAddress, baseAddress + transferSize);
+  xf_state_invalidate_range(xf_state, baseAddress, baseAddress + transferSize);
 }
 
-static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager, u32 address,
+static void XFRegWritten(Core::System& system, xf_state_t* xf_state, u32 address,
                          u32 value)
 {
   if (address >= XFMEM_REGISTERS_START && address < XFMEM_REGISTERS_END)
@@ -53,7 +53,7 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
     case XFMEM_SETNUMCHAN:
       if (xfmem.numChan.numColorChans != (value & 3))
         g_vertex_manager->Flush();
-      xf_state_manager.SetLightingConfigChanged();
+      xf_state->lighting_config_changed = true;
       break;
 
     case XFMEM_SETCHAN0_AMBCOLOR:  // Channel Ambient Color
@@ -63,7 +63,7 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
       if (xfmem.ambColor[chan] != value)
       {
         g_vertex_manager->Flush();
-        xf_state_manager.SetMaterialColorChanged(chan);
+        xf_state->materials_changed |= 1u << chan;
       }
       break;
     }
@@ -75,7 +75,7 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
       if (xfmem.matColor[chan] != value)
       {
         g_vertex_manager->Flush();
-        xf_state_manager.SetMaterialColorChanged(chan + 2);
+        xf_state->materials_changed |= 1u << (chan + 2);
       }
       break;
     }
@@ -86,21 +86,21 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
     case XFMEM_SETCHAN1_ALPHA:
       if (((u32*)&xfmem)[address] != (value & 0x7fff))
         g_vertex_manager->Flush();
-      xf_state_manager.SetLightingConfigChanged();
+      xf_state->lighting_config_changed = true;
       break;
 
     case XFMEM_DUALTEX:
       if (xfmem.dualTexTrans.enabled != bool(value & 1))
         g_vertex_manager->Flush();
-      xf_state_manager.SetTexMatrixInfoChanged(-1);
+      xf_state->tex_mtx_info_changed = true;
       break;
 
     case XFMEM_SETMATRIXINDA:
-      xf_state_manager.SetTexMatrixChangedA(value);
+      xf_state_set_tex_matrix_changed_a(xf_state, value);
       VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
       break;
     case XFMEM_SETMATRIXINDB:
-      xf_state_manager.SetTexMatrixChangedB(value);
+      xf_state_set_tex_matrix_changed_b(xf_state, value);
       VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
       break;
 
@@ -111,7 +111,7 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
     case XFMEM_SETVIEWPORT + 4:
     case XFMEM_SETVIEWPORT + 5:
       g_vertex_manager->Flush();
-      xf_state_manager.SetViewportChanged();
+      xf_state->viewport_changed = true;
       system.GetPixelShaderManager().SetViewportChanged();
       system.GetGeometryShaderManager().SetViewportChanged();
       break;
@@ -124,7 +124,7 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
     case XFMEM_SETPROJECTION + 5:
     case XFMEM_SETPROJECTION + 6:
       g_vertex_manager->Flush();
-      xf_state_manager.SetProjectionChanged();
+      xf_state->projection_changed = true;
       system.GetGeometryShaderManager().SetProjectionChanged();
       break;
 
@@ -142,7 +142,7 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
     case XFMEM_SETTEXMTXINFO + 6:
     case XFMEM_SETTEXMTXINFO + 7:
       g_vertex_manager->Flush();
-      xf_state_manager.SetTexMatrixInfoChanged(address - XFMEM_SETTEXMTXINFO);
+      xf_state->tex_mtx_info_changed = true;
       break;
 
     case XFMEM_SETPOSTMTXINFO:
@@ -154,7 +154,7 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
     case XFMEM_SETPOSTMTXINFO + 6:
     case XFMEM_SETPOSTMTXINFO + 7:
       g_vertex_manager->Flush();
-      xf_state_manager.SetTexMatrixInfoChanged(address - XFMEM_SETPOSTMTXINFO);
+      xf_state->tex_mtx_info_changed = true;
       break;
 
     // --------------
@@ -206,7 +206,7 @@ void LoadXFReg(u16 base_address, u8 transfer_size, const u8* data)
   }
 
   auto& system = Core::System::GetInstance();
-  auto& xf_state_manager = system.GetXFStateManager();
+  xf_state_t* const xf_state = &system.GetXFState();
 
   // write to XF mem
   if (base_address < XFMEM_REGISTERS_START)
@@ -220,7 +220,7 @@ void LoadXFReg(u16 base_address, u8 transfer_size, const u8* data)
       base_address = XFMEM_REGISTERS_START;
     }
 
-    XFMemWritten(xf_state_manager, xf_mem_transfer_size, xf_mem_base);
+    XFMemWritten(xf_state, xf_mem_transfer_size, xf_mem_base);
     for (u32 i = 0; i < xf_mem_transfer_size; i++)
     {
       ((u32*)&xfmem)[xf_mem_base + i] = Common::swap32(data);
@@ -235,7 +235,7 @@ void LoadXFReg(u16 base_address, u8 transfer_size, const u8* data)
     {
       const u32 value = Common::swap32(data);
 
-      XFRegWritten(system, xf_state_manager, address, value);
+      XFRegWritten(system, xf_state, address, value);
       ((u32*)&xfmem)[address] = value;
 
       data += 4;
@@ -265,14 +265,14 @@ void LoadIndexedXF(CPArray array, u32 index, u16 address, u8 size)
         buf_size));
   }
 
-  auto& xf_state_manager = system.GetXFStateManager();
+  xf_state_t* const xf_state = &system.GetXFState();
   bool changed = false;
   for (u32 i = 0; i < size; ++i)
   {
     if (currData[i] != Common::swap32(newData[i]))
     {
       changed = true;
-      XFMemWritten(xf_state_manager, size, address);
+      XFMemWritten(xf_state, size, address);
       break;
     }
   }
