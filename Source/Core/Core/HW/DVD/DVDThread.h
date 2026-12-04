@@ -141,6 +141,10 @@ private:
   static constexpr u32 RESULTS_START = 64;
   static constexpr u32 RESULT_ROOM = 0x8000;
   ResultNode* TakeFreeResult();
+  // CPU thread, the DVD thread idle: a result handed back, with room for @room octets, for what
+  // a savestate holds. One is allocated only where none is free, or grown where it is small.
+  ResultNode* TakeSpareResult(u32 room);
+  void GiveBackResults(mpsc_stack_node_t* node);
   mpsc_stack_t m_free_results;
   mpsc_stack_node_t* m_worker_free = nullptr;  // DVD thread only
   mpsc_stack_t m_result_queue;

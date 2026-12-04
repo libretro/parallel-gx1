@@ -54,6 +54,44 @@ void DVDThread::FreeResultList(mpsc_stack_node_t* node)
   }
 }
 
+void DVDThread::GiveBackResults(mpsc_stack_node_t* node)
+{
+  while (node)
+  {
+    mpsc_stack_node_t* const next = node->next;
+    mpsc_stack_push(&m_free_results, node);
+    node = next;
+  }
+}
+
+/* The DVD thread is idle and takes nothing from the stack meanwhile: all of it is taken here, one
+ * kept, and the rest put back. */
+DVDThread::ResultNode* DVDThread::TakeSpareResult(u32 room)
+{
+  mpsc_stack_node_t* const spare = mpsc_stack_drain(&m_free_results);
+  ResultNode* node = reinterpret_cast<ResultNode*>(spare);
+
+  if (spare)
+    GiveBackResults(spare->next);
+  else
+    node = static_cast<ResultNode*>(std::calloc(1, sizeof(ResultNode)));
+  if (node && node->capacity < room)
+  {
+    u8* const grown = static_cast<u8*>(std::realloc(node->data, room));
+    if (!grown)
+    {
+      /* back where it came from, small as it is */
+      mpsc_stack_push(&m_free_results, &node->link);
+      return nullptr;
+    }
+    node->data = grown;
+    node->capacity = room;
+  }
+  if (node)
+    node->size = 0;
+  return node;
+}
+
 void DVDThread::FreeResults()
 {
   FreeResultList(m_result_chain);
@@ -167,24 +205,24 @@ void DVDThread::DoState(PointerWrap& p)
     p.Do(count);
     if (p.IsReadMode())
     {
-      FreeResultList(m_kept_results);
+      /* the results this one replaces go back to be filled again, and the state's are read into
+       * ones that were handed back: a load allocates none where enough are free */
+      GiveBackResults(m_kept_results);
       m_kept_results = nullptr;
       for (; count != 0; --count)
       {
-        ResultNode* const node = static_cast<ResultNode*>(std::calloc(1, sizeof(ResultNode)));
+        ResultNode* node;
         u64 id = 0;
         u32 size = 0;
         ReadRequest request;
         p.Do(id);
         p.Do(request);
         p.Do(size);
-        if (node && size)
-          node->data = static_cast<u8*>(std::malloc(size));
-        if (!node || (size && !node->data))
+        node = TakeSpareResult(size);
+        if (!node)
         {
           /* not kept: its octets are passed over */
           u8 passed[256];
-          std::free(node);
           while (size)
           {
             const u32 part = size < sizeof(passed) ? size : (u32)sizeof(passed);
@@ -196,7 +234,6 @@ void DVDThread::DoState(PointerWrap& p)
         node->request = request;
         node->request.id = id;
         node->size = size;
-        node->capacity = size;
         if (size)
           p.DoArray(node->data, size);
         KeepResult(node);
@@ -384,17 +421,14 @@ void DVDThread::MaterializeLentReads()
     const ReadRequest& request = m_lent_reads[i];
     const u8* data = m_disc ? m_disc->View(request.dvd_offset, request.length, request.partition) :
                               nullptr;
-    ResultNode* const node = static_cast<ResultNode*>(std::calloc(1, sizeof(ResultNode)));
+    ResultNode* const node = TakeSpareResult(data ? request.length : 0);
     if (!node)
       continue;
     node->request = request;
     if (data && request.length)
-      node->data = static_cast<u8*>(std::malloc(request.length));
-    if (node->data)
     {
       std::memcpy(node->data, data, request.length);
       node->size = request.length;
-      node->capacity = request.length;
     }
     KeepResult(node);
   }
