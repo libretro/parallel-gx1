@@ -86,7 +86,7 @@ static void st_audio_dma_callback(Core::System& system, u64 userdata, s64 cycles
   int callback_period;
   system.GetDSP().UpdateAudioDMA();  // Push audio to speakers.
   callback_period = st_audio_dma_period(st->cpu_core_clock,
-                                        system.GetAudioInterface().GetAIDSampleRateDivisor());
+                                        ai_aid_sample_rate_divisor(&system.GetAudioInterface()));
   system.GetCoreTiming().ScheduleEvent(callback_period - cycles_late, st->event_type_audio_dma);
 }
 
@@ -259,7 +259,7 @@ void st_init(system_timers_t* st)
   core_timing.ScheduleEvent(0, st->event_type_dsp);
 
   audio_dma_callback_period = st_audio_dma_period(
-      st->cpu_core_clock, system.GetAudioInterface().GetAIDSampleRateDivisor());
+      st->cpu_core_clock, ai_aid_sample_rate_divisor(&system.GetAudioInterface()));
   core_timing.ScheduleEvent(audio_dma_callback_period, st->event_type_audio_dma);
 
   core_timing.ScheduleEvent(vi.GetTicksPerField(), st->event_type_patch_engine);

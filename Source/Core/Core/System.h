@@ -16,10 +16,7 @@ typedef struct vertex_shader_manager vertex_shader_manager_t;
 struct VideoEvents;
 typedef struct xf_state xf_state_t;
 
-namespace AudioInterface
-{
-class AudioInterfaceManager;
-}
+typedef struct audio_interface audio_interface_t;
 namespace CPU
 {
 class CPUManager;
@@ -130,7 +127,7 @@ public:
   // takes the kernel, nullptr for none; the one it replaces is deleted
   void SetIOS(IOS::HLE::EmulationKernel* ios);
 
-  AudioInterface::AudioInterfaceManager& GetAudioInterface() const;
+  audio_interface_t& GetAudioInterface() const;
   CPU::CPUManager& GetCPU() const;
   CoreTiming::CoreTimingManager& GetCoreTiming() const;
   command_processor_t& GetCommandProcessor() const;

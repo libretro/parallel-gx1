@@ -38,8 +38,6 @@ This file mainly deals with the [Drive I/F], however [AIDFR] controls
 
 #include "Core/HW/AudioInterface.h"
 
-#include <algorithm>
-
 #include "AudioCommon/FieldAudio.h"
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
@@ -50,9 +48,7 @@ This file mainly deals with the [Drive I/F], however [AIDFR] controls
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/System.h"
 
-namespace AudioInterface
-{
-// Internal hardware addresses
+/* the registers, from the interface's base */
 enum
 {
   AI_CONTROL_REGISTER = 0x6C00,
@@ -61,286 +57,262 @@ enum
   AI_INTERRUPT_TIMING = 0x6C0C,
 };
 
-enum
+static u32 ai_48khz_sample_rate_divisor(const audio_interface_t* ai)
 {
-  AIS_32KHz = 0,
-  AIS_48KHz = 1,
-
-  AID_32KHz = 1,
-  AID_48KHz = 0
-};
-
-AudioInterfaceManager::AudioInterfaceManager(Core::System& system)
-    : m_ais_sample_rate_divisor(FIELD_AUDIO_RATE_DIVIDEND / 48000),
-      m_aid_sample_rate_divisor(FIELD_AUDIO_RATE_DIVIDEND / 32000), m_system(system)
-{
+  return (ai->system->IsWii() ? 1125 : 1124) * 2;
 }
 
-AudioInterfaceManager::~AudioInterfaceManager() = default;
-
-void AudioInterfaceManager::DoState(PointerWrap& p)
+static u32 ai_32khz_sample_rate_divisor(const audio_interface_t* ai)
 {
-  p.Do(m_control);
-  p.Do(m_volume);
-  p.Do(m_sample_counter);
-  p.Do(m_interrupt_timing);
-  p.Do(m_last_cpu_time);
-  p.Do(m_ais_sample_rate_divisor);
-  p.Do(m_aid_sample_rate_divisor);
-  p.Do(m_cpu_cycles_per_sample);
+  return ai_48khz_sample_rate_divisor(ai) * 3 / 2;
+}
+
+void ai_construct(audio_interface_t* ai, Core::System* system)
+{
+  ai->system = system;
+  ai->control = 0;
+  ai->volume = 0;
+  ai->sample_counter = 0;
+  ai->interrupt_timing = 0;
+  ai->last_cpu_time = 0;
+  ai->cpu_cycles_per_sample = 0;
+  ai->ais_sample_rate_divisor = FIELD_AUDIO_RATE_DIVIDEND / 48000;
+  ai->aid_sample_rate_divisor = FIELD_AUDIO_RATE_DIVIDEND / 32000;
+  ai->event_type_ai = NULL;
+}
+
+void ai_do_state(audio_interface_t* ai, PointerWrap& p)
+{
+  p.Do(ai->control);
+  p.Do(ai->volume);
+  p.Do(ai->sample_counter);
+  p.Do(ai->interrupt_timing);
+  p.Do(ai->last_cpu_time);
+  p.Do(ai->ais_sample_rate_divisor);
+  p.Do(ai->aid_sample_rate_divisor);
+  p.Do(ai->cpu_cycles_per_sample);
 
   if (p.IsReadMode())
   {
-    field_audio_set_dma_rate(m_aid_sample_rate_divisor);
-    field_audio_mix_set_rate(FIELD_AUDIO_STREAM, m_ais_sample_rate_divisor);
-    field_audio_mix_set_volume(FIELD_AUDIO_STREAM, m_volume.left, m_volume.right);
+    field_audio_set_dma_rate(ai->aid_sample_rate_divisor);
+    field_audio_mix_set_rate(FIELD_AUDIO_STREAM, ai->ais_sample_rate_divisor);
+    field_audio_mix_set_volume(FIELD_AUDIO_STREAM, ai->volume & 0xFF, (ai->volume >> 8) & 0xFF);
   }
 }
 
-void AudioInterfaceManager::UpdateInterrupts()
+static void ai_update_interrupts(audio_interface_t* ai)
 {
-  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_AI,
-                   m_control.AIINT & m_control.AIINTMSK);
+  pi_set_interrupt(&ai->system->GetProcessorInterface(), PI_INT_CAUSE_AI,
+                   (ai->control & AI_CR_AIINT) && (ai->control & AI_CR_AIINTMSK));
 }
 
-void AudioInterfaceManager::GenerateAudioInterrupt()
+static void ai_increase_sample_count(audio_interface_t* ai, u32 amount)
 {
-  m_control.AIINT = 1;
-  UpdateInterrupts();
-}
-
-void AudioInterfaceManager::IncreaseSampleCount(const u32 amount)
-{
-  if (!IsPlaying())
+  u32 old_sample_counter;
+  if (!ai_is_playing(ai))
     return;
 
-  const u32 old_sample_counter = m_sample_counter + 1;
-  m_sample_counter += amount;
+  old_sample_counter = ai->sample_counter + 1;
+  ai->sample_counter += amount;
 
-  if ((m_interrupt_timing - old_sample_counter) <= (m_sample_counter - old_sample_counter))
+  if ((ai->interrupt_timing - old_sample_counter) <= (ai->sample_counter - old_sample_counter))
   {
     DEBUG_LOG(AUDIO_INTERFACE, "GenerateAudioInterrupt %08x:%08x at PC %08x control.AIINTVLD=%u",
-              m_sample_counter, m_interrupt_timing, m_system.GetPPCState().pc, m_control.AIINTVLD);
-    GenerateAudioInterrupt();
+              ai->sample_counter, ai->interrupt_timing, ai->system->GetPPCState().pc,
+              (ai->control & AI_CR_AIINTVLD) ? 1u : 0u);
+    ai->control |= AI_CR_AIINT;
+    ai_update_interrupts(ai);
   }
 }
 
-int AudioInterfaceManager::GetAIPeriod() const
+static int ai_period(const audio_interface_t* ai)
 {
-  u64 period = m_cpu_cycles_per_sample * (m_interrupt_timing - m_sample_counter);
-  u64 s_period =
-      m_cpu_cycles_per_sample * FIELD_AUDIO_RATE_DIVIDEND / m_ais_sample_rate_divisor;
+  const u64 period = ai->cpu_cycles_per_sample * (ai->interrupt_timing - ai->sample_counter);
+  const u64 s_period =
+      ai->cpu_cycles_per_sample * FIELD_AUDIO_RATE_DIVIDEND / ai->ais_sample_rate_divisor;
   if (period == 0)
-    return static_cast<int>(s_period);
-  return static_cast<int>(std::min(period, s_period));
+    return (int)s_period;
+  return (int)(period < s_period ? period : s_period);
 }
 
-void AudioInterfaceManager::GlobalUpdate(Core::System& system, u64 userdata, s64 cycles_late)
+static void ai_update(Core::System& system, u64 userdata, s64 cycles_late)
 {
-  system.GetAudioInterface().Update(userdata, cycles_late);
-}
+  audio_interface_t* const ai = &system.GetAudioInterface();
+  CoreTiming::CoreTimingManager& core_timing = system.GetCoreTiming();
+  u64 diff;
 
-void AudioInterfaceManager::Update(u64 userdata, s64 cycles_late)
-{
-  if (!IsPlaying())
+  if (!ai_is_playing(ai))
     return;
 
-  auto& core_timing = m_system.GetCoreTiming();
-
-  const u64 diff = core_timing.GetTicks() - m_last_cpu_time;
-  if (diff > m_cpu_cycles_per_sample)
+  diff = core_timing.GetTicks() - ai->last_cpu_time;
+  if (diff > ai->cpu_cycles_per_sample)
   {
-    const u32 samples = static_cast<u32>(diff / m_cpu_cycles_per_sample);
-    m_last_cpu_time += samples * m_cpu_cycles_per_sample;
-    IncreaseSampleCount(samples);
+    const u32 samples = (u32)(diff / ai->cpu_cycles_per_sample);
+    ai->last_cpu_time += samples * ai->cpu_cycles_per_sample;
+    ai_increase_sample_count(ai, samples);
   }
-  core_timing.ScheduleEvent(GetAIPeriod() - cycles_late, m_event_type_ai);
+  core_timing.ScheduleEvent(ai_period(ai) - cycles_late, ai->event_type_ai);
 }
 
-void AudioInterfaceManager::SetAIDSampleRate(SampleRate sample_rate)
+static void ai_set_aid_sample_rate(audio_interface_t* ai, bool khz32)
 {
-  if (sample_rate == SampleRate::AI32KHz)
+  if (khz32)
   {
-    m_control.AIDFR = AID_32KHz;
-    m_aid_sample_rate_divisor = Get32KHzSampleRateDivisor();
+    ai->control |= AI_CR_AIDFR;
+    ai->aid_sample_rate_divisor = ai_32khz_sample_rate_divisor(ai);
   }
   else
   {
-    m_control.AIDFR = AID_48KHz;
-    m_aid_sample_rate_divisor = Get48KHzSampleRateDivisor();
+    ai->control &= ~AI_CR_AIDFR;
+    ai->aid_sample_rate_divisor = ai_48khz_sample_rate_divisor(ai);
   }
 
-  field_audio_set_dma_rate(m_aid_sample_rate_divisor);
+  field_audio_set_dma_rate(ai->aid_sample_rate_divisor);
 }
 
-void AudioInterfaceManager::SetAISSampleRate(SampleRate sample_rate)
+static void ai_set_ais_sample_rate(audio_interface_t* ai, bool khz32)
 {
-  if (sample_rate == SampleRate::AI32KHz)
+  if (khz32)
   {
-    m_control.AISFR = AIS_32KHz;
-    m_ais_sample_rate_divisor = Get32KHzSampleRateDivisor();
+    ai->control &= ~AI_CR_AISFR;
+    ai->ais_sample_rate_divisor = ai_32khz_sample_rate_divisor(ai);
   }
   else
   {
-    m_control.AISFR = AIS_48KHz;
-    m_ais_sample_rate_divisor = Get48KHzSampleRateDivisor();
+    ai->control |= AI_CR_AISFR;
+    ai->ais_sample_rate_divisor = ai_48khz_sample_rate_divisor(ai);
   }
 
-  m_cpu_cycles_per_sample = static_cast<u64>(st_ticks_per_second(&m_system.GetSystemTimers())) *
-                            m_ais_sample_rate_divisor / FIELD_AUDIO_RATE_DIVIDEND;
-  field_audio_mix_set_rate(FIELD_AUDIO_STREAM, m_ais_sample_rate_divisor);
+  ai->cpu_cycles_per_sample = (u64)st_ticks_per_second(&ai->system->GetSystemTimers()) *
+                              ai->ais_sample_rate_divisor / FIELD_AUDIO_RATE_DIVIDEND;
+  field_audio_mix_set_rate(FIELD_AUDIO_STREAM, ai->ais_sample_rate_divisor);
 }
 
-void AudioInterfaceManager::Init()
+void ai_init(audio_interface_t* ai)
 {
   field_audio_reset();
-  m_control.hex = 0;
-  SetAISSampleRate(SampleRate::AI48KHz);
-  SetAIDSampleRate(SampleRate::AI32KHz);
-  m_volume.hex = 0;
-  m_sample_counter = 0;
-  m_interrupt_timing = 0;
+  ai->control = 0;
+  ai_set_ais_sample_rate(ai, false);
+  ai_set_aid_sample_rate(ai, true);
+  ai->volume = 0;
+  ai->sample_counter = 0;
+  ai->interrupt_timing = 0;
 
-  m_last_cpu_time = 0;
+  ai->last_cpu_time = 0;
 
-  m_event_type_ai = m_system.GetCoreTiming().RegisterEvent("AICallback", GlobalUpdate);
+  ai->event_type_ai = ai->system->GetCoreTiming().RegisterEvent("AICallback", ai_update);
 }
 
-void AudioInterfaceManager::Shutdown()
+/* The sample counter or the interrupt timing changed */
+static void ai_reschedule(audio_interface_t* ai, CoreTiming::CoreTimingManager& core_timing)
 {
+  core_timing.RemoveEvent(ai->event_type_ai);
+  core_timing.ScheduleEvent(ai_period(ai), ai->event_type_ai);
 }
 
-void AudioInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+static void ai_control_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
 {
-  mmio->Register(
-      base | AI_CONTROL_REGISTER, MMIO::DirectRead<u32>(&m_control.hex),
-      MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-        const AICR tmp_ai_ctrl(val);
+  audio_interface_t* const ai = &system.GetAudioInterface();
+  CoreTiming::CoreTimingManager& core_timing = system.GetCoreTiming();
+  const u32 changed = (ai->control ^ val);
 
-        auto& core_timing = system.GetCoreTiming();
-        auto& ai = system.GetAudioInterface();
-        if (ai.m_control.AIINTMSK != tmp_ai_ctrl.AIINTMSK)
-        {
-          DEBUG_LOG(AUDIO_INTERFACE, "Change AIINTMSK to %u",
-                    static_cast<unsigned>(tmp_ai_ctrl.AIINTMSK));
-          ai.m_control.AIINTMSK = tmp_ai_ctrl.AIINTMSK;
-        }
+  if (changed & AI_CR_AIINTMSK)
+  {
+    DEBUG_LOG(AUDIO_INTERFACE, "Change AIINTMSK to %u", (val & AI_CR_AIINTMSK) ? 1u : 0u);
+    ai->control ^= AI_CR_AIINTMSK;
+  }
 
-        if (ai.m_control.AIINTVLD != tmp_ai_ctrl.AIINTVLD)
-        {
-          DEBUG_LOG(AUDIO_INTERFACE, "Change AIINTVLD to %u", tmp_ai_ctrl.AIINTVLD);
-          ai.m_control.AIINTVLD = tmp_ai_ctrl.AIINTVLD;
-        }
+  if (changed & AI_CR_AIINTVLD)
+  {
+    DEBUG_LOG(AUDIO_INTERFACE, "Change AIINTVLD to %u", (val & AI_CR_AIINTVLD) ? 1u : 0u);
+    ai->control ^= AI_CR_AIINTVLD;
+  }
 
-        // Set frequency of streaming audio
-        if (tmp_ai_ctrl.AISFR != ai.m_control.AISFR)
-        {
-          // AISFR rates below are intentionally inverted wrt yagcd
-          DEBUG_LOG(AUDIO_INTERFACE, "Change AISFR to %s", tmp_ai_ctrl.AISFR ? "48khz" : "32khz");
-          ai.SetAISSampleRate(tmp_ai_ctrl.AISFR ? SampleRate::AI48KHz : SampleRate::AI32KHz);
-        }
+  // Set frequency of streaming audio
+  if (changed & AI_CR_AISFR)
+  {
+    // AISFR rates below are intentionally inverted wrt yagcd
+    DEBUG_LOG(AUDIO_INTERFACE, "Change AISFR to %s", (val & AI_CR_AISFR) ? "48khz" : "32khz");
+    ai_set_ais_sample_rate(ai, !(val & AI_CR_AISFR));
+  }
 
-        // Set frequency of DMA
-        if (tmp_ai_ctrl.AIDFR != ai.m_control.AIDFR)
-        {
-          DEBUG_LOG(AUDIO_INTERFACE, "Change AIDFR to %s", tmp_ai_ctrl.AIDFR ? "32khz" : "48khz");
-          ai.SetAIDSampleRate(tmp_ai_ctrl.AIDFR ? SampleRate::AI32KHz : SampleRate::AI48KHz);
-        }
+  // Set frequency of DMA
+  if (changed & AI_CR_AIDFR)
+  {
+    DEBUG_LOG(AUDIO_INTERFACE, "Change AIDFR to %s", (val & AI_CR_AIDFR) ? "32khz" : "48khz");
+    ai_set_aid_sample_rate(ai, (val & AI_CR_AIDFR) != 0);
+  }
 
-        // Streaming counter
-        if (tmp_ai_ctrl.PSTAT != ai.m_control.PSTAT)
-        {
-          DEBUG_LOG(AUDIO_INTERFACE, "%s streaming audio", tmp_ai_ctrl.PSTAT ? "start" : "stop");
-          ai.m_control.PSTAT = tmp_ai_ctrl.PSTAT;
-          ai.m_last_cpu_time = core_timing.GetTicks();
+  // Streaming counter
+  if (changed & AI_CR_PSTAT)
+  {
+    DEBUG_LOG(AUDIO_INTERFACE, "%s streaming audio", (val & AI_CR_PSTAT) ? "start" : "stop");
+    ai->control ^= AI_CR_PSTAT;
+    ai->last_cpu_time = core_timing.GetTicks();
+    ai_reschedule(ai, core_timing);
+  }
 
-          core_timing.RemoveEvent(ai.m_event_type_ai);
-          core_timing.ScheduleEvent(ai.GetAIPeriod(), ai.m_event_type_ai);
-        }
+  // AI Interrupt
+  if (val & AI_CR_AIINT)
+  {
+    DEBUG_LOG(AUDIO_INTERFACE, "Clear AIS Interrupt");
+    ai->control &= ~AI_CR_AIINT;
+  }
 
-        // AI Interrupt
-        if (tmp_ai_ctrl.AIINT)
-        {
-          DEBUG_LOG(AUDIO_INTERFACE, "Clear AIS Interrupt");
-          ai.m_control.AIINT = 0;
-        }
+  // Sample Count Reset
+  if (val & AI_CR_SCRESET)
+  {
+    DEBUG_LOG(AUDIO_INTERFACE, "Reset AIS sample counter");
+    ai->sample_counter = 0;
 
-        // Sample Count Reset
-        if (tmp_ai_ctrl.SCRESET)
-        {
-          DEBUG_LOG(AUDIO_INTERFACE, "Reset AIS sample counter");
-          ai.m_sample_counter = 0;
+    ai->last_cpu_time = core_timing.GetTicks();
+  }
 
-          ai.m_last_cpu_time = core_timing.GetTicks();
-        }
-
-        ai.UpdateInterrupts();
-      }));
-
-  mmio->Register(base | AI_VOLUME_REGISTER, MMIO::DirectRead<u32>(&m_volume.hex),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& ai = system.GetAudioInterface();
-                   ai.m_volume.hex = val;
-                   field_audio_mix_set_volume(FIELD_AUDIO_STREAM, ai.m_volume.left,
-                                          ai.m_volume.right);
-                 }));
-
-  mmio->Register(base | AI_SAMPLE_COUNTER, MMIO::ComplexRead<u32>([](Core::System& system, uintptr_t, u32) -> u32 {
-                   auto& ai = system.GetAudioInterface();
-                   const u64 cycles_streamed =
-                       ai.IsPlaying() ? (system.GetCoreTiming().GetTicks() - ai.m_last_cpu_time) :
-                                        ai.m_last_cpu_time;
-                   return ai.m_sample_counter +
-                          static_cast<u32>(cycles_streamed / ai.m_cpu_cycles_per_sample);
-                 }),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& core_timing = system.GetCoreTiming();
-                   auto& ai = system.GetAudioInterface();
-                   ai.m_sample_counter = val;
-                   ai.m_last_cpu_time = core_timing.GetTicks();
-                   core_timing.RemoveEvent(ai.m_event_type_ai);
-                   core_timing.ScheduleEvent(ai.GetAIPeriod(), ai.m_event_type_ai);
-                 }));
-
-  mmio->Register(base | AI_INTERRUPT_TIMING, MMIO::DirectRead<u32>(&m_interrupt_timing),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& core_timing = system.GetCoreTiming();
-                   auto& ai = system.GetAudioInterface();
-                   DEBUG_LOG(AUDIO_INTERFACE, "AI_INTERRUPT_TIMING=%08x at PC: %08x", val,
-                             system.GetPPCState().pc);
-                   ai.m_interrupt_timing = val;
-                   core_timing.RemoveEvent(ai.m_event_type_ai);
-                   core_timing.ScheduleEvent(ai.GetAIPeriod(), ai.m_event_type_ai);
-                 }));
+  ai_update_interrupts(ai);
 }
 
-bool AudioInterfaceManager::IsPlaying() const
+static void ai_volume_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
 {
-  return (m_control.PSTAT == 1);
+  audio_interface_t* const ai = &system.GetAudioInterface();
+  ai->volume = val;
+  field_audio_mix_set_volume(FIELD_AUDIO_STREAM, ai->volume & 0xFF, (ai->volume >> 8) & 0xFF);
 }
 
-u32 AudioInterfaceManager::GetAIDSampleRateDivisor() const
+static u32 ai_sample_counter_read(Core::System& system, uintptr_t ctx, u32 addr)
 {
-  return m_aid_sample_rate_divisor;
+  const audio_interface_t* const ai = &system.GetAudioInterface();
+  const u64 cycles_streamed = ai_is_playing(ai) ?
+                                  (system.GetCoreTiming().GetTicks() - ai->last_cpu_time) :
+                                  ai->last_cpu_time;
+  return ai->sample_counter + (u32)(cycles_streamed / ai->cpu_cycles_per_sample);
 }
 
-u32 AudioInterfaceManager::GetAISSampleRateDivisor() const
+static void ai_sample_counter_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
 {
-  return m_ais_sample_rate_divisor;
+  audio_interface_t* const ai = &system.GetAudioInterface();
+  CoreTiming::CoreTimingManager& core_timing = system.GetCoreTiming();
+  ai->sample_counter = val;
+  ai->last_cpu_time = core_timing.GetTicks();
+  ai_reschedule(ai, core_timing);
 }
 
-SampleRate AudioInterfaceManager::GetAISSampleRate() const
+static void ai_interrupt_timing_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
 {
-  return m_control.AISFR == AIS_32KHz ? SampleRate::AI32KHz : SampleRate::AI48KHz;
+  audio_interface_t* const ai = &system.GetAudioInterface();
+  DEBUG_LOG(AUDIO_INTERFACE, "AI_INTERRUPT_TIMING=%08x at PC: %08x", val,
+            system.GetPPCState().pc);
+  ai->interrupt_timing = val;
+  ai_reschedule(ai, system.GetCoreTiming());
 }
 
-u32 AudioInterfaceManager::Get32KHzSampleRateDivisor() const
+void ai_register_mmio(audio_interface_t* ai, MMIO::Mapping* mmio, u32 base)
 {
-  return Get48KHzSampleRateDivisor() * 3 / 2;
+  mmio->Register(base | AI_CONTROL_REGISTER, MMIO::DirectRead<u32>(&ai->control),
+                 MMIO::ComplexWrite<u32>(ai_control_write));
+  mmio->Register(base | AI_VOLUME_REGISTER, MMIO::DirectRead<u32>(&ai->volume),
+                 MMIO::ComplexWrite<u32>(ai_volume_write));
+  mmio->Register(base | AI_SAMPLE_COUNTER, MMIO::ComplexRead<u32>(ai_sample_counter_read),
+                 MMIO::ComplexWrite<u32>(ai_sample_counter_write));
+  mmio->Register(base | AI_INTERRUPT_TIMING, MMIO::DirectRead<u32>(&ai->interrupt_timing),
+                 MMIO::ComplexWrite<u32>(ai_interrupt_timing_write));
 }
-
-u32 AudioInterfaceManager::Get48KHzSampleRateDivisor() const
-{
-  return (m_system.IsWii() ? 1125 : 1124) * 2;
-}
-}  // namespace AudioInterface

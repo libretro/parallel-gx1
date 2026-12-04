@@ -35,7 +35,7 @@ void Init(Core::System& system, const Sram* override_sram)
 
 
   // Init the whole Hardware
-  system.GetAudioInterface().Init();
+  ai_init(&system.GetAudioInterface());
   system.GetVideoInterface().Init();
   system.GetSerialInterface().Init();
   pi_init(&system.GetProcessorInterface());
@@ -73,7 +73,6 @@ void Shutdown(Core::System& system)
   system.GetHSP().Shutdown();
   system.GetExpansionInterface().Shutdown();
   system.GetSerialInterface().Shutdown();
-  system.GetAudioInterface().Shutdown();
 
   system.GetCoreTiming().Shutdown();
 }
@@ -98,7 +97,7 @@ void DoState(Core::System& system, PointerWrap& p)
   p.DoMarker("GPFifo");
   system.GetExpansionInterface().DoState(p);
   p.DoMarker("ExpansionInterface");
-  system.GetAudioInterface().DoState(p);
+  ai_do_state(&system.GetAudioInterface(), p);
   p.DoMarker("AudioInterface");
   system.GetHSP().DoState(p);
   p.DoMarker("HSP");

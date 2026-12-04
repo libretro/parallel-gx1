@@ -67,7 +67,11 @@ struct System::Impl
     ~OwnedIOS() { delete kernel; }
   } m_ios;
 
-  AudioInterface::AudioInterfaceManager m_audio_interface;
+  struct OwnedAudioInterface
+  {
+    audio_interface_t ai;
+    explicit OwnedAudioInterface(System& system) { ai_construct(&ai, &system); }
+  } m_audio_interface;
   CoreTiming::CoreTimingManager m_core_timing;
   struct OwnedCommandProcessor
   {
@@ -160,9 +164,9 @@ void System::SetIOS(IOS::HLE::EmulationKernel* ios)
   delete old_ios;
 }
 
-AudioInterface::AudioInterfaceManager& System::GetAudioInterface() const
+audio_interface_t& System::GetAudioInterface() const
 {
-  return m_impl->m_audio_interface;
+  return m_impl->m_audio_interface.ai;
 }
 
 CPU::CPUManager& System::GetCPU() const

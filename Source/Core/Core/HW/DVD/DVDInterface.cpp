@@ -214,20 +214,20 @@ u32 DVDInterface::AdvanceDTK(u32 maximum_blocks, u32* blocks_to_process)
 void DVDInterface::DTKStreamingCallback(DIInterruptType interrupt_type, const u8* audio_data,
                                         size_t audio_size, s64 cycles_late)
 {
-  auto& ai = m_system.GetAudioInterface();
+  const audio_interface_t* const ai = &m_system.GetAudioInterface();
 
   // Actual games always set this to 48 KHz
   // but let's make sure to use GetAISSampleRateDivisor()
   // just in case it changes to 32 KHz
-  const auto sample_rate = ai.GetAISSampleRate();
-  const u32 sample_rate_divisor = ai.GetAISSampleRateDivisor();
+  const bool sample_rate_32khz = ai_ais_is_32khz(ai);
+  const u32 sample_rate_divisor = ai_ais_sample_rate_divisor(ai);
 
   // Determine which audio data to read next.
 
   // 3.5 ms of samples
   constexpr u32 MAX_POSSIBLE_BLOCKS = 6;
   constexpr u32 MAX_POSSIBLE_SAMPLES = MAX_POSSIBLE_BLOCKS * StreamADPCM::SAMPLES_PER_BLOCK;
-  const u32 maximum_blocks = sample_rate == AudioInterface::SampleRate::AI32KHz ? 4 : 6;
+  const u32 maximum_blocks = sample_rate_32khz ? 4 : 6;
   u64 read_offset = 0;
   u32 read_length = 0;
 
@@ -242,7 +242,7 @@ void DVDInterface::DTKStreamingCallback(DIInterruptType interrupt_type, const u8
     field_audio_mix_be_rl(FIELD_AUDIO_STREAM, temp_pcm,
                           pending_blocks * StreamADPCM::SAMPLES_PER_BLOCK);
 
-    if (m_stream && ai.IsPlaying())
+    if (m_stream && ai_is_playing(ai))
     {
       read_offset = m_audio_position;
       read_length = AdvanceDTK(maximum_blocks, &m_pending_blocks);
