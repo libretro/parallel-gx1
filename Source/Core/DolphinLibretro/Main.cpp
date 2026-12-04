@@ -147,7 +147,7 @@ void FinishFieldInFlight()
    * asked for stops the loop at once, so it is run until the CPU thread
    * has really stopped */
   while (Core::IsFieldInFlight() && Core::GetState(system) == Core::State::Running)
-    system.GetFifo().RunGpuLoop(0);
+    fifo_run_gpu_loop(&system.GetFifo(), 0);
 }
 
 void ResumeAfterField()
@@ -393,7 +393,7 @@ void retro_run(void)
       /* the CPU thread interrupts the loop as it gets there */
       while (!system.GetCPU().HasCPURunStateBeenReached() &&
              Core::GetState(system) != Core::State::Uninitialized)
-        system.GetFifo().RunGpuLoop(Libretro::Video::FIELD_WEDGE_US);
+        fifo_run_gpu_loop(&system.GetFifo(), Libretro::Video::FIELD_WEDGE_US);
       Libretro::Video::D3D11Unlock();
     }
     else
@@ -689,8 +689,8 @@ void retro_run(void)
       Libretro::Video::D3D11Lock();
       VideoCommon::g_frontend_takes_frames = true;
       Core::RunField(system);
-      while (system.GetFifo().RunGpuLoop(Libretro::Video::FIELD_WEDGE_US) ==
-             Fifo::FifoManager::GPU_LOOP_INTERRUPTED)
+      while (fifo_run_gpu_loop(&system.GetFifo(), Libretro::Video::FIELD_WEDGE_US) ==
+             FIFO_GPU_LOOP_INTERRUPTED)
       {
       }
       VideoCommon::g_frontend_takes_frames = false;

@@ -150,7 +150,7 @@ public:
         auto& memory = system.GetMemory();
         const u8* const start_address = memory.GetPointerForRange(address, size);
 
-        system.GetFifo().PushFifoAuxBuffer(start_address, size);
+        fifo_push_aux_buffer(&system.GetFifo(), start_address, size);
 
         if (start_address != nullptr)
         {
@@ -161,10 +161,10 @@ public:
       {
         const u8* start_address;
 
-        auto& fifo = system.GetFifo();
-        if (fifo.UseDeterministicGPUThread())
+        fifo_manager_t* const fifo = &system.GetFifo();
+        if (fifo_use_deterministic_gpu_thread(fifo))
         {
-          start_address = static_cast<u8*>(fifo.PopFifoAuxBuffer(size));
+          start_address = static_cast<u8*>(fifo_pop_aux_buffer(fifo, size));
         }
         else
         {

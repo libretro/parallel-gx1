@@ -3,14 +3,19 @@
 
 #pragma once
 
-#include <cstddef>
-#include <retro_atomic.h>
+/* The FIFO: the GPU's side of the command processor, taking the blocks the CPU put into the
+ * FIFO in emulated RAM and running them through the decoder. Dual core, the GPU loop
+ * (GpuLoop.c) runs it on the GPU thread, handed work through atomics and eventcounts; single
+ * core, or with the deterministic GPU thread or Sync GPU, the CPU thread runs it in slices
+ * scheduled on CoreTiming. A plain struct and functions on it, as everything here is to be. */
 
-#include "VideoCommon/GpuLoop.h"
+#include <stddef.h>
+#include <retro_atomic.h>
+#include <rthreads/retro_eventcount.h>
+
 #include "Common/CommonTypes.h"
 #include "Common/Config/Config.h"
-#include "Common/Event.h"
-#include "Common/Flag.h"
+#include "VideoCommon/GpuLoop.h"
 
 class PointerWrap;
 
@@ -23,168 +28,142 @@ namespace CoreTiming
 struct EventType;
 }
 
-namespace Fifo
+#define FIFO_VIDEO_BUFFER_SIZE (2 * 1024 * 1024)
+/* The CPU thread signals the GPU loop once this much of the FIFO waits for it, not for each
+ * block: a loop that keeps up would run dry after every one, park, and be woken by the next, a
+ * system call on the CPU thread each time, hundreds in a field. Less than that is signalled by
+ * what waits for the GPU or asks it something (they all signal), and every FIFO_BURST_SLICES-th
+ * slice of the CPU's time at the latest. */
+#define FIFO_BURST_SIGNAL_AT 0x400
+#define FIFO_BURST_SLICES 16
+
+/* What fifo_run_gpu_loop returns */
+enum
 {
-// Used for diagnostics.
-enum class SyncGPUReason
-{
-  Other,
-  Wraparound,
-  EFBPoke,
-  PerfQuery,
-  BBox,
-  Swap,
-  AuxSpace,
+  /* the CPU thread ended the field */
+  FIFO_GPU_LOOP_FIELD,
+  /* fifo_interrupt_gpu_loop was called */
+  FIFO_GPU_LOOP_INTERRUPTED,
+  /* nothing at all came for wedge_us: a guard for a wedged CPU thread, never a pace */
+  FIFO_GPU_LOOP_WEDGED
 };
 
-class FifoManager final
+typedef struct fifo_manager
 {
-public:
-  explicit FifoManager(Core::System& system);
-  FifoManager(const FifoManager& other) = delete;
-  FifoManager(FifoManager&& other) = delete;
-  FifoManager& operator=(const FifoManager& other) = delete;
-  FifoManager& operator=(FifoManager&& other) = delete;
-  ~FifoManager();
+  Core::System* system;
 
-  void Init();
-  void Shutdown();
-  void Prepare();  // Must be called from the CPU thread.
-  void DoState(PointerWrap& f);
-  // Sets up the deterministic GPU thread as the GPU determinism mode asks; called while paused.
-  void UpdateDeterministicGPUThread();
-  bool UseDeterministicGPUThread() const { return m_use_deterministic_gpu_thread; }
-  bool UseSyncGPU() const { return m_config_sync_gpu; }
+  gpu_loop_t gpu_loop;
+  /* the thread that runs the loop: what one turn has to tell fifo_run_gpu_loop */
+  bool gpu_loop_interrupted;
+  /* set by fifo_stop_gpu_loop, so that a stop asked for before fifo_run_gpu_loop got going still
+   * ends it */
+  retro_atomic_int_t stop_gpu_loop_requested;
+  /* set by fifo_interrupt_gpu_loop, taken by the run that sees it */
+  retro_atomic_int_t gpu_loop_interrupt;
 
-  // In deterministic GPU thread mode this waits for the GPU to be done with pending work.
-  void SyncGPU(SyncGPUReason reason, bool may_move_read_ptr = true);
+  retro_atomic_int_t emu_running;
 
-  // In single core mode, this runs the GPU for a single slice.
-  // In dual core mode, this synchronizes with the GPU thread.
-  void SyncGPUForRegisterAccess();
+  /* most of this is unlikely to be faulted in */
+  u8 fifo_aux_data[FIFO_VIDEO_BUFFER_SIZE];
+  u8* fifo_aux_write_ptr;
+  u8* fifo_aux_read_ptr;
 
-  void PushFifoAuxBuffer(const void* ptr, size_t size);
-  void* PopFifoAuxBuffer(size_t size);
+  /* depends on several settings and can change at runtime */
+  bool use_deterministic_gpu_thread;
 
-  void FlushGpu();
-  /* The CPU thread, dual core: until the GPU has taken what is left in the
-   * FIFO, or cannot now (reads off, at the breakpoint, an interrupt for the
-   * CPU to take first, paused). The GPU loop need not be running yet. */
-  void WaitForGpuToTakeFifo();
-  void RunGpu();
-  /* The CPU thread, a block of the gather pipe gone into the FIFO. Dual core, the GPU loop is
-   * signalled once BURST_SIGNAL_AT is waiting for it, not for each block: a loop that keeps up
-   * runs dry after every one, parks, and is woken by the next, a system call on the CPU thread
-   * each time, hundreds in a field. Less than that is signalled by what waits for the GPU or
-   * asks it something (they all signal), and by SignalBurst, every BURST_SLICES-th slice of the
-   * CPU's time at the latest. */
-  void RunGpuBurst();
-  void SignalBurst()
-  {
-    if (m_burst_waits && ++m_burst_slices >= BURST_SLICES)
-      RunGpu();
-  }
-  /* Runs the GPU until the CPU thread ends the field (GPU_LOOP_FIELD),
-   * InterruptGpuLoop is called (GPU_LOOP_INTERRUPTED), or, with wedge_us
-   * not 0, nothing at all comes for that long (GPU_LOOP_WEDGED): a guard
-   * for a wedged CPU thread, never a pace. The field's remaining work is
-   * the next call's then. */
-  enum
-  {
-    GPU_LOOP_FIELD,
-    GPU_LOOP_INTERRUPTED,
-    GPU_LOOP_WEDGED
-  };
-  int RunGpuLoop(s64 wedge_us);
-  void InterruptGpuLoop();
-  void ExitGpuLoop();
-  void EmulatorState(bool running);
-  void ResetVideoBuffer();
-  void StopGpuLoop();
+  CoreTiming::EventType* event_sync_gpu;
 
-private:
-  void RefreshConfig();
-  u32 BlocksToTake(u32 read_ptr);
-  u32 ReadDataFromFifo(u32 read_ptr, u32 blocks);
-  void ReadDataFromFifoOnCPU(u32 read_ptr);
-  int RunGpuOnCpu(int ticks);
-  int WaitForGpuThread(int ticks);
-  static void SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLate);
+  /* STATE_TO_SAVE
+   * The read pointer is always the GPU thread's. In normal mode, so is the write pointer, though
+   * atomic. With the deterministic GPU thread:
+   * - the seen pointer is written by the GPU thread, and points to what it has taken as much
+   *   of as it could: short of the read pointer where a partial command stopped it;
+   * - the write pointer is written by the CPU thread after it copies from the FIFO, atomic as
+   *   the GPU loop polls it;
+   * - the pp read pointer is the CPU's preprocessing read pointer. */
+  u8* video_buffer;
+  u8* video_buffer_read_ptr;
+  retro_atomic_ptr_t video_buffer_write_ptr;
+  retro_atomic_ptr_t video_buffer_seen_ptr;
+  u8* video_buffer_pp_read_ptr;
 
-  static constexpr u32 FIFO_SIZE = 2 * 1024 * 1024;
+  retro_atomic_int_t sync_ticks;
+  bool syncing_suspended;
 
-  gpu_loop_t m_gpu_loop;
-  // One turn of the loop, and what it has to tell RunGpuLoop.
-  static void GpuLoopStep(void* user);
-  void GpuLoopStepImpl();
-  bool m_gpu_loop_interrupted = false;  // the thread that runs the loop
-  static int FifoTakenOrHeld(void* user);
-  // Set by StopGpuLoop(), so that a stop requested before RunGpuLoop() got going still ends it.
-  retro_atomic_int_t m_stop_gpu_loop_requested{};
-  // Set by InterruptGpuLoop(), taken by the run that sees it.
-  retro_atomic_int_t m_gpu_loop_interrupt{};
+  /* the CPU thread: blocks have gone into the FIFO that the GPU loop was not signalled for,
+   * and for how many slices */
+  bool burst_waits;
+  u32 burst_slices;
 
-  Common::Flag m_emu_running_state;
+  /* Sync GPU: the GPU thread lets the CPU thread on that waits for it */
+  retro_atomic_int_t sync_wakeup;
+  retro_eventcount_t sync_wakeup_wake;
 
-  // Most of this array is unlikely to be faulted in...
-  u8 m_fifo_aux_data[FIFO_SIZE]{};
-  u8* m_fifo_aux_write_ptr = nullptr;
-  u8* m_fifo_aux_read_ptr = nullptr;
+  Config::ConfigChangedCallbackID config_callback_id;
+  bool config_sync_gpu;
+  int config_sync_gpu_max_distance;
+  int config_sync_gpu_min_distance;
+  float config_sync_gpu_overclock;
+} fifo_manager_t;
 
-  // This could be in SConfig, but it depends on multiple settings
-  // and can change at runtime.
-  bool m_use_deterministic_gpu_thread = false;
+/* Made with the system, before Init; gone with it */
+void fifo_construct(fifo_manager_t* fifo, Core::System* system);
+void fifo_destroy(fifo_manager_t* fifo);
 
-  CoreTiming::EventType* m_event_sync_gpu = nullptr;
+void fifo_init(fifo_manager_t* fifo);
+void fifo_shutdown(fifo_manager_t* fifo);
+/* The CPU thread */
+void fifo_prepare(fifo_manager_t* fifo);
+void fifo_do_state(fifo_manager_t* fifo, PointerWrap& p);
+/* Sets up the deterministic GPU thread as the GPU determinism mode asks; called while paused */
+void fifo_update_deterministic_gpu_thread(fifo_manager_t* fifo);
 
-  // STATE_TO_SAVE
-  u8* m_video_buffer = nullptr;
-  u8* m_video_buffer_read_ptr = nullptr;
-  retro_atomic_ptr_t m_video_buffer_write_ptr{};
-  retro_atomic_ptr_t m_video_buffer_seen_ptr{};
-  u8* m_video_buffer_pp_read_ptr = nullptr;
-  // The read_ptr is always owned by the GPU thread.  In normal mode, so is the
-  // write_ptr, despite it being atomic.  In deterministic GPU thread mode,
-  // things get a bit more complicated:
-  // - The seen_ptr is written by the GPU thread, and points to what it's already
-  // processed as much of as possible - in the case of a partial command which
-  // caused it to stop, not the same as the read ptr.  It's written by the GPU,
-  // under the lock, and updating the cond.
-  // - The write_ptr is written by the CPU thread after it copies data from the
-  // FIFO.  Maybe someday it will be under the lock.  For now, because RunGpuLoop
-  // polls, it's just atomic.
-  // - The pp_read_ptr is the CPU preprocessing version of the read_ptr.
+static inline bool fifo_use_deterministic_gpu_thread(const fifo_manager_t* fifo)
+{
+  return fifo->use_deterministic_gpu_thread;
+}
 
-  retro_atomic_int_t m_sync_ticks{};
+static inline bool fifo_use_sync_gpu(const fifo_manager_t* fifo)
+{
+  return fifo->config_sync_gpu;
+}
 
-  u8* GetWritePtr() const
-  {
-    return static_cast<u8*>(retro_atomic_load_acquire_ptr(&m_video_buffer_write_ptr));
-  }
-  void SetWritePtr(u8* ptr) { retro_atomic_store_release_ptr(&m_video_buffer_write_ptr, ptr); }
-  u8* GetSeenPtr() const
-  {
-    return static_cast<u8*>(retro_atomic_load_acquire_ptr(&m_video_buffer_seen_ptr));
-  }
-  void SetSeenPtr(u8* ptr) { retro_atomic_store_release_ptr(&m_video_buffer_seen_ptr, ptr); }
-  bool m_syncing_suspended = false;
+/* With the deterministic GPU thread, until the GPU is done with what it has */
+void fifo_sync_gpu(fifo_manager_t* fifo, bool may_move_read_ptr);
+/* Single core, runs the GPU for a slice; dual core, catches up with the GPU thread */
+void fifo_sync_gpu_for_register_access(fifo_manager_t* fifo);
 
-  // The CPU thread: blocks have gone into the FIFO that the GPU loop was not signalled for,
-  // and for how many slices.
-  static constexpr u32 BURST_SIGNAL_AT = 0x400;
-  static constexpr u32 BURST_SLICES = 16;
-  bool m_burst_waits = false;
-  u32 m_burst_slices = 0;
-  Common::Event m_sync_wakeup_event;
+void fifo_push_aux_buffer(fifo_manager_t* fifo, const void* ptr, size_t size);
+void* fifo_pop_aux_buffer(fifo_manager_t* fifo, size_t size);
 
-  Config::ConfigChangedCallbackID m_config_callback_id;
-  bool m_config_sync_gpu = false;
-  int m_config_sync_gpu_max_distance = 0;
-  int m_config_sync_gpu_min_distance = 0;
-  float m_config_sync_gpu_overclock = 0.0f;
+void fifo_flush_gpu(fifo_manager_t* fifo);
+/* The CPU thread, dual core: until the GPU has taken what is left in the FIFO, or cannot now
+ * (reads off, at the breakpoint, an interrupt for the CPU to take first, paused). The GPU loop
+ * need not be running yet. */
+void fifo_wait_for_gpu_to_take_fifo(fifo_manager_t* fifo);
+void fifo_run_gpu(fifo_manager_t* fifo);
+/* The CPU thread, a block of the gather pipe gone into the FIFO (FIFO_BURST_SIGNAL_AT) */
+void fifo_run_gpu_burst(fifo_manager_t* fifo);
 
-  Core::System& m_system;
-};
+/* The CPU thread, every slice of its time */
+static inline void fifo_signal_burst(fifo_manager_t* fifo)
+{
+  if (fifo->burst_waits && ++fifo->burst_slices >= FIFO_BURST_SLICES)
+    fifo_run_gpu(fifo);
+}
 
-bool AtBreakpoint(Core::System& system);
-}  // namespace Fifo
+/* Runs the GPU until the CPU thread ends the field, fifo_interrupt_gpu_loop is called, or, with
+ * wedge_us not 0, nothing at all comes for that long; the field's remaining work is then the
+ * next call's. One of FIFO_GPU_LOOP_*. */
+int fifo_run_gpu_loop(fifo_manager_t* fifo, s64 wedge_us);
+/* Any thread: the loop returns soon, its field not ended; kept until a run takes it */
+void fifo_interrupt_gpu_loop(fifo_manager_t* fifo);
+/* Any thread, the video thread included */
+void fifo_exit_gpu_loop(fifo_manager_t* fifo);
+void fifo_emulator_state(fifo_manager_t* fifo, bool running);
+void fifo_reset_video_buffer(fifo_manager_t* fifo);
+/* The CPU thread, at the end of the field */
+void fifo_stop_gpu_loop(fifo_manager_t* fifo);
+
+/* Whether the GPU's read pointer is at an enabled breakpoint */
+bool fifo_at_breakpoint(Core::System& system);

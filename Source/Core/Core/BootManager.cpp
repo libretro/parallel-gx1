@@ -126,7 +126,7 @@ bool BootCore(Core::System& system, BootParameters* boot)
 
   system.Initialize();
 
-  system.GetFifo().UpdateDeterministicGPUThread();
+  fifo_update_deterministic_gpu_thread(&system.GetFifo());
 
   ConfigLoaders::TransferSYSCONFControlToGuest();
 

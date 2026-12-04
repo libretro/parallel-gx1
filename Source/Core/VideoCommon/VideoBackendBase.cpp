@@ -144,7 +144,7 @@ void VideoBackendBase::Video_OutputXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride
 
   if (!g_ActiveConfig.bImmediateXFB)
   {
-    system.GetFifo().SyncGPU(Fifo::SyncGPUReason::Swap);
+    fifo_sync_gpu(&system.GetFifo(), true);
 
     ViSwapEvent swap;
     swap.xfb_addr = xfb_addr;
@@ -175,7 +175,7 @@ u32 VideoBackendBase::Video_GetQueryResult(PerfQueryType type)
   }
 
   auto& system = Core::System::GetInstance();
-  system.GetFifo().SyncGPU(Fifo::SyncGPUReason::PerfQuery);
+  fifo_sync_gpu(&system.GetFifo(), true);
 
   if (!g_perf_query->IsFlushed())
   {
@@ -211,7 +211,7 @@ u16 VideoBackendBase::Video_GetBoundingBox(int index)
   }
 
   auto& system = Core::System::GetInstance();
-  system.GetFifo().SyncGPU(Fifo::SyncGPUReason::BBox);
+  fifo_sync_gpu(&system.GetFifo(), true);
 
   BoundingBoxRead read;
   read.index = index;
@@ -417,7 +417,7 @@ bool VideoBackendBase::InitializeShared(AbstractGfx* gfx,
   if (!is_initialized)
   {
     system.GetCommandProcessor().Init();
-    system.GetFifo().Init();
+    fifo_init(&system.GetFifo());
     system.GetPixelEngine().Init();
     BPInit();
     VertexLoaderManager::Init();

@@ -108,9 +108,9 @@ static void FetchLastBlock(Core::System& system)
   const auto& fifo = system.GetCommandProcessor().GetFifo();
   const u32 distance = LoadReg(&fifo.CPReadWriteDistance);
   if (distance && distance <= GPFifo::GATHER_PIPE_SIZE && LoadReg(&fifo.bFF_GPReadEnable) &&
-      !Fifo::AtBreakpoint(system))
+      !fifo_at_breakpoint(system))
   {
-    system.GetFifo().WaitForGpuToTakeFifo();
+    fifo_wait_for_gpu_to_take_fifo(&system.GetFifo());
   }
 }
 
@@ -206,7 +206,7 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
 
   mmio->Register(base | STATUS_REGISTER, MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
                    auto& cp = system_.GetCommandProcessor();
-                   system_.GetFifo().SyncGPUForRegisterAccess();
+                   fifo_sync_gpu_for_register_access(&system_.GetFifo());
                    cp.SetCpStatusRegister();
                    return cp.m_cp_status_reg.Hex;
                  }),
@@ -218,7 +218,7 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
                    UCPCtrlReg tmp(val & 0x3F);
                    cp.m_cp_ctrl_reg.Hex = tmp.Hex;
                    cp.SetCpControlRegister();
-                   system_.GetFifo().RunGpu();
+                   fifo_run_gpu(&system_.GetFifo());
                  }));
 
   mmio->Register(base | CLEAR_REGISTER, MMIO::Constant<u16>(0),
@@ -227,7 +227,7 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
                    UCPClearReg tmp(val);
                    cp.m_cp_clear_reg.Hex = tmp.Hex;
                    cp.SetCpClearRegister();
-                   system_.GetFifo().RunGpu();
+                   fifo_run_gpu(&system_.GetFifo());
                  }));
 
   // TODO: Figure out how this works. Written by GXSetGPMetric. Nicktoons MLB has DWARF v2 with enum
@@ -272,7 +272,7 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
   {
     fifo_rw_distance_hi_r = MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
       const auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-      system_.GetFifo().SyncGPUForRegisterAccess();
+      fifo_sync_gpu_for_register_access(&system_.GetFifo());
       FetchLastBlock(system_);
       if (LoadReg(&fifo_.CPWritePointer) >= LoadReg(&fifo_.SafeCPReadPointer))
       {
@@ -290,7 +290,7 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
   {
     fifo_rw_distance_hi_r = MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
       const auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-      system_.GetFifo().SyncGPUForRegisterAccess();
+      fifo_sync_gpu_for_register_access(&system_.GetFifo());
       return LoadReg(&fifo_.CPReadWriteDistance) >> 16;
     });
   }
@@ -298,9 +298,9 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
                  MMIO::ComplexWrite<u16>([](Core::System& system_, uintptr_t ctx, u32, u16 val) {
                    const u16 mask_hi = static_cast<u16>(ctx);
                    auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-                   system_.GetFifo().SyncGPUForRegisterAccess();
+                   fifo_sync_gpu_for_register_access(&system_.GetFifo());
                    WriteHigh(&fifo_.CPReadWriteDistance, val & mask_hi);
-                   system_.GetFifo().RunGpu();
+                   fifo_run_gpu(&system_.GetFifo());
                  }, WMASK_HI_RESTRICT));
 
   mmio->Register(
@@ -319,7 +319,7 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
   {
     fifo_read_hi_r = MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
       auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-      system_.GetFifo().SyncGPUForRegisterAccess();
+      fifo_sync_gpu_for_register_access(&system_.GetFifo());
       FetchLastBlock(system_);
       return LoadReg(&fifo_.SafeCPReadPointer) >> 16;
     });
@@ -327,7 +327,7 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
         MMIO::ComplexWrite<u16>([](Core::System& system_, uintptr_t ctx, u32, u16 val) {
           const u16 mask_hi = static_cast<u16>(ctx);
           auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-          system_.GetFifo().SyncGPUForRegisterAccess();
+          fifo_sync_gpu_for_register_access(&system_.GetFifo());
           WriteHigh(&fifo_.CPReadPointer, val & mask_hi);
           StoreReg(&fifo_.SafeCPReadPointer, LoadReg(&fifo_.CPReadPointer));
         }, WMASK_HI_RESTRICT);
@@ -336,14 +336,14 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
   {
     fifo_read_hi_r = MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
       const auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-      system_.GetFifo().SyncGPUForRegisterAccess();
+      fifo_sync_gpu_for_register_access(&system_.GetFifo());
       return LoadReg(&fifo_.CPReadPointer) >> 16;
     });
     fifo_read_hi_w =
         MMIO::ComplexWrite<u16>([](Core::System& system_, uintptr_t ctx, u32, u16 val) {
           const u16 mask_hi = static_cast<u16>(ctx);
           auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-          system_.GetFifo().SyncGPUForRegisterAccess();
+          fifo_sync_gpu_for_register_access(&system_.GetFifo());
           WriteHigh(&fifo_.CPReadPointer, val & mask_hi);
         }, WMASK_HI_RESTRICT);
   }
@@ -360,7 +360,7 @@ void CommandProcessorManager::GatherPipeBursted()
   // if we aren't linked, we don't care about gather pipe data
   if (!m_cp_ctrl_reg.GPLinkEnable)
   {
-    if (IsOnThread(m_system) && !m_system.GetFifo().UseDeterministicGPUThread())
+    if (IsOnThread(m_system) && !fifo_use_deterministic_gpu_thread(&m_system.GetFifo()))
     {
       // In multibuffer mode is not allowed write in the same FIFO attached to the GPU.
       // Fix Pokemon XD in DC mode.
@@ -368,10 +368,10 @@ void CommandProcessorManager::GatherPipeBursted()
           (processor_interface.m_fifo_cpu_base == LoadReg(&m_fifo.CPBase)) &&
           LoadReg(&m_fifo.CPReadWriteDistance) > 0)
       {
-        m_system.GetFifo().FlushGpu();
+        fifo_flush_gpu(&m_system.GetFifo());
       }
     }
-    m_system.GetFifo().RunGpu();
+    fifo_run_gpu(&m_system.GetFifo());
     return;
   }
 
@@ -398,7 +398,7 @@ void CommandProcessorManager::GatherPipeBursted()
 
   retro_atomic_fetch_add_seq_cst_int(&m_fifo.CPReadWriteDistance, GPFifo::GATHER_PIPE_SIZE);
 
-  m_system.GetFifo().RunGpuBurst();
+  fifo_run_gpu_burst(&m_system.GetFifo());
 
   ASSERT_MSG(COMMANDPROCESSOR,
              LoadReg(&m_fifo.CPReadWriteDistance) <=
@@ -431,12 +431,12 @@ void CommandProcessorManager::UpdateInterrupts(u64 userdata)
   }
   m_system.GetCoreTiming().ForceExceptionCheck(0);
   m_interrupt_waiting.Clear();
-  m_system.GetFifo().RunGpu();
+  fifo_run_gpu(&m_system.GetFifo());
 }
 
 void CommandProcessorManager::UpdateInterruptsFromVideoBackend(u64 userdata)
 {
-  if (!m_system.GetFifo().UseDeterministicGPUThread())
+  if (!fifo_use_deterministic_gpu_thread(&m_system.GetFifo()))
   {
     m_system.GetCoreTiming().ScheduleEvent(0, m_event_type_update_interrupts, userdata,
                                            CoreTiming::FromThread::NON_CPU);
@@ -547,7 +547,7 @@ void CommandProcessorManager::SetCpStatusRegister()
   m_cp_status_reg.ReadIdle = !LoadReg(&m_fifo.CPReadWriteDistance) ||
                              (LoadReg(&m_fifo.CPReadPointer) == LoadReg(&m_fifo.CPWritePointer));
   m_cp_status_reg.CommandIdle = !LoadReg(&m_fifo.CPReadWriteDistance) ||
-                                Fifo::AtBreakpoint(m_system) || !LoadReg(&m_fifo.bFF_GPReadEnable);
+                                fifo_at_breakpoint(m_system) || !LoadReg(&m_fifo.bFF_GPReadEnable);
   m_cp_status_reg.UnderflowLoWatermark = LoadReg(&m_fifo.bFF_LoWatermark);
   m_cp_status_reg.OverflowHiWatermark = LoadReg(&m_fifo.bFF_HiWatermark);
 
@@ -565,7 +565,7 @@ void CommandProcessorManager::SetCpControlRegister()
   // Just before disabling reads, give the GPU a chance to catch up.
   if (LoadReg(&m_fifo.bFF_GPReadEnable) && !m_cp_ctrl_reg.GPReadEnable)
   {
-    m_system.GetFifo().SyncGPUForRegisterAccess();
+    fifo_sync_gpu_for_register_access(&m_system.GetFifo());
   }
   StoreReg(&m_fifo.bFF_GPReadEnable, m_cp_ctrl_reg.GPReadEnable);
   StoreReg(&m_fifo.bFF_BPInt, m_cp_ctrl_reg.BPInt);
@@ -658,9 +658,9 @@ void CommandProcessorManager::HandleUnknownOpcode(u8 cmd_byte, const u8* buffer,
     // The panic alert contains an explanatory part that's worded differently depending on the
     // user's settings, so as to offer the most relevant advice to the user.
     const char* advice;
-    if (IsOnThread(m_system) && !m_system.GetFifo().UseDeterministicGPUThread())
+    if (IsOnThread(m_system) && !fifo_use_deterministic_gpu_thread(&m_system.GetFifo()))
     {
-      if (!m_system.GetCoreTiming().UseSyncOnSkipIdle() && !m_system.GetFifo().UseSyncGPU())
+      if (!m_system.GetCoreTiming().UseSyncOnSkipIdle() && !fifo_use_sync_gpu(&m_system.GetFifo()))
       {
 // The SyncOnSkipIdle setting is only in the Android GUI, so we use the INI name on other platforms.
 //

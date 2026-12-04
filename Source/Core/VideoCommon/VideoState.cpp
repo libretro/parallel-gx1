@@ -63,7 +63,7 @@ void VideoCommon_DoState(PointerWrap& p)
 
   // FIFO
   auto& system = Core::System::GetInstance();
-  system.GetFifo().DoState(p);
+  fifo_do_state(&system.GetFifo(), p);
   p.DoMarker("Fifo");
 
   auto& command_processor = system.GetCommandProcessor();

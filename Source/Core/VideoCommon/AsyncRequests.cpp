@@ -53,7 +53,7 @@ void AsyncRequests::Submit(Request* request)
   retro_waitable_spsc_write(&m_queue, &request, sizeof(request));
 
   auto& system = Core::System::GetInstance();
-  system.GetFifo().RunGpu();
+  fifo_run_gpu(&system.GetFifo());
 }
 
 void AsyncRequests::WaitDone(retro_atomic_int_t* done)

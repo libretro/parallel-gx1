@@ -223,7 +223,7 @@ void PixelEngineManager::RaiseEvent(int set, int keep, int cycles_into_future)
 
   CoreTiming::FromThread from = CoreTiming::FromThread::NON_CPU;
   s64 cycles = 0;  // we don't care about timings for dual core mode.
-  if (!m_system.IsDualCoreMode() || m_system.GetFifo().UseDeterministicGPUThread())
+  if (!m_system.IsDualCoreMode() || fifo_use_deterministic_gpu_thread(&m_system.GetFifo()))
   {
     from = CoreTiming::FromThread::CPU;
 

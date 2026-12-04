@@ -1160,7 +1160,7 @@ void retro_unload_game(void)
   VertexLoaderManager::Clear();
 
   // these are disabled in Shutdown on fullscreen/window toggle
-  system.GetFifo().Shutdown();
+  fifo_shutdown(&system.GetFifo());
 
   // Rest of shutdown
   g_context_status.MarkUnitialized();

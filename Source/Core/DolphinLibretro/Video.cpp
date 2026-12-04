@@ -875,7 +875,7 @@ static void GpuThreadMain(void* data)
       retro_atomic_thread_fence_seq_cst();
       continue;
     }
-    if (system.GetFifo().RunGpuLoop(0) == Fifo::FifoManager::GPU_LOOP_FIELD)
+    if (fifo_run_gpu_loop(&system.GetFifo(), 0) == FIFO_GPU_LOOP_FIELD)
     {
       retro_atomic_fetch_add_int(&s_gpu_fields, 1);
       retro_eventcount_notify(&s_gpu_from_gpu);
@@ -931,7 +931,7 @@ void GpuThreadStop()
     return;
   retro_atomic_store_release_int(&s_gpu_quit, 1);
   retro_eventcount_notify(&s_gpu_to_gpu);
-  Core::System::GetInstance().GetFifo().InterruptGpuLoop();
+  fifo_interrupt_gpu_loop(&Core::System::GetInstance().GetFifo());
   sthread_join(s_gpu_thread);
   s_gpu_thread = nullptr;
   VideoCommon::g_frontend_takes_frames = false;
@@ -994,7 +994,7 @@ void GpuThreadPark()
   retro_atomic_store_release_int(&s_gpu_park, 1);
   /* against the GPU thread's unparking: it sees this request, or this sees it running */
   retro_atomic_thread_fence_seq_cst();
-  Core::System::GetInstance().GetFifo().InterruptGpuLoop();
+  fifo_interrupt_gpu_loop(&Core::System::GetInstance().GetFifo());
   for (;;)
   {
     const int key = retro_eventcount_prepare_wait(&s_gpu_from_gpu);

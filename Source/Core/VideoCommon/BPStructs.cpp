@@ -191,7 +191,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager& 
       g_framebuffer_manager->InvalidatePeekCache(false);
       g_framebuffer_manager->RefreshPeekCache();
       auto& system = Core::System::GetInstance();
-      if (!system.GetFifo().UseDeterministicGPUThread())
+      if (!fifo_use_deterministic_gpu_thread(&system.GetFifo()))
         system.GetPixelEngine().SetFinish(cycles_into_future);  // may generate interrupt
       DEBUG_LOG(VIDEO, "GXSetDrawDone SetPEFinish (value: %#04X)",
                 (unsigned)(bp.newvalue & 0xFFFF));
@@ -210,7 +210,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager& 
     g_framebuffer_manager->InvalidatePeekCache(false);
     g_framebuffer_manager->RefreshPeekCache();
     auto& system = Core::System::GetInstance();
-    if (!system.GetFifo().UseDeterministicGPUThread())
+    if (!fifo_use_deterministic_gpu_thread(&system.GetFifo()))
     {
       system.GetPixelEngine().SetToken(static_cast<u16>(bp.newvalue & 0xFFFF), false,
                                        cycles_into_future);
@@ -225,7 +225,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager& 
     g_framebuffer_manager->InvalidatePeekCache(false);
     g_framebuffer_manager->RefreshPeekCache();
     auto& system = Core::System::GetInstance();
-    if (!system.GetFifo().UseDeterministicGPUThread())
+    if (!fifo_use_deterministic_gpu_thread(&system.GetFifo()))
     {
       system.GetPixelEngine().SetToken(static_cast<u16>(bp.newvalue & 0xFFFF), true,
                                        cycles_into_future);

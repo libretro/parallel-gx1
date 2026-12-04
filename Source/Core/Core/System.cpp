@@ -47,7 +47,7 @@ struct System::Impl
   explicit Impl(System& system)
       : m_audio_interface(system), m_core_timing(system), m_command_processor{system},
         m_cpu(system), m_dsp(system), m_dvd_interface(system), m_dvd_thread(system),
-        m_expansion_interface(system), m_fifo{system}, m_gp_fifo(system), m_wii_ipc(system),
+        m_expansion_interface(system), m_fifo(system), m_gp_fifo(system), m_wii_ipc(system),
         m_memory(system), m_pixel_engine{system}, m_power_pc(system),
         m_mmu(system, m_memory, m_power_pc), m_processor_interface(system),
         m_serial_interface(system), m_system_timers(system), m_video_interface(system),
@@ -74,7 +74,15 @@ struct System::Impl
   DVD::DVDInterface m_dvd_interface;
   DVD::DVDThread m_dvd_thread;
   ExpansionInterface::ExpansionInterfaceManager m_expansion_interface;
-  Fifo::FifoManager m_fifo;
+  // made and gone where the other members are, in their order
+  struct OwnedFifo
+  {
+    fifo_manager_t fifo;
+    explicit OwnedFifo(System& system) { fifo_construct(&fifo, &system); }
+    ~OwnedFifo() { fifo_destroy(&fifo); }
+    OwnedFifo(const OwnedFifo&) = delete;
+    OwnedFifo& operator=(const OwnedFifo&) = delete;
+  } m_fifo;
   GeometryShaderManager m_geometry_shader_manager;
   GPFifo::GPFifoManager m_gp_fifo;
   HSP::HSPManager m_hsp;
@@ -171,9 +179,9 @@ ExpansionInterface::ExpansionInterfaceManager& System::GetExpansionInterface() c
   return m_impl->m_expansion_interface;
 }
 
-Fifo::FifoManager& System::GetFifo() const
+fifo_manager_t& System::GetFifo() const
 {
-  return m_impl->m_fifo;
+  return m_impl->m_fifo.fifo;
 }
 
 FifoPlayer& System::GetFifoPlayer() const

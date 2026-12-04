@@ -444,7 +444,7 @@ void CoreTimingManager::Advance()
   CPUThreadConfigCallback::CheckForConfigChanges();
 
   /* what went into the FIFO a block at a time without the GPU being told */
-  m_system.GetFifo().SignalBurst();
+  fifo_signal_burst(&m_system.GetFifo());
 
   MoveEvents();
 
@@ -516,7 +516,7 @@ void CoreTimingManager::Idle()
     // When the FIFO is processing data we must not advance because in this way
     // the VI will be desynchronized. So, We are waiting until the FIFO finish and
     // while we process only the events required by the FIFO.
-    m_system.GetFifo().FlushGpu();
+    fifo_flush_gpu(&m_system.GetFifo());
   }
 
   auto& ppc_state = m_system.GetPPCState();

@@ -252,10 +252,10 @@ void LoadIndexedXF(CPArray array, u32 index, u16 address, u8 size)
   u32* currData = reinterpret_cast<u32*>(&xfmem) + address;
   u32* newData;
   auto& system = Core::System::GetInstance();
-  auto& fifo = system.GetFifo();
-  if (fifo.UseDeterministicGPUThread())
+  fifo_manager_t* const fifo = &system.GetFifo();
+  if (fifo_use_deterministic_gpu_thread(fifo))
   {
-    newData = static_cast<u32*>(fifo.PopFifoAuxBuffer(buf_size));
+    newData = static_cast<u32*>(fifo_pop_aux_buffer(fifo, buf_size));
   }
   else
   {
@@ -293,5 +293,5 @@ void PreprocessIndexedXF(CPArray array, u32 index, u16 address, u8 size)
       g_preprocess_cp_state.array_bases[array] + g_preprocess_cp_state.array_strides[array] * index,
       buf_size);
 
-  system.GetFifo().PushFifoAuxBuffer(new_data, buf_size);
+  fifo_push_aux_buffer(&system.GetFifo(), new_data, buf_size);
 }

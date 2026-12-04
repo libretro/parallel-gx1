@@ -45,10 +45,7 @@ namespace ExpansionInterface
 {
 class ExpansionInterfaceManager;
 }
-namespace Fifo
-{
-class FifoManager;
-}
+typedef struct fifo_manager fifo_manager_t;
 class FifoPlayer;
 namespace GPFifo
 {
@@ -159,7 +156,7 @@ public:
   DVD::DVDInterface& GetDVDInterface() const;
   DVD::DVDThread& GetDVDThread() const;
   ExpansionInterface::ExpansionInterfaceManager& GetExpansionInterface() const;
-  Fifo::FifoManager& GetFifo() const;
+  fifo_manager_t& GetFifo() const;
   FifoPlayer& GetFifoPlayer() const;
   GeometryShaderManager& GetGeometryShaderManager() const;
   GPFifo::GPFifoManager& GetGPFifo() const;

@@ -162,7 +162,7 @@ void CPUManager::Run()
 
   retro_atomic_store_release_int(&m_cpu_run_state_reached, 1);
   // A thread running the GPU until this one got here (the frontend's, at boot) looks again.
-  m_system.GetFifo().InterruptGpuLoop();
+  fifo_interrupt_gpu_loop(&m_system.GetFifo());
   while (LoadState() != State::PowerDown)
   {
     ExecutePendingJobs();
@@ -235,7 +235,7 @@ void CPUManager::RunSingleFrame()
 void CPUManager::RunAdjacentSystems(bool running)
 {
   // NOTE: We're assuming these will not try to call Break or SetStepping.
-  m_system.GetFifo().EmulatorState(running);
+  fifo_emulator_state(&m_system.GetFifo(), running);
 }
 
 void CPUManager::Stop()

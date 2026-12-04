@@ -74,7 +74,7 @@ void ProcessorInterfaceManager::Init()
 
 static void ResetVideoBufferOnGPU(void*)
 {
-  Core::System::GetInstance().GetFifo().ResetVideoBuffer();
+  fifo_reset_video_buffer(&Core::System::GetInstance().GetFifo());
 }
 
 void ProcessorInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
@@ -126,7 +126,7 @@ void ProcessorInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
                      // Reset some CP registers. This may trigger an ad-hoc GPU time slice.
                      system.GetCommandProcessor().ResetFifo();
 
-                     // Call Fifo::ResetVideoBuffer() from the video thread. Since that function
+                     // Call fifo_reset_video_buffer() from the video thread. Since that function
                      // resets various pointers used by the video thread, we can't call it directly
                      // from the CPU thread, so queue a task to do it instead. In single-core mode,
                      // AsyncRequests is in passthrough mode, so this will be safely and immediately

@@ -215,7 +215,7 @@ void Stop(Core::System& system)  // - Hammertime!
   } while (
       !retro_atomic_cas_int(&s_state, static_cast<int>(state), static_cast<int>(State::Stopping)));
 
-  system.GetFifo().EmulatorState(false);
+  fifo_emulator_state(&system.GetFifo(), false);
 
   INFO_LOG(CONSOLE, "Stop [Main Thread]\t\t---- Shutting down ----");
 
@@ -353,7 +353,7 @@ static void EmuThreadTeardown(EmuThreadStages* stages)
   if (stages->gpu_loop)
   {
     INFO_LOG(CONSOLE, "%s", StopMessage(true, "Wait for Video Loop to exit ...").c_str());
-    system.GetFifo().ExitGpuLoop();
+    fifo_exit_gpu_loop(&system.GetFifo());
     INFO_LOG(CONSOLE, "%s", StopMessage(true, "GPU thread stopped.").c_str());
   }
   if (stages->hw)
@@ -529,7 +529,7 @@ void EmuThread(Core::System& system, BootParameters* boot)
     Core::InitializeWiiFileSystemContents(boot_session_data);
 
   // This adds the SyncGPU handler to CoreTiming, so now CoreTiming::Advance might block.
-  system.GetFifo().Prepare();
+  fifo_prepare(&system.GetFifo());
 
   // Setup our core
   if (Config::Get(Config::MAIN_CPU_CORE) != PowerPC::CPUCore::Interpreter)
@@ -672,7 +672,7 @@ void Callback_NewField(Core::System& system)
      * thread, parked at the gate, never runs. */
     if (gated)
       retro_atomic_fetch_add_int(&s_fields_ended, 1);
-    system.GetFifo().StopGpuLoop();
+    fifo_stop_gpu_loop(&system.GetFifo());
     if (gated)
       FrameGateWait(system);
   }
