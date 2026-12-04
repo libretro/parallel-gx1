@@ -80,9 +80,10 @@ constexpr GekkoOPTemplate s_primary_table[] = {
     {46, "lmw", OpType::System, 11, FL_IN_A0 | FL_LOADSTORE},
     {47, "stmw", OpType::System, 11, FL_IN_A0 | FL_LOADSTORE},
 
-    {48, "lfs", OpType::LoadFP, 1, FL_OUT_FLOAT_D | FL_IN_A | FL_USE_FPU | FL_LOADSTORE},
+    {48, "lfs", OpType::LoadFP, 1,
+     FL_OUT_FLOAT_D | FL_IN_A | FL_USE_FPU | FL_LOADSTORE | FL_LOAD_SINGLE},
     {49, "lfsu", OpType::LoadFP, 1,
-     FL_OUT_FLOAT_D | FL_OUT_A | FL_IN_A | FL_USE_FPU | FL_LOADSTORE},
+     FL_OUT_FLOAT_D | FL_OUT_A | FL_IN_A | FL_USE_FPU | FL_LOADSTORE | FL_LOAD_SINGLE},
     {50, "lfd", OpType::LoadFP, 1, FL_INOUT_FLOAT_D | FL_IN_A | FL_USE_FPU | FL_LOADSTORE},
     {51, "lfdu", OpType::LoadFP, 1,
      FL_INOUT_FLOAT_D | FL_OUT_A | FL_IN_A | FL_USE_FPU | FL_LOADSTORE},
@@ -90,9 +91,10 @@ constexpr GekkoOPTemplate s_primary_table[] = {
     {52, "stfs", OpType::StoreFP, 1, FL_IN_FLOAT_S | FL_IN_A0 | FL_USE_FPU | FL_LOADSTORE},
     {53, "stfsu", OpType::StoreFP, 1,
      FL_IN_FLOAT_S | FL_OUT_A | FL_IN_A | FL_USE_FPU | FL_LOADSTORE},
-    {54, "stfd", OpType::StoreFP, 1, FL_IN_FLOAT_S | FL_IN_A0 | FL_USE_FPU | FL_LOADSTORE},
+    {54, "stfd", OpType::StoreFP, 1,
+     FL_IN_FLOAT_S | FL_IN_A0 | FL_USE_FPU | FL_LOADSTORE | FL_STORE_DOUBLE},
     {55, "stfdu", OpType::StoreFP, 1,
-     FL_IN_FLOAT_S | FL_OUT_A | FL_IN_A | FL_USE_FPU | FL_LOADSTORE},
+     FL_IN_FLOAT_S | FL_OUT_A | FL_IN_A | FL_USE_FPU | FL_LOADSTORE | FL_STORE_DOUBLE},
 
     {56, "psq_l", OpType::LoadPS, 1,
      FL_OUT_FLOAT_D | FL_IN_A0 | FL_USE_FPU | FL_LOADSTORE | FL_PROGRAMEXCEPTION},
@@ -342,9 +344,10 @@ constexpr GekkoOPTemplate s_table31[] = {
     {725, "stswi", OpType::Store, 1, FL_IN_A0 | FL_LOADSTORE},
 
     // fp load/store
-    {535, "lfsx", OpType::LoadFP, 1, FL_OUT_FLOAT_D | FL_IN_A0B | FL_USE_FPU | FL_LOADSTORE},
+    {535, "lfsx", OpType::LoadFP, 1,
+     FL_OUT_FLOAT_D | FL_IN_A0B | FL_USE_FPU | FL_LOADSTORE | FL_LOAD_SINGLE},
     {567, "lfsux", OpType::LoadFP, 1,
-     FL_OUT_FLOAT_D | FL_IN_AB | FL_OUT_A | FL_USE_FPU | FL_LOADSTORE},
+     FL_OUT_FLOAT_D | FL_IN_AB | FL_OUT_A | FL_USE_FPU | FL_LOADSTORE | FL_LOAD_SINGLE},
     {599, "lfdx", OpType::LoadFP, 1, FL_INOUT_FLOAT_D | FL_IN_A0B | FL_USE_FPU | FL_LOADSTORE},
     {631, "lfdux", OpType::LoadFP, 1,
      FL_INOUT_FLOAT_D | FL_IN_AB | FL_OUT_A | FL_USE_FPU | FL_LOADSTORE},
@@ -352,9 +355,10 @@ constexpr GekkoOPTemplate s_table31[] = {
     {663, "stfsx", OpType::StoreFP, 1, FL_IN_FLOAT_S | FL_IN_A0B | FL_USE_FPU | FL_LOADSTORE},
     {695, "stfsux", OpType::StoreFP, 1,
      FL_IN_FLOAT_S | FL_IN_AB | FL_OUT_A | FL_USE_FPU | FL_LOADSTORE},
-    {727, "stfdx", OpType::StoreFP, 1, FL_IN_FLOAT_S | FL_IN_A0B | FL_USE_FPU | FL_LOADSTORE},
+    {727, "stfdx", OpType::StoreFP, 1,
+     FL_IN_FLOAT_S | FL_IN_A0B | FL_USE_FPU | FL_LOADSTORE | FL_STORE_DOUBLE},
     {759, "stfdux", OpType::StoreFP, 1,
-     FL_IN_FLOAT_S | FL_IN_AB | FL_OUT_A | FL_USE_FPU | FL_LOADSTORE},
+     FL_IN_FLOAT_S | FL_IN_AB | FL_OUT_A | FL_USE_FPU | FL_LOADSTORE | FL_STORE_DOUBLE},
     {983, "stfiwx", OpType::StoreFP, 1, FL_IN_FLOAT_S | FL_IN_A0B | FL_USE_FPU | FL_LOADSTORE},
 
     {19, "mfcr", OpType::System, 1, FL_OUT_D | FL_READ_ALL_CR},
@@ -434,17 +438,20 @@ constexpr GekkoOPTemplate s_table63[] = {
     {40, "fnegx", OpType::DoubleFP, 1,
      FL_INOUT_FLOAT_D | FL_IN_FLOAT_B | FL_RC_BIT_F | FL_IN_FLOAT_B_BITEXACT | FL_USE_FPU},
     {12, "frspx", OpType::DoubleFP, 1,
-     FL_OUT_FLOAT_D | FL_IN_FLOAT_B | FL_RC_BIT_F | FL_USE_FPU | FL_SET_FPRF | FL_FLOAT_EXCEPTION},
+     FL_OUT_FLOAT_D | FL_IN_FLOAT_B | FL_RC_BIT_F | FL_USE_FPU | FL_SET_FPRF | FL_FLOAT_EXCEPTION |
+     FL_ROUND_SINGLE},
 
     {64, "mcrfs", OpType::SystemFP, 1, FL_SET_CRn | FL_USE_FPU | FL_READ_FPRF},
     {583, "mffsx", OpType::SystemFP, 1, FL_RC_BIT_F | FL_INOUT_FLOAT_D | FL_USE_FPU | FL_READ_FPRF},
-    {70, "mtfsb0x", OpType::SystemFP, 3, FL_RC_BIT_F | FL_USE_FPU | FL_READ_FPRF | FL_SET_FPRF},
+    {70, "mtfsb0x", OpType::SystemFP, 3,
+     FL_RC_BIT_F | FL_USE_FPU | FL_READ_FPRF | FL_SET_FPRF | FL_SET_FP_MODE},
     {38, "mtfsb1x", OpType::SystemFP, 3,
-     FL_RC_BIT_F | FL_USE_FPU | FL_READ_FPRF | FL_SET_FPRF | FL_FLOAT_EXCEPTION},
+     FL_RC_BIT_F | FL_USE_FPU | FL_READ_FPRF | FL_SET_FPRF | FL_FLOAT_EXCEPTION | FL_SET_FP_MODE},
     {134, "mtfsfix", OpType::SystemFP, 3,
-     FL_RC_BIT_F | FL_USE_FPU | FL_READ_FPRF | FL_SET_FPRF | FL_FLOAT_EXCEPTION},
+     FL_RC_BIT_F | FL_USE_FPU | FL_READ_FPRF | FL_SET_FPRF | FL_FLOAT_EXCEPTION | FL_SET_FP_MODE},
     {711, "mtfsfx", OpType::SystemFP, 3,
-     FL_RC_BIT_F | FL_IN_FLOAT_B | FL_USE_FPU | FL_READ_FPRF | FL_SET_FPRF | FL_FLOAT_EXCEPTION},
+     FL_RC_BIT_F | FL_IN_FLOAT_B | FL_USE_FPU | FL_READ_FPRF | FL_SET_FPRF | FL_FLOAT_EXCEPTION |
+     FL_SET_FP_MODE},
 };
 
 constexpr GekkoOPTemplate s_table63_2[] = {

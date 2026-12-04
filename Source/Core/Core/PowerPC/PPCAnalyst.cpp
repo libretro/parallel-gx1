@@ -815,7 +815,7 @@ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeOp* buffer,
     crWillBeRead |= op.crIn;
     crWillBeWritten |= op.crOut;
 
-    if (strncmp(op.opinfo->opname, "stfd", 4))
+    if (!(op.opinfo->flags & FL_STORE_DOUBLE))
       fprInXmm |= op.fregsIn;
 
     if (hle)
@@ -872,12 +872,12 @@ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeOp* buffer,
           bitexact_inputs[op.inst.FC] = true;
       }
 
-      if (op.opinfo->type == OpType::SingleFP || !strncmp(op.opinfo->opname, "frsp", 4))
+      if (op.opinfo->type == OpType::SingleFP || (op.opinfo->flags & FL_ROUND_SINGLE))
       {
         fprIsSingle[op.fregOut] = true;
         fprIsDuplicated[op.fregOut] = true;
       }
-      else if (!strncmp(op.opinfo->opname, "lfs", 3))
+      else if (op.opinfo->flags & FL_LOAD_SINGLE)
       {
         fprIsSingle[op.fregOut] = true;
         fprIsDuplicated[op.fregOut] = true;
@@ -898,7 +898,7 @@ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeOp* buffer,
         fprIsDuplicated[op.fregOut] = false;
       }
 
-      if (!strncmp(op.opinfo->opname, "mtfs", 4))
+      if (op.opinfo->flags & FL_SET_FP_MODE)
       {
         // Careful: changing the float mode in a block breaks the store-safe optimization,
         // since a previous float op might have had FTZ off while the later store has FTZ on.
@@ -922,7 +922,7 @@ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeOp* buffer,
 
         fprIsStoreSafe[op.fregOut] = op.opinfo->type == OpType::SingleFP ||
                                      op.opinfo->type == OpType::PS ||
-                                     !strncmp(op.opinfo->opname, "frsp", 4);
+                                     (op.opinfo->flags & FL_ROUND_SINGLE);
       }
     }
     op.fprIsStoreSafeAfterInst = fprIsStoreSafe;

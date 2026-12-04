@@ -68,6 +68,11 @@ enum InstructionFlags : u64
   FL_SET_CRx = FL_SET_CR0 | FL_SET_CR1 | FL_SET_CRn | FL_SET_ALL_CR,
   FL_READ_CRx = FL_READ_CRn | FL_READ_CR_BI | FL_READ_ALL_CR,
   FL_SET_MSR = (1ull << 39),
+  // What the analyzer told apart by the name: stfd*, frsp*, lfs*, mtfs*
+  FL_STORE_DOUBLE = (1ull << 40),  // Stores a float register as a double, its bits as they are.
+  FL_ROUND_SINGLE = (1ull << 41),  // Rounds to single precision.
+  FL_LOAD_SINGLE = (1ull << 42),   // Loads a single as a double.
+  FL_SET_FP_MODE = (1ull << 43),   // Writes the FPSCR, its rounding and flush-to-zero modes.
 };
 
 enum class OpType
