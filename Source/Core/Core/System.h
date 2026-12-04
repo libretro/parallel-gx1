@@ -67,10 +67,7 @@ namespace Memory
 {
 class MemoryManager;
 }
-namespace MemoryInterface
-{
-class MemoryInterfaceManager;
-}
+typedef struct memory_interface memory_interface_t;
 typedef struct pixel_engine pixel_engine_t;
 namespace PowerPC
 {
@@ -155,7 +152,7 @@ public:
   IOS::HLE::USB::InfinityBase& GetInfinityBase() const;
   IOS::WiiIPC& GetWiiIPC() const;
   Memory::MemoryManager& GetMemory() const;
-  MemoryInterface::MemoryInterfaceManager& GetMemoryInterface() const;
+  memory_interface_t& GetMemoryInterface() const;
   PowerPC::MMU& GetMMU() const;
   pixel_engine_t& GetPixelEngine() const;
   pixel_shader_manager_t& GetPixelShaderManager() const;

@@ -3,120 +3,44 @@
 
 #pragma once
 
-#include <memory>
+/* The memory interface's registers: memory protection and its timers, kept and read back but
+ * not acted on. A plain struct and functions on it, as everything here is to be. */
 
-#include "Common/BitField.h"
 #include "Common/CommonTypes.h"
 
-namespace Core
-{
-class System;
-}
 namespace MMIO
 {
 class Mapping;
 }
 class PointerWrap;
 
-namespace MemoryInterface
+typedef struct mi_region
 {
-class MemoryInterfaceManager
+  u16 first_page;
+  u16 last_page;
+} mi_region_t;
+
+typedef struct mi_halves
 {
-public:
-  MemoryInterfaceManager();
-  MemoryInterfaceManager(const MemoryInterfaceManager&) = delete;
-  MemoryInterfaceManager(MemoryInterfaceManager&&) = delete;
-  MemoryInterfaceManager& operator=(const MemoryInterfaceManager&) = delete;
-  MemoryInterfaceManager& operator=(MemoryInterfaceManager&&) = delete;
-  ~MemoryInterfaceManager();
+  u16 lo;
+  u16 hi;
+} mi_halves_t;
 
-  void Init();
-  void Shutdown();
+/* Laid out as savestates have it */
+typedef struct memory_interface
+{
+  mi_region_t regions[4];
+  u16 prot_type;
+  u16 irq_mask;
+  u16 irq_flag;
+  u16 unknown1;
+  mi_halves_t prot_addr;
+  mi_halves_t timers[10];
+  u16 unknown2;
+  u16 padding;
+} memory_interface_t;
 
-  void DoState(PointerWrap& p);
-  void RegisterMMIO(MMIO::Mapping* mmio, u32 base);
-
-private:
-  union MIRegion
-  {
-    u32 hex = 0;
-    struct
-    {
-      u16 first_page;
-      u16 last_page;
-    };
-  };
-
-  union MIProtType
-  {
-    u16 hex = 0;
-
-    BitField<0, 2, u16> reg0;
-    BitField<2, 2, u16> reg1;
-    BitField<4, 2, u16> reg2;
-    BitField<6, 2, u16> reg3;
-    BitField<8, 8, u16> reserved;
-  };
-
-  union MIIRQMask
-  {
-    u16 hex = 0;
-
-    BitField<0, 1, u16> reg0;
-    BitField<1, 1, u16> reg1;
-    BitField<2, 1, u16> reg2;
-    BitField<3, 1, u16> reg3;
-    BitField<4, 1, u16> all_regs;
-    BitField<5, 11, u16> reserved;
-  };
-
-  union MIIRQFlag
-  {
-    u16 hex = 0;
-
-    BitField<0, 1, u16> reg0;
-    BitField<1, 1, u16> reg1;
-    BitField<2, 1, u16> reg2;
-    BitField<3, 1, u16> reg3;
-    BitField<4, 1, u16> all_regs;
-    BitField<5, 11, u16> reserved;
-  };
-
-  union MIProtAddr
-  {
-    u32 hex = 0;
-    struct
-    {
-      u16 lo;
-      u16 hi;
-    };
-    BitField<0, 5, u32> reserved_1;
-    BitField<5, 25, u32> addr;
-    BitField<30, 2, u32> reserved_2;
-  };
-
-  union MITimer
-  {
-    u32 hex = 0;
-    struct
-    {
-      u16 lo;
-      u16 hi;
-    };
-  };
-
-  struct MIMemStruct
-  {
-    MIRegion regions[4];
-    MIProtType prot_type;
-    MIIRQMask irq_mask;
-    MIIRQFlag irq_flag;
-    u16 unknown1 = 0;
-    MIProtAddr prot_addr;
-    MITimer timers[10];
-    u16 unknown2 = 0;
-  };
-
-  MIMemStruct m_mi_mem;
-};
-}  // namespace MemoryInterface
+/* Clears the registers: at init and at shutdown */
+void mi_init(memory_interface_t* mi);
+void mi_do_state(memory_interface_t* mi, PointerWrap& p);
+void mi_register_mmio(memory_interface_t* mi, MMIO::Mapping* mmio, u32 base);

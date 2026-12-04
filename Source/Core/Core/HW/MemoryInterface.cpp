@@ -3,16 +3,13 @@
 
 #include "Core/HW/MemoryInterface.h"
 
-#include <cstring>
-#include <type_traits>
+#include <string.h>
 
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
 #include "Core/HW/MMIO.h"
 
-namespace MemoryInterface
-{
-// internal hardware addresses
+/* the registers, from the interface's base */
 enum
 {
   MI_REGION0_FIRST = 0x000,
@@ -52,74 +49,66 @@ enum
   MI_UNKNOWN2 = 0x05A,
 };
 
-MemoryInterfaceManager::MemoryInterfaceManager() = default;
+/* savestates copy the registers as they are */
+static_assert(sizeof(memory_interface_t) == 72, "the memory interface's state changed size");
 
-MemoryInterfaceManager::~MemoryInterfaceManager() = default;
-
-void MemoryInterfaceManager::Init()
+void mi_init(memory_interface_t* mi)
 {
-  static_assert(std::is_trivially_copyable_v<MIMemStruct>);
-  std::memset(static_cast<void*>(&m_mi_mem), 0, sizeof(MIMemStruct));
+  memset(mi, 0, sizeof(*mi));
 }
 
-void MemoryInterfaceManager::Shutdown()
+void mi_do_state(memory_interface_t* mi, PointerWrap& p)
 {
-  Init();
+  p.Do(*mi);
 }
 
-void MemoryInterfaceManager::DoState(PointerWrap& p)
+void mi_register_mmio(memory_interface_t* mi, MMIO::Mapping* mmio, u32 base)
 {
-  p.Do(m_mi_mem);
-}
-
-void MemoryInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
-{
-  for (u32 i = MI_REGION0_FIRST; i <= MI_REGION3_LAST; i += 4)
+  u32 i;
+  for (i = MI_REGION0_FIRST; i <= MI_REGION3_LAST; i += 4)
   {
-    auto& region = m_mi_mem.regions[i / 4];
-    mmio->Register(base | i, MMIO::DirectRead<u16>(&region.first_page),
-                   MMIO::DirectWrite<u16>(&region.first_page));
-    mmio->Register(base | (i + 2), MMIO::DirectRead<u16>(&region.last_page),
-                   MMIO::DirectWrite<u16>(&region.last_page));
+    mi_region_t* const region = &mi->regions[i / 4];
+    mmio->Register(base | i, MMIO::DirectRead<u16>(&region->first_page),
+                   MMIO::DirectWrite<u16>(&region->first_page));
+    mmio->Register(base | (i + 2), MMIO::DirectRead<u16>(&region->last_page),
+                   MMIO::DirectWrite<u16>(&region->last_page));
   }
 
-  mmio->Register(base | MI_PROT_TYPE, MMIO::DirectRead<u16>(&m_mi_mem.prot_type.hex),
-                 MMIO::DirectWrite<u16>(&m_mi_mem.prot_type.hex));
+  mmio->Register(base | MI_PROT_TYPE, MMIO::DirectRead<u16>(&mi->prot_type),
+                 MMIO::DirectWrite<u16>(&mi->prot_type));
 
-  mmio->Register(base | MI_IRQMASK, MMIO::DirectRead<u16>(&m_mi_mem.irq_mask.hex),
-                 MMIO::DirectWrite<u16>(&m_mi_mem.irq_mask.hex));
+  mmio->Register(base | MI_IRQMASK, MMIO::DirectRead<u16>(&mi->irq_mask),
+                 MMIO::DirectWrite<u16>(&mi->irq_mask));
 
-  mmio->Register(base | MI_IRQFLAG, MMIO::DirectRead<u16>(&m_mi_mem.irq_flag.hex),
-                 MMIO::DirectWrite<u16>(&m_mi_mem.irq_flag.hex));
+  mmio->Register(base | MI_IRQFLAG, MMIO::DirectRead<u16>(&mi->irq_flag),
+                 MMIO::DirectWrite<u16>(&mi->irq_flag));
 
-  mmio->Register(base | MI_UNKNOWN1, MMIO::DirectRead<u16>(&m_mi_mem.unknown1),
-                 MMIO::DirectWrite<u16>(&m_mi_mem.unknown1));
+  mmio->Register(base | MI_UNKNOWN1, MMIO::DirectRead<u16>(&mi->unknown1),
+                 MMIO::DirectWrite<u16>(&mi->unknown1));
 
   // The naming is confusing here: the register contains the lower part of
   // the address (hence MI_..._LO but this is still the high part of the
   // overall register.
-  mmio->Register(base | MI_PROT_ADDR_LO, MMIO::DirectRead<u16>(&m_mi_mem.prot_addr.hi),
-                 MMIO::DirectWrite<u16>(&m_mi_mem.prot_addr.hi));
-  mmio->Register(base | MI_PROT_ADDR_HI, MMIO::DirectRead<u16>(&m_mi_mem.prot_addr.lo),
-                 MMIO::DirectWrite<u16>(&m_mi_mem.prot_addr.lo));
+  mmio->Register(base | MI_PROT_ADDR_LO, MMIO::DirectRead<u16>(&mi->prot_addr.hi),
+                 MMIO::DirectWrite<u16>(&mi->prot_addr.hi));
+  mmio->Register(base | MI_PROT_ADDR_HI, MMIO::DirectRead<u16>(&mi->prot_addr.lo),
+                 MMIO::DirectWrite<u16>(&mi->prot_addr.lo));
 
-  for (u32 i = 0; i < sizeof(m_mi_mem.timers) / sizeof(m_mi_mem.timers[0]); ++i)
+  for (i = 0; i < sizeof(mi->timers) / sizeof(mi->timers[0]); ++i)
   {
-    auto& timer = m_mi_mem.timers[i];
-    mmio->Register(base | (MI_TIMER0_HI + 4 * i), MMIO::DirectRead<u16>(&timer.hi),
-                   MMIO::DirectWrite<u16>(&timer.hi));
-    mmio->Register(base | (MI_TIMER0_LO + 4 * i), MMIO::DirectRead<u16>(&timer.lo),
-                   MMIO::DirectWrite<u16>(&timer.lo));
+    mi_halves_t* const timer = &mi->timers[i];
+    mmio->Register(base | (MI_TIMER0_HI + 4 * i), MMIO::DirectRead<u16>(&timer->hi),
+                   MMIO::DirectWrite<u16>(&timer->hi));
+    mmio->Register(base | (MI_TIMER0_LO + 4 * i), MMIO::DirectRead<u16>(&timer->lo),
+                   MMIO::DirectWrite<u16>(&timer->lo));
   }
 
-  mmio->Register(base | MI_UNKNOWN2, MMIO::DirectRead<u16>(&m_mi_mem.unknown2),
-                 MMIO::DirectWrite<u16>(&m_mi_mem.unknown2));
+  mmio->Register(base | MI_UNKNOWN2, MMIO::DirectRead<u16>(&mi->unknown2),
+                 MMIO::DirectWrite<u16>(&mi->unknown2));
 
-  for (u32 i = 0; i < 0x1000; i += 4)
+  for (i = 0; i < 0x1000; i += 4)
   {
     mmio->Register(base | i, MMIO::ReadToSmaller<u32>(mmio, base | i, base | (i + 2)),
                    MMIO::WriteToSmaller<u32>(mmio, base | i, base | (i + 2)));
   }
 }
-
-}  // namespace MemoryInterface

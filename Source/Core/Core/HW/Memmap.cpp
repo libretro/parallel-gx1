@@ -116,7 +116,7 @@ void MemoryManager::InitMMIO(Core::System& system)
   pe_register_mmio(&system.GetPixelEngine(), m_mmio_mapping, 0x0C001000);
   system.GetVideoInterface().RegisterMMIO(m_mmio_mapping, 0x0C002000);
   pi_register_mmio(&system.GetProcessorInterface(), m_mmio_mapping, 0x0C003000);
-  system.GetMemoryInterface().RegisterMMIO(m_mmio_mapping, 0x0C004000);
+  mi_register_mmio(&system.GetMemoryInterface(), m_mmio_mapping, 0x0C004000);
   system.GetDSP().RegisterMMIO(m_mmio_mapping, 0x0C005000);
   system.GetDVDInterface().RegisterMMIO(m_mmio_mapping, 0x0C006000, false);
   system.GetSerialInterface().RegisterMMIO(m_mmio_mapping, 0x0C006400);

@@ -99,7 +99,7 @@ struct System::Impl
   IOS::HLE::USB::SkylanderPortal m_skylander_portal;
   IOS::WiiIPC m_wii_ipc;
   Memory::MemoryManager m_memory;
-  MemoryInterface::MemoryInterfaceManager m_memory_interface;
+  memory_interface_t m_memory_interface{};
   struct OwnedPixelEngine
   {
     pixel_engine_t pe;
@@ -251,7 +251,7 @@ Memory::MemoryManager& System::GetMemory() const
   return m_impl->m_memory;
 }
 
-MemoryInterface::MemoryInterfaceManager& System::GetMemoryInterface() const
+memory_interface_t& System::GetMemoryInterface() const
 {
   return m_impl->m_memory_interface;
 }
