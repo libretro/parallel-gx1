@@ -421,7 +421,7 @@ bool VideoBackendBase::InitializeShared(AbstractGfx* gfx,
     pe_init(&system.GetPixelEngine());
     BPInit();
     VertexLoaderManager::Init();
-    system.GetVertexShaderManager().Init();
+    vsm_init(&system.GetVertexShaderManager());
     gsm_init(&system.GetGeometryShaderManager());
     psm_init(&system.GetPixelShaderManager());
     xf_state_init(&system.GetXFState());

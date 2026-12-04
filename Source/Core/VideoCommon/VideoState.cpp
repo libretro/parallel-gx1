@@ -77,7 +77,7 @@ void VideoCommon_DoState(PointerWrap& p)
   psm_do_state(&system.GetPixelShaderManager(), p);
   p.DoMarker("PixelShaderManager");
 
-  system.GetVertexShaderManager().DoState(p);
+  vsm_do_state(&system.GetVertexShaderManager(), p);
   p.DoMarker("VertexShaderManager");
 
   gsm_do_state(&system.GetGeometryShaderManager(), p);

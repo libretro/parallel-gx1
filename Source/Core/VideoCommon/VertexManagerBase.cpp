@@ -557,10 +557,10 @@ void VertexManagerBase::Flush()
   }
   g_libretro_vr_camera.draw_textured = vr_textured;
   g_libretro_vr_camera.draw_samples_copy = vr_samples_copy;
-  vertex_shader_manager.SetConstants(texture_names, num_texture_names, xf_state);
+  vsm_set_constants(&vertex_shader_manager, texture_names, num_texture_names, xf_state);
   if (!bpmem.genMode.zfreeze)
   {
-    // Must be done after VertexShaderManager::SetConstants()
+    // Must be done after vsm_set_constants()
     CalculateZSlope(VertexLoaderManager::GetCurrentVertexFormat());
   }
   else if (m_zslope.dirty && !m_cull_all)  // or apply any dirty ZSlopes
@@ -666,8 +666,9 @@ void VertexManagerBase::CalculateZSlope(NativeVertexFormat* format)
     if (vert_decl.position.components == 2)
       VertexLoaderManager::position_cache[2 - i][2] = 0;
 
-    vertex_shader_manager.TransformToClipSpace(&VertexLoaderManager::position_cache[2 - i][0],
-                                               &out[i * 4], mtxIdx);
+    vsm_transform_to_clip_space(&vertex_shader_manager,
+                                &VertexLoaderManager::position_cache[2 - i][0], &out[i * 4],
+                                mtxIdx);
 
     // Transform to Screenspace
     float inv_w = 1.0f / out[3 + i * 4];

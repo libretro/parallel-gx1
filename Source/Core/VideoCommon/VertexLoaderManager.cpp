@@ -479,8 +479,8 @@ int RunVertices(int vtx_attr_group, OpcodeDecoder::Primitive primitive, int coun
       g_current_components = loader->m_native_components;
       auto& system = Core::System::GetInstance();
       auto& vertex_shader_manager = system.GetVertexShaderManager();
-      vertex_shader_manager.SetVertexFormat(loader->m_native_components,
-                                            loader->m_native_vertex_format->GetVertexDeclaration());
+      vsm_set_vertex_format(&vertex_shader_manager, loader->m_native_components,
+                            &loader->m_native_vertex_format->GetVertexDeclaration());
     }
 
     // CPUCull's performance increase comes from encoding fewer GPU commands, not sending less data

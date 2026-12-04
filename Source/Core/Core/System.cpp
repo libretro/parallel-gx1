@@ -116,7 +116,7 @@ struct System::Impl
   Sram m_sram;
   SystemTimers::SystemTimersManager m_system_timers;
   IOS::HLE::USBScanner m_usb_scanner;
-  VertexShaderManager m_vertex_shader_manager;
+  vertex_shader_manager_t m_vertex_shader_manager{};
   xf_state_t m_xf_state_manager;
   VideoInterface::VideoInterfaceManager m_video_interface;
   Interpreter m_interpreter;
@@ -318,7 +318,7 @@ void System::ShutdownUSBScanner()
 }
 #endif
 
-VertexShaderManager& System::GetVertexShaderManager() const
+vertex_shader_manager_t& System::GetVertexShaderManager() const
 {
   return m_impl->m_vertex_shader_manager;
 }

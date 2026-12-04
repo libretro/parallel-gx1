@@ -508,7 +508,7 @@ LoadTransformVertex(const u8* data, Vector pos0, Vector pos1, Vector pos2, Vecto
 template <bool PositionHas3Elems, bool PerVertexPosMtx>
 ATTR_TARGET static void TransformVertices(void* output, const void* vertices, u32 stride, int count)
 {
-  const VertexShaderManager& vsmanager = Core::System::GetInstance().GetVertexShaderManager();
+  const vertex_shader_manager_t& vsmanager = Core::System::GetInstance().GetVertexShaderManager();
   const u8* cvertices = static_cast<const u8*>(vertices);
   Vector* voutput = static_cast<Vector*>(output);
   u32 idx = g_main_cp_state.matrix_index_a.PosNormalMtxIdx & 0x3f;

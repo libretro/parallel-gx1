@@ -237,7 +237,7 @@ void SetScissorAndViewport(FramebufferManager* frame_buffer_manager, ScissorPos 
     max_depth = std::clamp(max_depth, 0.0f, MAX_EFB_DEPTH);
   }
 
-  if (VertexShaderManager::UseVertexDepthRange())
+  if (vsm_use_vertex_depth_range())
   {
     // We need to ensure depth values are clamped the maximum value supported by the console GPU.
     // Taking into account whether the depth range is inverted or not.

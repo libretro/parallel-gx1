@@ -12,7 +12,7 @@ class Interpreter;
 class JitInterface;
 typedef struct pixel_shader_manager pixel_shader_manager_t;
 struct Sram;
-class VertexShaderManager;
+typedef struct vertex_shader_manager vertex_shader_manager_t;
 struct VideoEvents;
 typedef struct xf_state xf_state_t;
 
@@ -170,7 +170,7 @@ public:
 #if defined(__LIBUSB__)
   void ShutdownUSBScanner();
 #endif
-  VertexShaderManager& GetVertexShaderManager() const;
+  vertex_shader_manager_t& GetVertexShaderManager() const;
   xf_state_t& GetXFState() const;
   VideoInterface::VideoInterfaceManager& GetVideoInterface() const;
   VideoCommon::CustomResourceManager& GetCustomResourceManager() const;
