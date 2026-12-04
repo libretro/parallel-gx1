@@ -22,9 +22,9 @@
 
 namespace SerialInterface
 {
-static s64 GetSyncInterval(const SystemTimers::SystemTimersManager& timers)
+static s64 GetSyncInterval(const system_timers_t* timers)
 {
-  return timers.GetTicksPerSecond() / 1000;
+  return st_ticks_per_second(timers) / 1000;
 }
 
 CSIDevice_GBAEmu::CSIDevice_GBAEmu(Core::System& system, SIDevices device, int device_number)
@@ -33,7 +33,7 @@ CSIDevice_GBAEmu::CSIDevice_GBAEmu(Core::System& system, SIDevices device, int d
   m_core = new HW::GBA::Core(system, m_device_number);
   m_core->Start(system.GetCoreTiming().GetTicks());
   system.GetSerialInterface().ScheduleEvent(m_device_number,
-                                            GetSyncInterval(system.GetSystemTimers()));
+                                            GetSyncInterval(&system.GetSystemTimers()));
 }
 
 CSIDevice_GBAEmu::~CSIDevice_GBAEmu()
@@ -61,7 +61,7 @@ int CSIDevice_GBAEmu::RunBuffer(u8* buffer, int request_length)
     auto& si = m_system.GetSerialInterface();
     si.RemoveEvent(m_device_number);
     si.ScheduleEvent(m_device_number,
-                     TransferInterval() + GetSyncInterval(m_system.GetSystemTimers()));
+                     TransferInterval() + GetSyncInterval(&m_system.GetSystemTimers()));
     for (int i = 0; i < MAX_SI_CHANNELS; ++i)
     {
       if (i == m_device_number || si.GetDeviceType(i) != GetDeviceType())
@@ -114,7 +114,7 @@ int CSIDevice_GBAEmu::RunBuffer(u8* buffer, int request_length)
 
 int CSIDevice_GBAEmu::TransferInterval()
 {
-  return SIDevice_GetGBATransferTime(m_system.GetSystemTimers(), m_last_cmd);
+  return SIDevice_GetGBATransferTime(&m_system.GetSystemTimers(), m_last_cmd);
 }
 
 DataResponse CSIDevice_GBAEmu::GetData(u32& hi, u32& low)
@@ -162,7 +162,7 @@ void CSIDevice_GBAEmu::OnEvent(u64 userdata, s64 cycles_late)
 {
   m_core->SyncJoybus(m_system.GetCoreTiming().GetTicks() + userdata, m_keys);
 
-  const auto num_cycles = userdata + GetSyncInterval(m_system.GetSystemTimers());
+  const auto num_cycles = userdata + GetSyncInterval(&m_system.GetSystemTimers());
   m_system.GetSerialInterface().ScheduleEvent(m_device_number, num_cycles);
 }
 }  // namespace SerialInterface

@@ -398,7 +398,7 @@ void GBPlayerBackend::UpdateAudio()
 
 void GBPlayerBackend::UpdateVideoAndScheduleNextUpdate(s64 cycles_late)
 {
-  const s64 ticks_per_second = m_system.GetSystemTimers().GetTicksPerSecond();
+  const s64 ticks_per_second = st_ticks_per_second(&m_system.GetSystemTimers());
 
   auto& core_timing = m_system.GetCoreTiming();
   const s64 ticks = core_timing.GetTicks();

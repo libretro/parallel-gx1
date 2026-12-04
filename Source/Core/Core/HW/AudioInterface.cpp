@@ -186,7 +186,7 @@ void AudioInterfaceManager::SetAISSampleRate(SampleRate sample_rate)
     m_ais_sample_rate_divisor = Get48KHzSampleRateDivisor();
   }
 
-  m_cpu_cycles_per_sample = static_cast<u64>(m_system.GetSystemTimers().GetTicksPerSecond()) *
+  m_cpu_cycles_per_sample = static_cast<u64>(st_ticks_per_second(&m_system.GetSystemTimers())) *
                             m_ais_sample_rate_divisor / FIELD_AUDIO_RATE_DIVIDEND;
   field_audio_mix_set_rate(FIELD_AUDIO_STREAM, m_ais_sample_rate_divisor);
 }

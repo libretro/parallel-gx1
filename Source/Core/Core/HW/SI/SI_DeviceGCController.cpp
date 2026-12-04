@@ -246,7 +246,7 @@ CSIDevice_GCController::HandleButtonCombos(const GCPadStatus& pad_status)
   if (m_last_button_combo != COMBO_NONE)
   {
     const u64 current_time = m_system.GetCoreTiming().GetTicks();
-    const u32 ticks_per_second = m_system.GetSystemTimers().GetTicksPerSecond();
+    const u32 ticks_per_second = st_ticks_per_second(&m_system.GetSystemTimers());
     if (u32(current_time - m_timer_button_combo_start) > ticks_per_second * 3)
     {
       if (m_last_button_combo == COMBO_RESET)

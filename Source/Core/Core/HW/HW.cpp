@@ -31,7 +31,7 @@ namespace HW
 void Init(Core::System& system, const Sram* override_sram)
 {
   system.GetCoreTiming().Init();
-  system.GetSystemTimers().PreInit();
+  st_pre_init(&system.GetSystemTimers());
 
 
   // Init the whole Hardware
@@ -47,7 +47,7 @@ void Init(Core::System& system, const Sram* override_sram)
   system.GetDVDInterface().Init();
   gp_fifo_init(&system.GetGPFifo());
   system.GetCPU().Init(Config::Get(Config::MAIN_CPU_CORE));
-  system.GetSystemTimers().Init();
+  st_init(&system.GetSystemTimers());
 
   if (system.IsWii())
   {
@@ -64,7 +64,7 @@ void Shutdown(Core::System& system)
   IOS::HLE::Shutdown(system);  // Depends on Memory
   system.GetWiiIPC().Shutdown();
 
-  system.GetSystemTimers().Shutdown();
+  st_shutdown(&system.GetSystemTimers());
   system.GetCPU().Shutdown();
   system.GetDVDInterface().Shutdown();
   system.GetDSP().Shutdown();

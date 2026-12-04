@@ -202,7 +202,7 @@ void ExpansionInterfaceManager::ChangeDevice(u8 channel, u8 device_num, EXIDevic
                             ((u64)channel << 32) | ((u64)EXIDeviceType::None << 16) | device_num,
                             from_thread);
   core_timing.ScheduleEvent(
-      m_system.GetSystemTimers().GetTicksPerSecond(), m_event_type_change_device,
+      st_ticks_per_second(&m_system.GetSystemTimers()), m_event_type_change_device,
       ((u64)channel << 32) | ((u64)device_type << 16) | device_num, from_thread);
 }
 

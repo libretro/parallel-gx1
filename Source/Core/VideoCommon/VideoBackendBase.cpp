@@ -162,7 +162,8 @@ void VideoBackendBase::Video_OutputXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride
   const s64 refresh_rate_num = vi.GetTargetRefreshRateNumerator();
 
   const u64 next_swap_estimated_ticks =
-      ticks + (system.GetSystemTimers().GetTicksPerSecond() * refresh_rate_den / refresh_rate_num);
+      ticks +
+      (st_ticks_per_second(&system.GetSystemTimers()) * refresh_rate_den / refresh_rate_num);
   async_requests_push(SetNextSwapOnGPU, &next_swap_estimated_ticks,
                                           sizeof(next_swap_estimated_ticks));
 }

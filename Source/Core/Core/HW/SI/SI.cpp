@@ -510,7 +510,7 @@ void SerialInterfaceManager::ChangeDeviceDeterministic(SIDevices device, int cha
   {
     // Prevent additional device changes on this channel for one second.
     m_channel[channel].has_recent_device_unplug = true;
-    m_system.GetCoreTiming().ScheduleEvent(m_system.GetSystemTimers().GetTicksPerSecond(),
+    m_system.GetCoreTiming().ScheduleEvent(st_ticks_per_second(&m_system.GetSystemTimers()),
                                            m_event_type_change_device, channel);
   }
 }

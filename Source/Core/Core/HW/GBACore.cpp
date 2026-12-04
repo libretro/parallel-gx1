@@ -656,7 +656,7 @@ void Core::RunUntil(u64 gc_ticks)
   if (static_cast<s64>(gc_ticks - m_last_gc_ticks) <= 0)
     return;
 
-  const u64 gc_frequency = m_system.GetSystemTimers().GetTicksPerSecond();
+  const u64 gc_frequency = st_ticks_per_second(&m_system.GetSystemTimers());
   const u32 core_frequency = GetCoreFrequency(m_core);
 
   mTimingSchedule(m_core->timing, &m_event,

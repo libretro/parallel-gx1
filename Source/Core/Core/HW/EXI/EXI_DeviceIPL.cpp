@@ -399,7 +399,7 @@ void CEXIIPL::TransferByte(u8& data)
 u32 CEXIIPL::GetEmulatedTime(Core::System& system, u32 epoch)
 {
   const u64 ltime = Common::Timer::GetLocalTimeSinceJan1970() -
-                    system.GetSystemTimers().GetLocalTimeRTCOffset();
+                    st_local_time_rtc_offset(&system.GetSystemTimers());
 
   return static_cast<u32>(ltime) - epoch;
 }

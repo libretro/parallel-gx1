@@ -401,7 +401,7 @@ void BluetoothEmuDevice::Update()
   for (auto& wiimote : m_wiimotes)
     wiimote->Update();
 
-  const u64 interval = GetSystem().GetSystemTimers().GetTicksPerSecond() / Wiimote::UPDATE_FREQ;
+  const u64 interval = st_ticks_per_second(&GetSystem().GetSystemTimers()) / Wiimote::UPDATE_FREQ;
   auto& core_timing = GetSystem().GetCoreTiming();
   const u64 now = core_timing.GetTicks();
 

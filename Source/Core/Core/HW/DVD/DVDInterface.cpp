@@ -260,7 +260,7 @@ void DVDInterface::DTKStreamingCallback(DIInterruptType interrupt_type, const u8
   }
 
   // Read the next chunk of audio data asynchronously.
-  s64 ticks_to_dtk = m_system.GetSystemTimers().GetTicksPerSecond() * s64(m_pending_blocks) *
+  s64 ticks_to_dtk = st_ticks_per_second(&m_system.GetSystemTimers()) * s64(m_pending_blocks) *
                      StreamADPCM::SAMPLES_PER_BLOCK * sample_rate_divisor /
                      FIELD_AUDIO_RATE_DIVIDEND;
   ticks_to_dtk -= cycles_late;
@@ -503,7 +503,7 @@ void DVDInterface::ChangeDisc(const char* new_path)
   EjectDisc(EjectCause::User);
 
   path_list_add(&m_disc_path_to_insert, new_path);
-  m_system.GetCoreTiming().ScheduleEvent(m_system.GetSystemTimers().GetTicksPerSecond(),
+  m_system.GetCoreTiming().ScheduleEvent(st_ticks_per_second(&m_system.GetSystemTimers()),
                                          m_insert_disc);
 
   const int index = path_list_find(&m_auto_disc_change_paths, new_path);
@@ -1130,7 +1130,8 @@ void DVDInterface::ExecuteCommand(ReplyType reply_type)
         m_system.GetDVDThread().IsInsertedDiscRunning() && m_auto_disc_change_paths.count)
     {
       m_system.GetCoreTiming().ScheduleEvent(
-          force_eject ? 0 : m_system.GetSystemTimers().GetTicksPerSecond() / 2, m_auto_change_disc);
+          force_eject ? 0 : st_ticks_per_second(&m_system.GetSystemTimers()) / 2,
+          m_auto_change_disc);
       Core::DisplayMessage("Changing discs automatically...");
     }
     else if (force_eject)
@@ -1220,7 +1221,7 @@ void DVDInterface::ExecuteCommand(ReplyType reply_type)
   {
     // TODO: Needs testing to determine if MINIMUM_COMMAND_LATENCY_US is accurate for this
     m_system.GetCoreTiming().ScheduleEvent(
-        MINIMUM_COMMAND_LATENCY_US * (m_system.GetSystemTimers().GetTicksPerSecond() / 1000000),
+        MINIMUM_COMMAND_LATENCY_US * (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000),
         m_finish_executing_command, PackFinishExecutingCommandUserdata(reply_type, interrupt_type));
   }
 }
@@ -1241,7 +1242,7 @@ void DVDInterface::PerformDecryptingRead(u32 position, u32 length, u32 output_ad
   {
     // TODO: Needs testing to determine if MINIMUM_COMMAND_LATENCY_US is accurate for this
     m_system.GetCoreTiming().ScheduleEvent(
-        MINIMUM_COMMAND_LATENCY_US * (m_system.GetSystemTimers().GetTicksPerSecond() / 1000000),
+        MINIMUM_COMMAND_LATENCY_US * (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000),
         m_finish_executing_command, PackFinishExecutingCommandUserdata(reply_type, interrupt_type));
   }
 }
@@ -1258,7 +1259,7 @@ void DVDInterface::ForceOutOfBoundsRead(ReplyType reply_type)
   // TODO: Needs testing to determine if MINIMUM_COMMAND_LATENCY_US is accurate for this
   const DIInterruptType interrupt_type = DIInterruptType::DEINT;
   m_system.GetCoreTiming().ScheduleEvent(
-      MINIMUM_COMMAND_LATENCY_US * (m_system.GetSystemTimers().GetTicksPerSecond() / 1000000),
+      MINIMUM_COMMAND_LATENCY_US * (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000),
       m_finish_executing_command, PackFinishExecutingCommandUserdata(reply_type, interrupt_type));
 }
 
@@ -1361,7 +1362,7 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
 
   auto& core_timing = m_system.GetCoreTiming();
   const u64 current_time = core_timing.GetTicks();
-  const u32 ticks_per_second = m_system.GetSystemTimers().GetTicksPerSecond();
+  const u32 ticks_per_second = st_ticks_per_second(&m_system.GetSystemTimers());
   auto& dvd_thread = m_system.GetDVDThread();
   const bool wii_disc = dvd_thread.GetDiscType() == DiscIO::Platform::WiiDisc;
 
@@ -1440,7 +1441,7 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
             length, output_address);
 
   s64 ticks_until_completion =
-      READ_COMMAND_LATENCY_US * (m_system.GetSystemTimers().GetTicksPerSecond() / 1000000);
+      READ_COMMAND_LATENCY_US * (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000);
 
   u32 buffered_blocks = 0;
   u32 unbuffered_blocks = 0;
@@ -1569,7 +1570,7 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
       "Schedule reads: ECC blocks unbuffered=%u, buffered=%u, "
       "ticks=%" PRId64 ", time=%" PRId64 " us",
       unbuffered_blocks, buffered_blocks, (s64)ticks_until_completion,
-      (s64)(ticks_until_completion * 1000000 / m_system.GetSystemTimers().GetTicksPerSecond()));
+      (s64)(ticks_until_completion * 1000000 / st_ticks_per_second(&m_system.GetSystemTimers())));
 }
 
 }  // namespace DVD

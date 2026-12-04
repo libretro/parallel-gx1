@@ -490,7 +490,7 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
 
   DEBUG_LOG(DVDINTERFACE, "Disc has been read. Emulated time including delay: %" PRIu64 " us.",
             (u64)((m_system.GetCoreTiming().GetTicks() - request.time_started_ticks) /
-                  (m_system.GetSystemTimers().GetTicksPerSecond() / 1000000)));
+                  (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000)));
 
   auto& dvd_interface = m_system.GetDVDInterface();
   DVD::DIInterruptType interrupt;

@@ -115,7 +115,11 @@ struct System::Impl
   } m_processor_interface;
   SerialInterface::SerialInterfaceManager m_serial_interface;
   Sram m_sram;
-  SystemTimers::SystemTimersManager m_system_timers;
+  struct OwnedSystemTimers
+  {
+    system_timers_t st;
+    explicit OwnedSystemTimers(System& system) { st_construct(&st, &system); }
+  } m_system_timers;
   IOS::HLE::USBScanner m_usb_scanner;
   vertex_shader_manager_t m_vertex_shader_manager{};
   xf_state_t m_xf_state_manager;
@@ -302,9 +306,9 @@ Sram& System::GetSRAM() const
   return m_impl->m_sram;
 }
 
-SystemTimers::SystemTimersManager& System::GetSystemTimers() const
+system_timers_t& System::GetSystemTimers() const
 {
-  return m_impl->m_system_timers;
+  return m_impl->m_system_timers.st;
 }
 
 IOS::HLE::USBScanner& System::GetUSBScanner() const

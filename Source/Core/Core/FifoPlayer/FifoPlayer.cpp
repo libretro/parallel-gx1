@@ -341,7 +341,7 @@ void FifoPlayer::WriteFrame(const FifoFrameInfo& frame, const AnalyzedFrameInfo&
 {
   // Core timing information
   auto& vi = m_system.GetVideoInterface();
-  m_CyclesPerFrame = static_cast<u64>(m_system.GetSystemTimers().GetTicksPerSecond()) *
+  m_CyclesPerFrame = static_cast<u64>(st_ticks_per_second(&m_system.GetSystemTimers())) *
                      vi.GetTargetRefreshRateDenominator() / vi.GetTargetRefreshRateNumerator();
   m_ElapsedCycles = 0;
   m_FrameFifoSize = frame.fifoDataSize;

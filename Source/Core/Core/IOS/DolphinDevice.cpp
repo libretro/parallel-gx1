@@ -65,7 +65,7 @@ IPCReply GetCPUSpeed(Core::System& system, const IOCtlVRequest& request)
   }
 
   const bool oc = system.GetCoreTiming().GetOverclock();
-  const u32 core_clock = u32(float(system.GetSystemTimers().GetTicksPerSecond()) * oc);
+  const u32 core_clock = u32(float(st_ticks_per_second(&system.GetSystemTimers())) * oc);
 
   auto& memory = system.GetMemory();
   memory.Write_U32(core_clock, request.io_vectors[0].address);

@@ -258,7 +258,7 @@ void LibUSBBluetoothAdapter::Update()
 {
   // Remove timed out commands. Emulated time stands still outside emulation, where the
   // blocking callers wait for the reply itself.
-  const u64 timeout_ticks = Core::System::GetInstance().GetSystemTimers().GetTicksPerSecond() *
+  const u64 timeout_ticks = st_ticks_per_second(&Core::System::GetInstance().GetSystemTimers()) *
                             HCI_COMMAND_TIMEOUT_MS / 1000;
   const u64 now = EmulatedTicks();
   while (!bt_outstanding_commands_empty(&m_unacknowledged_commands) &&

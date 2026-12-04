@@ -194,7 +194,7 @@ void Interpreter::WriteControlRegister(u16 val)
     val |= CR_INIT_CODE;
     // Number obtained from real hardware on a Wii, but it's not perfectly consistent
     state.control_reg_init_code_clear_time =
-        Core::System::GetInstance().GetSystemTimers().GetFakeTimeBase() + 130;
+        st_fake_time_base(&Core::System::GetInstance().GetSystemTimers()) + 130;
   }
 
   // update cr
@@ -207,7 +207,7 @@ u16 Interpreter::ReadControlRegister()
   if ((state.control_reg & CR_INIT_CODE) != 0)
   {
     auto& system = Core::System::GetInstance();
-    if (system.GetSystemTimers().GetFakeTimeBase() >= state.control_reg_init_code_clear_time)
+    if (st_fake_time_base(&system.GetSystemTimers()) >= state.control_reg_init_code_clear_time)
       state.control_reg &= ~CR_INIT_CODE;
     else
       system.GetCoreTiming().ForceExceptionCheck(50);  // Keep checking

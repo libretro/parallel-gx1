@@ -81,10 +81,7 @@ namespace SerialInterface
 {
 class SerialInterfaceManager;
 }
-namespace SystemTimers
-{
-class SystemTimersManager;
-}
+typedef struct system_timers system_timers_t;
 namespace VideoCommon
 {
 class CustomResourceManager;
@@ -162,7 +159,7 @@ public:
   processor_interface_t& GetProcessorInterface() const;
   SerialInterface::SerialInterfaceManager& GetSerialInterface() const;
   Sram& GetSRAM() const;
-  SystemTimers::SystemTimersManager& GetSystemTimers() const;
+  system_timers_t& GetSystemTimers() const;
   IOS::HLE::USBScanner& GetUSBScanner() const;
 #if defined(__LIBUSB__)
   void ShutdownUSBScanner();

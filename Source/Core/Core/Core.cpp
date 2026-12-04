@@ -627,7 +627,7 @@ static void SealFieldAudio(Core::System& system)
   static u64 s_last_ticks = 0;
   static u64 s_remainder = 0;
   const u64 ticks = system.GetCoreTiming().GetTicks();
-  const u64 per_second = system.GetSystemTimers().GetTicksPerSecond();
+  const u64 per_second = st_ticks_per_second(&system.GetSystemTimers());
   const u64 divisor = field_audio_output_divisor();
   u64 scaled, denominator, frames;
 

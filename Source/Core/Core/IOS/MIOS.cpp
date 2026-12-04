@@ -48,7 +48,7 @@ static void ReinitHardware(Core::System& system)
   dsp.Reinit(Config::Get(Config::MAIN_DSP_HLE));
   dsp.GetDSPEmulator()->Initialize(system.IsWii(), Config::Get(Config::MAIN_DSP_THREAD));
 
-  system.GetSystemTimers().ChangePPCClock(SystemTimers::Mode::GC);
+  st_change_ppc_clock(&system.GetSystemTimers(), ST_MODE_GC);
 }
 
 constexpr u32 ADDRESS_INIT_SEMAPHORE = 0x30f8;

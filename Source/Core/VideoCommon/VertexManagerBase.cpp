@@ -500,7 +500,7 @@ void VertexManagerBase::Flush()
   if (g_ActiveConfig.bGraphicMods)
   {
     const double seconds_elapsed =
-        static_cast<double>(m_ticks_elapsed) / system.GetSystemTimers().GetTicksPerSecond();
+        static_cast<double>(m_ticks_elapsed) / st_ticks_per_second(&system.GetSystemTimers());
     pixel_shader_manager.constants.time_ms = seconds_elapsed * 1000;
   }
 

@@ -247,14 +247,14 @@ void Interpreter::mfspr(Interpreter& interpreter, UGeckoInstruction inst)
   case SPR_DEC:
     if ((ppc_state.spr[index] & 0x80000000) == 0)  // We are still decrementing
     {
-      ppc_state.spr[index] = interpreter.m_system.GetSystemTimers().GetFakeDecrementer();
+      ppc_state.spr[index] = st_fake_decrementer(&interpreter.m_system.GetSystemTimers());
     }
     break;
 
   case SPR_TL:
   case SPR_TU:
     interpreter.m_system.GetPowerPC().WriteFullTimeBaseValue(
-        interpreter.m_system.GetSystemTimers().GetFakeTimeBase());
+        st_fake_time_base(&interpreter.m_system.GetSystemTimers()));
     break;
 
   case SPR_WPAR:
@@ -329,12 +329,12 @@ void Interpreter::mtspr(Interpreter& interpreter, UGeckoInstruction inst)
 
   case SPR_TL_W:
     TL(ppc_state) = ppc_state.gpr[inst.RD];
-    interpreter.m_system.GetSystemTimers().TimeBaseSet();
+    st_time_base_set(&interpreter.m_system.GetSystemTimers());
     break;
 
   case SPR_TU_W:
     TU(ppc_state) = ppc_state.gpr[inst.RD];
-    interpreter.m_system.GetSystemTimers().TimeBaseSet();
+    st_time_base_set(&interpreter.m_system.GetSystemTimers());
     break;
 
   case SPR_PVR:
@@ -437,7 +437,7 @@ void Interpreter::mtspr(Interpreter& interpreter, UGeckoInstruction inst)
       INFO_LOG(POWERPC, "Software triggered Decrementer exception");
       ppc_state.Exceptions |= EXCEPTION_DECREMENTER;
     }
-    interpreter.m_system.GetSystemTimers().DecrementerSet();
+    st_decrementer_set(&interpreter.m_system.GetSystemTimers());
     break;
 
   // Page table base etc

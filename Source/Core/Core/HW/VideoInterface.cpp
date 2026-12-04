@@ -547,7 +547,7 @@ float VideoInterfaceManager::GetAspectRatio() const
 
   // 2. TVs are analog and don't have pixels. So we convert to seconds.
   const auto ticks_per_halfline = GetNominalTicksPerHalfLine();
-  float tick_length = (1.0f / m_system.GetSystemTimers().GetTicksPerSecond());
+  float tick_length = (1.0f / st_ticks_per_second(&m_system.GetSystemTimers()));
   float vertical_period = tick_length * ticks_per_halfline * GetHalfLinesPerEvenField();
   float horizontal_period = tick_length * ticks_per_halfline * 2;
   float vertical_active_area = active_lines * horizontal_period;
@@ -775,7 +775,7 @@ void VideoInterfaceManager::UpdateParameters()
 
 void VideoInterfaceManager::UpdateRefreshRate()
 {
-  m_target_refresh_rate_numerator = m_system.GetSystemTimers().GetTicksPerSecond() * 2;
+  m_target_refresh_rate_numerator = st_ticks_per_second(&m_system.GetSystemTimers()) * 2;
   m_target_refresh_rate_denominator = GetTicksPerEvenField() + GetTicksPerOddField();
   m_target_refresh_rate =
       static_cast<double>(m_target_refresh_rate_numerator) / m_target_refresh_rate_denominator;
@@ -798,7 +798,7 @@ u32 VideoInterfaceManager::GetTargetRefreshRateDenominator() const
 
 u32 VideoInterfaceManager::GetTicksPerSample() const
 {
-  return 2 * m_system.GetSystemTimers().GetTicksPerSecond() / CLOCK_FREQUENCIES[m_clock & 1];
+  return 2 * st_ticks_per_second(&m_system.GetSystemTimers()) / CLOCK_FREQUENCIES[m_clock & 1];
 }
 
 u32 VideoInterfaceManager::GetNominalTicksPerHalfLine() const
@@ -1157,7 +1157,7 @@ void VideoInterfaceManager::OnEvent(u64 event_ticks)
   }
   CatchUp(event_ticks, true);
   core_timing.ScheduleEvent(static_cast<s64>(NextWorkTicks() - core_timing.GetTicks()),
-                            m_system.GetSystemTimers().GetVIEventType());
+                            m_system.GetSystemTimers().event_type_vi);
 }
 
 void VideoInterfaceManager::Sync()
@@ -1183,7 +1183,7 @@ u32 VideoInterfaceManager::HalfLineAt(u64 ticks) const
 void VideoInterfaceManager::Reschedule()
 {
   auto& core_timing = m_system.GetCoreTiming();
-  CoreTiming::EventType* const event = m_system.GetSystemTimers().GetVIEventType();
+  CoreTiming::EventType* const event = m_system.GetSystemTimers().event_type_vi;
   if (!m_half_line_clock_known || !event)
     return;
   const s64 until = static_cast<s64>(NextWorkTicks() - core_timing.GetTicks());
@@ -1194,7 +1194,7 @@ void VideoInterfaceManager::Reschedule()
 void VideoInterfaceManager::PrepareForState()
 {
   auto& core_timing = m_system.GetCoreTiming();
-  CoreTiming::EventType* const event = m_system.GetSystemTimers().GetVIEventType();
+  CoreTiming::EventType* const event = m_system.GetSystemTimers().event_type_vi;
   if (!m_half_line_clock_known || !event)
     return;
   Sync();

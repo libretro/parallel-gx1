@@ -50,77 +50,65 @@ struct TimeBaseTick
   u64 cpu_ticks = 0;
 };
 
-enum class Mode
-{
-  GC,
-  Wii,
-};
-
-class SystemTimersManager
-{
-public:
-  explicit SystemTimersManager(Core::System& system);
-  SystemTimersManager(const SystemTimersManager& other) = delete;
-  SystemTimersManager(SystemTimersManager&& other) = delete;
-  SystemTimersManager& operator=(const SystemTimersManager& other) = delete;
-  SystemTimersManager& operator=(SystemTimersManager&& other) = delete;
-  ~SystemTimersManager();
-
-  u32 GetTicksPerSecond() const;
-  void PreInit();
-  void Init();
-  void Shutdown();
-  void ChangePPCClock(Mode mode);
-
-  // Notify timing system that somebody wrote to the decrementer
-  void DecrementerSet();
-  u32 GetFakeDecrementer() const;
-
-  void TimeBaseSet();
-  u64 GetFakeTimeBase() const;
-  // Custom RTC
-  s64 GetLocalTimeRTCOffset() const;
-
-  // Returns an estimate of how fast/slow the emulation is running (excluding throttling induced
-  // sleep time). The estimate is computed over the last 1s of emulated time. Example values:
-  //
-  // - 0.5: the emulator is running at 50% speed (falling behind).
-  // - 1.0: the emulator is running at 100% speed.
-  // - 2.0: the emulator is running at 200% speed (or 100% speed but sleeping half of the time).
-
-  // The VI event, which VideoInterface moves to the next half-line with work.
-  CoreTiming::EventType* GetVIEventType() const { return m_event_type_vi; }
-
-private:
-  static void DSPCallback(Core::System& system, u64 userdata, s64 cycles_late);
-  static void AudioDMACallback(Core::System& system, u64 userdata, s64 cycles_late);
-  static void IPC_HLE_UpdateCallback(Core::System& system, u64 userdata, s64 cycles_late);
-  static void GPUSleepCallback(Core::System& system, u64 userdata, s64 cycles_late);
-  static void VICallback(Core::System& system, u64 userdata, s64 cycles_late);
-  static void DecrementerCallback(Core::System& system, u64 userdata, s64 cycles_late);
-  static void PatchEngineCallback(Core::System& system, u64 userdata, s64 cycles_late);
-
-  Core::System& m_system;
-
-  u32 m_cpu_core_clock = 486000000u;  // 486 mhz
-
-  // This is completely arbitrary. If we find that we need lower latency,
-  // we can just increase this number.
-  int m_ipc_hle_period = 0;
-
-  // Custom RTC
-  s64 m_localtime_rtc_offset = 0;
-
-  CoreTiming::EventType* m_event_type_decrementer = nullptr;
-  CoreTiming::EventType* m_event_type_vi = nullptr;
-  CoreTiming::EventType* m_event_type_audio_dma = nullptr;
-  CoreTiming::EventType* m_event_type_dsp = nullptr;
-  CoreTiming::EventType* m_event_type_ipc_hle = nullptr;
-  CoreTiming::EventType* m_event_type_gpu_sleeper = nullptr;
-  // PatchEngine updates every 1/60th of a second by default
-  CoreTiming::EventType* m_event_type_patch_engine = nullptr;
-};
 }  // namespace SystemTimers
+
+/* The CPU's clock, and the events on CoreTiming that keep the decrementer, video, audio, DSP,
+ * IOS and the patch engine going. A plain struct and functions on it, as everything here is
+ * to be. */
+
+typedef enum st_mode
+{
+  ST_MODE_GC,
+  ST_MODE_WII
+} st_mode_t;
+
+typedef struct system_timers
+{
+  Core::System* system;
+
+  u32 cpu_core_clock;
+
+  /* completely arbitrary: raise it for lower latency */
+  int ipc_hle_period;
+
+  /* custom RTC */
+  s64 localtime_rtc_offset;
+
+  CoreTiming::EventType* event_type_decrementer;
+  /* the VI event, which VideoInterface moves to the next half-line with work */
+  CoreTiming::EventType* event_type_vi;
+  CoreTiming::EventType* event_type_audio_dma;
+  CoreTiming::EventType* event_type_dsp;
+  CoreTiming::EventType* event_type_ipc_hle;
+  CoreTiming::EventType* event_type_gpu_sleeper;
+  /* the patch engine's: every field */
+  CoreTiming::EventType* event_type_patch_engine;
+} system_timers_t;
+
+/* Made with the system */
+void st_construct(system_timers_t* st, Core::System* system);
+
+/* Split from st_init: VideoInterface's init needs the clock, and st_init VideoInterface */
+void st_pre_init(system_timers_t* st);
+void st_init(system_timers_t* st);
+void st_shutdown(system_timers_t* st);
+void st_change_ppc_clock(system_timers_t* st, st_mode_t mode);
+
+static inline u32 st_ticks_per_second(const system_timers_t* st)
+{
+  return st->cpu_core_clock;
+}
+
+/* The decrementer and the time base written, and read */
+void st_decrementer_set(system_timers_t* st);
+u32 st_fake_decrementer(const system_timers_t* st);
+void st_time_base_set(system_timers_t* st);
+u64 st_fake_time_base(const system_timers_t* st);
+
+static inline s64 st_local_time_rtc_offset(const system_timers_t* st)
+{
+  return st->localtime_rtc_offset;
+}
 
 inline namespace SystemTimersLiterals
 {

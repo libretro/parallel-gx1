@@ -184,7 +184,7 @@ int ISIDevice::CreateStatusResponse(u32 si_device_id, u8* buffer)
   return RESPONSE_LENGTH;
 }
 
-int SIDevice_GetGBATransferTime(const SystemTimers::SystemTimersManager& timers,
+int SIDevice_GetGBATransferTime(const system_timers_t* timers,
                                 EBufferCommands cmd)
 {
   u64 gc_bytes_transferred = 1;
@@ -216,7 +216,7 @@ int SIDevice_GetGBATransferTime(const SystemTimers::SystemTimersManager& timers,
   }
   }
 
-  const u32 ticks_per_second = timers.GetTicksPerSecond();
+  const u32 ticks_per_second = st_ticks_per_second(timers);
   const u64 cycles = (gba_bytes_transferred * 8 * ticks_per_second / GBA_BITS_PER_SECOND) +
                      (gc_bytes_transferred * 8 * ticks_per_second / GC_BITS_PER_SECOND) +
                      (stop_bits_ns * ticks_per_second / 1000000000LL);

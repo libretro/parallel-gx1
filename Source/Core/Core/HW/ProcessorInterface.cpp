@@ -310,7 +310,7 @@ void pi_reset_button_tap(processor_interface_t* pi)
                              CoreTiming::FromThread::ANY);
   core_timing->ScheduleEvent(0, pi->event_type_ios_notify_reset_button, 0,
                              CoreTiming::FromThread::ANY);
-  core_timing->ScheduleEvent(pi->system->GetSystemTimers().GetTicksPerSecond() / 2,
+  core_timing->ScheduleEvent(st_ticks_per_second(&pi->system->GetSystemTimers()) / 2,
                              pi->event_type_toggle_reset_button, false,
                              CoreTiming::FromThread::ANY);
 }

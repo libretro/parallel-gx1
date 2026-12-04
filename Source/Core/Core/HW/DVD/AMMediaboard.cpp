@@ -1711,7 +1711,8 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
         {
           auto& core_timing = system.GetCoreTiming();
           core_timing.RemoveEvent(s_et_test_hw_phase2);
-          const s64 phase2_delay = system.GetSystemTimers().GetTicksPerSecond() / 10000;  // ~100us
+          // ~100us
+          const s64 phase2_delay = st_ticks_per_second(&system.GetSystemTimers()) / 10000;
           core_timing.ScheduleEvent(phase2_delay, s_et_test_hw_phase2, 1);  // 1 = Execute2
         }
 
@@ -2083,7 +2084,7 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
             auto& core_timing = system.GetCoreTiming();
             core_timing.RemoveEvent(s_et_test_hw_phase2);
             const s64 phase2_delay =
-                system.GetSystemTimers().GetTicksPerSecond() / 10000;         // ~100us
+                st_ticks_per_second(&system.GetSystemTimers()) / 10000;         // ~100us
             core_timing.ScheduleEvent(phase2_delay, s_et_test_hw_phase2, 0);  // 0 = Execute1
           }
           break;

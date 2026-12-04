@@ -11,10 +11,7 @@ namespace Core
 {
 class System;
 }
-namespace SystemTimers
-{
-class SystemTimersManager;
-}
+typedef struct system_timers system_timers_t;
 
 namespace SerialInterface
 {
@@ -180,7 +177,7 @@ protected:
   SIDevices m_device_type;
 };
 
-int SIDevice_GetGBATransferTime(const SystemTimers::SystemTimersManager& timers,
+int SIDevice_GetGBATransferTime(const system_timers_t* timers,
                                 EBufferCommands cmd);
 bool SIDevice_IsGCController(SIDevices type);
 
