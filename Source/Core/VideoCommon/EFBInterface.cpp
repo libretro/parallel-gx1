@@ -88,7 +88,7 @@ static u32 PeekColorInternal(u16 x, u16 y)
   EFBPeek peek;
   peek.x = x;
   peek.y = y;
-  AsyncRequests::GetInstance()->PushBlockingEvent(PeekColorOnGPU, &peek);
+  async_requests_push_blocking(PeekColorOnGPU, &peek);
   u32 color = peek.color;
 
   // a little-endian value is expected to be returned
@@ -149,7 +149,7 @@ static u32 PeekDepthInternal(u16 x, u16 y)
   EFBPeek peek;
   peek.x = x;
   peek.y = y;
-  AsyncRequests::GetInstance()->PushBlockingEvent(PeekDepthOnGPU, &peek);
+  async_requests_push_blocking(PeekDepthOnGPU, &peek);
   float depth = peek.depth;
 
   // Depth buffer is inverted for improved precision near far plane
@@ -199,7 +199,7 @@ void EFBPokeColor(u16 x, u16 y, u32 poke_data)
   poke.color =
       ((poke_data & 0xFF00FF00) | ((poke_data >> 16) & 0xFF) | ((poke_data << 16) & 0xFF0000));
 
-  AsyncRequests::GetInstance()->PushEvent(PokeColorOnGPU, &poke, sizeof(poke));
+  async_requests_push(PokeColorOnGPU, &poke, sizeof(poke));
 }
 
 void EFBPokeDepth(u16 x, u16 y, u32 poke_data)
@@ -218,5 +218,5 @@ void EFBPokeDepth(u16 x, u16 y, u32 poke_data)
   poke.x = x;
   poke.y = y;
   poke.depth = depth;
-  AsyncRequests::GetInstance()->PushEvent(PokeDepthOnGPU, &poke, sizeof(poke));
+  async_requests_push(PokeDepthOnGPU, &poke, sizeof(poke));
 }

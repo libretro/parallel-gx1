@@ -450,7 +450,7 @@ static void fifo_gpu_loop_step(void* user)
   }
 
   /* what the CPU thread asked */
-  AsyncRequests::GetInstance()->PullEvents();
+  async_requests_pull();
 
   /* nothing while paused */
   if (!fifo_emu_running(fifo))
@@ -519,7 +519,7 @@ static void fifo_gpu_loop_step(void* user)
 
       /* Dual core, this must run in the loop: otherwise a swap or EFB access asked for stays
        * asked, and the CPU thread waits for it. */
-      AsyncRequests::GetInstance()->PullEvents();
+      async_requests_pull();
     }
 
     /* the rest of the GPU's time skipped where the FIFO is empty */

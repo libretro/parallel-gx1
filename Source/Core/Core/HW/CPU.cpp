@@ -229,7 +229,7 @@ void CPUManager::RunSingleFrame()
 
   power_pc.RunLoop();
 
-  AsyncRequests::GetInstance()->PullEvents();
+  async_requests_pull();
 }
 
 void CPUManager::RunAdjacentSystems(bool running)

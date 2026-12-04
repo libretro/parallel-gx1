@@ -1,119 +1,45 @@
-// Copyright 2015 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2015 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef VIDEOCOMMON_ASYNC_REQUESTS_H
+#define VIDEOCOMMON_ASYNC_REQUESTS_H
 
-#include <cstddef>
-#include <cstring>
+#include <stddef.h>
 
-#include <retro_atomic.h>
-#include <retro_waitable_spsc.h>
-#include <rthreads/retro_eventcount.h>
+#include <boolean.h>
+#include <retro_common_api.h>
 
-struct EfbPokeData;
-class PointerWrap;
+RETRO_BEGIN_DECLS
 
-// Requests from the CPU thread to the video thread. The CPU thread is the only producer and the
-// video thread the only consumer, so the requests travel through a lock-free SPSC ring as
-// pointers: a blocking request lives on the caller's stack and allocates nothing.
-class AsyncRequests
-{
-public:
-  typedef void (*Function)(void* data);
+/* Requests from the CPU thread to the video thread. The CPU thread is the only producer and the
+ * video thread the only consumer, so the requests travel through a lock-free SPSC ring as
+ * pointers: a blocking request lives on the caller's stack, and one that does not is built in a
+ * slot taken in turn, so nothing is allocated. In passthrough, while one thread is both, a
+ * request runs where it is made. */
 
-  AsyncRequests();
-  ~AsyncRequests();
+typedef void (*async_request_fn)(void* data);
 
-  // Called from the Video thread.
-  void PullEvents();
+/* With the core, before anything else here, and gone with it */
+void async_requests_init(void);
+void async_requests_free(void);
 
-  // The following are called from the CPU thread.
+/* Called by the video thread before it runs what it took, and by the CPU thread after it made
+ * a request, to wake the video thread */
+void async_requests_set_hooks(void (*before_pull)(void), void (*after_submit)(void));
 
-  // Runs fn on a copy of the size bytes at payload, without waiting for it.
-  void PushEvent(Function fn, const void* payload, size_t size)
-  {
-    if (m_passthrough)
-    {
-      fn(const_cast<void*>(payload));
-      return;
-    }
-    Slot* const slot = NextSlot();
-    if (size)
-      std::memcpy(slot->payload.bytes, payload, size);
-    slot->request.fn = fn;
-    slot->request.data = slot->payload.bytes;
-    slot->request.done = nullptr;
-    Submit(&slot->request);
-  }
+/* The video thread: runs what was asked */
+void async_requests_pull(void);
 
-  // Runs fn(user) and waits for it to return; fn hands back any result through user.
-  void PushBlockingEvent(Function fn, void* user)
-  {
-    if (m_passthrough)
-    {
-      fn(user);
-      return;
-    }
-    retro_atomic_int_t done;
-    Request request;
-    retro_atomic_int_init(&done, 0);
-    request.fn = fn;
-    request.data = user;
-    request.done = &done;
-    Submit(&request);
-    WaitDone(&done);
-  }
+/* The CPU thread: runs fn on a copy of the size bytes at payload, without waiting for it */
+void async_requests_push(async_request_fn fn, const void* payload, size_t size);
 
-  // Not thread-safe. Only set during initialization.
-  void SetPassthrough(bool enable);
+/* The CPU thread: runs fn(user) and waits for it to return; fn hands back any result through
+ * user */
+void async_requests_push_blocking(async_request_fn fn, void* user);
 
-  static AsyncRequests* GetInstance() { return &s_singleton; }
+/* Only while the threads are being set up */
+void async_requests_set_passthrough(bool enable);
 
-private:
-  struct Request
-  {
-    Function fn;
-    void* data;
-    retro_atomic_int_t* done;  // set by a blocking request: the caller waits on it
-  };
+RETRO_END_DECLS
 
-  /* Events are built in slots taken in turn, never on the heap: at most
-   * QUEUE_REQUESTS wait in the ring and one runs, so a slot comes round
-   * again only once the event built in it is done. */
-  enum
-  {
-    QUEUE_REQUESTS = 1024,
-    SLOT_COUNT = 2048,
-    SLOT_PAYLOAD = 40
-  };
-
-  struct Slot
-  {
-    Request request;
-    union
-    {
-      unsigned long long align;
-      double align_double;
-      void* align_pointer;
-      unsigned char bytes[SLOT_PAYLOAD];
-    } payload;
-  };
-
-  Slot* NextSlot()
-  {
-    Slot* const slot = &m_slots[m_next_slot & (SLOT_COUNT - 1)];
-    m_next_slot++;
-    return slot;
-  }
-
-  void Submit(Request* request);
-  void WaitDone(retro_atomic_int_t* done);
-
-  static AsyncRequests s_singleton;
-
-  Slot m_slots[SLOT_COUNT];
-  unsigned m_next_slot = 0;
-  retro_waitable_spsc_t m_queue;
-  retro_eventcount_t m_completed;
-  bool m_passthrough = true;
-};
+#endif

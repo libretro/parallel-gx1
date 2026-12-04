@@ -391,6 +391,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Common/ObjectPool.c \
 	$(CORE_DIR)/Source/Core/Common/Quiesce.c \
 	$(CORE_DIR)/Source/Core/Common/StringSet.c \
+	$(CORE_DIR)/Source/Core/VideoCommon/AsyncRequests.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/GpuLoop.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/IndexGenerator.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/ShaderArena.c \
@@ -474,8 +475,7 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/VideoCommon/Assets/DirectFilesystemAssetLibrary.cpp \
 	$(CORE_DIR)/Source/Core/VideoCommon/Assets/TextureAsset.cpp \
 	$(CORE_DIR)/Source/Core/VideoCommon/Assets/TextureAssetUtils.cpp \
-	$(CORE_DIR)/Source/Core/VideoCommon/AsyncRequests.cpp \
-	$(CORE_DIR)/Source/Core/VideoCommon/AsyncShaderCompiler.cpp \
+		$(CORE_DIR)/Source/Core/VideoCommon/AsyncShaderCompiler.cpp \
 	$(CORE_DIR)/Source/Core/VideoCommon/BoundingBox.cpp \
 	$(CORE_DIR)/Source/Core/VideoCommon/BPFunctions.cpp \
 	$(CORE_DIR)/Source/Core/VideoCommon/BPMemory.cpp \

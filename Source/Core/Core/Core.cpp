@@ -338,12 +338,12 @@ static bool InitializeVideoThreads(Core::System& system)
   {
     // The frontend runs the GPU loop on its own thread; all that is left here is to make sure
     // that loop is told to stop.
-    AsyncRequests::GetInstance()->SetPassthrough(false);
+    async_requests_set_passthrough(false);
     return true;
   }
 
   DeclareAsGPUThread();
-  AsyncRequests::GetInstance()->SetPassthrough(true);
+  async_requests_set_passthrough(true);
   return false;
 }
 

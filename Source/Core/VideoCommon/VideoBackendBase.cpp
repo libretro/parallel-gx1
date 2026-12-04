@@ -152,7 +152,7 @@ void VideoBackendBase::Video_OutputXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride
     swap.fb_stride = fb_stride;
     swap.fb_height = fb_height;
     swap.ticks = ticks;
-    AsyncRequests::GetInstance()->PushEvent(ViSwapOnGPU, &swap, sizeof(swap));
+    async_requests_push(ViSwapOnGPU, &swap, sizeof(swap));
   }
 
   // Inform the Presenter of the next estimated swap time.
@@ -163,7 +163,7 @@ void VideoBackendBase::Video_OutputXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride
 
   const u64 next_swap_estimated_ticks =
       ticks + (system.GetSystemTimers().GetTicksPerSecond() * refresh_rate_den / refresh_rate_num);
-  AsyncRequests::GetInstance()->PushEvent(SetNextSwapOnGPU, &next_swap_estimated_ticks,
+  async_requests_push(SetNextSwapOnGPU, &next_swap_estimated_ticks,
                                           sizeof(next_swap_estimated_ticks));
 }
 
@@ -179,7 +179,7 @@ u32 VideoBackendBase::Video_GetQueryResult(PerfQueryType type)
 
   if (!g_perf_query->IsFlushed())
   {
-    AsyncRequests::GetInstance()->PushBlockingEvent(FlushPerfQueryOnGPU, nullptr);
+    async_requests_push_blocking(FlushPerfQueryOnGPU, nullptr);
   }
 
   return g_perf_query->GetQueryResult(type);
@@ -215,7 +215,7 @@ u16 VideoBackendBase::Video_GetBoundingBox(int index)
 
   BoundingBoxRead read;
   read.index = index;
-  AsyncRequests::GetInstance()->PushBlockingEvent(ReadBoundingBoxOnGPU, &read);
+  async_requests_push_blocking(ReadBoundingBoxOnGPU, &read);
   return read.value;
 }
 
@@ -367,7 +367,7 @@ void VideoBackendBase::DoState(PointerWrap& p)
     return;
   }
 
-  AsyncRequests::GetInstance()->PushBlockingEvent(DoStateOnGPU, &p);
+  async_requests_push_blocking(DoStateOnGPU, &p);
 }
 
 bool VideoBackendBase::InitializeShared(AbstractGfx* gfx,

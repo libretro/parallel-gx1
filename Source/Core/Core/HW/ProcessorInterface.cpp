@@ -135,7 +135,7 @@ void ProcessorInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
                      // NOTE: GPFifo::ResetGatherPipe() only affects
                      // CPU state, so we can call it directly
 
-                     AsyncRequests::GetInstance()->PushEvent(ResetVideoBufferOnGPU, nullptr, 0);
+                     async_requests_push(ResetVideoBufferOnGPU, nullptr, 0);
                    }
                  }));
 

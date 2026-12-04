@@ -194,8 +194,23 @@ cb(RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO, (void*)subsystems);
   Libretro::Options::SetVariables();
 }
 
+/* The video thread, before it runs what the CPU thread asked: what was drawn goes first */
+static void FlushBeforeRequests(void)
+{
+  g_vertex_manager->Flush();
+}
+
+/* The CPU thread, after it asked something of the video thread */
+static void WakeForRequest(void)
+{
+  fifo_run_gpu(&Core::System::GetInstance().GetFifo());
+}
+
 void retro_init(void)
 {
+  async_requests_init();
+  async_requests_set_hooks(FlushBeforeRequests, WakeForRequest);
+
   uint64_t serialization_quirks = RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE;
   Libretro::environ_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &serialization_quirks);
 
@@ -215,6 +230,7 @@ void retro_deinit(void)
   parallel_for_deinit();
   http_service_deinit();
   Libretro::Options::FreePatchOptions();
+  async_requests_free();
 #ifdef PERF_TEST
   if (perf_cb.perf_log)
     perf_cb.perf_log();
@@ -746,17 +762,15 @@ size_t retro_serialize_size(void)
 
   Libretro::FinishFieldInFlight();
 
-  AsyncRequests* ar = AsyncRequests::GetInstance();
-
   if (system.IsDualCoreMode())
-    ar->SetPassthrough(true);
+    async_requests_set_passthrough(true);
 
   Libretro::Video::D3D11Lock();
   Core::RunOnCPUThread(Core::System::GetInstance(), MeasureState, &size);
   Libretro::Video::D3D11Unlock();
 
   if (system.IsDualCoreMode())
-    ar->SetPassthrough(false);
+    async_requests_set_passthrough(false);
   Libretro::ResumeAfterField();
 
   return size;
@@ -772,10 +786,8 @@ bool retro_serialize(void* data, size_t size)
 
   Libretro::FinishFieldInFlight();
 
-  AsyncRequests* ar = AsyncRequests::GetInstance();
-
   if (system.IsDualCoreMode())
-    ar->SetPassthrough(true);
+    async_requests_set_passthrough(true);
 
   const bool was_cpu = Core::IsCPUThread();
   if (!was_cpu)
@@ -793,7 +805,7 @@ bool retro_serialize(void* data, size_t size)
     Core::UndeclareAsCPUThread();
 
   if (system.IsDualCoreMode())
-    ar->SetPassthrough(false);
+    async_requests_set_passthrough(false);
   Libretro::ResumeAfterField();
 
   return true;
@@ -809,10 +821,8 @@ bool retro_unserialize(const void* data, size_t size)
 
   Libretro::FinishFieldInFlight();
 
-  AsyncRequests* ar = AsyncRequests::GetInstance();
-
   if (system.IsDualCoreMode())
-    ar->SetPassthrough(true);
+    async_requests_set_passthrough(true);
 
   const bool was_cpu = Core::IsCPUThread();
   if (!was_cpu)
@@ -830,7 +840,7 @@ bool retro_unserialize(const void* data, size_t size)
     Core::UndeclareAsCPUThread();
 
   if (system.IsDualCoreMode())
-    ar->SetPassthrough(false);
+    async_requests_set_passthrough(false);
   Libretro::ResumeAfterField();
 
   return true;
