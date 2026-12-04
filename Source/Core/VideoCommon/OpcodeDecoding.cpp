@@ -21,230 +21,240 @@
 #include "VideoCommon/BPMemory.h"
 #include "VideoCommon/CPMemory.h"
 #include "VideoCommon/CommandProcessor.h"
-#include "VideoCommon/DataReader.h"
 #include "VideoCommon/Fifo.h"
 #include "VideoCommon/VertexLoaderBase.h"
 #include "VideoCommon/VertexLoaderManager.h"
 #include "VideoCommon/XFMemory.h"
 #include "VideoCommon/XFStateManager.h"
 
-namespace OpcodeDecoder
+typedef struct opcode_run
 {
-template <bool is_preprocess>
-class RunCallback final : public Callback
+  u32 cycles;
+  bool in_display_list;
+} opcode_run_t;
+
+static u32 opcode_run_main(const u8* data, u32 available, opcode_run_t* run);
+static u32 opcode_run_preprocess(const u8* data, u32 available, opcode_run_t* run);
+
+static DOLPHIN_FORCE_INLINE void opcode_cp(u8 command, u32 value, bool preprocess)
 {
-public:
-  OPCODE_CALLBACK(void OnXF(u16 address, u8 count, const u8* data))
+  const u8 sub_command = command & CP_COMMAND_MASK;
+  if (!preprocess)
   {
-    m_cycles += 18 + 6 * count;
-
-    if constexpr (!is_preprocess)
+    if (sub_command == MATINDEX_A)
     {
-      LoadXFReg(address, count, data);
+      VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
+      Core::System::GetInstance().GetXFStateManager().SetTexMatrixChangedA(value);
     }
-  }
-  OPCODE_CALLBACK(void OnCP(u8 command, u32 value))
-  {
-    m_cycles += 12;
-    const u8 sub_command = command & CP_COMMAND_MASK;
-    if constexpr (!is_preprocess)
+    else if (sub_command == MATINDEX_B)
     {
-      if (sub_command == MATINDEX_A)
-      {
-        VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
-        auto& system = Core::System::GetInstance();
-        system.GetXFStateManager().SetTexMatrixChangedA(value);
-      }
-      else if (sub_command == MATINDEX_B)
-      {
-        VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
-        auto& system = Core::System::GetInstance();
-        system.GetXFStateManager().SetTexMatrixChangedB(value);
-      }
-      else if (sub_command == VCD_LO || sub_command == VCD_HI)
-      {
-        VertexLoaderManager::g_main_vat_dirty = BitSet8::AllTrue(CP_NUM_VAT_REG);
-        VertexLoaderManager::g_bases_dirty = true;
-        VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
-      }
-      else if (sub_command == CP_VAT_REG_A || sub_command == CP_VAT_REG_B ||
-               sub_command == CP_VAT_REG_C)
-      {
-        VertexLoaderManager::g_main_vat_dirty[command & CP_VAT_MASK] = true;
-        VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
-      }
-      else if (sub_command == ARRAY_BASE)
-      {
-        VertexLoaderManager::g_bases_dirty = true;
-      }
+      VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
+      Core::System::GetInstance().GetXFStateManager().SetTexMatrixChangedB(value);
     }
-    else if constexpr (is_preprocess)
+    else if (sub_command == VCD_LO || sub_command == VCD_HI)
     {
-      if (sub_command == VCD_LO || sub_command == VCD_HI)
-      {
-        VertexLoaderManager::g_preprocess_vat_dirty = BitSet8::AllTrue(CP_NUM_VAT_REG);
-      }
-      else if (sub_command == CP_VAT_REG_A || sub_command == CP_VAT_REG_B ||
-               sub_command == CP_VAT_REG_C)
-      {
-        VertexLoaderManager::g_preprocess_vat_dirty[command & CP_VAT_MASK] = true;
-      }
+      VertexLoaderManager::g_main_vat_dirty = BitSet8::AllTrue(CP_NUM_VAT_REG);
+      VertexLoaderManager::g_bases_dirty = true;
+      VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
     }
-    GetCPState().LoadCPReg(command, value);
-  }
-  OPCODE_CALLBACK(void OnBP(u8 command, u32 value))
-  {
-    m_cycles += 12;
-
-    if constexpr (is_preprocess)
+    else if (sub_command == CP_VAT_REG_A || sub_command == CP_VAT_REG_B ||
+             sub_command == CP_VAT_REG_C)
     {
-      LoadBPRegPreprocess(command, value, m_cycles);
+      VertexLoaderManager::g_main_vat_dirty[command & CP_VAT_MASK] = true;
+      VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
     }
-    else
+    else if (sub_command == ARRAY_BASE)
     {
-      LoadBPReg(command, value, m_cycles);
+      VertexLoaderManager::g_bases_dirty = true;
     }
+    g_main_cp_state.LoadCPReg(command, value);
   }
-  OPCODE_CALLBACK(void OnIndexedLoad(CPArray array, u32 index, u16 address, u8 size))
+  else
   {
-    m_cycles += 6;
-
-    if constexpr (is_preprocess)
-      PreprocessIndexedXF(array, index, address, size);
-    else
-      LoadIndexedXF(array, index, address, size);
-  }
-  OPCODE_CALLBACK(void OnPrimitiveCommand(OpcodeDecoder::Primitive primitive, u8 vat,
-                                          u32 vertex_size, u16 num_vertices, const u8* vertex_data))
-  {
-    // load vertices
-    const u32 size = vertex_size * num_vertices;
-
-    const u32 bytes =
-        VertexLoaderManager::RunVertices<is_preprocess>(vat, primitive, num_vertices, vertex_data);
-
-    ASSERT(bytes == size);
-
-    // 4 GPU ticks per vertex, 3 CPU ticks per GPU tick
-    m_cycles += num_vertices * 4 * 3 + 6;
-  }
-  // This can't be inlined since it calls Run, which makes it recursive
-  // m_in_display_list prevents it from actually recursing infinitely, but there's no real benefit
-  // to inlining Run for the display list directly.
-  OPCODE_CALLBACK_NOINLINE(void OnDisplayList(u32 address, u32 size))
-  {
-    m_cycles += 6;
-
-    if (m_in_display_list)
+    if (sub_command == VCD_LO || sub_command == VCD_HI)
     {
-      WARN_LOG(VIDEO, "recursive display list detected");
+      VertexLoaderManager::g_preprocess_vat_dirty = BitSet8::AllTrue(CP_NUM_VAT_REG);
     }
-    else
+    else if (sub_command == CP_VAT_REG_A || sub_command == CP_VAT_REG_B ||
+             sub_command == CP_VAT_REG_C)
     {
-      m_in_display_list = true;
-
-      auto& system = Core::System::GetInstance();
-
-      if constexpr (is_preprocess)
-      {
-        auto& memory = system.GetMemory();
-        const u8* const start_address = memory.GetPointerForRange(address, size);
-
-        fifo_push_aux_buffer(&system.GetFifo(), start_address, size);
-
-        if (start_address != nullptr)
-        {
-          Run(start_address, size, *this);
-        }
-      }
-      else
-      {
-        const u8* start_address;
-
-        fifo_manager_t* const fifo = &system.GetFifo();
-        if (fifo_use_deterministic_gpu_thread(fifo))
-        {
-          start_address = static_cast<u8*>(fifo_pop_aux_buffer(fifo, size));
-        }
-        else
-        {
-          auto& memory = system.GetMemory();
-          start_address = memory.GetPointerForRange(address, size);
-        }
-
-        // Avoid the crash if memory.GetPointerForRange failed ..
-        if (start_address != nullptr)
-        {
-          Run(start_address, size, *this);
-        }
-      }
-
-      m_in_display_list = false;
+      VertexLoaderManager::g_preprocess_vat_dirty[command & CP_VAT_MASK] = true;
     }
+    g_preprocess_cp_state.LoadCPReg(command, value);
   }
-  OPCODE_CALLBACK(void OnNop(u32 count))
-  {
-    m_cycles += 6 * count;  // Hm, this means that we scan over nop streams pretty slowly...
-  }
-  OPCODE_CALLBACK(void OnUnknown(u8 opcode, const u8* data))
-  {
-    if (static_cast<Opcode>(opcode) == Opcode::GX_CMD_UNKNOWN_METRICS)
-    {
-      // 'Zelda Four Swords' calls it and checks the metrics registers after that
-      m_cycles += 6;
-      DEBUG_LOG(VIDEO, "GX 0x44");
-    }
-    else if (static_cast<Opcode>(opcode) == Opcode::GX_CMD_INVL_VC)
-    {
-      // Invalidate Vertex Cache
-      m_cycles += 6;
-      DEBUG_LOG(VIDEO, "Invalidate (vertex cache?)");
-    }
-    else
-    {
-      auto& system = Core::System::GetInstance();
-      cp_handle_unknown_opcode(&system.GetCommandProcessor(), opcode, data, is_preprocess);
-      m_cycles += 1;
-    }
-  }
-
-  OPCODE_CALLBACK(void OnCommand(const u8* data, u32 size))
-  {
-    ASSERT(size >= 1);
-  }
-
-  OPCODE_CALLBACK(CPState& GetCPState())
-  {
-    if constexpr (is_preprocess)
-      return g_preprocess_cp_state;
-    else
-      return g_main_cp_state;
-  }
-
-  OPCODE_CALLBACK(u32 GetVertexSize(u8 vat))
-  {
-    VertexLoaderBase* loader = VertexLoaderManager::RefreshLoader<is_preprocess>(vat);
-    return loader->m_vertex_size;
-  }
-
-  u32 m_cycles = 0;
-  bool m_in_display_list = false;
-};
-
-template <bool is_preprocess>
-u8* RunFifo(DataReader src, u32* cycles)
-{
-  using CallbackT = RunCallback<is_preprocess>;
-  auto callback = CallbackT{};
-  u32 size = Run(src.GetPointer(), static_cast<u32>(src.size()), callback);
-
-  if (cycles != nullptr)
-    *cycles = callback.m_cycles;
-
-  src.Skip(size);
-  return src.GetPointer();
 }
 
-template u8* RunFifo<true>(DataReader src, u32* cycles);
-template u8* RunFifo<false>(DataReader src, u32* cycles);
-}  // namespace OpcodeDecoder
+/* Not inlined: it runs the list's commands, which may call another */
+static void opcode_display_list(u32 address, u32 size, bool preprocess, opcode_run_t* run)
+{
+  Core::System& system = Core::System::GetInstance();
+  const u8* start_address;
+
+  if (run->in_display_list)
+  {
+    WARN_LOG(VIDEO, "recursive display list detected");
+    return;
+  }
+  run->in_display_list = true;
+
+  if (preprocess)
+  {
+    start_address = system.GetMemory().GetPointerForRange(address, size);
+    fifo_push_aux_buffer(&system.GetFifo(), start_address, size);
+    if (start_address)
+      opcode_run_preprocess(start_address, size, run);
+  }
+  else
+  {
+    fifo_manager_t* const fifo = &system.GetFifo();
+    if (fifo_use_deterministic_gpu_thread(fifo))
+      start_address = (const u8*)fifo_pop_aux_buffer(fifo, size);
+    else
+      start_address = system.GetMemory().GetPointerForRange(address, size);
+    /* the range may not be in memory */
+    if (start_address)
+      opcode_run_main(start_address, size, run);
+  }
+
+  run->in_display_list = false;
+}
+
+static void opcode_unknown(u8 opcode, const u8* data, bool preprocess, opcode_run_t* run)
+{
+  if (opcode == GX_CMD_UNKNOWN_METRICS)
+  {
+    /* one game calls it and checks the metrics registers after */
+    run->cycles += 6;
+    DEBUG_LOG(VIDEO, "GX 0x44");
+  }
+  else if (opcode == GX_CMD_INVL_VC)
+  {
+    /* invalidates the vertex cache */
+    run->cycles += 6;
+    DEBUG_LOG(VIDEO, "Invalidate (vertex cache?)");
+  }
+  else
+  {
+    cp_handle_unknown_opcode(&Core::System::GetInstance().GetCommandProcessor(), opcode, data,
+                             preprocess);
+    run->cycles += 1;
+  }
+}
+
+/* The commands from @data, @available bytes there, as far as whole ones go: how many bytes they
+ * were. @preprocess is a constant in each caller. */
+static DOLPHIN_FORCE_INLINE u32 opcode_run_body(const u8* data, u32 available, bool preprocess,
+                                                opcode_run_t* run)
+{
+  u32 size = 0;
+  while (size < available)
+  {
+    opcode_command_t cmd;
+    u32 command_size = opcode_parse(&data[size], available - size, &cmd);
+    if (command_size == 0)
+      break;
+
+    switch (cmd.kind)
+    {
+    case OPCODE_NOP:
+      /* nop streams are scanned over slowly */
+      run->cycles += 6 * cmd.count;
+      break;
+
+    case OPCODE_CP:
+      run->cycles += 12;
+      opcode_cp(cmd.sub_command, cmd.value, preprocess);
+      break;
+
+    case OPCODE_XF:
+      run->cycles += 18 + 6 * cmd.count;
+      if (!preprocess)
+        LoadXFReg(cmd.address, (u8)cmd.count, cmd.data);
+      break;
+
+    case OPCODE_INDEXED:
+      run->cycles += 6;
+      if (preprocess)
+        PreprocessIndexedXF((CPArray)cmd.array, cmd.index, cmd.address, (u8)cmd.count);
+      else
+        LoadIndexedXF((CPArray)cmd.array, cmd.index, cmd.address, (u8)cmd.count);
+      break;
+
+    case OPCODE_DISPLAY_LIST:
+      run->cycles += 6;
+      opcode_display_list(cmd.value, cmd.count, preprocess, run);
+      break;
+
+    case OPCODE_BP:
+      run->cycles += 12;
+      if (preprocess)
+        LoadBPRegPreprocess(cmd.sub_command, cmd.value, run->cycles);
+      else
+        LoadBPReg(cmd.sub_command, cmd.value, run->cycles);
+      break;
+
+    case OPCODE_PRIMITIVE:
+    {
+      const VertexLoaderBase* const loader =
+          preprocess ? VertexLoaderManager::RefreshLoader<true>(cmd.sub_command) :
+                       VertexLoaderManager::RefreshLoader<false>(cmd.sub_command);
+      const u32 vertex_size = loader->m_vertex_size;
+      const u32 vertices_size = cmd.count * vertex_size;
+      const OpcodeDecoder::Primitive primitive = (OpcodeDecoder::Primitive)cmd.primitive;
+      u32 bytes;
+      if (available - size < command_size + vertices_size)
+        return size;
+      bytes = preprocess ?
+                  VertexLoaderManager::RunVertices<true>(cmd.sub_command, primitive, cmd.count,
+                                                         cmd.data) :
+                  VertexLoaderManager::RunVertices<false>(cmd.sub_command, primitive, cmd.count,
+                                                          cmd.data);
+      ASSERT(bytes == vertices_size);
+      (void)bytes;
+      command_size += vertices_size;
+      /* 4 GPU ticks per vertex, 3 CPU ticks per GPU tick */
+      run->cycles += cmd.count * 4 * 3 + 6;
+      break;
+    }
+
+    case OPCODE_UNKNOWN:
+      opcode_unknown(cmd.sub_command, cmd.data, preprocess, run);
+      break;
+    }
+
+    size += command_size;
+  }
+  return size;
+}
+
+static u32 opcode_run_main(const u8* data, u32 available, opcode_run_t* run)
+{
+  return opcode_run_body(data, available, false, run);
+}
+
+static u32 opcode_run_preprocess(const u8* data, u32 available, opcode_run_t* run)
+{
+  return opcode_run_body(data, available, true, run);
+}
+
+u8* opcode_decoder_run_fifo(u8* src, u8* end, u32* cycles)
+{
+  opcode_run_t run;
+  u32 size;
+  run.cycles = 0;
+  run.in_display_list = false;
+  size = opcode_run_main(src, (u32)(end - src), &run);
+  if (cycles)
+    *cycles = run.cycles;
+  return src + size;
+}
+
+u8* opcode_decoder_preprocess_fifo(u8* src, u8* end)
+{
+  opcode_run_t run;
+  u32 size;
+  run.cycles = 0;
+  run.in_display_list = false;
+  size = opcode_run_preprocess(src, (u32)(end - src), &run);
+  return src + size;
+}

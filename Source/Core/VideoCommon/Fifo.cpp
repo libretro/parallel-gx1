@@ -25,7 +25,6 @@
 #include "VideoCommon/AsyncRequests.h"
 #include "VideoCommon/CPMemory.h"
 #include "VideoCommon/CommandProcessor.h"
-#include "VideoCommon/DataReader.h"
 #include "VideoCommon/FramebufferManager.h"
 #include "VideoCommon/OpcodeDecoding.h"
 #include "VideoCommon/VertexLoaderManager.h"
@@ -420,8 +419,8 @@ static void fifo_read_data_on_cpu(fifo_manager_t* fifo, u32 read_ptr)
     }
   }
   fifo->system->GetMemory().CopyFromEmu(write_ptr, read_ptr, GPFifo::GATHER_PIPE_SIZE);
-  fifo->video_buffer_pp_read_ptr = OpcodeDecoder::RunFifo<true>(
-      DataReader(fifo->video_buffer_pp_read_ptr, write_ptr + GPFifo::GATHER_PIPE_SIZE), NULL);
+  fifo->video_buffer_pp_read_ptr = opcode_decoder_preprocess_fifo(
+      fifo->video_buffer_pp_read_ptr, write_ptr + GPFifo::GATHER_PIPE_SIZE);
   /* the GPU loop polls it */
   fifo_set_write_ptr(fifo, write_ptr + GPFifo::GATHER_PIPE_SIZE);
 }
@@ -465,7 +464,7 @@ static void fifo_gpu_loop_step(void* user)
     if (write_ptr > seen_ptr)
     {
       fifo->video_buffer_read_ptr =
-          OpcodeDecoder::RunFifo(DataReader(fifo->video_buffer_read_ptr, write_ptr), NULL);
+          opcode_decoder_run_fifo(fifo->video_buffer_read_ptr, write_ptr, NULL);
       fifo_set_seen_ptr(fifo, write_ptr);
     }
     return;
@@ -494,8 +493,8 @@ static void fifo_gpu_loop_step(void* user)
       read_ptr = fifo_read_data(fifo, read_ptr, blocks);
 
       write_ptr = fifo_write_ptr(fifo);
-      fifo->video_buffer_read_ptr = OpcodeDecoder::RunFifo(
-          DataReader(fifo->video_buffer_read_ptr, write_ptr), &cycles_executed);
+      fifo->video_buffer_read_ptr =
+          opcode_decoder_run_fifo(fifo->video_buffer_read_ptr, write_ptr, &cycles_executed);
 
       cp_store_reg(&cp_fifo.CPReadPointer, read_ptr);
       retro_atomic_fetch_add_seq_cst_int(&cp_fifo.CPReadWriteDistance,
@@ -661,8 +660,8 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
         reset_simd_state = true;
       }
       fifo_read_data(fifo, cp_load_reg(&cp_fifo.CPReadPointer), 1);
-      fifo->video_buffer_read_ptr = OpcodeDecoder::RunFifo(
-          DataReader(fifo->video_buffer_read_ptr, fifo_write_ptr(fifo)), &cycles);
+      fifo->video_buffer_read_ptr =
+          opcode_decoder_run_fifo(fifo->video_buffer_read_ptr, fifo_write_ptr(fifo), &cycles);
       available_ticks -= cycles;
     }
 

@@ -28,6 +28,8 @@
 #include "Core/System.h"
 #include "VideoCommon/BPMemory.h"
 #include "VideoCommon/CommandProcessor.h"
+#include "VideoCommon/OpcodeDecoding.h"
+#include "VideoCommon/VertexLoaderBase.h"
 #include "VideoCommon/VideoCommon.h"
 
 // We need to include TextureDecoder.h for the texMem array.
@@ -55,139 +57,124 @@ bool AnalyzedFrameInfo::AddPart(FramePartType type, u32 start, u32 end, const CP
   return true;
 }
 
-namespace
+/* Where a frame's commands change from state to primitive data and back, and its EFB copies:
+ * the parts it is played back in */
+typedef struct fifo_playback_analyzer
 {
-class FifoPlaybackAnalyzer final : public OpcodeDecoder::Callback
+  bool start_of_primitives;
+  bool end_of_primitives;
+  bool efb_copy;
+  bool was_primitive;
+  CPState cpmem;
+} fifo_playback_analyzer_t;
+
+/* One command: its size, 0 where it is not all there */
+static u32 AnalyzeCommand(fifo_playback_analyzer_t* analyzer, const u8* data, u32 available)
 {
-public:
-  // frame_info holds one zeroed entry per frame of file
-  static void AnalyzeFrames(FifoDataFile* file, AnalyzedFrameInfo* frame_info);
+  opcode_command_t cmd;
+  bool is_primitive = false, is_copy = false, is_nop = false;
+  u32 size = opcode_parse(data, available, &cmd);
+  if (size == 0)
+    return 0;
 
-  explicit FifoPlaybackAnalyzer(const u32* cpmem) : m_cpmem(cpmem) {}
-
-  OPCODE_CALLBACK(void OnXF(u16 address, u8 count, const u8* data)) {}
-  OPCODE_CALLBACK(void OnCP(u8 command, u32 value)) { GetCPState().LoadCPReg(command, value); }
-  OPCODE_CALLBACK(void OnBP(u8 command, u32 value));
-  OPCODE_CALLBACK(void OnIndexedLoad(CPArray array, u32 index, u16 address, u8 size)) {}
-  OPCODE_CALLBACK(void OnPrimitiveCommand(OpcodeDecoder::Primitive primitive, u8 vat,
-                                          u32 vertex_size, u16 num_vertices,
-                                          const u8* vertex_data));
-  OPCODE_CALLBACK(void OnDisplayList(u32 address, u32 size)) {}
-  OPCODE_CALLBACK(void OnNop(u32 count));
-  OPCODE_CALLBACK(void OnUnknown(u8 opcode, const u8* data)) {}
-
-  OPCODE_CALLBACK(void OnCommand(const u8* data, u32 size));
-
-  OPCODE_CALLBACK(CPState& GetCPState()) { return m_cpmem; }
-  OPCODE_CALLBACK(u32 GetVertexSize(u8 vat))
+  switch (cmd.kind)
   {
-    return VertexLoaderBase::GetVertexSize(m_cpmem.vtx_desc, m_cpmem.vtx_attr[vat]);
+  case OPCODE_CP:
+    analyzer->cpmem.LoadCPReg(cmd.sub_command, cmd.value);
+    break;
+  case OPCODE_BP:
+    is_copy = cmd.sub_command == BPMEM_TRIGGER_EFB_COPY;
+    break;
+  case OPCODE_PRIMITIVE:
+  {
+    const u32 vertices_size =
+        cmd.count * VertexLoaderBase::GetVertexSize(analyzer->cpmem.vtx_desc,
+                                                    analyzer->cpmem.vtx_attr[cmd.sub_command]);
+    if (available - size < vertices_size)
+      return 0;
+    size += vertices_size;
+    is_primitive = true;
+    break;
+  }
+  case OPCODE_NOP:
+    is_nop = true;
+    break;
+  default:
+    break;
   }
 
-  bool m_start_of_primitives = false;
-  bool m_end_of_primitives = false;
-  bool m_efb_copy = false;
-  // Internal state, copied to above in OnCommand
-  bool m_was_primitive = false;
-  bool m_is_primitive = false;
-  bool m_is_copy = false;
-  bool m_is_nop = false;
-  CPState m_cpmem;
-};
+  analyzer->start_of_primitives = false;
+  analyzer->end_of_primitives = false;
+  analyzer->efb_copy = false;
+  if (!is_nop)
+  {
+    if (is_primitive && !analyzer->was_primitive)
+      analyzer->start_of_primitives = true;
+    else if (analyzer->was_primitive && !is_primitive)
+      analyzer->end_of_primitives = true;
+    else if (is_copy)
+      analyzer->efb_copy = true;
+    analyzer->was_primitive = is_primitive;
+  }
+  return size;
+}
 
-void FifoPlaybackAnalyzer::AnalyzeFrames(FifoDataFile* file, AnalyzedFrameInfo* frame_info)
+/* frame_info holds one zeroed entry per frame of file */
+static void AnalyzeFrames(FifoDataFile* file, AnalyzedFrameInfo* frame_info)
 {
-  FifoPlaybackAnalyzer analyzer(file->GetCPMem());
+  fifo_playback_analyzer_t analyzer;
+  u32 frame_no;
 
-  for (u32 frame_no = 0; frame_no < file->GetFrameCount(); frame_no++)
+  analyzer.start_of_primitives = false;
+  analyzer.end_of_primitives = false;
+  analyzer.efb_copy = false;
+  analyzer.was_primitive = false;
+  new (&analyzer.cpmem) CPState(file->GetCPMem());
+
+  for (frame_no = 0; frame_no < file->GetFrameCount(); frame_no++)
   {
     const FifoFrameInfo& frame = file->GetFrame(frame_no);
     AnalyzedFrameInfo& analyzed = frame_info[frame_no];
-
     u32 offset = 0;
-
     u32 part_start = 0;
     CPState cpmem;
 
     while (offset < frame.fifoDataSize)
     {
-      const u32 cmd_size = OpcodeDecoder::RunCommand(&frame.fifoData[offset],
-                                                     frame.fifoDataSize - offset, analyzer);
+      const u32 cmd_size =
+          AnalyzeCommand(&analyzer, &frame.fifoData[offset], frame.fifoDataSize - offset);
 
-      if (analyzer.m_start_of_primitives)
+      if (analyzer.start_of_primitives)
       {
-        // Start of primitive data for an object
-        analyzed.AddPart(FramePartType::Commands, part_start, offset, analyzer.m_cpmem);
+        /* the start of an object's primitive data */
+        analyzed.AddPart(FramePartType::Commands, part_start, offset, analyzer.cpmem);
         part_start = offset;
-        // Copy cpmem now, because end_of_primitives isn't triggered until the first opcode after
-        // primitive data, and the first opcode might update cpmem
-        static_assert(std::is_trivially_copyable_v<CPState>);
-        std::memcpy(static_cast<void*>(&cpmem), static_cast<const void*>(&analyzer.m_cpmem),
-                    sizeof(CPState));
+        /* copied now: the end of the primitives is only seen at the first command after them,
+         * which may change it */
+        memcpy((void*)&cpmem, (const void*)&analyzer.cpmem, sizeof(CPState));
       }
-      if (analyzer.m_end_of_primitives)
+      if (analyzer.end_of_primitives)
       {
-        // End of primitive data for an object, and thus end of the object
+        /* the end of an object's primitive data, and so of the object */
         analyzed.AddPart(FramePartType::PrimitiveData, part_start, offset, cpmem);
         part_start = offset;
       }
 
       offset += cmd_size;
 
-      if (analyzer.m_efb_copy)
+      if (analyzer.efb_copy)
       {
-        // We increase the offset beforehand, so that the trigger EFB copy command is included.
-        analyzed.AddPart(FramePartType::EFBCopy, part_start, offset, analyzer.m_cpmem);
+        /* after the offset moved on, so that the command that triggers it is in */
+        analyzed.AddPart(FramePartType::EFBCopy, part_start, offset, analyzer.cpmem);
         part_start = offset;
       }
     }
 
-    // The frame should end with an EFB copy, so part_start should have been updated to the end.
+    /* a frame ends with an EFB copy, which brought part_start to its end */
     ASSERT(part_start == frame.fifoDataSize);
     ASSERT(offset == frame.fifoDataSize);
   }
 }
-
-void FifoPlaybackAnalyzer::OnBP(u8 command, u32 value)
-{
-  if (command == BPMEM_TRIGGER_EFB_COPY)
-    m_is_copy = true;
-}
-
-void FifoPlaybackAnalyzer::OnPrimitiveCommand(OpcodeDecoder::Primitive primitive, u8 vat,
-                                              u32 vertex_size, u16 num_vertices,
-                                              const u8* vertex_data)
-{
-  m_is_primitive = true;
-}
-
-void FifoPlaybackAnalyzer::OnNop(u32 count)
-{
-  m_is_nop = true;
-}
-
-void FifoPlaybackAnalyzer::OnCommand(const u8* data, u32 size)
-{
-  m_start_of_primitives = false;
-  m_end_of_primitives = false;
-  m_efb_copy = false;
-
-  if (!m_is_nop)
-  {
-    if (m_is_primitive && !m_was_primitive)
-      m_start_of_primitives = true;
-    else if (m_was_primitive && !m_is_primitive)
-      m_end_of_primitives = true;
-    else if (m_is_copy)
-      m_efb_copy = true;
-
-    m_was_primitive = m_is_primitive;
-  }
-  m_is_primitive = false;
-  m_is_copy = false;
-  m_is_nop = false;
-}
-}  // namespace
 
 bool IsPlayingBackFifologWithBrokenEFBCopies = false;
 
@@ -233,7 +220,7 @@ bool FifoPlayer::Open(const char* filename)
       return false;
     }
     m_frame_info_count = frame_count;
-    FifoPlaybackAnalyzer::AnalyzeFrames(m_File, m_FrameInfo);
+    AnalyzeFrames(m_File, m_FrameInfo);
 
     m_FrameRangeEnd = m_File->GetFrameCount() - 1;
   }

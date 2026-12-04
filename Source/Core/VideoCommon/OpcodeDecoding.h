@@ -3,47 +3,39 @@
 
 #pragma once
 
-#include <concepts>
+/* The GX command stream: opcode_parse tells one command apart and what it holds, and
+ * opcode_decoder_run_fifo runs the FIFO's commands through it. One parser for every reader of
+ * the stream, inlined into each, so each is a switch on the opcode as the callback templates
+ * were. */
 
 #include "Common/Assert.h"
 #include "Common/CommonTypes.h"
 #include "Common/Inline.h"
 #include "Common/Swap.h"
-#include "VideoCommon/CPMemory.h"
-#include "VideoCommon/VertexLoaderBase.h"
 
-struct CPState;
-class DataReader;
+/* Opcodes */
+#define GX_NOP 0x00
+#define GX_LOAD_BP_REG 0x61
+#define GX_LOAD_CP_REG 0x08
+#define GX_LOAD_XF_REG 0x10
+#define GX_LOAD_INDX_A 0x20
+#define GX_LOAD_INDX_B 0x28
+#define GX_LOAD_INDX_C 0x30
+#define GX_LOAD_INDX_D 0x38
+#define GX_CMD_CALL_DL 0x40
+#define GX_CMD_UNKNOWN_METRICS 0x44
+#define GX_CMD_INVL_VC 0x48
+#define GX_PRIMITIVE_START 0x80
+#define GX_PRIMITIVE_END 0xbf
+
+#define GX_PRIMITIVE_MASK 0x78
+#define GX_PRIMITIVE_SHIFT 3
+#define GX_VAT_MASK 0x07
 
 namespace OpcodeDecoder
 {
-enum class Opcode
-{
-  GX_NOP = 0x00,
-
-  GX_LOAD_BP_REG = 0x61,
-  GX_LOAD_CP_REG = 0x08,
-  GX_LOAD_XF_REG = 0x10,
-  GX_LOAD_INDX_A = 0x20,
-  GX_LOAD_INDX_B = 0x28,
-  GX_LOAD_INDX_C = 0x30,
-  GX_LOAD_INDX_D = 0x38,
-
-  GX_CMD_CALL_DL = 0x40,
-  GX_CMD_UNKNOWN_METRICS = 0x44,
-  GX_CMD_INVL_VC = 0x48,
-
-  GX_PRIMITIVE_START = 0x80,
-  GX_PRIMITIVE_END = 0xbf,
-};
-
-constexpr u8 GX_PRIMITIVE_MASK = 0x78;
-constexpr u32 GX_PRIMITIVE_SHIFT = 3;
-constexpr u8 GX_VAT_MASK = 0x07;
-
-// These values are the values extracted using GX_PRIMITIVE_MASK
-// and GX_PRIMITIVE_SHIFT.
-// GX_DRAW_QUADS_2 behaves the same way as GX_DRAW_QUADS.
+// The values GX_PRIMITIVE_MASK and GX_PRIMITIVE_SHIFT extract. GX_DRAW_QUADS_2 behaves as
+// GX_DRAW_QUADS.
 enum class Primitive : u8
 {
   GX_DRAW_QUADS = 0x0,           // 0x80
@@ -55,188 +47,150 @@ enum class Primitive : u8
   GX_DRAW_LINE_STRIP = 0x6,      // 0xB0
   GX_DRAW_POINTS = 0x7           // 0xB8
 };
+}  // namespace OpcodeDecoder
 
-// The callback the Run and RunCommand functions below call. They are templates, so the compiler
-// generates a version for each callback class with its functions inlined; this base only names
-// the classes that may be passed. Each class has these, as plain members:
-//   void OnXF(u16 address, u8 count, const u8* data);  // any XF command
-//   void OnCP(u8 command, u32 value);  // any CP command; updates GetCPState() with LoadCPReg
-//   void OnBP(u8 command, u32 value);  // any BP command
-//   void OnIndexedLoad(CPArray array, u32 index, u16 address, u8 size);
-//   void OnPrimitiveCommand(Primitive primitive, u8 vat, u32 vertex_size, u16 num_vertices,
-//                           const u8* vertex_data);
-//   void OnDisplayList(u32 address, u32 size);
-//   void OnNop(u32 count);  // consecutive NOPs, merged into one call
-//   void OnUnknown(u8 opcode, const u8* data);  // an unknown or unimplemented one; data[0] is it
-//   void OnCommand(const u8* data, u32 size);  // after any of the above; data[0] is the opcode
-//   CPState& GetCPState();  // for vertex decoding; CP commands change it
-//   u32 GetVertexSize(u8 vat);
-#define OPCODE_CALLBACK(sig) DOLPHIN_FORCE_INLINE sig
-#define OPCODE_CALLBACK_NOINLINE(sig) sig
-class Callback
+/* What a command is */
+enum opcode_kind
 {
+  /* a run of NOPs: count */
+  OPCODE_NOP,
+  /* a CP register: sub_command, value */
+  OPCODE_CP,
+  /* XF registers: address, count words at data */
+  OPCODE_XF,
+  /* an indexed XF load: array (the CPArray), index, address, count */
+  OPCODE_INDEXED,
+  /* a display list: address, count bytes, both 32-byte aligned */
+  OPCODE_DISPLAY_LIST,
+  /* a BP register: sub_command, value */
+  OPCODE_BP,
+  /* a primitive: primitive, sub_command (the VAT), count vertices from data on; only its header
+   * is in the size, the reader adds count times the vertex size it finds and checks they are
+   * there */
+  OPCODE_PRIMITIVE,
+  /* an unknown or unimplemented one: sub_command is the opcode */
+  OPCODE_UNKNOWN
 };
 
-namespace detail
+typedef struct opcode_command
 {
-// Main logic; split so that the main RunCommand can call OnCommand with the returned size.
-static DOLPHIN_FORCE_INLINE u32 RunCommand(const u8* data, u32 available,
-                                           std::derived_from<Callback> auto& callback)
+  enum opcode_kind kind;
+  u8 sub_command;
+  u8 primitive;
+  u8 array;
+  u16 address;
+  u32 value;
+  u32 index;
+  u32 count;
+  const u8* data;
+} opcode_command_t;
+
+/* The command at @data, @available bytes there: its size, 0 where it is not all there yet */
+static DOLPHIN_FORCE_INLINE u32 opcode_parse(const u8* data, u32 available,
+                                             opcode_command_t* cmd)
 {
+  u8 op;
   if (available < 1)
     return 0;
 
-  const Opcode cmd = static_cast<Opcode>(data[0]);
-
-  switch (cmd)
+  op = data[0];
+  switch (op)
   {
-  case Opcode::GX_NOP:
+  case GX_NOP:
   {
     u32 count = 1;
-    while (count < available && static_cast<Opcode>(data[count]) == Opcode::GX_NOP)
+    while (count < available && data[count] == GX_NOP)
       count++;
-    callback.OnNop(count);
+    cmd->kind = OPCODE_NOP;
+    cmd->count = count;
     return count;
   }
 
-  case Opcode::GX_LOAD_CP_REG:
-  {
+  case GX_LOAD_CP_REG:
     if (available < 6)
       return 0;
-
-    const u8 cmd2 = data[1];
-    const u32 value = Common::swap32(&data[2]);
-
-    callback.OnCP(cmd2, value);
-
+    cmd->kind = OPCODE_CP;
+    cmd->sub_command = data[1];
+    cmd->value = Common::swap32(&data[2]);
     return 6;
-  }
 
-  case Opcode::GX_LOAD_XF_REG:
+  case GX_LOAD_XF_REG:
   {
+    u32 cmd2;
+    u16 stream_size_temp;
+    u32 stream_size;
     if (available < 5)
       return 0;
-
-    const u32 cmd2 = Common::swap32(&data[1]);
-    const u16 base_address = cmd2 & 0xffff;
-
-    const u16 stream_size_temp = cmd2 >> 16;
-    ASSERT_MSG(VIDEO, stream_size_temp < 16, "cmd2 = 0x%08X", static_cast<unsigned>(cmd2));
-    const u8 stream_size = (stream_size_temp & 0xf) + 1;
-
-    if (available < u32(5 + stream_size * 4))
+    cmd2 = Common::swap32(&data[1]);
+    stream_size_temp = (u16)(cmd2 >> 16);
+    ASSERT_MSG(VIDEO, stream_size_temp < 16, "cmd2 = 0x%08X", (unsigned)cmd2);
+    stream_size = (stream_size_temp & 0xf) + 1;
+    if (available < 5 + stream_size * 4)
       return 0;
-
-    callback.OnXF(base_address, stream_size, &data[5]);
-
+    cmd->kind = OPCODE_XF;
+    cmd->address = (u16)(cmd2 & 0xffff);
+    cmd->count = stream_size;
+    cmd->data = &data[5];
     return 5 + stream_size * 4;
   }
 
-  case Opcode::GX_LOAD_INDX_A:  // Used for position matrices
-  case Opcode::GX_LOAD_INDX_B:  // Used for normal matrices
-  case Opcode::GX_LOAD_INDX_C:  // Used for postmatrices
-  case Opcode::GX_LOAD_INDX_D:  // Used for lights
+  case GX_LOAD_INDX_A: /* position matrices */
+  case GX_LOAD_INDX_B: /* normal matrices */
+  case GX_LOAD_INDX_C: /* postmatrices */
+  case GX_LOAD_INDX_D: /* lights */
   {
+    u32 value;
     if (available < 5)
       return 0;
-
-    const u32 value = Common::swap32(&data[1]);
-
-    const u32 index = value >> 16;
-    const u16 address = value & 0xFFF;  // TODO: check mask
-    const u8 size = ((value >> 12) & 0xF) + 1;
-
-    // Map the command byte to its ref array.
-    // GX_LOAD_INDX_A (32 = 8*4) . CPArray::XF_A (4+8 = 12)
-    // GX_LOAD_INDX_B (40 = 8*5) . CPArray::XF_B (5+8 = 13)
-    // GX_LOAD_INDX_C (48 = 8*6) . CPArray::XF_C (6+8 = 14)
-    // GX_LOAD_INDX_D (56 = 8*7) . CPArray::XF_D (7+8 = 15)
-    const auto ref_array = static_cast<CPArray>((static_cast<u8>(cmd) / 8) + 8);
-
-    callback.OnIndexedLoad(ref_array, index, address, size);
+    value = Common::swap32(&data[1]);
+    cmd->kind = OPCODE_INDEXED;
+    /* GX_LOAD_INDX_A (8*4) is CPArray::XF_A (4+8), and so on */
+    cmd->array = (u8)(op / 8 + 8);
+    cmd->index = value >> 16;
+    cmd->address = (u16)(value & 0xFFF);
+    cmd->count = ((value >> 12) & 0xF) + 1;
     return 5;
   }
 
-  case Opcode::GX_CMD_CALL_DL:
-  {
+  case GX_CMD_CALL_DL:
     if (available < 9)
       return 0;
-
-    const u32 address = Common::swap32(&data[1]);
-    const u32 size = Common::swap32(&data[5]);
-
-    // Force 32-byte alignment for both the address and the size.
-    callback.OnDisplayList(address & ~31, size & ~31);
+    cmd->kind = OPCODE_DISPLAY_LIST;
+    cmd->value = Common::swap32(&data[1]) & ~31u;
+    cmd->count = Common::swap32(&data[5]) & ~31u;
     return 9;
-  }
 
-  case Opcode::GX_LOAD_BP_REG:
-  {
+  case GX_LOAD_BP_REG:
     if (available < 5)
       return 0;
-
-    const u8 cmd2 = data[1];
-    const u32 value = Common::swap24(&data[2]);
-
-    callback.OnBP(cmd2, value);
-
+    cmd->kind = OPCODE_BP;
+    cmd->sub_command = data[1];
+    cmd->value = Common::swap24(&data[2]);
     return 5;
-  }
 
   default:
-    if (cmd >= Opcode::GX_PRIMITIVE_START && cmd <= Opcode::GX_PRIMITIVE_END)
+    if (op >= GX_PRIMITIVE_START && op <= GX_PRIMITIVE_END)
     {
       if (available < 3)
         return 0;
-
-      const u8 cmdbyte = static_cast<u8>(cmd);
-      const OpcodeDecoder::Primitive primitive = static_cast<OpcodeDecoder::Primitive>(
-          (cmdbyte & OpcodeDecoder::GX_PRIMITIVE_MASK) >> OpcodeDecoder::GX_PRIMITIVE_SHIFT);
-      const u8 vat = cmdbyte & OpcodeDecoder::GX_VAT_MASK;
-
-      const u32 vertex_size = callback.GetVertexSize(vat);
-      const u16 num_vertices = Common::swap16(&data[1]);
-
-      if (available < 3 + num_vertices * vertex_size)
-        return 0;
-
-      callback.OnPrimitiveCommand(primitive, vat, vertex_size, num_vertices, &data[3]);
-
-      return 3 + num_vertices * vertex_size;
+      cmd->kind = OPCODE_PRIMITIVE;
+      cmd->primitive = (u8)((op & GX_PRIMITIVE_MASK) >> GX_PRIMITIVE_SHIFT);
+      cmd->sub_command = op & GX_VAT_MASK;
+      cmd->count = Common::swap16(&data[1]);
+      cmd->data = &data[3];
+      return 3;
     }
+    break;
   }
 
-  callback.OnUnknown(static_cast<u8>(cmd), data);
+  cmd->kind = OPCODE_UNKNOWN;
+  cmd->sub_command = op;
+  cmd->data = data;
   return 1;
 }
-}  // namespace detail
 
-DOLPHIN_FORCE_INLINE u32 RunCommand(const u8* data, u32 available,
-                                    std::derived_from<Callback> auto& callback)
-{
-  const u32 size = detail::RunCommand(data, available, callback);
-  if (size > 0)
-  {
-    callback.OnCommand(data, size);
-  }
-  return size;
-}
-
-DOLPHIN_FORCE_INLINE u32 Run(const u8* data, u32 available,
-                             std::derived_from<Callback> auto& callback)
-{
-  u32 size = 0;
-  while (size < available)
-  {
-    const u32 command_size = RunCommand(&data[size], available - size, callback);
-    if (command_size == 0)
-      break;
-    size += command_size;
-  }
-  return size;
-}
-
-template <bool is_preprocess = false>
-u8* RunFifo(DataReader src, u32* cycles);
-
-}  // namespace OpcodeDecoder
+/* Runs the commands from @src up to @end, as far as whole ones go; @cycles, where given, the
+ * GPU's time they took. Returns where the first one not run starts. */
+u8* opcode_decoder_run_fifo(u8* src, u8* end, u32* cycles);
+/* The deterministic GPU thread's preprocessing pass over them */
+u8* opcode_decoder_preprocess_fifo(u8* src, u8* end);
