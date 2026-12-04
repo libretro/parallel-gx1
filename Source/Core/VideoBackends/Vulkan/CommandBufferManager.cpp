@@ -43,13 +43,18 @@ bool CommandBufferManager::Initialize()
   return true;
 }
 
-static bool Reserve(void** data, u32 count, u32* capacity, size_t size)
+/* A command buffer's first room for what is destroyed after it. A savestate's load destroys the
+ * textures it replaces, some forty objects in one command buffer: from 16 the list was grown
+ * three times, in each command buffer, in play. */
+#define CLEANUP_START 256
+
+static bool Reserve(void** data, u32 count, u32* capacity, size_t size, u32 start = 16)
 {
   void* grown;
   u32 n;
   if (count < *capacity)
     return true;
-  n = *capacity ? *capacity * 2 : 16;
+  n = *capacity ? *capacity * 2 : start;
   grown = realloc(*data, static_cast<size_t>(n) * size);
   if (!grown)
     return false;
@@ -109,7 +114,7 @@ bool CommandBufferManager::CreateCommandBuffers()
   for (CmdBufferResources& resources : m_command_buffers)
   {
     if (!Reserve(reinterpret_cast<void**>(&resources.cleanup), 0, &resources.cleanup_capacity,
-                 sizeof(DeferredDestruction)))
+                 sizeof(DeferredDestruction), CLEANUP_START))
       return false;
   }
 
