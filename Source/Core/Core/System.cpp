@@ -87,7 +87,7 @@ struct System::Impl
     OwnedFifo(const OwnedFifo&) = delete;
     OwnedFifo& operator=(const OwnedFifo&) = delete;
   } m_fifo;
-  GeometryShaderManager m_geometry_shader_manager;
+  geometry_shader_manager_t m_geometry_shader_manager{};
   struct OwnedGPFifo
   {
     gp_fifo_t gp;
@@ -205,7 +205,7 @@ FifoPlayer& System::GetFifoPlayer() const
   return m_impl->m_fifo_player;
 }
 
-GeometryShaderManager& System::GetGeometryShaderManager() const
+geometry_shader_manager_t& System::GetGeometryShaderManager() const
 {
   return m_impl->m_geometry_shader_manager;
 }

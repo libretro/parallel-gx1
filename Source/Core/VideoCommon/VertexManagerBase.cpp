@@ -1030,11 +1030,11 @@ void VertexManagerBase::OnEndFrame()
 }
 
 void VertexManagerBase::RenderDrawCall(
-    PixelShaderManager& pixel_shader_manager, GeometryShaderManager& geometry_shader_manager,
+    PixelShaderManager& pixel_shader_manager, geometry_shader_manager_t& geometry_shader_manager,
     PrimitiveType primitive_type, const AbstractPipeline* current_pipeline)
 {
   // Now we can upload uniforms, as nothing else will override them.
-  geometry_shader_manager.SetConstants(primitive_type);
+  gsm_set_constants(&geometry_shader_manager, primitive_type);
   pixel_shader_manager.SetConstants();
   UploadUniforms();
 

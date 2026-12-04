@@ -7,7 +7,7 @@
 
 #include "Common/CommonTypes.h"
 
-class GeometryShaderManager;
+typedef struct geometry_shader_manager geometry_shader_manager_t;
 class Interpreter;
 class JitInterface;
 class PixelShaderManager;
@@ -146,7 +146,7 @@ public:
   ExpansionInterface::ExpansionInterfaceManager& GetExpansionInterface() const;
   fifo_manager_t& GetFifo() const;
   FifoPlayer& GetFifoPlayer() const;
-  GeometryShaderManager& GetGeometryShaderManager() const;
+  geometry_shader_manager_t& GetGeometryShaderManager() const;
   gp_fifo_t& GetGPFifo() const;
   HSP::HSPManager& GetHSP() const;
   Interpreter& GetInterpreter() const;

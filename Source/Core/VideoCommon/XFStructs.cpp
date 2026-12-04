@@ -113,7 +113,7 @@ static void XFRegWritten(Core::System& system, xf_state_t* xf_state, u32 address
       g_vertex_manager->Flush();
       xf_state->viewport_changed = true;
       system.GetPixelShaderManager().SetViewportChanged();
-      system.GetGeometryShaderManager().SetViewportChanged();
+      system.GetGeometryShaderManager().viewport_changed = true;
       break;
 
     case XFMEM_SETPROJECTION:
@@ -125,7 +125,7 @@ static void XFRegWritten(Core::System& system, xf_state_t* xf_state, u32 address
     case XFMEM_SETPROJECTION + 6:
       g_vertex_manager->Flush();
       xf_state->projection_changed = true;
-      system.GetGeometryShaderManager().SetProjectionChanged();
+      system.GetGeometryShaderManager().projection_changed = true;
       break;
 
     case XFMEM_SETNUMTEXGENS:  // GXSetNumTexGens

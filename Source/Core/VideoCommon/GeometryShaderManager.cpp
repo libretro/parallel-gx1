@@ -9,60 +9,59 @@
 #include "VideoCommon/RenderState.h"
 #include "VideoCommon/VideoConfig.h"
 #include "VideoCommon/XFMemory.h"
-#include <cmath>
+#include <math.h>
+#include <string.h>
 
 #include "VideoCommon/VertexShaderManager.h"
 
-static constexpr int LINE_PT_TEX_OFFSETS[8] = {0, 16, 8, 4, 2, 1, 1, 1};
+static const int LINE_PT_TEX_OFFSETS[8] = {0, 16, 8, 4, 2, 1, 1, 1};
 
-void GeometryShaderManager::Init()
+void gsm_init(geometry_shader_manager_t* gsm)
 {
-  constants = {};
+  memset((void*)&gsm->constants, 0, sizeof(gsm->constants));
 
-  // Init any initial constants which aren't zero when bpmem is zero.
-  SetViewportChanged();
-  SetProjectionChanged();
+  /* the constants that are not 0 when bpmem is */
+  gsm->viewport_changed = true;
+  gsm->projection_changed = true;
 
-  dirty = true;
+  gsm->dirty = true;
 }
 
-void GeometryShaderManager::Dirty()
+/* After a state is loaded: what depends on settings is made again */
+static void gsm_redo(geometry_shader_manager_t* gsm)
 {
-  // This function is called after a savestate is loaded.
-  // Any constants that can changed based on settings should be re-calculated
-  m_projection_changed = true;
-
-  // Uses EFB scale config
-  SetLinePtWidthChanged();
-
-  dirty = true;
+  gsm->projection_changed = true;
+  /* uses the EFB scale */
+  gsm_set_line_pt_width_changed(gsm);
+  gsm->dirty = true;
 }
 
-void GeometryShaderManager::SetVSExpand(VSExpand expand)
+static void gsm_set_vs_expand(geometry_shader_manager_t* gsm, VSExpand expand)
 {
-  if (constants.vs_expand != expand)
+  if (gsm->constants.vs_expand != expand)
   {
-    constants.vs_expand = expand;
-    dirty = true;
+    gsm->constants.vs_expand = expand;
+    gsm->dirty = true;
   }
 }
 
-void GeometryShaderManager::SetConstants(PrimitiveType prim)
+void gsm_set_constants(geometry_shader_manager_t* gsm, PrimitiveType prim)
 {
-  if (m_projection_changed && g_ActiveConfig.stereo_mode != StereoMode::Off)
+  GeometryShaderConstants* const constants = &gsm->constants;
+  if (gsm->projection_changed && g_ActiveConfig.stereo_mode != StereoMode::Off)
   {
-    m_projection_changed = false;
+    gsm->projection_changed = false;
 
     if (xfmem.projection.type == ProjectionType::Perspective)
     {
       const float offset = g_ActiveConfig.stereo_depth;
-      constants.stereoparams[0] = g_ActiveConfig.bStereoSwapEyes ? offset : -offset;
-      constants.stereoparams[1] = g_ActiveConfig.bStereoSwapEyes ? -offset : offset;
+      constants->stereoparams[0] = g_ActiveConfig.bStereoSwapEyes ? offset : -offset;
+      constants->stereoparams[1] = g_ActiveConfig.bStereoSwapEyes ? -offset : offset;
     }
     else
-      constants.stereoparams[0] = constants.stereoparams[1] = 0;
+      constants->stereoparams[0] = constants->stereoparams[1] = 0;
 
-    constants.stereoparams[2] = g_ActiveConfig.stereo_convergence;
+    constants->stereoparams[2] = g_ActiveConfig.stereo_convergence;
 
     if (g_libretro_vr_camera.applied)
     {
@@ -72,86 +71,75 @@ void GeometryShaderManager::SetConstants(PrimitiveType prim)
       const float offset = g_ActiveConfig.stereo_depth;
       const float eye_offset = g_libretro_vr_camera.eye_offset_x;
       const float left = eye_offset - offset;
-      constants.stereoparams[0] = left;
-      constants.stereoparams[1] = -left;
-      constants.stereoparams[2] =
-          std::abs(left) > 1e-6f ? g_ActiveConfig.stereo_convergence * -offset / left : 0.0f;
+      constants->stereoparams[0] = left;
+      constants->stereoparams[1] = -left;
+      constants->stereoparams[2] =
+          fabsf(left) > 1e-6f ? g_ActiveConfig.stereo_convergence * -offset / left : 0.0f;
     }
     else if (g_libretro_vr_camera.screen_applied)
     {
       // 2D has w = 1, so this moves each eye's copy of the screen onto its own frustum. Both
       // eyes then see it in the same direction.
       const float eye_offset = g_libretro_vr_camera.eye_offset_x;
-      constants.stereoparams[0] = eye_offset;
-      constants.stereoparams[1] = -eye_offset;
-      constants.stereoparams[2] = 0.0f;
+      constants->stereoparams[0] = eye_offset;
+      constants->stereoparams[1] = -eye_offset;
+      constants->stereoparams[2] = 0.0f;
     }
 
-    dirty = true;
+    gsm->dirty = true;
   }
 
   if (g_ActiveConfig.UseVSForLinePointExpand())
   {
     if (prim == PrimitiveType::Points)
-      SetVSExpand(VSExpand::Point);
+      gsm_set_vs_expand(gsm, VSExpand::Point);
     else if (prim == PrimitiveType::Lines)
-      SetVSExpand(VSExpand::Line);
+      gsm_set_vs_expand(gsm, VSExpand::Line);
     else
-      SetVSExpand(VSExpand::None);
+      gsm_set_vs_expand(gsm, VSExpand::None);
   }
 
-  if (m_viewport_changed)
+  if (gsm->viewport_changed)
   {
-    m_viewport_changed = false;
+    gsm->viewport_changed = false;
 
-    constants.lineptparams[0] = 2.0f * xfmem.viewport.wd;
-    constants.lineptparams[1] = -2.0f * xfmem.viewport.ht;
+    constants->lineptparams[0] = 2.0f * xfmem.viewport.wd;
+    constants->lineptparams[1] = -2.0f * xfmem.viewport.ht;
 
-    dirty = true;
+    gsm->dirty = true;
   }
 }
 
-void GeometryShaderManager::SetViewportChanged()
+void gsm_set_line_pt_width_changed(geometry_shader_manager_t* gsm)
 {
-  m_viewport_changed = true;
+  GeometryShaderConstants* const constants = &gsm->constants;
+  constants->lineptparams[2] = bpmem.lineptwidth.linesize / 6.f;
+  constants->lineptparams[3] = bpmem.lineptwidth.pointsize / 6.f;
+  constants->texoffset[2] = LINE_PT_TEX_OFFSETS[bpmem.lineptwidth.lineoff];
+  constants->texoffset[3] = LINE_PT_TEX_OFFSETS[bpmem.lineptwidth.pointoff];
+  gsm->dirty = true;
 }
 
-void GeometryShaderManager::SetProjectionChanged()
+void gsm_set_tex_coord_changed(geometry_shader_manager_t* gsm, u8 texmapid)
 {
-  m_projection_changed = true;
+  GeometryShaderConstants* const constants = &gsm->constants;
+  const TCoordInfo* const tc = &bpmem.texcoords[texmapid];
+  const int bitmask = 1 << texmapid;
+  constants->texoffset[0] &= ~bitmask;
+  constants->texoffset[0] |= tc->s.line_offset << texmapid;
+  constants->texoffset[1] &= ~bitmask;
+  constants->texoffset[1] |= tc->s.point_offset << texmapid;
+  gsm->dirty = true;
 }
 
-void GeometryShaderManager::SetLinePtWidthChanged()
+void gsm_do_state(geometry_shader_manager_t* gsm, PointerWrap& p)
 {
-  constants.lineptparams[2] = bpmem.lineptwidth.linesize / 6.f;
-  constants.lineptparams[3] = bpmem.lineptwidth.pointsize / 6.f;
-  constants.texoffset[2] = LINE_PT_TEX_OFFSETS[bpmem.lineptwidth.lineoff];
-  constants.texoffset[3] = LINE_PT_TEX_OFFSETS[bpmem.lineptwidth.pointoff];
-  dirty = true;
-}
+  p.Do(gsm->projection_changed);
+  p.Do(gsm->viewport_changed);
 
-void GeometryShaderManager::SetTexCoordChanged(u8 texmapid)
-{
-  TCoordInfo& tc = bpmem.texcoords[texmapid];
-  int bitmask = 1 << texmapid;
-  constants.texoffset[0] &= ~bitmask;
-  constants.texoffset[0] |= tc.s.line_offset << texmapid;
-  constants.texoffset[1] &= ~bitmask;
-  constants.texoffset[1] |= tc.s.point_offset << texmapid;
-  dirty = true;
-}
+  p.Do(gsm->constants);
 
-void GeometryShaderManager::DoState(PointerWrap& p)
-{
-  p.Do(m_projection_changed);
-  p.Do(m_viewport_changed);
-
-  p.Do(constants);
-
+  /* from the GPU state, which is all loaded by now */
   if (p.IsReadMode())
-  {
-    // Fixup the current state from global GPU state
-    // NOTE: This requires that all GPU memory has been loaded already.
-    Dirty();
-  }
+    gsm_redo(gsm);
 }

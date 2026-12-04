@@ -80,7 +80,7 @@ void VideoCommon_DoState(PointerWrap& p)
   system.GetVertexShaderManager().DoState(p);
   p.DoMarker("VertexShaderManager");
 
-  system.GetGeometryShaderManager().DoState(p);
+  gsm_do_state(&system.GetGeometryShaderManager(), p);
   p.DoMarker("GeometryShaderManager");
 
   g_vertex_manager->DoState(p);

@@ -167,7 +167,7 @@ Common::Matrix44 VertexShaderManager::LoadProjectionMatrix()
   }
   // The per-eye stereo offsets depend on whether this projection uses the headset.
   if (use_vr_camera || use_vr_screen || vr.applied || vr.screen_applied)
-    Core::System::GetInstance().GetGeometryShaderManager().SetProjectionChanged();
+    Core::System::GetInstance().GetGeometryShaderManager().projection_changed = true;
   vr.applied = use_vr_camera;
   vr.screen_applied = use_vr_screen;
 

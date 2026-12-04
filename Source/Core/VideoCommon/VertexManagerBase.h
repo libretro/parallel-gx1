@@ -15,7 +15,7 @@
 #include "VideoCommon/VideoEvents.h"
 
 class DataReader;
-class GeometryShaderManager;
+typedef struct geometry_shader_manager geometry_shader_manager_t;
 class NativeVertexFormat;
 class PixelShaderManager;
 class PointerWrap;
@@ -220,7 +220,7 @@ private:
   static constexpr u32 MINIMUM_DRAW_CALLS_PER_COMMAND_BUFFER_FOR_READBACK = 10;
 
   void RenderDrawCall(PixelShaderManager& pixel_shader_manager,
-                      GeometryShaderManager& geometry_shader_manager,
+                      geometry_shader_manager_t& geometry_shader_manager,
                       PrimitiveType primitive_type, const AbstractPipeline* current_pipeline);
   void UpdatePipelineConfig();
   void UpdatePipelineObject();

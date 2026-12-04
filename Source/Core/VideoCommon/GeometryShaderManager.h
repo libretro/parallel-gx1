@@ -3,32 +3,30 @@
 
 #pragma once
 
+/* The geometry shader's constants, made from XF and BP as they change; dirty while the backend
+ * has yet to upload them. A plain struct and functions on it, as everything here is to be. */
+
 #include "Common/CommonTypes.h"
 #include "VideoCommon/ConstantManager.h"
 
 class PointerWrap;
 enum class PrimitiveType : u32;
 
-// The non-API dependent parts.
-class GeometryShaderManager
+typedef struct geometry_shader_manager
 {
-public:
-  void Init();
-  void Dirty();
-  void DoState(PointerWrap& p);
+  GeometryShaderConstants constants;
+  bool dirty;
 
-  void SetConstants(PrimitiveType prim);
-  void SetViewportChanged();
-  void SetProjectionChanged();
-  void SetLinePtWidthChanged();
-  void SetTexCoordChanged(u8 texmapid);
+  /* set where XF's projection or viewport is written, taken by gsm_set_constants */
+  bool projection_changed;
+  bool viewport_changed;
+} geometry_shader_manager_t;
 
-  GeometryShaderConstants constants{};
-  bool dirty = false;
+void gsm_init(geometry_shader_manager_t* gsm);
+void gsm_do_state(geometry_shader_manager_t* gsm, PointerWrap& p);
 
-private:
-  void SetVSExpand(VSExpand expand);
-
-  bool m_projection_changed = false;
-  bool m_viewport_changed = false;
-};
+/* Before a draw of @prim */
+void gsm_set_constants(geometry_shader_manager_t* gsm, PrimitiveType prim);
+/* BP's line and point width, and a texture's coordinate offsets, written */
+void gsm_set_line_pt_width_changed(geometry_shader_manager_t* gsm);
+void gsm_set_tex_coord_changed(geometry_shader_manager_t* gsm, u8 texmapid);

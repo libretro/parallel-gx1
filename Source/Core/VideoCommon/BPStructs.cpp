@@ -50,7 +50,7 @@ void BPInit()
 }
 
 static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_state,
-                      GeometryShaderManager& geometry_shader_manager, const BPCmd& bp,
+                      geometry_shader_manager_t& geometry_shader_manager, const BPCmd& bp,
                       int cycles_into_future)
 {
   /*
@@ -135,10 +135,10 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
   case BPMEM_SCISSORBR:      // Scissor Rectable Bottom, Right
   case BPMEM_SCISSOROFFSET:  // Scissor Offset
     xf_state->viewport_changed = true;
-    geometry_shader_manager.SetViewportChanged();
+    geometry_shader_manager.viewport_changed = true;
     return;
   case BPMEM_LINEPTWIDTH:  // Line Width
-    geometry_shader_manager.SetLinePtWidthChanged();
+    gsm_set_line_pt_width_changed(&geometry_shader_manager);
     return;
   case BPMEM_ZMODE:  // Depth Control
     PRIM_LOG("zmode: test=%s, func=%u, upd=%s", bpmem.zmode.test_enable.Value() ? "true" : "false",
@@ -720,7 +720,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
     if (bp.changes)
     {
       pixel_shader_manager.SetTexCoordChanged((bp.address - BPMEM_SU_SSIZE) >> 1);
-      geometry_shader_manager.SetTexCoordChanged((bp.address - BPMEM_SU_SSIZE) >> 1);
+      gsm_set_tex_coord_changed(&geometry_shader_manager, (bp.address - BPMEM_SU_SSIZE) >> 1);
     }
     return;
   }
