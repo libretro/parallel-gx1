@@ -10,7 +10,7 @@
 typedef struct geometry_shader_manager geometry_shader_manager_t;
 class Interpreter;
 class JitInterface;
-class PixelShaderManager;
+typedef struct pixel_shader_manager pixel_shader_manager_t;
 struct Sram;
 class VertexShaderManager;
 struct VideoEvents;
@@ -158,7 +158,7 @@ public:
   MemoryInterface::MemoryInterfaceManager& GetMemoryInterface() const;
   PowerPC::MMU& GetMMU() const;
   pixel_engine_t& GetPixelEngine() const;
-  PixelShaderManager& GetPixelShaderManager() const;
+  pixel_shader_manager_t& GetPixelShaderManager() const;
   PowerPC::PowerPCManager& GetPowerPC() const;
   PowerPC::PowerPCState& GetPPCState() const;
   PPCSymbolDB& GetPPCSymbolDB() const;

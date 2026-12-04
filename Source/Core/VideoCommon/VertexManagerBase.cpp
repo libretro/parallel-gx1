@@ -565,7 +565,7 @@ void VertexManagerBase::Flush()
   }
   else if (m_zslope.dirty && !m_cull_all)  // or apply any dirty ZSlopes
   {
-    pixel_shader_manager.SetZSlope(m_zslope.dfdx, m_zslope.dfdy, m_zslope.f0);
+    psm_set_zslope(&pixel_shader_manager, m_zslope.dfdx, m_zslope.dfdy, m_zslope.f0);
     m_zslope.dirty = false;
   }
 
@@ -1029,13 +1029,14 @@ void VertexManagerBase::OnEndFrame()
   InvalidatePipelineObject();
 }
 
-void VertexManagerBase::RenderDrawCall(
-    PixelShaderManager& pixel_shader_manager, geometry_shader_manager_t& geometry_shader_manager,
-    PrimitiveType primitive_type, const AbstractPipeline* current_pipeline)
+void VertexManagerBase::RenderDrawCall(pixel_shader_manager_t& pixel_shader_manager,
+                                       geometry_shader_manager_t& geometry_shader_manager,
+                                       PrimitiveType primitive_type,
+                                       const AbstractPipeline* current_pipeline)
 {
   // Now we can upload uniforms, as nothing else will override them.
   gsm_set_constants(&geometry_shader_manager, primitive_type);
-  pixel_shader_manager.SetConstants();
+  psm_set_constants(&pixel_shader_manager);
   UploadUniforms();
 
   g_gfx->SetPipeline(current_pipeline);

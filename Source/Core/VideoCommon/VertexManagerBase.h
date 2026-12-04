@@ -17,7 +17,7 @@
 class DataReader;
 typedef struct geometry_shader_manager geometry_shader_manager_t;
 class NativeVertexFormat;
-class PixelShaderManager;
+typedef struct pixel_shader_manager pixel_shader_manager_t;
 class PointerWrap;
 struct PortableVertexDeclaration;
 
@@ -219,7 +219,7 @@ private:
   // Minimum number of draws per command buffer when attempting to preempt a readback operation.
   static constexpr u32 MINIMUM_DRAW_CALLS_PER_COMMAND_BUFFER_FOR_READBACK = 10;
 
-  void RenderDrawCall(PixelShaderManager& pixel_shader_manager,
+  void RenderDrawCall(pixel_shader_manager_t& pixel_shader_manager,
                       geometry_shader_manager_t& geometry_shader_manager,
                       PrimitiveType primitive_type, const AbstractPipeline* current_pipeline);
   void UpdatePipelineConfig();

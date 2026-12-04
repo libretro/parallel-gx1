@@ -112,7 +112,7 @@ static void XFRegWritten(Core::System& system, xf_state_t* xf_state, u32 address
     case XFMEM_SETVIEWPORT + 5:
       g_vertex_manager->Flush();
       xf_state->viewport_changed = true;
-      system.GetPixelShaderManager().SetViewportChanged();
+      psm_set_viewport_changed(&system.GetPixelShaderManager());
       system.GetGeometryShaderManager().viewport_changed = true;
       break;
 

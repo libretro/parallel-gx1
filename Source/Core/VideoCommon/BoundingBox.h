@@ -6,7 +6,7 @@
 #include <memory>
 
 #include "Common/CommonTypes.h"
-class PixelShaderManager;
+typedef struct pixel_shader_manager pixel_shader_manager_t;
 class PointerWrap;
 
 using BBoxType = s32;
@@ -21,8 +21,8 @@ public:
   ~BoundingBox() = default;
 
   bool IsEnabled() const { return m_is_active; }
-  void Enable(PixelShaderManager& pixel_shader_manager);
-  void Disable(PixelShaderManager& pixel_shader_manager);
+  void Enable(pixel_shader_manager_t& pixel_shader_manager);
+  void Disable(pixel_shader_manager_t& pixel_shader_manager);
 
   void Flush();
 

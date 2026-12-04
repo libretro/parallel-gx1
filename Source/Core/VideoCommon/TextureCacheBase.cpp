@@ -1576,11 +1576,11 @@ void TextureCacheBase::BindTextures(BitSet32 used_textures, const SamplerState* 
     if (used_textures[i] && tentry)
     {
       g_gfx->SetTexture(i, tentry->texture);
-      pixel_shader_manager.SetTexDims(i, tentry->native_width, tentry->native_height);
+      psm_set_tex_dims(&pixel_shader_manager, i, tentry->native_width, tentry->native_height);
 
       auto& state = samplers[i];
       g_gfx->SetSamplerState(i, state);
-      pixel_shader_manager.SetSamplerState(i, state.tm0.hex, state.tm1.hex);
+      psm_set_sampler_state(&pixel_shader_manager, i, state.tm0.hex, state.tm1.hex);
     }
   }
 

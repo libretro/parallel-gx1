@@ -11,16 +11,16 @@
 
 BoundingBox* g_bounding_box = nullptr;
 
-void BoundingBox::Enable(PixelShaderManager& pixel_shader_manager)
+void BoundingBox::Enable(pixel_shader_manager_t& pixel_shader_manager)
 {
   m_is_active = true;
-  pixel_shader_manager.SetBoundingBoxActive(m_is_active);
+  psm_set_bounding_box_active(&pixel_shader_manager, m_is_active);
 }
 
-void BoundingBox::Disable(PixelShaderManager& pixel_shader_manager)
+void BoundingBox::Disable(pixel_shader_manager_t& pixel_shader_manager)
 {
   m_is_active = false;
-  pixel_shader_manager.SetBoundingBoxActive(m_is_active);
+  psm_set_bounding_box_active(&pixel_shader_manager, m_is_active);
 }
 
 void BoundingBox::Flush()

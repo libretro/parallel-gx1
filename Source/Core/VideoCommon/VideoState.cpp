@@ -74,7 +74,7 @@ void VideoCommon_DoState(PointerWrap& p)
 
   // the old way of replaying current bpmem as writes to push side effects to pixel shader manager
   // doesn't really work.
-  system.GetPixelShaderManager().DoState(p);
+  psm_do_state(&system.GetPixelShaderManager(), p);
   p.DoMarker("PixelShaderManager");
 
   system.GetVertexShaderManager().DoState(p);

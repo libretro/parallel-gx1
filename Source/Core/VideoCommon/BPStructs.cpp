@@ -49,7 +49,7 @@ void BPInit()
   bpmem.bpMask = 0xFFFFFF;
 }
 
-static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_state,
+static void BPWritten(pixel_shader_manager_t& pixel_shader_manager, xf_state_t* xf_state,
                       geometry_shader_manager_t& geometry_shader_manager, const BPCmd& bp,
                       int cycles_into_future)
 {
@@ -102,7 +102,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
         bpmem.genMode.zfreeze.Value() ? "true" : "false");
 
     if (bp.changes)
-      pixel_shader_manager.SetGenModeChanged();
+      psm_set_gen_mode_changed(&pixel_shader_manager);
 
     // Only call SetGenerationMode when cull mode changes.
     if (bp.changes & 0xC000)
@@ -118,15 +118,15 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
   case BPMEM_IND_MTXB + 6:
   case BPMEM_IND_MTXC + 6:
     if (bp.changes)
-      pixel_shader_manager.SetIndMatrixChanged((bp.address - BPMEM_IND_MTXA) / 3);
+      psm_set_ind_matrix_changed(&pixel_shader_manager, (bp.address - BPMEM_IND_MTXA) / 3);
     return;
   case BPMEM_RAS1_SS0:  // Index Texture Coordinate Scale 0
     if (bp.changes)
-      pixel_shader_manager.SetIndTexScaleChanged(false);
+      psm_set_ind_tex_scale_changed(&pixel_shader_manager, false);
     return;
   case BPMEM_RAS1_SS1:  // Index Texture Coordinate Scale 1
     if (bp.changes)
-      pixel_shader_manager.SetIndTexScaleChanged(true);
+      psm_set_ind_tex_scale_changed(&pixel_shader_manager, true);
     return;
   // ----------------
   // Scissor Control
@@ -145,7 +145,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
              static_cast<unsigned>(bpmem.zmode.func.Value()),
              bpmem.zmode.update_enable.Value() ? "true" : "false");
     SetDepthMode();
-    pixel_shader_manager.SetZModeControl();
+    psm_set_zmode_control(&pixel_shader_manager);
     return;
   case BPMEM_BLENDMODE:  // Blending Control
     if (bp.changes & 0xFFFF)
@@ -162,7 +162,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
 
       SetBlendMode();
 
-      pixel_shader_manager.SetBlendModeChanged();
+      psm_set_blend_mode_changed(&pixel_shader_manager);
     }
     return;
   case BPMEM_CONSTANTALPHA:  // Set Destination Alpha
@@ -170,8 +170,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
              bpmem.dstalpha.enable.Value() ? "true" : "false");
     if (bp.changes)
     {
-      pixel_shader_manager.SetAlpha();
-      pixel_shader_manager.SetDestAlphaChanged();
+      psm_set_alpha(&pixel_shader_manager);
+      pixel_shader_manager.dest_alpha_dirty = true;
     }
     if (bp.changes & 0x100)
       SetBlendMode();
@@ -431,18 +431,18 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
   case BPMEM_FOGRANGE + 4:
   case BPMEM_FOGRANGE + 5:
     if (bp.changes)
-      pixel_shader_manager.SetFogRangeAdjustChanged();
+      psm_set_fog_range_adjust_changed(&pixel_shader_manager);
     return;
   case BPMEM_FOGPARAM0:
   case BPMEM_FOGBMAGNITUDE:
   case BPMEM_FOGBEXPONENT:
   case BPMEM_FOGPARAM3:
     if (bp.changes)
-      pixel_shader_manager.SetFogParamChanged();
+      psm_set_fog_param_changed(&pixel_shader_manager);
     return;
   case BPMEM_FOGCOLOR:  // Fog Color
     if (bp.changes)
-      pixel_shader_manager.SetFogColorChanged();
+      psm_set_fog_color_changed(&pixel_shader_manager);
     return;
   case BPMEM_ALPHACOMPARE:  // Compare Alpha Values
     PRIM_LOG("alphacmp: ref0=%u, ref1=%u, comp0=%u, comp1=%u, logic=%u",
@@ -451,24 +451,24 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
              static_cast<unsigned>(bpmem.alpha_test.comp1.Value()),
              static_cast<unsigned>(bpmem.alpha_test.logic.Value()));
     if (bp.changes & 0xFFFF)
-      pixel_shader_manager.SetAlpha();
+      psm_set_alpha(&pixel_shader_manager);
     if (bp.changes)
     {
-      pixel_shader_manager.SetAlphaTestChanged();
+      psm_set_alpha_test_changed(&pixel_shader_manager);
       SetBlendMode();
     }
     return;
   case BPMEM_BIAS:  // BIAS
     PRIM_LOG("ztex bias=%#x", bpmem.ztex1.bias.Value());
     if (bp.changes)
-      pixel_shader_manager.SetZTextureBias();
+      psm_set_ztexture_bias(&pixel_shader_manager);
     return;
   case BPMEM_ZTEX2:  // Z Texture type
   {
     if (bp.changes & 3)
-      pixel_shader_manager.SetZTextureTypeChanged();
+      psm_set_ztexture_type_changed(&pixel_shader_manager);
     if (bp.changes & 12)
-      pixel_shader_manager.SetZTextureOpChanged();
+      psm_set_ztexture_op_changed(&pixel_shader_manager);
     PRIM_LOG("ztex op=%u, type=%u", static_cast<unsigned>(bpmem.ztex2.op.Value()),
              static_cast<unsigned>(bpmem.ztex2.type.Value()));
   }
@@ -537,7 +537,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
                         bpmem.zcontrol.zformat);
     if (bp.changes & 7)
       SetBlendMode();  // dual source could be activated by changing to PIXELFMT_RGBA6_Z24
-    pixel_shader_manager.SetZModeControl();
+    psm_set_zmode_control(&pixel_shader_manager);
     return;
 
   case BPMEM_EFB_STRIDE:  // Display Copy Stride
@@ -556,7 +556,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
   case BPMEM_IREF:
   {
     if (bp.changes)
-      pixel_shader_manager.SetTevIndirectChanged();
+      pixel_shader_manager.indirect_dirty = true;
     return;
   }
 
@@ -568,7 +568,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
   case BPMEM_TEV_KSEL + 5:  // Texture Environment Swap Mode Table 5
   case BPMEM_TEV_KSEL + 6:  // Texture Environment Swap Mode Table 6
   case BPMEM_TEV_KSEL + 7:  // Texture Environment Swap Mode Table 7
-    pixel_shader_manager.SetTevKSel(bp.address - BPMEM_TEV_KSEL, bp.newvalue);
+    psm_set_tev_ksel(&pixel_shader_manager, bp.address - BPMEM_TEV_KSEL, bp.newvalue);
     return;
 
   /* This Register can be used to limit to which bits of BP registers is
@@ -667,13 +667,13 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
     int num = (bp.address >> 1) & 0x3;
     if (bpmem.tevregs[num].ra.type == TevRegType::Constant)
     {
-      pixel_shader_manager.SetTevKonstColor(num, 0, bpmem.tevregs[num].ra.red);
-      pixel_shader_manager.SetTevKonstColor(num, 3, bpmem.tevregs[num].ra.alpha);
+      psm_set_tev_konst_color(&pixel_shader_manager, num, 0, bpmem.tevregs[num].ra.red);
+      psm_set_tev_konst_color(&pixel_shader_manager, num, 3, bpmem.tevregs[num].ra.alpha);
     }
     else
     {
-      pixel_shader_manager.SetTevColor(num, 0, bpmem.tevregs[num].ra.red);
-      pixel_shader_manager.SetTevColor(num, 3, bpmem.tevregs[num].ra.alpha);
+      psm_set_tev_color(&pixel_shader_manager, num, 0, bpmem.tevregs[num].ra.red);
+      psm_set_tev_color(&pixel_shader_manager, num, 3, bpmem.tevregs[num].ra.alpha);
     }
     return;
   }
@@ -686,13 +686,13 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
     int num = (bp.address >> 1) & 0x3;
     if (bpmem.tevregs[num].bg.type == TevRegType::Constant)
     {
-      pixel_shader_manager.SetTevKonstColor(num, 1, bpmem.tevregs[num].bg.green);
-      pixel_shader_manager.SetTevKonstColor(num, 2, bpmem.tevregs[num].bg.blue);
+      psm_set_tev_konst_color(&pixel_shader_manager, num, 1, bpmem.tevregs[num].bg.green);
+      psm_set_tev_konst_color(&pixel_shader_manager, num, 2, bpmem.tevregs[num].bg.blue);
     }
     else
     {
-      pixel_shader_manager.SetTevColor(num, 1, bpmem.tevregs[num].bg.green);
-      pixel_shader_manager.SetTevColor(num, 2, bpmem.tevregs[num].bg.blue);
+      psm_set_tev_color(&pixel_shader_manager, num, 1, bpmem.tevregs[num].bg.green);
+      psm_set_tev_color(&pixel_shader_manager, num, 2, bpmem.tevregs[num].bg.blue);
     }
     return;
   }
@@ -708,7 +708,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
   // -------------------------
   case BPMEM_TREF:
   case BPMEM_TREF + 4:
-    pixel_shader_manager.SetTevOrder(bp.address - BPMEM_TREF, bp.newvalue);
+    psm_set_tev_order(&pixel_shader_manager, bp.address - BPMEM_TREF, bp.newvalue);
     return;
   // ----------------------
   // Set wrap size
@@ -719,7 +719,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
   case BPMEM_SU_SSIZE + 12:
     if (bp.changes)
     {
-      pixel_shader_manager.SetTexCoordChanged((bp.address - BPMEM_SU_SSIZE) >> 1);
+      psm_set_tex_coord_changed(&pixel_shader_manager, (bp.address - BPMEM_SU_SSIZE) >> 1);
       gsm_set_tex_coord_changed(&geometry_shader_manager, (bp.address - BPMEM_SU_SSIZE) >> 1);
     }
     return;
@@ -773,7 +773,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
   // Indirect Tev
   // --------------
   case BPMEM_IND_CMD:
-    pixel_shader_manager.SetTevIndirectChanged();
+    pixel_shader_manager.indirect_dirty = true;
     return;
   // --------------------------------------------------
   // Set Color/Alpha of a Tev
@@ -782,8 +782,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, xf_state_t* xf_s
   // --------------------------------------------------
   case BPMEM_TEV_COLOR_ENV:  // Texture Environment 1
   case BPMEM_TEV_COLOR_ENV + 16:
-    pixel_shader_manager.SetTevCombiner((bp.address - BPMEM_TEV_COLOR_ENV) >> 1,
-                                        (bp.address - BPMEM_TEV_COLOR_ENV) & 1, bp.newvalue);
+    psm_set_tev_combiner(&pixel_shader_manager, (bp.address - BPMEM_TEV_COLOR_ENV) >> 1,
+                         (bp.address - BPMEM_TEV_COLOR_ENV) & 1, bp.newvalue);
     return;
   default:
     break;

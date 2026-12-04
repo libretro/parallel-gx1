@@ -334,7 +334,7 @@ void CheckForConfigChanges()
   {
     auto& system = Core::System::GetInstance();
     auto& pixel_shader_manager = system.GetPixelShaderManager();
-    pixel_shader_manager.Dirty();
+    psm_redo(&pixel_shader_manager);
   }
 
   // Reload shaders if host config has changed.

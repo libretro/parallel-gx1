@@ -104,7 +104,7 @@ struct System::Impl
     pixel_engine_t pe;
     explicit OwnedPixelEngine(System& system) { pe_construct(&pe, &system); }
   } m_pixel_engine;
-  PixelShaderManager m_pixel_shader_manager;
+  pixel_shader_manager_t m_pixel_shader_manager{};
   PowerPC::PowerPCManager m_power_pc;
   PowerPC::MMU m_mmu;
   struct OwnedProcessorInterface
@@ -266,7 +266,7 @@ pixel_engine_t& System::GetPixelEngine() const
   return m_impl->m_pixel_engine.pe;
 }
 
-PixelShaderManager& System::GetPixelShaderManager() const
+pixel_shader_manager_t& System::GetPixelShaderManager() const
 {
   return m_impl->m_pixel_shader_manager;
 }

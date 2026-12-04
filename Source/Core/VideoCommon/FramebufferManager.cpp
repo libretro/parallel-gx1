@@ -303,7 +303,7 @@ bool FramebufferManager::CreateEFBFramebuffer(int efb_scale)
                                 g_backend_info.bSupportsReversedDepthRange ? 1.0f : 0.0f);
 
   // Pixel Shader uses EFB scale as a constant, dirty that in case it changed
-  Core::System::GetInstance().GetPixelShaderManager().Dirty();
+  psm_redo(&Core::System::GetInstance().GetPixelShaderManager());
 
   return true;
 }
