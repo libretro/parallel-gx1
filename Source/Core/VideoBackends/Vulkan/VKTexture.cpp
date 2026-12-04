@@ -353,20 +353,13 @@ void VKTexture::Load(u32 level, u32 width, u32 height, u32 row_length, const u8*
   VkBuffer upload_buffer;
   VkDeviceSize upload_buffer_offset;
 
-  // Does this texture data fit within the streaming buffer?
-  if (upload_size <= STAGING_TEXTURE_UPLOAD_THRESHOLD)
+  // Does this texture data fit within the streaming buffer? With the buffer full of what the
+  // GPU has yet to copy, the video thread does not wait for it: the data goes through a buffer
+  // of its own, as a large texture's does.
+  StreamBuffer* const stream_buffer = g_object_cache->GetTextureUploadBuffer();
+  if (upload_size <= STAGING_TEXTURE_UPLOAD_THRESHOLD &&
+      stream_buffer->ReserveMemory(upload_size, upload_alignment, false))
   {
-    StreamBuffer* stream_buffer = g_object_cache->GetTextureUploadBuffer();
-    if (!stream_buffer->ReserveMemory(upload_size, upload_alignment))
-    {
-      // Execute the command buffer first.
-      WARN_LOG(VIDEO, "Executing command list while waiting for space in texture upload buffer");
-      VKGfx::GetInstance()->ExecuteCommandBuffer(false);
-
-      // Try allocating again. This may cause a fence wait.
-      if (!stream_buffer->ReserveMemory(upload_size, upload_alignment))
-        PanicAlert("Failed to allocate space in texture upload buffer");
-    }
     upload_buffer = stream_buffer->GetBuffer();
     upload_buffer_offset = stream_buffer->GetCurrentOffset();
     std::memcpy(stream_buffer->GetCurrentHostPointer(), buffer, upload_size);
@@ -417,13 +410,10 @@ u8* VKTexture::LendLoad(u32 level, u32 width, u32 height, u32 row_length, size_t
 
   TransitionToLayout(g_command_buffer_mgr->GetCurrentInitCommandBuffer(),
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-  if (!stream_buffer->ReserveMemory(static_cast<u32>(size), upload_alignment))
-  {
-    WARN_LOG(VIDEO, "Executing command list while waiting for space in texture upload buffer");
-    VKGfx::GetInstance()->ExecuteCommandBuffer(false);
-    if (!stream_buffer->ReserveMemory(static_cast<u32>(size), upload_alignment))
-      return nullptr;
-  }
+  /* no room until the GPU has copied more of it: not waited for, the load is made the other
+   * way */
+  if (!stream_buffer->ReserveMemory(static_cast<u32>(size), upload_alignment, false))
+    return nullptr;
 
   s_lent_load.offset = stream_buffer->GetCurrentOffset();
   s_lent_load.size = static_cast<u32>(size);
