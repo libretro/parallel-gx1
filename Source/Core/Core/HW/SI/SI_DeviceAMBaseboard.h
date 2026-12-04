@@ -33,7 +33,7 @@ public:
   void DoState(PointerWrap&);
 
 private:
-  static constexpr u32 RESPONSE_SIZE = SerialInterfaceManager::BUFFER_SIZE;
+  static constexpr u32 RESPONSE_SIZE = SI_BUFFER_SIZE;
 
   // Reply has to be delayed due a bug in the parser
   u8 m_response_buffers[2][RESPONSE_SIZE]{};

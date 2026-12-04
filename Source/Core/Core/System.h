@@ -74,10 +74,7 @@ struct PowerPCState;
 }  // namespace PowerPC
 class PPCSymbolDB;
 typedef struct processor_interface processor_interface_t;
-namespace SerialInterface
-{
-class SerialInterfaceManager;
-}
+typedef struct serial_interface serial_interface_t;
 typedef struct system_timers system_timers_t;
 namespace VideoCommon
 {
@@ -154,7 +151,7 @@ public:
   PowerPC::PowerPCState& GetPPCState() const;
   PPCSymbolDB& GetPPCSymbolDB() const;
   processor_interface_t& GetProcessorInterface() const;
-  SerialInterface::SerialInterfaceManager& GetSerialInterface() const;
+  serial_interface_t& GetSerialInterface() const;
   Sram& GetSRAM() const;
   system_timers_t& GetSystemTimers() const;
   IOS::HLE::USBScanner& GetUSBScanner() const;

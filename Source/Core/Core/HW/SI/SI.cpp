@@ -3,16 +3,14 @@
 
 #include "Core/HW/SI/SI.h"
 
-#include <cstdio>
-#include <cstring>
-#include <memory>
+#include <stdio.h>
+#include <string.h>
 
 #if defined(_DEBUG)
 
 #include "Common/StringUtil.h"
 #endif
 
-#include "Common/BitField.h"
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
 #include "Common/Logging/Log.h"
@@ -28,9 +26,12 @@
 
 #include "InputCommon/ControllerInterface/ControllerInterface.h"
 
-namespace SerialInterface
-{
-// SI Internal Hardware Addresses
+using SerialInterface::DataResponse;
+using SerialInterface::ISIDevice;
+using SerialInterface::SIDevices;
+using SerialInterface::SIDEVICE_NONE;
+
+/* the registers, from the interface's base */
 enum
 {
   SI_CHANNEL_0_OUT = 0x00,
@@ -52,116 +53,101 @@ enum
   SI_IO_BUFFER = 0x80,
 };
 
-SerialInterfaceManager::SerialInterfaceManager(Core::System& system) : m_system(system)
+#define SI_XFER_LENGTH_MASK 0x7Fu
+
+/* [0,1,2,...,126,127] to [128,1,2,...,126,127] */
+static s32 si_length_field(u32 field)
 {
+  return (s32)(((field - 1) & SI_XFER_LENGTH_MASK) + 1);
 }
 
-SerialInterfaceManager::~SerialInterfaceManager()
+static u32 si_csr_channel(const serial_interface_t* si)
 {
-  for (SSIChannel& channel : m_channel)
-    SIDevice_Destroy(channel.device);
+  return (si->com_csr >> SI_CSR_CHANNEL_SHIFT) & 3;
 }
 
-static constexpr u32 GetRDSTBit(u32 channel)
+void si_construct(serial_interface_t* si, Core::System* system)
 {
-  // Returns bit for RDST0,1,2,3
-  return 0x20000000 >> (channel * 8);
-}
-
-void SerialInterfaceManager::SetNoResponse(u32 channel)
-{
-  // raise the NO RESPONSE error
-  switch (channel)
+  int i;
+  si->system = system;
+  si->event_type_change_device = NULL;
+  si->event_type_transfer_pending = NULL;
+  for (i = 0; i < SI_MAX_CHANNELS; i++)
   {
-  case 0:
-    m_status_reg.NOREP0 = 1;
-    break;
-  case 1:
-    m_status_reg.NOREP1 = 1;
-    break;
-  case 2:
-    m_status_reg.NOREP2 = 1;
-    break;
-  case 3:
-    m_status_reg.NOREP3 = 1;
-    break;
+    si->event_types_device[i] = NULL;
+    si->channel[i].out = 0;
+    si->channel[i].in_hi = 0;
+    si->channel[i].in_lo = 0;
+    si->channel[i].device = NULL;
+    si->channel[i].has_recent_device_unplug = false;
   }
+  si->poll = 0;
+  si->com_csr = 0;
+  si->status_reg = 0;
+  si->exi_clock_count = 0;
+  memset(si->si_buffer, 0, sizeof(si->si_buffer));
 }
 
-void SerialInterfaceManager::ChangeDeviceCallback(Core::System& system, u64 user_data,
-                                                  s64 cycles_late)
+void si_destroy(serial_interface_t* si)
 {
-  // The purpose of this callback is to simply re-enable device changes.
-  auto& si = system.GetSerialInterface();
-  si.m_channel[user_data].has_recent_device_unplug = false;
+  int i;
+  for (i = 0; i < SI_MAX_CHANNELS; i++)
+    SerialInterface::SIDevice_Destroy(si->channel[i].device);
 }
 
-void SerialInterfaceManager::UpdateInterrupts()
+/* raises the no response error */
+static void si_set_no_response(serial_interface_t* si, u32 channel)
 {
-  // check if we have to update the RDSTINT flag
-  if (m_status_reg.RDST0 || m_status_reg.RDST1 || m_status_reg.RDST2 || m_status_reg.RDST3)
-  {
-    m_com_csr.RDSTINT = 1;
-  }
+  if (channel < SI_MAX_CHANNELS)
+    si->status_reg |= SI_SR_NOREP << SI_SR_SHIFT(channel);
+}
+
+static void si_change_device_callback(Core::System& system, u64 user_data, s64 cycles_late)
+{
+  /* only lets the channel's device change again */
+  system.GetSerialInterface().channel[user_data].has_recent_device_unplug = false;
+}
+
+static void si_update_interrupts(serial_interface_t* si)
+{
+  const u32 rdst = SI_SR_RDST << SI_SR_SHIFT(0) | SI_SR_RDST << SI_SR_SHIFT(1) |
+                   SI_SR_RDST << SI_SR_SHIFT(2) | SI_SR_RDST << SI_SR_SHIFT(3);
+  bool generate_interrupt;
+
+  if (si->status_reg & rdst)
+    si->com_csr |= SI_CSR_RDSTINT;
   else
+    si->com_csr &= ~SI_CSR_RDSTINT;
+
+  generate_interrupt =
+      ((si->com_csr & SI_CSR_RDSTINT) && (si->com_csr & SI_CSR_RDSTINTMSK)) ||
+      ((si->com_csr & SI_CSR_TCINT) && (si->com_csr & SI_CSR_TCINTMSK));
+
+  pi_set_interrupt(&si->system->GetProcessorInterface(), PI_INT_CAUSE_SI, generate_interrupt);
+}
+
+static void si_run_buffer(serial_interface_t* si, s64 cycles_late)
+{
+  if (si->com_csr & SI_CSR_TSTART)
   {
-    m_com_csr.RDSTINT = 0;
-  }
-
-  // check if we have to generate an interrupt
-  const bool generate_interrupt = (m_com_csr.RDSTINT & m_com_csr.RDSTINTMSK) != 0 ||
-                                  (m_com_csr.TCINT & m_com_csr.TCINTMSK) != 0;
-
-  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_SI, generate_interrupt);
-}
-
-void SerialInterfaceManager::GenerateSIInterrupt(SIInterruptType type)
-{
-  switch (type)
-  {
-  case INT_RDSTINT:
-    m_com_csr.RDSTINT = 1;
-    break;
-  case INT_TCINT:
-    m_com_csr.TCINT = 1;
-    break;
-  }
-
-  UpdateInterrupts();
-}
-
-constexpr u32 SI_XFER_LENGTH_MASK = 0x7f;
-
-// Translate [0,1,2,...,126,127] to [128,1,2,...,126,127]
-constexpr s32 ConvertSILengthField(u32 field)
-{
-  return ((field - 1) & SI_XFER_LENGTH_MASK) + 1;
-}
-
-void SerialInterfaceManager::GlobalRunSIBuffer(Core::System& system, u64 user_data, s64 cycles_late)
-{
-  system.GetSerialInterface().RunSIBuffer(user_data, cycles_late);
-}
-
-void SerialInterfaceManager::RunSIBuffer(u64 user_data, s64 cycles_late)
-{
-  if (m_com_csr.TSTART)
-  {
-    const s32 request_length = ConvertSILengthField(m_com_csr.OUTLNGTH);
-    const s32 expected_response_length = ConvertSILengthField(m_com_csr.INLNGTH);
+    const s32 request_length =
+        si_length_field((si->com_csr >> SI_CSR_OUTLNGTH_SHIFT) & SI_XFER_LENGTH_MASK);
+    const s32 expected_response_length =
+        si_length_field((si->com_csr >> SI_CSR_INLNGTH_SHIFT) & SI_XFER_LENGTH_MASK);
+    ISIDevice* const device = si->channel[si_csr_channel(si)].device;
+    s32 actual_response_length;
 
 #if defined(_DEBUG)
-    u8 request_copy[BUFFER_SIZE];
-    memcpy(request_copy, m_si_buffer, request_length);
+    u8 request_copy[SI_BUFFER_SIZE];
+    memcpy(request_copy, si->si_buffer, request_length);
 #endif
 
-    ISIDevice* const device = m_channel[m_com_csr.CHANNEL].device;
-    const s32 actual_response_length = device->RunBuffer(m_si_buffer, request_length);
+    actual_response_length = device->RunBuffer(si->si_buffer, request_length);
 
     DEBUG_LOG(SERIALINTERFACE,
               "RunSIBuffer  chan: %u  request_length: %d  expected_response_length: %d  "
               "actual_response_length: %d",
-              m_com_csr.CHANNEL.Value(), request_length, expected_response_length,
+              si_csr_channel(si), request_length, expected_response_length,
               actual_response_length);
     if (actual_response_length > 0 && expected_response_length != actual_response_length)
     {
@@ -169,7 +155,7 @@ void SerialInterfaceManager::RunSIBuffer(u64 user_data, s64 cycles_late)
       WARN_LOG(
           SERIALINTERFACE,
           "RunSIBuffer: expected_response_length(%d) != actual_response_length(%d): request: %s",
-          static_cast<int>(expected_response_length), static_cast<int>(actual_response_length),
+          (int)expected_response_length, (int)actual_response_length,
           Common::BytesToHexString(request_copy, request_length).c_str());
 #else
       WARN_LOG(SERIALINTERFACE,
@@ -188,345 +174,327 @@ void SerialInterfaceManager::RunSIBuffer(u64 user_data, s64 cycles_late)
     // 2) Investigate the timeout period for NOREP0
     if (actual_response_length != 0)
     {
-      m_com_csr.TSTART = 0;
-      m_com_csr.COMERR = actual_response_length < 0;
+      si->com_csr &= ~(SI_CSR_TSTART | SI_CSR_COMERR);
       if (actual_response_length < 0)
-        SetNoResponse(m_com_csr.CHANNEL);
-      GenerateSIInterrupt(INT_TCINT);
+      {
+        si->com_csr |= SI_CSR_COMERR;
+        si_set_no_response(si, si_csr_channel(si));
+      }
+      si->com_csr |= SI_CSR_TCINT;
+      si_update_interrupts(si);
     }
     else
     {
-      m_system.GetCoreTiming().ScheduleEvent(device->TransferInterval() - cycles_late,
-                                             m_event_type_tranfer_pending);
+      si->system->GetCoreTiming().ScheduleEvent(device->TransferInterval() - cycles_late,
+                                                si->event_type_transfer_pending);
     }
   }
 }
 
-void SerialInterfaceManager::DoState(PointerWrap& p)
+static void si_transfer_pending_callback(Core::System& system, u64 user_data, s64 cycles_late)
 {
-  for (int i = 0; i < MAX_SI_CHANNELS; i++)
-  {
-    p.Do(m_channel[i].in_hi.hex);
-    p.Do(m_channel[i].in_lo.hex);
-    p.Do(m_channel[i].out.hex);
-    p.Do(m_channel[i].has_recent_device_unplug);
+  si_run_buffer(&system.GetSerialInterface(), cycles_late);
+}
 
-    SIDevices type = m_channel[i].device->GetDeviceType();
+/* The new device made, then the old one gone */
+static void si_set_device(serial_interface_t* si, SIDevices device, int device_number)
+{
+  ISIDevice* const new_device =
+      SerialInterface::SIDevice_Create(*si->system, device, device_number);
+  SerialInterface::SIDevice_Destroy(si->channel[device_number].device);
+  si->channel[device_number].device = new_device;
+}
+
+void si_do_state(serial_interface_t* si, PointerWrap& p)
+{
+  int i;
+  for (i = 0; i < SI_MAX_CHANNELS; i++)
+  {
+    SIDevices type;
+    p.Do(si->channel[i].in_hi);
+    p.Do(si->channel[i].in_lo);
+    p.Do(si->channel[i].out);
+    p.Do(si->channel[i].has_recent_device_unplug);
+
+    type = si->channel[i].device->GetDeviceType();
     p.Do(type);
 
-    if (type != m_channel[i].device->GetDeviceType())
-    {
-      AddDevice(SIDevice_Create(m_system, type, i));
-    }
+    if (type != si->channel[i].device->GetDeviceType())
+      si_set_device(si, type, i);
 
-    m_channel[i].device->DoState(p);
+    si->channel[i].device->DoState(p);
   }
 
-  p.Do(m_poll);
-  p.Do(m_com_csr);
-  p.Do(m_status_reg);
-  p.Do(m_exi_clock_count);
-  p.Do(m_si_buffer);
+  p.Do(si->poll);
+  p.Do(si->com_csr);
+  p.Do(si->status_reg);
+  p.Do(si->exi_clock_count);
+  p.Do(si->si_buffer);
 }
 
-template <u32 channel>
-void SerialInterfaceManager::ChannelEvent(Core::System& system, u64 user_data, s64 cycles_late)
+/* each channel's device's own event */
+static void si_channel_event(Core::System& system, u32 channel, u64 user_data, s64 cycles_late)
 {
-  system.GetSerialInterface().m_channel[channel].device->OnEvent(user_data, cycles_late);
+  system.GetSerialInterface().channel[channel].device->OnEvent(user_data, cycles_late);
+}
+static void si_channel_event_0(Core::System& system, u64 user_data, s64 cycles_late)
+{
+  si_channel_event(system, 0, user_data, cycles_late);
+}
+static void si_channel_event_1(Core::System& system, u64 user_data, s64 cycles_late)
+{
+  si_channel_event(system, 1, user_data, cycles_late);
+}
+static void si_channel_event_2(Core::System& system, u64 user_data, s64 cycles_late)
+{
+  si_channel_event(system, 2, user_data, cycles_late);
+}
+static void si_channel_event_3(Core::System& system, u64 user_data, s64 cycles_late)
+{
+  si_channel_event(system, 3, user_data, cycles_late);
 }
 
-void SerialInterfaceManager::RegisterEvents()
+static void si_register_events(serial_interface_t* si)
 {
-  auto& core_timing = m_system.GetCoreTiming();
+  static const CoreTiming::TimedCallback channel_events[SI_MAX_CHANNELS] = {
+      si_channel_event_0, si_channel_event_1, si_channel_event_2, si_channel_event_3};
+  CoreTiming::CoreTimingManager& core_timing = si->system->GetCoreTiming();
+  u32 i;
 
-  m_event_type_change_device = core_timing.RegisterEvent("ChangeSIDevice", ChangeDeviceCallback);
-  m_event_type_tranfer_pending = core_timing.RegisterEvent("SITransferPending", GlobalRunSIBuffer);
+  si->event_type_change_device =
+      core_timing.RegisterEvent("ChangeSIDevice", si_change_device_callback);
+  si->event_type_transfer_pending =
+      core_timing.RegisterEvent("SITransferPending", si_transfer_pending_callback);
 
-  static const CoreTiming::TimedCallback channel_events[MAX_SI_CHANNELS] = {
-      ChannelEvent<0>, ChannelEvent<1>, ChannelEvent<2>, ChannelEvent<3>};
-  static_assert(MAX_SI_CHANNELS == 4);
-  for (u32 i = 0; i != MAX_SI_CHANNELS; ++i)
+  for (i = 0; i != SI_MAX_CHANNELS; ++i)
   {
     char name[32];
     snprintf(name, sizeof(name), "SIEventChannel%u", i);
-    m_event_types_device[i] = core_timing.RegisterEvent(name, channel_events[i]);
+    si->event_types_device[i] = core_timing.RegisterEvent(name, channel_events[i]);
   }
 }
 
-void SerialInterfaceManager::ScheduleEvent(int device_number, s64 cycles_into_future, u64 userdata)
+void si_schedule_event(serial_interface_t* si, int device_number, s64 cycles_into_future,
+                       u64 userdata)
 {
-  auto& core_timing = m_system.GetCoreTiming();
-  core_timing.ScheduleEvent(cycles_into_future, m_event_types_device[device_number], userdata);
+  si->system->GetCoreTiming().ScheduleEvent(cycles_into_future,
+                                            si->event_types_device[device_number], userdata);
 }
 
-void SerialInterfaceManager::RemoveEvent(int device_number)
+void si_remove_event(serial_interface_t* si, int device_number)
 {
-  auto& core_timing = m_system.GetCoreTiming();
-  core_timing.RemoveEvent(m_event_types_device[device_number]);
+  si->system->GetCoreTiming().RemoveEvent(si->event_types_device[device_number]);
 }
 
-void SerialInterfaceManager::Init()
+void si_init(serial_interface_t* si)
 {
-  RegisterEvents();
+  int i;
+  si_register_events(si);
 
-  for (int i = 0; i < MAX_SI_CHANNELS; i++)
+  for (i = 0; i < SI_MAX_CHANNELS; i++)
   {
-    m_channel[i].out.hex = 0;
-    m_channel[i].in_hi.hex = 0;
-    m_channel[i].in_lo.hex = 0;
-    m_channel[i].has_recent_device_unplug = false;
+    si->channel[i].out = 0;
+    si->channel[i].in_hi = 0;
+    si->channel[i].in_lo = 0;
+    si->channel[i].has_recent_device_unplug = false;
 
-    AddDevice(Config::Get(Config::GetInfoForSIDevice(i)), i);
+    si_set_device(si, Config::Get(Config::GetInfoForSIDevice(i)), i);
   }
 
-  m_poll.hex = 0;
-  m_poll.X = 492;
+  si->poll = 492u << SI_POLL_X_SHIFT;
+  si->com_csr = 0;
+  si->status_reg = 0;
+  /* Supposedly the clock lock is set on reset, but logs from real Wii don't look like it is */
+  si->exi_clock_count = 0;
 
-  m_com_csr.hex = 0;
-
-  m_status_reg.hex = 0;
-
-  m_exi_clock_count.hex = 0;
-
-  // Supposedly set on reset, but logs from real Wii don't look like it is...
-  // m_exi_clock_count.LOCK = 1;
-
-  memset(m_si_buffer, 0, sizeof(m_si_buffer));
+  memset(si->si_buffer, 0, sizeof(si->si_buffer));
 }
 
-void SerialInterfaceManager::Shutdown()
+void si_shutdown(serial_interface_t* si)
 {
-  for (int i = 0; i < MAX_SI_CHANNELS; i++)
-    RemoveDevice(i);
-  GBAConnectionWaiter_Shutdown();
+  int i;
+  for (i = 0; i < SI_MAX_CHANNELS; i++)
+  {
+    SerialInterface::SIDevice_Destroy(si->channel[i].device);
+    si->channel[i].device = NULL;
+  }
+  SerialInterface::GBAConnectionWaiter_Shutdown();
 }
 
-void SerialInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+static u32 si_buffer_read32(Core::System& system, uintptr_t ctx, u32 addr)
 {
-  // Register SI buffer direct accesses.
+  u32 val;
+  memcpy(&val, &system.GetSerialInterface().si_buffer[ctx], sizeof(val));
+  return Common::swap32(val);
+}
+
+static void si_buffer_write32(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  val = Common::swap32(val);
+  memcpy(&system.GetSerialInterface().si_buffer[ctx], &val, sizeof(val));
+}
+
+static u16 si_buffer_read16(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  u16 val;
+  memcpy(&val, &system.GetSerialInterface().si_buffer[ctx], sizeof(val));
+  return Common::swap16(val);
+}
+
+static void si_buffer_write16(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  val = Common::swap16(val);
+  memcpy(&system.GetSerialInterface().si_buffer[ctx], &val, sizeof(val));
+}
+
+/* a channel's input read: its new data taken */
+static u32 si_in_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  serial_interface_t* const si = &system.GetSerialInterface();
+  si->status_reg &= ~(SI_SR_RDST << SI_SR_SHIFT(ctx));
+  si_update_interrupts(si);
+  return si->channel[ctx].in_hi;
+}
+
+static u32 si_in_lo_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  serial_interface_t* const si = &system.GetSerialInterface();
+  si->status_reg &= ~(SI_SR_RDST << SI_SR_SHIFT(ctx));
+  si_update_interrupts(si);
+  return si->channel[ctx].in_lo;
+}
+
+static void si_com_csr_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  /* what a write sets: the channel, the lengths and the interrupt masks */
+  const u32 written = 3u << SI_CSR_CHANNEL_SHIFT | SI_XFER_LENGTH_MASK << SI_CSR_INLNGTH_SHIFT |
+                      SI_XFER_LENGTH_MASK << SI_CSR_OUTLNGTH_SHIFT | SI_CSR_RDSTINTMSK |
+                      SI_CSR_TCINTMSK;
+  serial_interface_t* const si = &system.GetSerialInterface();
+
+  si->com_csr = (si->com_csr & ~written) | (val & written);
+
+  /* the interrupts written 1 cleared */
+  si->com_csr &= ~(val & (SI_CSR_RDSTINT | SI_CSR_TCINT));
+
+  // be careful: run si-buffer after updating the INT flags
+  if (val & SI_CSR_TSTART)
+  {
+    if (si->com_csr & SI_CSR_TSTART)
+      system.GetCoreTiming().RemoveEvent(si->event_type_transfer_pending);
+    si->com_csr |= SI_CSR_TSTART;
+    si_run_buffer(si, 0);
+  }
+
+  if (!(si->com_csr & SI_CSR_TSTART))
+    si_update_interrupts(si);
+}
+
+static void si_status_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  /* each channel's errors */
+  const u32 errors = (SI_SR_UNRUN | SI_SR_OVRUN | SI_SR_COLL | SI_SR_NOREP) * 0x01010101u;
+  serial_interface_t* const si = &system.GetSerialInterface();
+  u32 i;
+
+  /* the errors written 1 cleared */
+  si->status_reg &= ~(val & errors);
+
+  /* the commands sent to the devices */
+  if (val & SI_SR_WR)
+  {
+    for (i = 0; i < SI_MAX_CHANNELS; i++)
+    {
+      si->channel[i].device->SendCommand(si->channel[i].out,
+                                         (si->poll & SI_POLL_EN(i)) ? 1 : 0);
+    }
+
+    si->status_reg &= ~(SI_SR_WR | (SI_SR_WRST * 0x01010101u));
+  }
+}
+
+void si_register_mmio(serial_interface_t* si, MMIO::Mapping* mmio, u32 base)
+{
   const u32 io_buffer_base = base | SI_IO_BUFFER;
-  for (size_t i = 0; i < sizeof(m_si_buffer); i += sizeof(u32))
-  {
-    const u32 address = base | static_cast<u32>(io_buffer_base + i);
+  u32 i;
 
-    mmio->Register(address, MMIO::ComplexRead<u32>([](Core::System& system, uintptr_t ctx, u32) -> u32 {
-                     const size_t offset = static_cast<size_t>(ctx);
-                     const auto& si = system.GetSerialInterface();
-                     u32 val;
-                     std::memcpy(&val, &si.m_si_buffer[offset], sizeof(val));
-                     return Common::swap32(val);
-                   }, i),
-                   MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t ctx, u32, u32 val) {
-                     const size_t offset = static_cast<size_t>(ctx);
-                     auto& si = system.GetSerialInterface();
-                     val = Common::swap32(val);
-                     std::memcpy(&si.m_si_buffer[offset], &val, sizeof(val));
-                   }, i));
+  /* the buffer, read and written directly */
+  for (i = 0; i < sizeof(si->si_buffer); i += sizeof(u32))
+  {
+    mmio->Register(base | (io_buffer_base + i), MMIO::ComplexRead<u32>(si_buffer_read32, i),
+                   MMIO::ComplexWrite<u32>(si_buffer_write32, i));
   }
-  for (size_t i = 0; i < sizeof(m_si_buffer); i += sizeof(u16))
+  for (i = 0; i < sizeof(si->si_buffer); i += sizeof(u16))
   {
-    const u32 address = base | static_cast<u32>(io_buffer_base + i);
-
-    mmio->Register(address, MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t ctx, u32) -> u16 {
-                     const size_t offset = static_cast<size_t>(ctx);
-                     const auto& si = system.GetSerialInterface();
-                     u16 val;
-                     std::memcpy(&val, &si.m_si_buffer[offset], sizeof(val));
-                     return Common::swap16(val);
-                   }, i),
-                   MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t ctx, u32, u16 val) {
-                     const size_t offset = static_cast<size_t>(ctx);
-                     auto& si = system.GetSerialInterface();
-                     val = Common::swap16(val);
-                     std::memcpy(&si.m_si_buffer[offset], &val, sizeof(val));
-                   }, i));
+    mmio->Register(base | (io_buffer_base + i), MMIO::ComplexRead<u16>(si_buffer_read16, i),
+                   MMIO::ComplexWrite<u16>(si_buffer_write16, i));
   }
 
   // In and out for the 4 SI channels.
-  for (u32 i = 0; i < u32(MAX_SI_CHANNELS); ++i)
+  for (i = 0; i < SI_MAX_CHANNELS; ++i)
   {
-    mmio->Register(base | (SI_CHANNEL_0_OUT + 0xC * i),
-                   MMIO::DirectRead<u32>(&m_channel[i].out.hex),
-                   MMIO::DirectWrite<u32>(&m_channel[i].out.hex));
-    mmio->Register(base | (SI_CHANNEL_0_IN_HI + 0xC * i),
-                   MMIO::ComplexRead<u32>([](Core::System& system, uintptr_t ctx, u32) -> u32 {
-                     const u32 channel = static_cast<u32>(ctx);
-                     auto& si = system.GetSerialInterface();
-                     // We need to clear the RDST bit for the SI channel when reading.
-                     si.m_status_reg.hex &= ~GetRDSTBit(channel);
-                     si.UpdateInterrupts();
-                     return si.m_channel[channel].in_hi.hex;
-                   }, i),
-                   MMIO::DirectWrite<u32>(&m_channel[i].in_hi.hex));
-    mmio->Register(base | (SI_CHANNEL_0_IN_LO + 0xC * i),
-                   MMIO::ComplexRead<u32>([](Core::System& system, uintptr_t ctx, u32) -> u32 {
-                     const u32 channel = static_cast<u32>(ctx);
-                     auto& si = system.GetSerialInterface();
-                     // We need to clear the RDST bit for the SI channel when reading.
-                     si.m_status_reg.hex &= ~GetRDSTBit(channel);
-                     si.UpdateInterrupts();
-                     return si.m_channel[channel].in_lo.hex;
-                   }, i),
-                   MMIO::DirectWrite<u32>(&m_channel[i].in_lo.hex));
+    mmio->Register(base | (SI_CHANNEL_0_OUT + 0xC * i), MMIO::DirectRead<u32>(&si->channel[i].out),
+                   MMIO::DirectWrite<u32>(&si->channel[i].out));
+    mmio->Register(base | (SI_CHANNEL_0_IN_HI + 0xC * i), MMIO::ComplexRead<u32>(si_in_hi_read, i),
+                   MMIO::DirectWrite<u32>(&si->channel[i].in_hi));
+    mmio->Register(base | (SI_CHANNEL_0_IN_LO + 0xC * i), MMIO::ComplexRead<u32>(si_in_lo_read, i),
+                   MMIO::DirectWrite<u32>(&si->channel[i].in_lo));
   }
 
-  mmio->Register(base | SI_POLL, MMIO::DirectRead<u32>(&m_poll.hex),
-                 MMIO::DirectWrite<u32>(&m_poll.hex));
+  mmio->Register(base | SI_POLL, MMIO::DirectRead<u32>(&si->poll),
+                 MMIO::DirectWrite<u32>(&si->poll));
 
-  mmio->Register(base | SI_COM_CSR, MMIO::DirectRead<u32>(&m_com_csr.hex),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& si = system.GetSerialInterface();
-                   const USIComCSR tmp_com_csr(val);
+  mmio->Register(base | SI_COM_CSR, MMIO::DirectRead<u32>(&si->com_csr),
+                 MMIO::ComplexWrite<u32>(si_com_csr_write));
 
-                   si.m_com_csr.CHANNEL = tmp_com_csr.CHANNEL.Value();
-                   si.m_com_csr.INLNGTH = tmp_com_csr.INLNGTH.Value();
-                   si.m_com_csr.OUTLNGTH = tmp_com_csr.OUTLNGTH.Value();
-                   si.m_com_csr.RDSTINTMSK = tmp_com_csr.RDSTINTMSK.Value();
-                   si.m_com_csr.TCINTMSK = tmp_com_csr.TCINTMSK.Value();
+  mmio->Register(base | SI_STATUS_REG, MMIO::DirectRead<u32>(&si->status_reg),
+                 MMIO::ComplexWrite<u32>(si_status_write));
 
-                   if (tmp_com_csr.RDSTINT)
-                     si.m_com_csr.RDSTINT = 0;
-                   if (tmp_com_csr.TCINT)
-                     si.m_com_csr.TCINT = 0;
-
-                   // be careful: run si-buffer after updating the INT flags
-                   if (tmp_com_csr.TSTART)
-                   {
-                     if (si.m_com_csr.TSTART)
-                       system.GetCoreTiming().RemoveEvent(si.m_event_type_tranfer_pending);
-                     si.m_com_csr.TSTART = 1;
-                     si.RunSIBuffer(0, 0);
-                   }
-
-                   if (!si.m_com_csr.TSTART)
-                     si.UpdateInterrupts();
-                 }));
-
-  mmio->Register(base | SI_STATUS_REG, MMIO::DirectRead<u32>(&m_status_reg.hex),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& si = system.GetSerialInterface();
-                   const USIStatusReg tmp_status(val);
-
-                   // clear bits ( if (tmp.bit) SISR.bit=0 )
-                   if (tmp_status.NOREP0)
-                     si.m_status_reg.NOREP0 = 0;
-                   if (tmp_status.COLL0)
-                     si.m_status_reg.COLL0 = 0;
-                   if (tmp_status.OVRUN0)
-                     si.m_status_reg.OVRUN0 = 0;
-                   if (tmp_status.UNRUN0)
-                     si.m_status_reg.UNRUN0 = 0;
-
-                   if (tmp_status.NOREP1)
-                     si.m_status_reg.NOREP1 = 0;
-                   if (tmp_status.COLL1)
-                     si.m_status_reg.COLL1 = 0;
-                   if (tmp_status.OVRUN1)
-                     si.m_status_reg.OVRUN1 = 0;
-                   if (tmp_status.UNRUN1)
-                     si.m_status_reg.UNRUN1 = 0;
-
-                   if (tmp_status.NOREP2)
-                     si.m_status_reg.NOREP2 = 0;
-                   if (tmp_status.COLL2)
-                     si.m_status_reg.COLL2 = 0;
-                   if (tmp_status.OVRUN2)
-                     si.m_status_reg.OVRUN2 = 0;
-                   if (tmp_status.UNRUN2)
-                     si.m_status_reg.UNRUN2 = 0;
-
-                   if (tmp_status.NOREP3)
-                     si.m_status_reg.NOREP3 = 0;
-                   if (tmp_status.COLL3)
-                     si.m_status_reg.COLL3 = 0;
-                   if (tmp_status.OVRUN3)
-                     si.m_status_reg.OVRUN3 = 0;
-                   if (tmp_status.UNRUN3)
-                     si.m_status_reg.UNRUN3 = 0;
-
-                   // send command to devices
-                   if (tmp_status.WR)
-                   {
-                     si.m_channel[0].device->SendCommand(si.m_channel[0].out.hex, si.m_poll.EN0);
-                     si.m_channel[1].device->SendCommand(si.m_channel[1].out.hex, si.m_poll.EN1);
-                     si.m_channel[2].device->SendCommand(si.m_channel[2].out.hex, si.m_poll.EN2);
-                     si.m_channel[3].device->SendCommand(si.m_channel[3].out.hex, si.m_poll.EN3);
-
-                     si.m_status_reg.WR = 0;
-                     si.m_status_reg.WRST0 = 0;
-                     si.m_status_reg.WRST1 = 0;
-                     si.m_status_reg.WRST2 = 0;
-                     si.m_status_reg.WRST3 = 0;
-                   }
-                 }));
-
-  mmio->Register(base | SI_EXI_CLOCK_COUNT, MMIO::DirectRead<u32>(&m_exi_clock_count.hex),
-                 MMIO::DirectWrite<u32>(&m_exi_clock_count.hex));
+  mmio->Register(base | SI_EXI_CLOCK_COUNT, MMIO::DirectRead<u32>(&si->exi_clock_count),
+                 MMIO::DirectWrite<u32>(&si->exi_clock_count));
 }
 
-void SerialInterfaceManager::RemoveDevice(int device_number)
+static void si_change_device_deterministic(serial_interface_t* si, SIDevices device, int channel)
 {
-  SIDevice_Destroy(m_channel[device_number].device);
-  m_channel[device_number].device = nullptr;
-}
-
-void SerialInterfaceManager::AddDevice(ISIDevice* device)
-{
-  const int device_number = device->GetDeviceNumber();
-
-  // Delete the old device
-  RemoveDevice(device_number);
-
-  // Set the new one
-  m_channel[device_number].device = device;
-}
-
-void SerialInterfaceManager::AddDevice(const SIDevices device, int device_number)
-{
-  AddDevice(SIDevice_Create(m_system, device, device_number));
-}
-
-void SerialInterfaceManager::ChangeDeviceDeterministic(SIDevices device, int channel)
-{
-  if (channel < 0 || channel >= MAX_SI_CHANNELS)
+  if (channel < 0 || channel >= SI_MAX_CHANNELS)
     return;
-  if (m_channel[channel].has_recent_device_unplug)
+  if (si->channel[channel].has_recent_device_unplug)
     return;
 
-  if (GetDeviceType(channel) != SIDEVICE_NONE)
+  if (si_device_type(si, channel) != SIDEVICE_NONE)
   {
     // Detach the current device before switching to the new one.
     device = SIDEVICE_NONE;
   }
 
   // TODO: Resetting this state may not be necessary or accurate.
-  m_channel[channel].out.hex = 0;
-  m_channel[channel].in_hi.hex = 0;
-  m_channel[channel].in_lo.hex = 0;
+  si->channel[channel].out = 0;
+  si->channel[channel].in_hi = 0;
+  si->channel[channel].in_lo = 0;
 
-  AddDevice(device, channel);
+  si_set_device(si, device, channel);
 
   if (device == SIDEVICE_NONE)
   {
     // Prevent additional device changes on this channel for one second.
-    m_channel[channel].has_recent_device_unplug = true;
-    m_system.GetCoreTiming().ScheduleEvent(st_ticks_per_second(&m_system.GetSystemTimers()),
-                                           m_event_type_change_device, channel);
+    si->channel[channel].has_recent_device_unplug = true;
+    si->system->GetCoreTiming().ScheduleEvent(st_ticks_per_second(&si->system->GetSystemTimers()),
+                                              si->event_type_change_device, channel);
   }
 }
 
-void SerialInterfaceManager::UpdateDevices()
+void si_update_devices(serial_interface_t* si)
 {
+  int i;
+
   // Check for device change requests:
-  for (int i = 0; i != MAX_SI_CHANNELS; ++i)
+  for (i = 0; i != SI_MAX_CHANNELS; ++i)
   {
-    const SIDevices current_type = GetDeviceType(i);
+    const SIDevices current_type = si_device_type(si, i);
     const SIDevices desired_type = Config::Get(Config::GetInfoForSIDevice(i));
 
     if (current_type != desired_type)
-    {
-      ChangeDeviceDeterministic(desired_type, i);
-    }
+      si_change_device_deterministic(si, desired_type, i);
   }
 
   // Update inputs at the rate of SI
@@ -534,41 +502,35 @@ void SerialInterfaceManager::UpdateDevices()
   g_controller_interface.UpdateInput();
 
   // Update channels and set the status bit if there's new data
-  for (u32 i = 0; i != MAX_SI_CHANNELS; ++i)
+  for (i = 0; i != SI_MAX_CHANNELS; ++i)
   {
+    si_channel_t* const channel = &si->channel[i];
     // ERRLATCH bit is maintained.
-    u32 errlatch = m_channel[i].in_hi.ERRLATCH.Value();
-    switch (m_channel[i].device->GetData(m_channel[i].in_hi.hex, m_channel[i].in_lo.hex))
+    u32 errlatch = channel->in_hi & SI_IN_HI_ERRLATCH;
+    switch (channel->device->GetData(channel->in_hi, channel->in_lo))
     {
     case DataResponse::Success:
-      m_status_reg.hex |= GetRDSTBit(i);
+      si->status_reg |= SI_SR_RDST << SI_SR_SHIFT(i);
       break;
     case DataResponse::ErrorNoResponse:
-      SetNoResponse(i);
-      [[fallthrough]];
+      si_set_no_response(si, i);
+      /* fall through */
     case DataResponse::NoData:
-      errlatch = 1;
-      m_channel[i].in_hi.ERRSTAT = 1;
+      errlatch = SI_IN_HI_ERRLATCH;
+      channel->in_hi |= SI_IN_HI_ERRSTAT;
       break;
     }
 
-    m_channel[i].in_hi.ERRLATCH = errlatch;
+    channel->in_hi = (channel->in_hi & ~SI_IN_HI_ERRLATCH) | errlatch;
   }
 
-  UpdateInterrupts();
+  si_update_interrupts(si);
 }
 
-SIDevices SerialInterfaceManager::GetDeviceType(int channel) const
+SIDevices si_device_type(const serial_interface_t* si, int channel)
 {
-  if (channel < 0 || channel >= MAX_SI_CHANNELS || !m_channel[channel].device)
+  if (channel < 0 || channel >= SI_MAX_CHANNELS || !si->channel[channel].device)
     return SIDEVICE_NONE;
 
-  return m_channel[channel].device->GetDeviceType();
+  return si->channel[channel].device->GetDeviceType();
 }
-
-u32 SerialInterfaceManager::GetPollXLines()
-{
-  return m_poll.X;
-}
-
-}  // namespace SerialInterface

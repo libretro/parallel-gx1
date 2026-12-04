@@ -163,7 +163,7 @@ void Common_IOAdapter::Update()
 
   for (int i = 0; i != IOPorts::PLAYER_COUNT; ++i)
   {
-    if (m_system.GetSerialInterface().GetDeviceType(i) != SerialInterface::SIDEVICE_AM_BASEBOARD)
+    if (si_device_type(&m_system.GetSerialInterface(), i) != SerialInterface::SIDEVICE_AM_BASEBOARD)
       continue;
 
     const GCPadStatus pad_status = Pad::GetStatus(i);

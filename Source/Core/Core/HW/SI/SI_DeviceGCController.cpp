@@ -291,7 +291,7 @@ void CSIDevice_GCController::SendCommand(u32 command, u8 poll)
 
     if (pad_num < 4)
     {
-      const SIDevices device = m_system.GetSerialInterface().GetDeviceType(pad_num);
+      const SIDevices device = si_device_type(&m_system.GetSerialInterface(), pad_num);
       if (type == 1)
         CSIDevice_GCController::Rumble(pad_num, 1.0, device);
       else

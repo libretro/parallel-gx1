@@ -32,13 +32,13 @@ CSIDevice_GBAEmu::CSIDevice_GBAEmu(Core::System& system, SIDevices device, int d
 {
   m_core = new HW::GBA::Core(system, m_device_number);
   m_core->Start(system.GetCoreTiming().GetTicks());
-  system.GetSerialInterface().ScheduleEvent(m_device_number,
-                                            GetSyncInterval(&system.GetSystemTimers()));
+  si_schedule_event(&system.GetSerialInterface(), m_device_number,
+                    GetSyncInterval(&system.GetSystemTimers()), 0);
 }
 
 CSIDevice_GBAEmu::~CSIDevice_GBAEmu()
 {
-  m_system.GetSerialInterface().RemoveEvent(m_device_number);
+  si_remove_event(&m_system.GetSerialInterface(), m_device_number);
   m_core->Stop();
   delete m_core;
   m_core = nullptr;
@@ -58,16 +58,16 @@ int CSIDevice_GBAEmu::RunBuffer(u8* buffer, int request_length)
     m_timestamp_sent = m_system.GetCoreTiming().GetTicks();
     m_core->SendJoybusCommand(m_timestamp_sent, TransferInterval(), buffer, m_keys);
 
-    auto& si = m_system.GetSerialInterface();
-    si.RemoveEvent(m_device_number);
-    si.ScheduleEvent(m_device_number,
-                     TransferInterval() + GetSyncInterval(&m_system.GetSystemTimers()));
+    serial_interface_t* const si = &m_system.GetSerialInterface();
+    si_remove_event(si, m_device_number);
+    si_schedule_event(si, m_device_number,
+                      TransferInterval() + GetSyncInterval(&m_system.GetSystemTimers()), 0);
     for (int i = 0; i < MAX_SI_CHANNELS; ++i)
     {
-      if (i == m_device_number || si.GetDeviceType(i) != GetDeviceType())
+      if (i == m_device_number || si_device_type(si, i) != GetDeviceType())
         continue;
-      si.RemoveEvent(i);
-      si.ScheduleEvent(i, 0, static_cast<u64>(TransferInterval()));
+      si_remove_event(si, i);
+      si_schedule_event(si, i, 0, static_cast<u64>(TransferInterval()));
     }
 
     m_next_action = NextAction::WaitTransferTime;
@@ -163,7 +163,7 @@ void CSIDevice_GBAEmu::OnEvent(u64 userdata, s64 cycles_late)
   m_core->SyncJoybus(m_system.GetCoreTiming().GetTicks() + userdata, m_keys);
 
   const auto num_cycles = userdata + GetSyncInterval(&m_system.GetSystemTimers());
-  m_system.GetSerialInterface().ScheduleEvent(m_device_number, num_cycles);
+  si_schedule_event(&m_system.GetSerialInterface(), m_device_number, num_cycles, 0);
 }
 }  // namespace SerialInterface
 #endif  // HAS_LIBMGBA

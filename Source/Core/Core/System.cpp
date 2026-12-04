@@ -117,7 +117,14 @@ struct System::Impl
     processor_interface_t pi;
     explicit OwnedProcessorInterface(System& system) { pi_construct(&pi, &system); }
   } m_processor_interface;
-  SerialInterface::SerialInterfaceManager m_serial_interface;
+  struct OwnedSerialInterface
+  {
+    serial_interface_t si;
+    explicit OwnedSerialInterface(System& system) { si_construct(&si, &system); }
+    ~OwnedSerialInterface() { si_destroy(&si); }
+    OwnedSerialInterface(const OwnedSerialInterface&) = delete;
+    OwnedSerialInterface& operator=(const OwnedSerialInterface&) = delete;
+  } m_serial_interface;
   Sram m_sram;
   struct OwnedSystemTimers
   {
@@ -300,9 +307,9 @@ processor_interface_t& System::GetProcessorInterface() const
   return m_impl->m_processor_interface.pi;
 }
 
-SerialInterface::SerialInterfaceManager& System::GetSerialInterface() const
+serial_interface_t& System::GetSerialInterface() const
 {
-  return m_impl->m_serial_interface;
+  return m_impl->m_serial_interface.si;
 }
 
 Sram& System::GetSRAM() const

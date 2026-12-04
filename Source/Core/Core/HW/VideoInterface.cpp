@@ -970,9 +970,9 @@ void VideoInterfaceManager::Update(u64 ticks)
   if (m_half_line_count == m_half_line_of_next_si_poll)
   {
     Core::UpdateInputGate(!m_config_background_input, m_config_lock_cursor);
-    auto& si = m_system.GetSerialInterface();
-    si.UpdateDevices();
-    m_half_line_of_next_si_poll += 2 * si.GetPollXLines();
+    serial_interface_t* const si = &m_system.GetSerialInterface();
+    si_update_devices(si);
+    m_half_line_of_next_si_poll += 2 * si_poll_x_lines(si);
   }
 
   // If this half-line is at the actual boundary of either field, schedule an SI poll to happen
