@@ -599,7 +599,7 @@ TryReadInstResult MMU::TryReadInstruction(u32 address)
   return TryReadInstResult{true, from_bat, hex, address};
 }
 
-bool MMU::PeekInstruction(u32 address, u32* hex)
+bool MMU::PeekInstruction(u32 address, u32* hex, u32* in_memory)
 {
   if (m_ppc_state.msr.IR)
   {
@@ -609,9 +609,17 @@ bool MMU::PeekInstruction(u32 address, u32* hex)
     address = tlb_addr.address;
   }
   if (m_memory.GetFakeVMEM() && ((address & 0xFE000000) == 0x7E000000))
+  {
     *hex = Common::swap32(&m_memory.GetFakeVMEM()[address & m_memory.GetFakeVMemMask()]);
+    if (in_memory)
+      *in_memory = *hex;
+  }
   else
+  {
     *hex = m_ppc_state.iCache.PeekInstruction(m_memory, m_ppc_state, address);
+    if (in_memory)
+      *in_memory = m_memory.Read_U32(address);
+  }
   return true;
 }
 

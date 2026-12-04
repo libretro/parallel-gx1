@@ -169,14 +169,16 @@ struct JitBlock : public JitBlockData
   // The instructions it was made from as they were fetched, which is through the emulated
   // instruction cache: where from, as runs of effective addresses, and a hash of the words. A
   // block is taken back only where a fetch would give those words now, and the fetches are
-  // then made, so that the instruction cache is left as a compile would leave it. No runs:
-  // more of them than fit, or two lines of the code in one of the cache's sets, and such a
-  // block is not suspended.
-  static constexpr u32 FETCH_RUNS = 4;
+  // then made, so that the instruction cache is left as a compile would leave it. With two
+  // lines of the code in one of the cache's sets the order of the fetches counts: the runs are
+  // then every fetch in order, fetch_ordered. No runs: more of them than fit, and such a block
+  // is not suspended.
+  static constexpr u32 FETCH_RUNS = PPCAnalyst::CodeBlock::FETCH_RUNS;
   u32 fetch_from[FETCH_RUNS];
   u32 fetch_count[FETCH_RUNS];
   u32 num_fetch_runs = 0;
   u64 fetch_hash = 0;
+  bool fetch_ordered = false;
   // Compiled with what profiling found of the gather pipe writes in it: an exception check
   // after them that a compile without it would not have made
   bool learned_fifo = false;
@@ -344,6 +346,8 @@ private:
   JitBlock* FindBlock(u32 em_address, u32 physical_address, CPUEmuFeatureFlags feature_flags);
   void NoteFetches(JitBlock& block, const PPCAnalyst::CodeBlock& code_block,
                    const PPCAnalyst::CodeOp* code_buffer);
+  void NoteFetchesInOrder(JitBlock& block, const PPCAnalyst::CodeBlock& code_block,
+                          const PPCAnalyst::CodeOp* code_buffer);
   bool FetchesMatch(const JitBlock& block);
   void FetchAgain(const JitBlock& block);
 

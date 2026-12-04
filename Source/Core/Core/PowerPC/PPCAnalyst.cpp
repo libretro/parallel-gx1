@@ -578,6 +578,8 @@ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeOp* buffer,
   block->m_broken = false;
   block->m_memory_exception = false;
   block->m_num_instructions = 0;
+  block->m_num_fetch_runs = 0;
+  block->m_fetch_runs_fit = true;
   block->m_gqr_used = BitSet8(0);
   block->m_physical_addresses.clear();
 
@@ -604,6 +606,23 @@ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeOp* buffer,
     }
 
     num_inst++;
+    {
+      const u32 runs = block->m_num_fetch_runs;
+      if (runs && address == block->m_fetch_from[runs - 1] + 4 * block->m_fetch_count[runs - 1])
+      {
+        block->m_fetch_count[runs - 1]++;
+      }
+      else if (runs < CodeBlock::FETCH_RUNS)
+      {
+        block->m_fetch_from[runs] = address;
+        block->m_fetch_count[runs] = 1;
+        block->m_num_fetch_runs = runs + 1;
+      }
+      else
+      {
+        block->m_fetch_runs_fit = false;
+      }
+    }
 
     const UGeckoInstruction inst = result.hex;
     const GekkoOPInfo* opinfo = PPCTables::GetOpInfo(inst, address);

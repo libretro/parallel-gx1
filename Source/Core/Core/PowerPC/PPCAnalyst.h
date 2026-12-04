@@ -125,6 +125,14 @@ struct CodeBlock
 
   // Which memory locations are occupied by this block: in place, copied whole into the JIT's block.
   SmallRangeSet m_physical_addresses;
+
+  // The instructions in the order they were fetched, which is not the order they are left in:
+  // a run for each stretch of addresses, and none where there were more runs than fit.
+  static constexpr u32 FETCH_RUNS = 4;
+  u32 m_fetch_from[FETCH_RUNS];
+  u32 m_fetch_count[FETCH_RUNS];
+  u32 m_num_fetch_runs = 0;
+  bool m_fetch_runs_fit = true;
 };
 
 class PPCAnalyzer

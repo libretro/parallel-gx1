@@ -478,6 +478,7 @@ JitBlock* JitBaseBlockCache::AllocateBlock(u32 em_address)
   b.code_hash = 0;
   b.num_fetch_runs = 0;
   b.fetch_hash = 0;
+  b.fetch_ordered = false;
   b.learned_fifo = false;
   b.second_page_ea = 0;
   b.second_page_pa = 0;
@@ -623,6 +624,7 @@ void JitBaseBlockCache::NoteFetches(JitBlock& block, const PPCAnalyst::CodeBlock
   memset(line_in_set, 0, sizeof(line_in_set));
   block.num_fetch_runs = 0;
   block.fetch_hash = 0;
+  block.fetch_ordered = false;
   for (i = 0; i < code_block.m_num_instructions; i++)
   {
     const u32 address = code_buffer[i].address;
@@ -641,7 +643,10 @@ void JitBaseBlockCache::NoteFetches(JitBlock& block, const PPCAnalyst::CodeBlock
     {
       const u32 line = address >> 5;
       if (line_in_set[line & 0x7f] && line_in_set[line & 0x7f] != line + 1)
+      {
+        NoteFetchesInOrder(block, code_block, code_buffer);
         return;
+      }
       line_in_set[line & 0x7f] = line + 1;
     }
     /* at the end of a run, or before the start of one; else a run of its own */
@@ -692,12 +697,53 @@ void JitBaseBlockCache::NoteFetches(JitBlock& block, const PPCAnalyst::CodeBlock
   block.fetch_hash = hash;
 }
 
+/* For a block with two lines of its code in one of the instruction cache's sets: every fetch
+ * as it was made, which the analyzer kept, so that they can be made again in that order. */
+void JitBaseBlockCache::NoteFetchesInOrder(JitBlock& block,
+                                           const PPCAnalyst::CodeBlock& code_block,
+                                           const PPCAnalyst::CodeOp* code_buffer)
+{
+  u32 i;
+  u64 hash = 0;
+  if (!code_block.m_fetch_runs_fit || !code_block.m_num_fetch_runs ||
+      code_block.m_num_fetch_runs > JitBlock::FETCH_RUNS)
+    return;
+  for (i = 0; i < code_block.m_num_instructions; i++)
+    hash += FetchTerm(code_buffer[i].address, code_buffer[i].inst.hex);
+  for (i = 0; i < code_block.m_num_fetch_runs; i++)
+  {
+    block.fetch_from[i] = code_block.m_fetch_from[i];
+    block.fetch_count[i] = code_block.m_fetch_count[i];
+  }
+  block.num_fetch_runs = code_block.m_num_fetch_runs;
+  block.fetch_hash = hash;
+  block.fetch_ordered = true;
+}
+
 /* Whether a fetch of each of the block's instructions would give the word it was made from. Runs
  * that grew into each other share addresses, each of which counts once. */
 bool JitBaseBlockCache::FetchesMatch(const JitBlock& block)
 {
   u32 r, i;
   u64 hash = 0;
+  if (block.fetch_ordered)
+  {
+    /* A fetch can put the line of an earlier one out of the cache, and a later fetch of that
+     * line reads memory: only with the cache and memory the same at each address is every
+     * fetch known. */
+    for (r = 0; r < block.num_fetch_runs; r++)
+    {
+      for (i = 0; i < block.fetch_count[r]; i++)
+      {
+        const u32 address = block.fetch_from[r] + 4 * i;
+        u32 word, in_memory;
+        if (!m_jit.m_mmu.PeekInstruction(address, &word, &in_memory) || word != in_memory)
+          return false;
+        hash += FetchTerm(address, word);
+      }
+    }
+    return hash == block.fetch_hash;
+  }
   for (r = 0; r < block.num_fetch_runs; r++)
   {
     for (i = 0; i < block.fetch_count[r]; i++)
@@ -711,7 +757,7 @@ bool JitBaseBlockCache::FetchesMatch(const JitBlock& block)
                   address < block.fetch_from[o] + 4 * block.fetch_count[o];
       if (counted)
         continue;
-      if (!m_jit.m_mmu.PeekInstruction(address, &word))
+      if (!m_jit.m_mmu.PeekInstruction(address, &word, nullptr))
         return false;
       hash += FetchTerm(address, word);
     }
@@ -720,7 +766,8 @@ bool JitBaseBlockCache::FetchesMatch(const JitBlock& block)
 }
 
 /* The fetches a compile of the block would make. An address two runs share is fetched twice: the
- * same word both times, and the cache after as after once. */
+ * same word both times, and the cache after as after once. The runs of a block with two lines in
+ * one set are its fetches in the order they were made. */
 void JitBaseBlockCache::FetchAgain(const JitBlock& block)
 {
   u32 r, i;

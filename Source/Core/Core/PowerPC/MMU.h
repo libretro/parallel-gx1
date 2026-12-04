@@ -140,8 +140,9 @@ public:
   u32 Read_Opcode(u32 address);
   TryReadInstResult TryReadInstruction(u32 address);
   // What TryReadInstruction would read, with the instruction cache left as it is; false where
-  // the address has no translation
-  bool PeekInstruction(u32 address, u32* hex);
+  // the address has no translation. in_memory, where given: the word in memory there, which is
+  // what is read once the instruction cache no longer holds its line.
+  bool PeekInstruction(u32 address, u32* hex, u32* in_memory);
 
   template <std::unsigned_integral T>
   T Read(u32 address);
