@@ -286,6 +286,42 @@ void CommandBufferManager::WaitForFenceCounter(u64 fence_counter)
   WaitForCommandBufferCompletion(index);
 }
 
+/* The command buffers the GPU has finished since the last look, oldest first as they were
+ * submitted, are completed: what they deferred is destroyed. Nothing is waited for. */
+void CommandBufferManager::TakeCompleted()
+{
+  u32 index = (m_current_cmd_buffer + 1) % NUM_COMMAND_BUFFERS;
+  u32 newest = NUM_COMMAND_BUFFERS;
+  while (index != m_current_cmd_buffer)
+  {
+    const CmdBufferResources& resources = m_command_buffers[index];
+    if (resources.fence_counter > m_completed_fence_counter)
+    {
+      if (retro_atomic_load_acquire_int(&m_command_buffers[index].waiting_for_submit) ||
+          vkGetFenceStatus(g_vulkan_context->GetDevice(), resources.fence) != VK_SUCCESS)
+        break;
+      newest = index;
+    }
+    index = (index + 1) % NUM_COMMAND_BUFFERS;
+  }
+  /* its fence is signaled: this returns at once */
+  if (newest != NUM_COMMAND_BUFFERS)
+    WaitForCommandBufferCompletion(newest);
+}
+
+/* Whether a command buffer that allocated from the frame's descriptor pools is not yet known
+ * to be finished. */
+bool CommandBufferManager::FrameInUse(u32 frame) const
+{
+  for (u32 index = 0; index < NUM_COMMAND_BUFFERS; index++)
+  {
+    const CmdBufferResources& resources = m_command_buffers[index];
+    if (resources.frame_index == frame && resources.fence_counter > m_completed_fence_counter)
+      return true;
+  }
+  return false;
+}
+
 bool CommandBufferManager::PollFenceCounter(u64 fence_counter)
 {
   u32 index;
@@ -393,20 +429,31 @@ void CommandBufferManager::SubmitCommandBuffer(bool submit_on_worker_thread,
 
   if (advance_to_next_frame)
   {
-    m_current_frame = (m_current_frame + 1) % NUM_FRAMES_IN_FLIGHT;
-
-    // Wait for all command buffers that used the descriptor pool to finish
-    u32 cmd_buffer_index = (m_current_cmd_buffer + 1) % NUM_COMMAND_BUFFERS;
-    while (cmd_buffer_index != m_current_cmd_buffer)
+    /* The next frame's descriptor pools are reset, so no command buffer the GPU has yet to
+     * finish may have used them. The frame taken is one with none, found without waiting: the
+     * GPU can be a frame or more behind, and the video thread is not held for it here. There
+     * is one more frame than there are command buffers, so one always has none, and with the
+     * GPU keeping up it is the frame before this one, as it was. */
+    u32 frame;
+    TakeCompleted();
+    for (frame = 0; frame < NUM_FRAMES_IN_FLIGHT; frame++)
     {
-      CmdBufferResources& cmd_buffer = m_command_buffers[cmd_buffer_index];
-      if (cmd_buffer.frame_index == m_current_frame && cmd_buffer.fence_counter != 0 &&
-          cmd_buffer.fence_counter > m_completed_fence_counter)
-      {
-        WaitForCommandBufferCompletion(cmd_buffer_index);
-      }
-      cmd_buffer_index = (cmd_buffer_index + 1) % NUM_COMMAND_BUFFERS;
+      if (frame != m_current_frame && !FrameInUse(frame))
+        break;
     }
+    if (frame == NUM_FRAMES_IN_FLIGHT) [[unlikely]]
+    {
+      /* cannot happen: wait as before */
+      frame = (m_current_frame + 1) % NUM_FRAMES_IN_FLIGHT;
+      for (u32 index = 0; index < NUM_COMMAND_BUFFERS; index++)
+      {
+        const CmdBufferResources& cmd_buffer = m_command_buffers[index];
+        if (index != m_current_cmd_buffer && cmd_buffer.frame_index == frame &&
+            cmd_buffer.fence_counter > m_completed_fence_counter)
+          WaitForCommandBufferCompletion(index);
+      }
+    }
+    m_current_frame = frame;
 
     // Reset the descriptor pools
     FrameResources& frame_resources = GetCurrentFrameResources();

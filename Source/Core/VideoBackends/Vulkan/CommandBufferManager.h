@@ -142,6 +142,8 @@ private:
   };
 
   FrameResources& GetCurrentFrameResources() { return m_frame_resources[m_current_frame]; }
+  void TakeCompleted();
+  bool FrameInUse(u32 frame) const;
 
   CmdBufferResources& GetCurrentCmdBufferResources()
   {

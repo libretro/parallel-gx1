@@ -14,8 +14,9 @@ namespace Vulkan
 // Number of command buffers.
 constexpr size_t NUM_COMMAND_BUFFERS = 8;
 
-// Number of frames in flight, will be used to decide how many descriptor pools are used
-constexpr size_t NUM_FRAMES_IN_FLIGHT = 2;
+// Number of frames in flight, will be used to decide how many descriptor pools are used: one
+// more than the command buffers, so that a frame none of them used is always there to take
+constexpr size_t NUM_FRAMES_IN_FLIGHT = NUM_COMMAND_BUFFERS + 1;
 
 // Staging buffer usage - optimize for uploads or readbacks
 enum STAGING_BUFFER_TYPE
