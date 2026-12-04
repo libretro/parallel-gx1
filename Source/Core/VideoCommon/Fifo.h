@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <retro_atomic.h>
 
-#include "Common/BlockingLoop.h"
+#include "VideoCommon/GpuLoop.h"
 #include "Common/CommonTypes.h"
 #include "Common/Config/Config.h"
 #include "Common/Event.h"
@@ -100,7 +100,12 @@ private:
 
   static constexpr u32 FIFO_SIZE = 2 * 1024 * 1024;
 
-  Common::BlockingLoop m_gpu_mainloop;
+  gpu_loop_t m_gpu_loop;
+  // One turn of the loop, and what it has to tell RunGpuLoop.
+  static void GpuLoopStep(void* user);
+  void GpuLoopStepImpl();
+  bool m_gpu_loop_interrupted = false;  // the thread that runs the loop
+  static int FifoTakenOrHeld(void* user);
   // Set by StopGpuLoop(), so that a stop requested before RunGpuLoop() got going still ends it.
   retro_atomic_int_t m_stop_gpu_loop_requested{};
   // Set by InterruptGpuLoop(), taken by the run that sees it.
