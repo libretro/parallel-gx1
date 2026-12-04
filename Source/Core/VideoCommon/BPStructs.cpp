@@ -192,7 +192,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager& 
       g_framebuffer_manager->RefreshPeekCache();
       auto& system = Core::System::GetInstance();
       if (!fifo_use_deterministic_gpu_thread(&system.GetFifo()))
-        system.GetPixelEngine().SetFinish(cycles_into_future);  // may generate interrupt
+        pe_set_finish(&system.GetPixelEngine(), cycles_into_future);  // may generate interrupt
       DEBUG_LOG(VIDEO, "GXSetDrawDone SetPEFinish (value: %#04X)",
                 (unsigned)(bp.newvalue & 0xFFFF));
       return;
@@ -212,7 +212,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager& 
     auto& system = Core::System::GetInstance();
     if (!fifo_use_deterministic_gpu_thread(&system.GetFifo()))
     {
-      system.GetPixelEngine().SetToken(static_cast<u16>(bp.newvalue & 0xFFFF), false,
+      pe_set_token(&system.GetPixelEngine(), static_cast<u16>(bp.newvalue & 0xFFFF), false,
                                        cycles_into_future);
     }
     DEBUG_LOG(VIDEO, "SetPEToken %#06X", (unsigned)(bp.newvalue & 0xFFFF));
@@ -227,7 +227,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager& 
     auto& system = Core::System::GetInstance();
     if (!fifo_use_deterministic_gpu_thread(&system.GetFifo()))
     {
-      system.GetPixelEngine().SetToken(static_cast<u16>(bp.newvalue & 0xFFFF), true,
+      pe_set_token(&system.GetPixelEngine(), static_cast<u16>(bp.newvalue & 0xFFFF), true,
                                        cycles_into_future);
     }
     DEBUG_LOG(VIDEO, "SetPEToken + INT %#06X", (unsigned)(bp.newvalue & 0xFFFF));
@@ -822,13 +822,13 @@ void LoadBPRegPreprocess(u8 reg, u32 value, int cycles_into_future)
   {
   case BPMEM_SETDRAWDONE:
     if ((newval & 0xff) == 0x02)
-      system.GetPixelEngine().SetFinish(cycles_into_future);
+      pe_set_finish(&system.GetPixelEngine(), cycles_into_future);
     break;
   case BPMEM_PE_TOKEN_ID:
-    system.GetPixelEngine().SetToken(newval & 0xffff, false, cycles_into_future);
+    pe_set_token(&system.GetPixelEngine(), newval & 0xffff, false, cycles_into_future);
     break;
   case BPMEM_PE_TOKEN_INT_ID:  // Pixel Engine Interrupt Token ID
-    system.GetPixelEngine().SetToken(newval & 0xffff, true, cycles_into_future);
+    pe_set_token(&system.GetPixelEngine(), newval & 0xffff, true, cycles_into_future);
     break;
   }
 }

@@ -118,20 +118,20 @@ u32 EFBPeekColor(u16 x, u16 y)
   u32 color = PeekColorInternal(x, y);
 
   // check what to do with the alpha channel (GX_PokeAlphaRead)
-  PixelEngine::AlphaReadMode alpha_read_mode =
-      Core::System::GetInstance().GetPixelEngine().GetAlphaReadMode();
+  const enum pe_alpha_read_mode alpha_read_mode =
+      pe_alpha_read_mode(&Core::System::GetInstance().GetPixelEngine());
 
-  if (alpha_read_mode == PixelEngine::AlphaReadMode::ReadNone)
+  if (alpha_read_mode == PE_ALPHA_READ_NONE)
   {
     return color;
   }
-  else if (alpha_read_mode == PixelEngine::AlphaReadMode::ReadFF)
+  else if (alpha_read_mode == PE_ALPHA_READ_FF)
   {
     return color | 0xFF000000;
   }
   else
   {
-    if (alpha_read_mode != PixelEngine::AlphaReadMode::Read00)
+    if (alpha_read_mode != PE_ALPHA_READ_00)
     {
       PanicAlert("Invalid PE alpha read mode: %u", (unsigned)(static_cast<u16>(alpha_read_mode)));
     }

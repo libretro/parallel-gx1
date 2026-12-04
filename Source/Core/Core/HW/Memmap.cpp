@@ -113,7 +113,7 @@ void MemoryManager::InitMMIO(Core::System& system)
   m_mmio_mapping = new MMIO::Mapping();
 
   cp_register_mmio(&system.GetCommandProcessor(), m_mmio_mapping, 0x0C000000);
-  system.GetPixelEngine().RegisterMMIO(m_mmio_mapping, 0x0C001000);
+  pe_register_mmio(&system.GetPixelEngine(), m_mmio_mapping, 0x0C001000);
   system.GetVideoInterface().RegisterMMIO(m_mmio_mapping, 0x0C002000);
   system.GetProcessorInterface().RegisterMMIO(m_mmio_mapping, 0x0C003000);
   system.GetMemoryInterface().RegisterMMIO(m_mmio_mapping, 0x0C004000);

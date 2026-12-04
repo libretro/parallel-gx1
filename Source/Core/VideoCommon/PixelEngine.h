@@ -3,9 +3,12 @@
 
 #pragma once
 
+/* The pixel engine's registers, as the CPU sees them: the configuration the GPU keeps in BP
+ * memory read back, the token and finish interrupts the GPU raises, and the bounding box and
+ * performance counters. A plain struct and functions on it, as everything here is to be. */
+
 #include <retro_atomic.h>
 
-#include "Common/BitField.h"
 #include "Common/CommonTypes.h"
 
 class PointerWrap;
@@ -23,26 +26,21 @@ namespace MMIO
 class Mapping;
 }
 
-namespace PixelEngine
-{
-// internal hardware addresses
+/* Register addresses */
 enum
 {
-  PE_ZCONF = 0x00,          // Z Config
-  PE_ALPHACONF = 0x02,      // Alpha Config
-  PE_DSTALPHACONF = 0x04,   // Destination Alpha Config
-  PE_ALPHAMODE = 0x06,      // Alpha Mode Config
-  PE_ALPHAREAD = 0x08,      // Alpha Read
-  PE_CTRL_REGISTER = 0x0a,  // Control
-  PE_TOKEN_REG = 0x0e,      // Token
-  PE_BBOX_LEFT = 0x10,      // Bounding Box Left Pixel
-  PE_BBOX_RIGHT = 0x12,     // Bounding Box Right Pixel
-  PE_BBOX_TOP = 0x14,       // Bounding Box Top Pixel
-  PE_BBOX_BOTTOM = 0x16,    // Bounding Box Bottom Pixel
+  PE_ZCONF = 0x00,         /* Z config */
+  PE_ALPHACONF = 0x02,     /* alpha config */
+  PE_DSTALPHACONF = 0x04,  /* destination alpha config */
+  PE_ALPHAMODE = 0x06,     /* alpha mode config */
+  PE_ALPHAREAD = 0x08,     /* alpha read */
+  PE_CTRL_REGISTER = 0x0a, /* control */
+  PE_TOKEN_REG = 0x0e,     /* token */
+  PE_BBOX_LEFT = 0x10,     /* bounding box left pixel */
+  PE_BBOX_RIGHT = 0x12,    /* bounding box right pixel */
+  PE_BBOX_TOP = 0x14,      /* bounding box top pixel */
+  PE_BBOX_BOTTOM = 0x16,   /* bounding box bottom pixel */
 
-  // NOTE: Order not verified
-  // These indicate the number of quads that are being used as input/output for each particular
-  // stage
   PE_PERF_ZCOMP_INPUT_ZCOMPLOC_L = 0x18,
   PE_PERF_ZCOMP_INPUT_ZCOMPLOC_H = 0x1a,
   PE_PERF_ZCOMP_OUTPUT_ZCOMPLOC_L = 0x1c,
@@ -54,174 +52,60 @@ enum
   PE_PERF_BLEND_INPUT_L = 0x28,
   PE_PERF_BLEND_INPUT_H = 0x2a,
   PE_PERF_EFB_COPY_CLOCKS_L = 0x2c,
-  PE_PERF_EFB_COPY_CLOCKS_H = 0x2e,
+  PE_PERF_EFB_COPY_CLOCKS_H = 0x2e
 };
 
-// ReadMode specifies the returned alpha channel for EFB peeks
-enum class AlphaReadMode : u16
+/* What an EFB peek reads as alpha: the alpha read register's low two bits */
+enum pe_alpha_read_mode
 {
-  Read00 = 0,    // Always read 0x00
-  ReadFF = 1,    // Always read 0xFF
-  ReadNone = 2,  // Always read the real alpha value
+  PE_ALPHA_READ_00 = 0,  /* always 0x00 */
+  PE_ALPHA_READ_FF = 1,  /* always 0xFF */
+  PE_ALPHA_READ_NONE = 2 /* the real alpha */
 };
 
-// Note: These enums are (assumed to be) identical to the one in BPMemory, but the base type is set
-// to u16 instead of u32 for BitField
-enum class CompareMode : u16
+/* The control register */
+#define PE_CTRL_TOKEN_ENABLE 0x1
+#define PE_CTRL_FINISH_ENABLE 0x2
+#define PE_CTRL_TOKEN 0x4  /* write only: clears the token interrupt */
+#define PE_CTRL_FINISH 0x8 /* write only: clears the finish interrupt */
+
+typedef struct pixel_engine
 {
-  Never = 0,
-  Less = 1,
-  Equal = 2,
-  LEqual = 3,
-  Greater = 4,
-  NEqual = 5,
-  GEqual = 6,
-  Always = 7
-};
+  Core::System* system;
 
-union UPEZConfReg
+  /* the registers as the CPU wrote them: only the control register and the alpha read mode
+   * matter here */
+  u16 z_conf;
+  u16 alpha_conf;
+  u16 dst_alpha_conf;
+  u16 alpha_mode_conf;
+  u16 alpha_read;
+  u16 control;
+
+  /* what the video thread raised for the CPU thread: the token in the low 16 bits, the
+   * PE_PENDING_* flags above them */
+  retro_atomic_int_t pending;
+  u16 token;
+
+  bool signal_token_interrupt;
+  bool signal_finish_interrupt;
+
+  CoreTiming::EventType* event_type_set_token_finish;
+} pixel_engine_t;
+
+/* Made with the system, before Init */
+void pe_construct(pixel_engine_t* pe, Core::System* system);
+
+void pe_init(pixel_engine_t* pe);
+void pe_do_state(pixel_engine_t* pe, PointerWrap& p);
+
+void pe_register_mmio(pixel_engine_t* pe, MMIO::Mapping* mmio, u32 base);
+
+/* The video thread */
+void pe_set_token(pixel_engine_t* pe, u16 token, bool interrupt, int cycles_into_future);
+void pe_set_finish(pixel_engine_t* pe, int cycles_into_future);
+
+static inline enum pe_alpha_read_mode pe_alpha_read_mode(const pixel_engine_t* pe)
 {
-  u16 hex = 0;
-  BitField<0, 1, bool, u16> z_comparator_enable;
-  BitField<1, 3, CompareMode, u16> function;
-  BitField<4, 1, bool, u16> z_update_enable;
-};
-
-enum class SrcBlendFactor : u16
-{
-  Zero = 0,
-  One = 1,
-  DstClr = 2,
-  InvDstClr = 3,
-  SrcAlpha = 4,
-  InvSrcAlpha = 5,
-  DstAlpha = 6,
-  InvDstAlpha = 7
-};
-
-enum class DstBlendFactor : u16
-{
-  Zero = 0,
-  One = 1,
-  SrcClr = 2,
-  InvSrcClr = 3,
-  SrcAlpha = 4,
-  InvSrcAlpha = 5,
-  DstAlpha = 6,
-  InvDstAlpha = 7
-};
-
-enum class LogicOp : u16
-{
-  Clear = 0,
-  And = 1,
-  AndReverse = 2,
-  Copy = 3,
-  AndInverted = 4,
-  NoOp = 5,
-  Xor = 6,
-  Or = 7,
-  Nor = 8,
-  Equiv = 9,
-  Invert = 10,
-  OrReverse = 11,
-  CopyInverted = 12,
-  OrInverted = 13,
-  Nand = 14,
-  Set = 15
-};
-
-union UPEAlphaConfReg
-{
-  u16 hex = 0;
-  BitField<0, 1, bool, u16> blend;  // Set for GX_BM_BLEND or GX_BM_SUBTRACT
-  BitField<1, 1, bool, u16> logic;  // Set for GX_BM_LOGIC
-  BitField<2, 1, bool, u16> dither;
-  BitField<3, 1, bool, u16> color_update_enable;
-  BitField<4, 1, bool, u16> alpha_update_enable;
-  BitField<5, 3, DstBlendFactor, u16> dst_factor;
-  BitField<8, 3, SrcBlendFactor, u16> src_factor;
-  BitField<11, 1, bool, u16> subtract;  // Set for GX_BM_SUBTRACT
-  BitField<12, 4, LogicOp, u16> logic_op;
-};
-
-union UPEDstAlphaConfReg
-{
-  u16 hex = 0;
-  BitField<0, 8, u8, u16> alpha;
-  BitField<8, 1, bool, u16> enable;
-};
-
-union UPEAlphaModeConfReg
-{
-  u16 hex = 0;
-  BitField<0, 8, u8, u16> threshold;
-  // Yagcd and libogc use 8 bits for this, but the enum only needs 3
-  BitField<8, 3, CompareMode, u16> compare_mode;
-};
-
-union UPEAlphaReadReg
-{
-  u16 hex = 0;
-  BitField<0, 2, AlphaReadMode, u16> read_mode;
-};
-
-// fifo Control Register
-union UPECtrlReg
-{
-  u16 hex = 0;
-  BitField<0, 1, bool, u16> pe_token_enable;
-  BitField<1, 1, bool, u16> pe_finish_enable;
-  BitField<2, 1, bool, u16> pe_token;   // Write only
-  BitField<3, 1, bool, u16> pe_finish;  // Write only
-};
-
-class PixelEngineManager
-{
-public:
-  explicit PixelEngineManager(Core::System& system);
-
-  void Init();
-  void DoState(PointerWrap& p);
-
-  void RegisterMMIO(MMIO::Mapping* mmio, u32 base);
-
-  // gfx backend support
-  void SetToken(const u16 token, const bool interrupt, int cycle_delay);
-  void SetFinish(int cycle_delay);
-  AlphaReadMode GetAlphaReadMode() const { return m_alpha_read.read_mode; }
-
-private:
-  // Merges set into the pending word and schedules the CPU-thread event unless one already is.
-  void RaiseEvent(int set, int keep, int cycles_into_future);
-  void UpdateInterrupts();
-  void SetTokenFinish_OnMainThread(u64 userdata, s64 cycles_late);
-
-  static void SetTokenFinish_OnMainThread_Static(Core::System& system, u64 userdata,
-                                                 s64 cycles_late);
-
-  // STATE_TO_SAVE
-  UPEZConfReg m_z_conf;
-  UPEAlphaConfReg m_alpha_conf;
-  UPEDstAlphaConfReg m_dst_alpha_conf;
-  UPEAlphaModeConfReg m_alpha_mode_conf;
-  UPEAlphaReadReg m_alpha_read;
-  UPECtrlReg m_control;
-
-  // What the video thread hands the CPU thread, in one word so it is taken whole: the
-  // pending token in the low 16 bits and the PENDING_* flags above them.
-  static constexpr int PENDING_TOKEN_INT = 1 << 16;
-  static constexpr int PENDING_FINISH_INT = 1 << 17;
-  static constexpr int PENDING_EVENT_RAISED = 1 << 18;
-  retro_atomic_int_t m_pending{};
-  u16 m_token = 0;
-
-  bool m_signal_token_interrupt = false;
-  bool m_signal_finish_interrupt = false;
-
-  CoreTiming::EventType* m_event_type_set_token_finish = nullptr;
-
-  Core::System& m_system;
-};
-
-}  // namespace PixelEngine
+  return (enum pe_alpha_read_mode)(pe->alpha_read & 3);
+}

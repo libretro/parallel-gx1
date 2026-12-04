@@ -71,10 +71,7 @@ namespace MemoryInterface
 {
 class MemoryInterfaceManager;
 }
-namespace PixelEngine
-{
-class PixelEngineManager;
-}
+typedef struct pixel_engine pixel_engine_t;
 namespace PowerPC
 {
 class MMU;
@@ -163,7 +160,7 @@ public:
   Memory::MemoryManager& GetMemory() const;
   MemoryInterface::MemoryInterfaceManager& GetMemoryInterface() const;
   PowerPC::MMU& GetMMU() const;
-  PixelEngine::PixelEngineManager& GetPixelEngine() const;
+  pixel_engine_t& GetPixelEngine() const;
   PixelShaderManager& GetPixelShaderManager() const;
   PowerPC::PowerPCManager& GetPowerPC() const;
   PowerPC::PowerPCState& GetPPCState() const;

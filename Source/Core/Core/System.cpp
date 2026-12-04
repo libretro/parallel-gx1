@@ -99,7 +99,11 @@ struct System::Impl
   IOS::WiiIPC m_wii_ipc;
   Memory::MemoryManager m_memory;
   MemoryInterface::MemoryInterfaceManager m_memory_interface;
-  PixelEngine::PixelEngineManager m_pixel_engine;
+  struct OwnedPixelEngine
+  {
+    pixel_engine_t pe;
+    explicit OwnedPixelEngine(System& system) { pe_construct(&pe, &system); }
+  } m_pixel_engine;
   PixelShaderManager m_pixel_shader_manager;
   PowerPC::PowerPCManager m_power_pc;
   PowerPC::MMU m_mmu;
@@ -253,9 +257,9 @@ PowerPC::MMU& System::GetMMU() const
 }
 
 
-PixelEngine::PixelEngineManager& System::GetPixelEngine() const
+pixel_engine_t& System::GetPixelEngine() const
 {
-  return m_impl->m_pixel_engine;
+  return m_impl->m_pixel_engine.pe;
 }
 
 PixelShaderManager& System::GetPixelShaderManager() const

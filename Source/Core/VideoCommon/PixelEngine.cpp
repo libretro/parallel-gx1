@@ -5,7 +5,6 @@
 
 #include <retro_miscellaneous.h>
 
-#include "Common/BitField.h"
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
 #include "Common/Logging/Log.h"
@@ -22,34 +21,51 @@
 #include "VideoCommon/PerfQueryBase.h"
 #include "VideoCommon/VideoBackendBase.h"
 
-namespace PixelEngine
-{
-enum
-{
-  INT_CAUSE_PE_TOKEN = 0x200,   // GP Token
-  INT_CAUSE_PE_FINISH = 0x400,  // GP Finished
-};
+#define INT_CAUSE_PE_TOKEN 0x200  /* GP token */
+#define INT_CAUSE_PE_FINISH 0x400 /* GP finished */
 
-PixelEngineManager::PixelEngineManager(Core::System& system) : m_system{system}
+#define PE_PENDING_TOKEN_INT (1 << 16)
+#define PE_PENDING_FINISH_INT (1 << 17)
+#define PE_PENDING_EVENT_RAISED (1 << 18)
+
+static void pe_set_token_finish_event(Core::System& system, u64 userdata, s64 cycles_late);
+
+void pe_construct(pixel_engine_t* pe, Core::System* system)
 {
+  pe->system = system;
+  pe->z_conf = 0;
+  pe->alpha_conf = 0;
+  pe->dst_alpha_conf = 0;
+  pe->alpha_mode_conf = 0;
+  pe->alpha_read = 0;
+  pe->control = 0;
+  retro_atomic_int_init(&pe->pending, 0);
+  pe->token = 0;
+  pe->signal_token_interrupt = false;
+  pe->signal_finish_interrupt = false;
+  pe->event_type_set_token_finish = NULL;
 }
 
-void PixelEngineManager::DoState(PointerWrap& p)
+void pe_do_state(pixel_engine_t* pe, PointerWrap& p)
 {
-  p.Do(m_z_conf);
-  p.Do(m_alpha_conf);
-  p.Do(m_dst_alpha_conf);
-  p.Do(m_alpha_mode_conf);
-  p.Do(m_alpha_read);
-  p.Do(m_control);
+  int pending;
+  u16 token_pending;
+  bool token_interrupt_pending, finish_interrupt_pending, event_raised;
 
-  p.Do(m_token);
-  // Saved as the separate fields it once was, so states stay compatible.
-  const int pending = retro_atomic_load_acquire_int(&m_pending);
-  u16 token_pending = static_cast<u16>(pending);
-  bool token_interrupt_pending = (pending & PENDING_TOKEN_INT) != 0;
-  bool finish_interrupt_pending = (pending & PENDING_FINISH_INT) != 0;
-  bool event_raised = (pending & PENDING_EVENT_RAISED) != 0;
+  p.Do(pe->z_conf);
+  p.Do(pe->alpha_conf);
+  p.Do(pe->dst_alpha_conf);
+  p.Do(pe->alpha_mode_conf);
+  p.Do(pe->alpha_read);
+  p.Do(pe->control);
+
+  p.Do(pe->token);
+  /* saved as the separate fields it once was, so states stay compatible */
+  pending = retro_atomic_load_acquire_int(&pe->pending);
+  token_pending = (u16)pending;
+  token_interrupt_pending = (pending & PE_PENDING_TOKEN_INT) != 0;
+  finish_interrupt_pending = (pending & PE_PENDING_FINISH_INT) != 0;
+  event_raised = (pending & PE_PENDING_EVENT_RAISED) != 0;
   p.Do(token_pending);
   p.Do(token_interrupt_pending);
   p.Do(finish_interrupt_pending);
@@ -57,57 +73,86 @@ void PixelEngineManager::DoState(PointerWrap& p)
   if (p.IsReadMode())
   {
     retro_atomic_store_release_int(
-        &m_pending, token_pending | (token_interrupt_pending ? PENDING_TOKEN_INT : 0) |
-                        (finish_interrupt_pending ? PENDING_FINISH_INT : 0) |
-                        (event_raised ? PENDING_EVENT_RAISED : 0));
+        &pe->pending, token_pending | (token_interrupt_pending ? PE_PENDING_TOKEN_INT : 0) |
+                          (finish_interrupt_pending ? PE_PENDING_FINISH_INT : 0) |
+                          (event_raised ? PE_PENDING_EVENT_RAISED : 0));
   }
 
-  p.Do(m_signal_token_interrupt);
-  p.Do(m_signal_finish_interrupt);
+  p.Do(pe->signal_token_interrupt);
+  p.Do(pe->signal_finish_interrupt);
 }
 
-void PixelEngineManager::Init()
+void pe_init(pixel_engine_t* pe)
 {
-  m_control.hex = 0;
-  m_z_conf.hex = 0;
-  m_alpha_conf.hex = 0;
-  m_dst_alpha_conf.hex = 0;
-  m_alpha_mode_conf.hex = 0;
-  m_alpha_read.hex = 0;
+  pe->control = 0;
+  pe->z_conf = 0;
+  pe->alpha_conf = 0;
+  pe->dst_alpha_conf = 0;
+  pe->alpha_mode_conf = 0;
+  pe->alpha_read = 0;
 
-  m_token = 0;
-  retro_atomic_store_release_int(&m_pending, 0);
+  pe->token = 0;
+  retro_atomic_store_release_int(&pe->pending, 0);
 
-  m_signal_token_interrupt = false;
-  m_signal_finish_interrupt = false;
+  pe->signal_token_interrupt = false;
+  pe->signal_finish_interrupt = false;
 
-  m_event_type_set_token_finish =
-      m_system.GetCoreTiming().RegisterEvent("SetTokenFinish", SetTokenFinish_OnMainThread_Static);
+  pe->event_type_set_token_finish =
+      pe->system->GetCoreTiming().RegisterEvent("SetTokenFinish", pe_set_token_finish_event);
 }
 
-void PixelEngineManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+static void pe_update_interrupts(pixel_engine_t* pe)
 {
-  // Directly mapped registers.
-  struct
-  {
-    u32 addr;
-    u16* ptr;
-  } directly_mapped_vars[] = {
-      {PE_ZCONF, &m_z_conf.hex},
-      {PE_ALPHACONF, &m_alpha_conf.hex},
-      {PE_DSTALPHACONF, &m_dst_alpha_conf.hex},
-      {PE_ALPHAMODE, &m_alpha_mode_conf.hex},
-      {PE_ALPHAREAD, &m_alpha_read.hex},
-  };
-  for (auto& mapped_var : directly_mapped_vars)
-  {
-    mmio->Register(base | mapped_var.addr, MMIO::DirectRead<u16>(mapped_var.ptr),
-                   MMIO::DirectWrite<u16>(mapped_var.ptr));
-  }
+  ProcessorInterface::ProcessorInterfaceManager& processor_interface =
+      pe->system->GetProcessorInterface();
 
-  // Performance queries registers: read only, need to call the video backend
-  // to get the results.
-  struct
+  processor_interface.SetInterrupt(INT_CAUSE_PE_TOKEN,
+                                   pe->signal_token_interrupt &&
+                                       (pe->control & PE_CTRL_TOKEN_ENABLE));
+  processor_interface.SetInterrupt(INT_CAUSE_PE_FINISH,
+                                   pe->signal_finish_interrupt &&
+                                       (pe->control & PE_CTRL_FINISH_ENABLE));
+}
+
+/* The performance counters, read only, from the video backend: ctx the counter */
+static u16 pe_perf_lo_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  return g_video_backend->Video_GetQueryResult((PerfQueryType)ctx) & 0xFFFF;
+}
+
+static u16 pe_perf_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  return g_video_backend->Video_GetQueryResult((PerfQueryType)ctx) >> 16;
+}
+
+static void pe_ctrl_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  pixel_engine_t* const pe = &system.GetPixelEngine();
+
+  if (val & PE_CTRL_TOKEN)
+    pe->signal_token_interrupt = false;
+  if (val & PE_CTRL_FINISH)
+    pe->signal_finish_interrupt = false;
+
+  /* the token and finish bits are write only */
+  pe->control = (pe->control & ~(PE_CTRL_TOKEN_ENABLE | PE_CTRL_FINISH_ENABLE | PE_CTRL_TOKEN |
+                                 PE_CTRL_FINISH)) |
+                (val & (PE_CTRL_TOKEN_ENABLE | PE_CTRL_FINISH_ENABLE));
+
+  DEBUG_LOG(PIXELENGINE, "(w16) CTRL_REGISTER: %#06x", (unsigned)val);
+  pe_update_interrupts(pe);
+}
+
+/* The bounding box, read only: reading it turns it off. ctx is which side. */
+static u16 pe_bbox_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  g_bounding_box->Disable(system.GetPixelShaderManager());
+  return g_video_backend->Video_GetBoundingBox((int)ctx);
+}
+
+void pe_register_mmio(pixel_engine_t* pe, MMIO::Mapping* mmio, u32 base)
+{
+  static const struct
   {
     u32 addr;
     PerfQueryType pqtype;
@@ -119,138 +164,112 @@ void PixelEngineManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
       {PE_PERF_BLEND_INPUT_L, PQ_BLEND_INPUT},
       {PE_PERF_EFB_COPY_CLOCKS_L, PQ_EFB_COPY_CLOCKS},
   };
-  for (auto& pq_reg : pq_regs)
+  struct
   {
-    mmio->Register(base | pq_reg.addr, MMIO::ComplexRead<u16>([](Core::System&, uintptr_t ctx, u32) -> u16 {
-                     const PerfQueryType pqtype = static_cast<PerfQueryType>(ctx);
-                     return g_video_backend->Video_GetQueryResult(pqtype) & 0xFFFF;
-                   }, pq_reg.pqtype),
+    u32 addr;
+    u16* ptr;
+  } directly_mapped_vars[5];
+  size_t i;
+
+  directly_mapped_vars[0].addr = PE_ZCONF;
+  directly_mapped_vars[0].ptr = &pe->z_conf;
+  directly_mapped_vars[1].addr = PE_ALPHACONF;
+  directly_mapped_vars[1].ptr = &pe->alpha_conf;
+  directly_mapped_vars[2].addr = PE_DSTALPHACONF;
+  directly_mapped_vars[2].ptr = &pe->dst_alpha_conf;
+  directly_mapped_vars[3].addr = PE_ALPHAMODE;
+  directly_mapped_vars[3].ptr = &pe->alpha_mode_conf;
+  directly_mapped_vars[4].addr = PE_ALPHAREAD;
+  directly_mapped_vars[4].ptr = &pe->alpha_read;
+  for (i = 0; i < sizeof(directly_mapped_vars) / sizeof(directly_mapped_vars[0]); i++)
+  {
+    mmio->Register(base | directly_mapped_vars[i].addr,
+                   MMIO::DirectRead<u16>(directly_mapped_vars[i].ptr),
+                   MMIO::DirectWrite<u16>(directly_mapped_vars[i].ptr));
+  }
+
+  for (i = 0; i < sizeof(pq_regs) / sizeof(pq_regs[0]); i++)
+  {
+    mmio->Register(base | pq_regs[i].addr,
+                   MMIO::ComplexRead<u16>(pe_perf_lo_read, (uintptr_t)pq_regs[i].pqtype),
                    MMIO::InvalidWrite<u16>());
-    mmio->Register(base | (pq_reg.addr + 2), MMIO::ComplexRead<u16>([](Core::System&, uintptr_t ctx, u32) -> u16 {
-                     const PerfQueryType pqtype = static_cast<PerfQueryType>(ctx);
-                     return g_video_backend->Video_GetQueryResult(pqtype) >> 16;
-                   }, pq_reg.pqtype),
+    mmio->Register(base | (pq_regs[i].addr + 2),
+                   MMIO::ComplexRead<u16>(pe_perf_hi_read, (uintptr_t)pq_regs[i].pqtype),
                    MMIO::InvalidWrite<u16>());
   }
 
-  // Control register
-  mmio->Register(base | PE_CTRL_REGISTER, MMIO::DirectRead<u16>(&m_control.hex),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& pe = system.GetPixelEngine();
+  mmio->Register(base | PE_CTRL_REGISTER, MMIO::DirectRead<u16>(&pe->control),
+                 MMIO::ComplexWrite<u16>(pe_ctrl_write));
 
-                   UPECtrlReg tmpCtrl{.hex = val};
+  /* read only */
+  mmio->Register(base | PE_TOKEN_REG, MMIO::DirectRead<u16>(&pe->token),
+                 MMIO::InvalidWrite<u16>());
 
-                   if (tmpCtrl.pe_token)
-                     pe.m_signal_token_interrupt = false;
-
-                   if (tmpCtrl.pe_finish)
-                     pe.m_signal_finish_interrupt = false;
-
-                   pe.m_control.pe_token_enable = tmpCtrl.pe_token_enable.Value();
-                   pe.m_control.pe_finish_enable = tmpCtrl.pe_finish_enable.Value();
-                   pe.m_control.pe_token = false;   // this flag is write only
-                   pe.m_control.pe_finish = false;  // this flag is write only
-
-                   DEBUG_LOG(PIXELENGINE, "(w16) CTRL_REGISTER: %#06x", (unsigned)val);
-                   pe.UpdateInterrupts();
-                 }));
-
-  // Token register, readonly.
-  mmio->Register(base | PE_TOKEN_REG, MMIO::DirectRead<u16>(&m_token), MMIO::InvalidWrite<u16>());
-
-  // BBOX registers, readonly and need to update a flag.
-  for (int i = 0; i < 4; ++i)
+  for (i = 0; i < 4; i++)
   {
-    mmio->Register(base | (PE_BBOX_LEFT + 2 * i),
-                   MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t ctx, u32) -> u16 {
-                     g_bounding_box->Disable(system.GetPixelShaderManager());
-                     return g_video_backend->Video_GetBoundingBox(static_cast<int>(ctx));
-                   }, static_cast<uintptr_t>(i)),
+    mmio->Register(base | (PE_BBOX_LEFT + 2 * i), MMIO::ComplexRead<u16>(pe_bbox_read, i),
                    MMIO::InvalidWrite<u16>());
   }
 }
 
-void PixelEngineManager::UpdateInterrupts()
+/* The CPU thread: what the video thread raised */
+static void pe_set_token_finish_event(Core::System& system, u64 userdata, s64 cycles_late)
 {
-  auto& processor_interface = m_system.GetProcessorInterface();
+  pixel_engine_t* const pe = &system.GetPixelEngine();
+  /* the flags taken, the token left: the next event reads it again */
+  int pending = retro_atomic_load_acquire_int(&pe->pending);
+  while (!retro_atomic_cas_int(&pe->pending, pending, pending & 0xFFFF))
+    pending = retro_atomic_load_acquire_int(&pe->pending);
 
-  // check if there is a token-interrupt
-  processor_interface.SetInterrupt(INT_CAUSE_PE_TOKEN,
-                                   m_signal_token_interrupt && m_control.pe_token_enable);
+  pe->token = (u16)pending;
 
-  // check if there is a finish-interrupt
-  processor_interface.SetInterrupt(INT_CAUSE_PE_FINISH,
-                                   m_signal_finish_interrupt && m_control.pe_finish_enable);
-}
-
-void PixelEngineManager::SetTokenFinish_OnMainThread_Static(Core::System& system, u64 userdata,
-                                                            s64 cycles_late)
-{
-  system.GetPixelEngine().SetTokenFinish_OnMainThread(userdata, cycles_late);
-}
-
-void PixelEngineManager::SetTokenFinish_OnMainThread(u64 userdata, s64 cycles_late)
-{
-  // Take the flags, leave the token: the next event reads it again.
-  int pending = retro_atomic_load_acquire_int(&m_pending);
-  while (!retro_atomic_cas_int(&m_pending, pending, pending & 0xFFFF))
-    pending = retro_atomic_load_acquire_int(&m_pending);
-
-  m_token = static_cast<u16>(pending);
-
-  if (pending & PENDING_TOKEN_INT)
+  if (pending & PE_PENDING_TOKEN_INT)
   {
-    m_signal_token_interrupt = true;
-    UpdateInterrupts();
+    pe->signal_token_interrupt = true;
+    pe_update_interrupts(pe);
   }
 
-  if (pending & PENDING_FINISH_INT)
+  if (pending & PE_PENDING_FINISH_INT)
   {
-    m_signal_finish_interrupt = true;
-    UpdateInterrupts();
+    pe->signal_finish_interrupt = true;
+    pe_update_interrupts(pe);
   }
 }
 
-// Raise the event handler above on the CPU thread.
-// THIS IS EXECUTED FROM VIDEO THREAD
-void PixelEngineManager::RaiseEvent(int set, int keep, int cycles_into_future)
+/* The video thread: the event above raised on the CPU thread, once until it runs */
+static void pe_raise_event(pixel_engine_t* pe, int set, int keep, int cycles_into_future)
 {
-  int pending = retro_atomic_load_acquire_int(&m_pending);
-  while (!retro_atomic_cas_int(&m_pending, pending, (pending & keep) | set | PENDING_EVENT_RAISED))
-    pending = retro_atomic_load_acquire_int(&m_pending);
-  if (pending & PENDING_EVENT_RAISED)
+  CoreTiming::FromThread from = CoreTiming::FromThread::NON_CPU;
+  /* timings do not matter on two cores */
+  s64 cycles = 0;
+  int pending = retro_atomic_load_acquire_int(&pe->pending);
+  while (!retro_atomic_cas_int(&pe->pending, pending,
+                               (pending & keep) | set | PE_PENDING_EVENT_RAISED))
+    pending = retro_atomic_load_acquire_int(&pe->pending);
+  if (pending & PE_PENDING_EVENT_RAISED)
     return;
 
-  CoreTiming::FromThread from = CoreTiming::FromThread::NON_CPU;
-  s64 cycles = 0;  // we don't care about timings for dual core mode.
-  if (!m_system.IsDualCoreMode() || fifo_use_deterministic_gpu_thread(&m_system.GetFifo()))
+  if (!pe->system->IsDualCoreMode() || fifo_use_deterministic_gpu_thread(&pe->system->GetFifo()))
   {
     from = CoreTiming::FromThread::CPU;
-
-    // Hack: Dolphin's single-core gpu timings are way too fast. Enforce a minimum delay to give
-    //       games time to setup any interrupt state
+    /* The single-core GPU timings are far too fast: a minimum delay gives games time to set up
+     * their interrupt state. */
     cycles = MAX(500, cycles_into_future);
   }
-  m_system.GetCoreTiming().ScheduleEvent(cycles, m_event_type_set_token_finish, 0, from);
+  pe->system->GetCoreTiming().ScheduleEvent(cycles, pe->event_type_set_token_finish, 0, from);
 }
 
-// SetToken
-// THIS IS EXECUTED FROM VIDEO THREAD
-void PixelEngineManager::SetToken(const u16 token, const bool interrupt, int cycles_into_future)
+void pe_set_token(pixel_engine_t* pe, u16 token, bool interrupt, int cycles_into_future)
 {
   DEBUG_LOG(PIXELENGINE, "VIDEO Backend raises INT_CAUSE_PE_TOKEN (btw, token: %04x)",
             (unsigned)token);
-
-  RaiseEvent(token | (interrupt ? PENDING_TOKEN_INT : 0), ~0xFFFF, cycles_into_future);
+  pe_raise_event(pe, token | (interrupt ? PE_PENDING_TOKEN_INT : 0), ~0xFFFF,
+                 cycles_into_future);
 }
 
-// SetFinish
-// THIS IS EXECUTED FROM VIDEO THREAD (BPStructs.cpp) when a new frame has been drawn
-void PixelEngineManager::SetFinish(int cycles_into_future)
+/* From BP, when a frame has been drawn */
+void pe_set_finish(pixel_engine_t* pe, int cycles_into_future)
 {
   DEBUG_LOG(PIXELENGINE, "VIDEO Set Finish");
-
-  RaiseEvent(PENDING_FINISH_INT, ~0, cycles_into_future);
+  pe_raise_event(pe, PE_PENDING_FINISH_INT, ~0, cycles_into_future);
 }
-
-}  // namespace PixelEngine

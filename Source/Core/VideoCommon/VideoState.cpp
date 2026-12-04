@@ -69,7 +69,7 @@ void VideoCommon_DoState(PointerWrap& p)
   cp_do_state(&system.GetCommandProcessor(), p);
   p.DoMarker("CommandProcessor");
 
-  system.GetPixelEngine().DoState(p);
+  pe_do_state(&system.GetPixelEngine(), p);
   p.DoMarker("PixelEngine");
 
   // the old way of replaying current bpmem as writes to push side effects to pixel shader manager
