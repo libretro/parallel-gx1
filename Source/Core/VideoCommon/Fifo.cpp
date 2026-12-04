@@ -227,27 +227,101 @@ void* FifoManager::PopFifoAuxBuffer(size_t size)
   return ret;
 }
 
-// Description: RunGpuLoop() sends data through this function.
-void FifoManager::ReadDataFromFifo(u32 read_ptr)
+/* How many of the FIFO's blocks the GPU loop takes at once: what is there, short of where one
+ * taken at a time would have stopped or had something to tell the CPU. That is the breakpoint,
+ * and the block that brings the distance to the high watermark or under the low one, where
+ * SetCPStatusFromGPU changes what it reports. Taken together they are one copy from emulated
+ * RAM, one run of the decoder and one update of the pointer and the distance, where each
+ * block had its own.
+ *
+ * The most at once keeps what the CPU thread asks of the GPU (AsyncRequests) from waiting
+ * longer than a run of that much. Sync GPU counts ticks a block at a time. */
+u32 FifoManager::BlocksToTake(u32 read_ptr)
 {
+  static constexpr u32 MOST = 0x2000 / GPFifo::GATHER_PIPE_SIZE;
+  const auto& fifo = m_system.GetCommandProcessor().GetFifo();
+  const u32 distance = LoadReg(&fifo.CPReadWriteDistance);
+  u32 blocks = distance / GPFifo::GATHER_PIPE_SIZE;
+
+  if (m_config_sync_gpu || blocks <= 1)
+    return 1;
+  if (blocks > MOST)
+    blocks = MOST;
+  if (LoadReg(&fifo.bFF_BPEnable))
+  {
+    const u32 breakpoint = LoadReg(&fifo.CPBreakpoint);
+    const u32 base = LoadReg(&fifo.CPBase);
+    const u32 end = LoadReg(&fifo.CPEnd);
+    /* the blocks before the breakpoint's, around the end of the FIFO if it is behind */
+    u32 before = 0xFFFFFFFF;
+    if (breakpoint >= read_ptr)
+      before = breakpoint - read_ptr;
+    else if (breakpoint >= base && read_ptr <= end)
+      before = end + GPFifo::GATHER_PIPE_SIZE - read_ptr + breakpoint - base;
+    if (before != 0xFFFFFFFF && before % GPFifo::GATHER_PIPE_SIZE == 0 &&
+        before / GPFifo::GATHER_PIPE_SIZE < blocks)
+    {
+      blocks = before / GPFifo::GATHER_PIPE_SIZE;
+    }
+  }
+  if (distance > fifo.CPHiWatermark)
+  {
+    const u32 to_high = (distance - fifo.CPHiWatermark + GPFifo::GATHER_PIPE_SIZE - 1) /
+                        GPFifo::GATHER_PIPE_SIZE;
+    if (to_high < blocks)
+      blocks = to_high;
+  }
+  if (distance >= fifo.CPLoWatermark)
+  {
+    const u32 to_low = (distance - fifo.CPLoWatermark) / GPFifo::GATHER_PIPE_SIZE + 1;
+    if (to_low < blocks)
+      blocks = to_low;
+  }
+  return blocks ? blocks : 1;
+}
+
+/* RunGpuLoop() and RunGpuOnCpu() take data through this: @blocks of the FIFO from @read_ptr,
+ * around its end, behind what the video buffer holds. Returns where the next one is. */
+u32 FifoManager::ReadDataFromFifo(u32 read_ptr, u32 blocks)
+{
+  const size_t size = static_cast<size_t>(blocks) * GPFifo::GATHER_PIPE_SIZE;
+  const auto& fifo = m_system.GetCommandProcessor().GetFifo();
+  auto& memory = m_system.GetMemory();
   u8* write_ptr = GetWritePtr();
-  if (GPFifo::GATHER_PIPE_SIZE > static_cast<size_t>(m_video_buffer + FIFO_SIZE - write_ptr))
+  if (size > static_cast<size_t>(m_video_buffer + FIFO_SIZE - write_ptr))
   {
     const size_t existing_len = write_ptr - m_video_buffer_read_ptr;
-    if (GPFifo::GATHER_PIPE_SIZE > static_cast<size_t>(FIFO_SIZE - existing_len))
+    if (size > static_cast<size_t>(FIFO_SIZE - existing_len))
     {
-      PanicAlert("FIFO out of bounds (existing %" PRIu64 " + new %u > %u)", (u64)existing_len,
-                 GPFifo::GATHER_PIPE_SIZE, FIFO_SIZE);
-      return;
+      PanicAlert("FIFO out of bounds (existing %" PRIu64 " + new %" PRIu64 " > %u)",
+                 (u64)existing_len, (u64)size, FIFO_SIZE);
+      return read_ptr;
     }
     memmove(m_video_buffer, m_video_buffer_read_ptr, existing_len);
     write_ptr = m_video_buffer + existing_len;
     m_video_buffer_read_ptr = m_video_buffer;
   }
   // Copy new video instructions to m_video_buffer for future use in rendering the new picture
-  auto& memory = m_system.GetMemory();
-  memory.CopyFromEmu(write_ptr, read_ptr, GPFifo::GATHER_PIPE_SIZE);
-  SetWritePtr(write_ptr + GPFifo::GATHER_PIPE_SIZE);
+  while (blocks)
+  {
+    const u32 end = LoadReg(&fifo.CPEnd);
+    /* up to the FIFO's last block in one piece */
+    u32 run = blocks;
+    if (read_ptr <= end && (end - read_ptr) / GPFifo::GATHER_PIPE_SIZE + 1 < run)
+      run = (end - read_ptr) / GPFifo::GATHER_PIPE_SIZE + 1;
+    else if (read_ptr > end)
+      run = 1;
+    memory.CopyFromEmu(write_ptr, read_ptr, static_cast<size_t>(run) * GPFifo::GATHER_PIPE_SIZE);
+    write_ptr += static_cast<size_t>(run) * GPFifo::GATHER_PIPE_SIZE;
+    read_ptr += (run - 1) * GPFifo::GATHER_PIPE_SIZE;
+    if (read_ptr == end)
+      read_ptr = LoadReg(&fifo.CPBase);
+    else
+      read_ptr += GPFifo::GATHER_PIPE_SIZE;
+    blocks -= run;
+  }
+  SetWritePtr(write_ptr);
+  return read_ptr;
 }
 
 // The deterministic_gpu_thread version.
@@ -350,19 +424,8 @@ void FifoManager::GpuLoopStepImpl()
 
       u32 cyclesExecuted = 0;
       u32 readPtr = LoadReg(&fifo.CPReadPointer);
-      ReadDataFromFifo(readPtr);
-
-      if (readPtr == LoadReg(&fifo.CPEnd))
-        readPtr = LoadReg(&fifo.CPBase);
-      else
-        readPtr += GPFifo::GATHER_PIPE_SIZE;
-
-      const s32 distance =
-          static_cast<s32>(LoadReg(&fifo.CPReadWriteDistance)) - GPFifo::GATHER_PIPE_SIZE;
-      ASSERT_MSG(COMMANDPROCESSOR, distance >= 0,
-                 "Negative fifo.CPReadWriteDistance = %d in FIFO Loop !\nThat can produce "
-                 "instability in the game. Please report it.",
-                 distance);
+      const u32 blocks = BlocksToTake(readPtr);
+      readPtr = ReadDataFromFifo(readPtr, blocks);
 
       u8* write_ptr = GetWritePtr();
       m_video_buffer_read_ptr = OpcodeDecoder::RunFifo(
@@ -370,7 +433,7 @@ void FifoManager::GpuLoopStepImpl()
 
       StoreReg(&fifo.CPReadPointer, readPtr);
       retro_atomic_fetch_add_seq_cst_int(&fifo.CPReadWriteDistance,
-                                         -static_cast<int>(GPFifo::GATHER_PIPE_SIZE));
+                                         -static_cast<int>(blocks * GPFifo::GATHER_PIPE_SIZE));
       if ((write_ptr - m_video_buffer_read_ptr) == 0)
       {
         StoreReg(&fifo.SafeCPReadPointer, LoadReg(&fifo.CPReadPointer));
@@ -506,7 +569,7 @@ int FifoManager::RunGpuOnCpu(int ticks)
         Common::FPU::LoadDefaultSIMDState();
         reset_simd_state = true;
       }
-      ReadDataFromFifo(LoadReg(&fifo.CPReadPointer));
+      ReadDataFromFifo(LoadReg(&fifo.CPReadPointer), 1);
       u32 cycles = 0;
       m_video_buffer_read_ptr =
           OpcodeDecoder::RunFifo(DataReader(m_video_buffer_read_ptr, GetWritePtr()), &cycles);

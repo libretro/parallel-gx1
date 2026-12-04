@@ -92,7 +92,8 @@ public:
 
 private:
   void RefreshConfig();
-  void ReadDataFromFifo(u32 read_ptr);
+  u32 BlocksToTake(u32 read_ptr);
+  u32 ReadDataFromFifo(u32 read_ptr, u32 blocks);
   void ReadDataFromFifoOnCPU(u32 read_ptr);
   int RunGpuOnCpu(int ticks);
   int WaitForGpuThread(int ticks);
@@ -155,6 +156,7 @@ private:
   }
   void SetSeenPtr(u8* ptr) { retro_atomic_store_release_ptr(&m_video_buffer_seen_ptr, ptr); }
   bool m_syncing_suspended = false;
+
   Common::Event m_sync_wakeup_event;
 
   Config::ConfigChangedCallbackID m_config_callback_id;
