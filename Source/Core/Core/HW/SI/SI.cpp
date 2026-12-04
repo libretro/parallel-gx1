@@ -112,8 +112,7 @@ void SerialInterfaceManager::UpdateInterrupts()
   const bool generate_interrupt = (m_com_csr.RDSTINT & m_com_csr.RDSTINTMSK) != 0 ||
                                   (m_com_csr.TCINT & m_com_csr.TCINTMSK) != 0;
 
-  m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_SI,
-                                                generate_interrupt);
+  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_SI, generate_interrupt);
 }
 
 void SerialInterfaceManager::GenerateSIInterrupt(SIInterruptType type)

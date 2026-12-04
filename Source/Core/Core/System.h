@@ -79,10 +79,7 @@ class PowerPCManager;
 struct PowerPCState;
 }  // namespace PowerPC
 class PPCSymbolDB;
-namespace ProcessorInterface
-{
-class ProcessorInterfaceManager;
-}
+typedef struct processor_interface processor_interface_t;
 namespace SerialInterface
 {
 class SerialInterfaceManager;
@@ -165,7 +162,7 @@ public:
   PowerPC::PowerPCManager& GetPowerPC() const;
   PowerPC::PowerPCState& GetPPCState() const;
   PPCSymbolDB& GetPPCSymbolDB() const;
-  ProcessorInterface::ProcessorInterfaceManager& GetProcessorInterface() const;
+  processor_interface_t& GetProcessorInterface() const;
   SerialInterface::SerialInterfaceManager& GetSerialInterface() const;
   Sram& GetSRAM() const;
   SystemTimers::SystemTimersManager& GetSystemTimers() const;

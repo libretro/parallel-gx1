@@ -252,7 +252,7 @@ CSIDevice_GCController::HandleButtonCombos(const GCPadStatus& pad_status)
       if (m_last_button_combo == COMBO_RESET)
       {
         INFO_LOG(SERIALINTERFACE, "PAD - COMBO_RESET");
-        m_system.GetProcessorInterface().ResetButton_Tap();
+        pi_reset_button_tap(&m_system.GetProcessorInterface());
       }
       else if (m_last_button_combo == COMBO_ORIGIN)
       {

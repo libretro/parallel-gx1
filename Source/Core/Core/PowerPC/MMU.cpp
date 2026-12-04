@@ -343,7 +343,7 @@ T MMU::ReadFromHardware(u32 em_address)
 
   // Memory access error. Game Boy Interface relies on this to confirm that MEM2 isn't present.
   // TODO: This interrupt is supposed to have associated cause and address registers.
-  m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_PI);
+  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_PI, true);
 
   // Don't show a panic alert for the specific access Game Boy Interface does.
   if (em_address != 0x10000000 || (m_ppc_state.pc >> 28) != 0)
@@ -483,7 +483,7 @@ void MMU::WriteToHardware(u32 em_address, const u32 data, const u32 size)
     // TODO: This interrupt is supposed to have associated cause and address registers
     // TODO: This should trigger the hwtest's interrupt handling, but it does not seem to
     //       (https://github.com/dolphin-emu/hwtests/pull/42)
-    m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_PI);
+    pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_PI, true);
 
     const u32 rotated_data = std::rotr(data, ((em_address & 0x3) + size) * 8);
 
@@ -542,7 +542,7 @@ void MMU::WriteToHardware(u32 em_address, const u32 data, const u32 size)
 
   // Memory access error.
   // TODO: This interrupt is supposed to have associated cause and address registers.
-  m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_PI);
+  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_PI, true);
 
   PanicAlert("Unable to resolve write address %x PC %x", em_address, m_ppc_state.pc);
   if (m_system.IsPauseOnPanicMode())

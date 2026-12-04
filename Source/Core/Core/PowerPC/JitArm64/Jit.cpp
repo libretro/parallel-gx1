@@ -1196,10 +1196,8 @@ bool JitArm64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
         LDR(IndexType::Unsigned, WA, PPC_REG, PPCSTATE_OFF(msr));
         TBZ(WA, 15, done_here);  // MSR.EE
         LDR(IndexType::Unsigned, WA, XA,
-            MOVPage2R(XA, &m_system.GetProcessorInterface().m_interrupt_cause));
-        constexpr u32 cause_mask = ProcessorInterface::INT_CAUSE_CP |
-                                   ProcessorInterface::INT_CAUSE_PE_TOKEN |
-                                   ProcessorInterface::INT_CAUSE_PE_FINISH;
+            MOVPage2R(XA, &m_system.GetProcessorInterface().interrupt_cause));
+        const u32 cause_mask = PI_INT_CAUSE_CP | PI_INT_CAUSE_PE_TOKEN | PI_INT_CAUSE_PE_FINISH;
         TST(WA, LogicalImm(cause_mask, GPRSize::B32));
         B(CC_EQ, done_here);
 

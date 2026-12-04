@@ -508,13 +508,13 @@ void FifoPlayer::SetupFifo()
   WriteCP(CP_FIFO_READ_POINTER_HI, frame.fifoStart >> 16);
 
   // Set fifo bounds
-  WritePI(ProcessorInterface::PI_FIFO_BASE, frame.fifoStart);
-  WritePI(ProcessorInterface::PI_FIFO_END, frame.fifoEnd);
+  WritePI(PI_FIFO_BASE, frame.fifoStart);
+  WritePI(PI_FIFO_END, frame.fifoEnd);
 
   // Set write pointer
-  WritePI(ProcessorInterface::PI_FIFO_WPTR, frame.fifoStart);
+  WritePI(PI_FIFO_WPTR, frame.fifoStart);
   FlushWGP();
-  WritePI(ProcessorInterface::PI_FIFO_WPTR, frame.fifoStart);
+  WritePI(PI_FIFO_WPTR, frame.fifoStart);
 
   WriteCP(CP_CTRL_REGISTER, 17);  // enable read & GP link
 }

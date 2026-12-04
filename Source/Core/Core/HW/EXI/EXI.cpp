@@ -228,7 +228,7 @@ void ExpansionInterfaceManager::UpdateInterrupts()
   for (auto& channel : m_channels)
     causeInt |= channel->IsCausingInterrupt();
 
-  m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_EXI, causeInt);
+  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_EXI, causeInt);
 }
 
 void ExpansionInterfaceManager::UpdateInterruptsCallback(Core::System& system, u64 userdata,

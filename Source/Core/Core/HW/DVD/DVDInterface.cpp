@@ -636,7 +636,7 @@ void DVDInterface::UpdateInterrupts()
       (m_DISR.DEINT & m_DISR.DEINTMASK) != 0 || (m_DISR.TCINT & m_DISR.TCINTMASK) != 0 ||
       (m_DISR.BRKINT & m_DISR.BRKINTMASK) != 0 || (m_DICVR.CVRINT & m_DICVR.CVRINTMASK) != 0;
 
-  m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_DI, set_mask);
+  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_DI, set_mask);
 
   // Required for Summoner: A Goddess Reborn
   m_system.GetCoreTiming().ForceExceptionCheck(50);

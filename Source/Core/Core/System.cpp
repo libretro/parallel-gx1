@@ -107,7 +107,11 @@ struct System::Impl
   PixelShaderManager m_pixel_shader_manager;
   PowerPC::PowerPCManager m_power_pc;
   PowerPC::MMU m_mmu;
-  ProcessorInterface::ProcessorInterfaceManager m_processor_interface;
+  struct OwnedProcessorInterface
+  {
+    processor_interface_t pi;
+    explicit OwnedProcessorInterface(System& system) { pi_construct(&pi, &system); }
+  } m_processor_interface;
   SerialInterface::SerialInterfaceManager m_serial_interface;
   Sram m_sram;
   SystemTimers::SystemTimersManager m_system_timers;
@@ -282,9 +286,9 @@ PPCSymbolDB& System::GetPPCSymbolDB() const
   return m_impl->m_power_pc.GetSymbolDB();
 }
 
-ProcessorInterface::ProcessorInterfaceManager& System::GetProcessorInterface() const
+processor_interface_t& System::GetProcessorInterface() const
 {
-  return m_impl->m_processor_interface;
+  return m_impl->m_processor_interface.pi;
 }
 
 SerialInterface::SerialInterfaceManager& System::GetSerialInterface() const

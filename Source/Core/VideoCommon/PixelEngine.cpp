@@ -21,9 +21,6 @@
 #include "VideoCommon/PerfQueryBase.h"
 #include "VideoCommon/VideoBackendBase.h"
 
-#define INT_CAUSE_PE_TOKEN 0x200  /* GP token */
-#define INT_CAUSE_PE_FINISH 0x400 /* GP finished */
-
 #define PE_PENDING_TOKEN_INT (1 << 16)
 #define PE_PENDING_FINISH_INT (1 << 17)
 #define PE_PENDING_EVENT_RAISED (1 << 18)
@@ -103,15 +100,12 @@ void pe_init(pixel_engine_t* pe)
 
 static void pe_update_interrupts(pixel_engine_t* pe)
 {
-  ProcessorInterface::ProcessorInterfaceManager& processor_interface =
-      pe->system->GetProcessorInterface();
+  processor_interface_t* const processor_interface = &pe->system->GetProcessorInterface();
 
-  processor_interface.SetInterrupt(INT_CAUSE_PE_TOKEN,
-                                   pe->signal_token_interrupt &&
-                                       (pe->control & PE_CTRL_TOKEN_ENABLE));
-  processor_interface.SetInterrupt(INT_CAUSE_PE_FINISH,
-                                   pe->signal_finish_interrupt &&
-                                       (pe->control & PE_CTRL_FINISH_ENABLE));
+  pi_set_interrupt(processor_interface, PI_INT_CAUSE_PE_TOKEN,
+                   pe->signal_token_interrupt && (pe->control & PE_CTRL_TOKEN_ENABLE));
+  pi_set_interrupt(processor_interface, PI_INT_CAUSE_PE_FINISH,
+                   pe->signal_finish_interrupt && (pe->control & PE_CTRL_FINISH_ENABLE));
 }
 
 /* The performance counters, read only, from the video backend: ctx the counter */

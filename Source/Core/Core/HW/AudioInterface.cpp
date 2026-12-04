@@ -99,8 +99,8 @@ void AudioInterfaceManager::DoState(PointerWrap& p)
 
 void AudioInterfaceManager::UpdateInterrupts()
 {
-  m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_AI,
-                                                m_control.AIINT & m_control.AIINTMSK);
+  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_AI,
+                   m_control.AIINT & m_control.AIINTMSK);
 }
 
 void AudioInterfaceManager::GenerateAudioInterrupt()

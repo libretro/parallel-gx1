@@ -401,8 +401,7 @@ void cp_register_mmio(command_processor_t* cp, MMIO::Mapping* mmio, u32 base)
 void cp_gather_pipe_bursted(command_processor_t* cp)
 {
   cp_fifo_t* const fifo = &cp->fifo;
-  ProcessorInterface::ProcessorInterfaceManager& processor_interface =
-      cp->system->GetProcessorInterface();
+  processor_interface_t& processor_interface = cp->system->GetProcessorInterface();
 
   cp_set_status_from_cpu(cp);
 
@@ -413,8 +412,8 @@ void cp_gather_pipe_bursted(command_processor_t* cp)
     {
       /* In multibuffer mode the FIFO attached to the GPU cannot be written to. Dual core needs
        * this for one game. */
-      if ((processor_interface.m_fifo_cpu_end == cp_load_reg(&fifo->CPEnd)) &&
-          (processor_interface.m_fifo_cpu_base == cp_load_reg(&fifo->CPBase)) &&
+      if ((processor_interface.fifo_cpu_end == cp_load_reg(&fifo->CPEnd)) &&
+          (processor_interface.fifo_cpu_base == cp_load_reg(&fifo->CPBase)) &&
           cp_load_reg(&fifo->CPReadWriteDistance) > 0)
       {
         fifo_flush_gpu(&cp->system->GetFifo());
@@ -432,9 +431,9 @@ void cp_gather_pipe_bursted(command_processor_t* cp)
 
   if (cp->cp_ctrl_reg.GPReadEnable && cp->cp_ctrl_reg.GPLinkEnable)
   {
-    processor_interface.m_fifo_cpu_write_pointer = cp_load_reg(&fifo->CPWritePointer);
-    processor_interface.m_fifo_cpu_base = cp_load_reg(&fifo->CPBase);
-    processor_interface.m_fifo_cpu_end = cp_load_reg(&fifo->CPEnd);
+    processor_interface.fifo_cpu_write_pointer = cp_load_reg(&fifo->CPWritePointer);
+    processor_interface.fifo_cpu_base = cp_load_reg(&fifo->CPBase);
+    processor_interface.fifo_cpu_end = cp_load_reg(&fifo->CPEnd);
   }
 
   /* close to overflowing: exceptions checked more often */
@@ -452,12 +451,12 @@ void cp_gather_pipe_bursted(command_processor_t* cp)
 
   /* in sync */
   ASSERT_MSG(COMMANDPROCESSOR,
-             cp_load_reg(&fifo->CPWritePointer) == processor_interface.m_fifo_cpu_write_pointer,
+             cp_load_reg(&fifo->CPWritePointer) == processor_interface.fifo_cpu_write_pointer,
              "FIFOs linked but out of sync");
   ASSERT_MSG(COMMANDPROCESSOR,
-             cp_load_reg(&fifo->CPBase) == processor_interface.m_fifo_cpu_base,
+             cp_load_reg(&fifo->CPBase) == processor_interface.fifo_cpu_base,
              "FIFOs linked but out of sync");
-  ASSERT_MSG(COMMANDPROCESSOR, cp_load_reg(&fifo->CPEnd) == processor_interface.m_fifo_cpu_end,
+  ASSERT_MSG(COMMANDPROCESSOR, cp_load_reg(&fifo->CPEnd) == processor_interface.fifo_cpu_end,
              "FIFOs linked but out of sync");
 }
 
@@ -467,13 +466,13 @@ void cp_update_interrupts(command_processor_t* cp, u64 userdata)
   {
     cp_set_flag(&cp->interrupt_set, true);
     DEBUG_LOG(COMMANDPROCESSOR, "Interrupt set");
-    cp->system->GetProcessorInterface().SetInterrupt(CP_INT_CAUSE, true);
+    pi_set_interrupt(&cp->system->GetProcessorInterface(), PI_INT_CAUSE_CP, true);
   }
   else
   {
     cp_set_flag(&cp->interrupt_set, false);
     DEBUG_LOG(COMMANDPROCESSOR, "Interrupt cleared");
-    cp->system->GetProcessorInterface().SetInterrupt(CP_INT_CAUSE, false);
+    pi_set_interrupt(&cp->system->GetProcessorInterface(), PI_INT_CAUSE_CP, false);
   }
   cp->system->GetCoreTiming().ForceExceptionCheck(0);
   cp_set_flag(&cp->interrupt_waiting, false);
@@ -562,7 +561,7 @@ void cp_set_status_from_cpu(command_processor_t* cp)
       {
         cp_set_flag(&cp->interrupt_set, interrupt);
         DEBUG_LOG(COMMANDPROCESSOR, "Interrupt set");
-        cp->system->GetProcessorInterface().SetInterrupt(CP_INT_CAUSE, interrupt);
+        pi_set_interrupt(&cp->system->GetProcessorInterface(), PI_INT_CAUSE_CP, interrupt);
       }
     }
     else

@@ -382,7 +382,7 @@ void DSPManager::UpdateInterrupts()
   bool ints_set =
       (((m_dsp_control.Hex >> 1) & m_dsp_control.Hex & (INT_DSP | INT_ARAM | INT_AID)) != 0);
 
-  m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_DSP, ints_set);
+  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_DSP, ints_set);
 }
 
 void DSPManager::GlobalGenerateDSPInterrupt(Core::System& system, u64 DSPIntType, s64 cyclesLate)

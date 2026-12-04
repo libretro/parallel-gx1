@@ -104,8 +104,6 @@ enum
   CP_CLKS_PER_VTX_OUT = 0x64
 };
 
-#define CP_INT_CAUSE 0x800
-
 /* FIFO status register */
 typedef union cp_status_reg
 {

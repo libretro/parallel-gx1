@@ -325,7 +325,7 @@ void retro_reset(void)
     gbp_hle_reset();
     return;
   }
-  Core::System::GetInstance().GetProcessorInterface().ResetButton_Tap();
+  pi_reset_button_tap(&Core::System::GetInstance().GetProcessorInterface());
 }
 
 void retro_run(void)

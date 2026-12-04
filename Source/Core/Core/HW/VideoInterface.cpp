@@ -478,11 +478,11 @@ void VideoInterfaceManager::UpdateInterrupts()
       (m_interrupt_register[2].IR_INT && m_interrupt_register[2].IR_MASK) ||
       (m_interrupt_register[3].IR_INT && m_interrupt_register[3].IR_MASK))
   {
-    m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_VI, true);
+    pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_VI, true);
   }
   else
   {
-    m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_VI, false);
+    pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_VI, false);
   }
 }
 

@@ -176,7 +176,7 @@ bool TriggerSTMPowerEvent()
     return false;
 
   Core::DisplayMessage("Shutting down");
-  ios->GetSystem().GetProcessorInterface().PowerButton_Tap();
+  pi_power_button_tap(&ios->GetSystem().GetProcessorInterface());
 
   return true;
 }

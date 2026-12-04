@@ -686,7 +686,7 @@ void CHSPDevice_GBPlayer::AssertIRQ(IRQ irq)
 void CHSPDevice_GBPlayer::UpdateInterrupts()
 {
   const bool set_interrupt = ((m_control & CONTROL_MASK_IRQ) == 0) && ((m_irq & IRQ_ASSERTED) != 0);
-  m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_HSP, set_interrupt);
+  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_HSP, set_interrupt);
 }
 
 }  // namespace HSP

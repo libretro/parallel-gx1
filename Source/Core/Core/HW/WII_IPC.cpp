@@ -277,8 +277,8 @@ void WiiIPC::UpdateInterrupts()
   }
 
   // Generate interrupt on PI if any of the devices behind starlet have an interrupt and mask is set
-  m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_WII_IPC,
-                                                !!(m_ppc_irq_flags & m_ppc_irq_masks));
+  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_WII_IPC,
+                   !!(m_ppc_irq_flags & m_ppc_irq_masks));
 }
 
 void WiiIPC::ClearX1()
