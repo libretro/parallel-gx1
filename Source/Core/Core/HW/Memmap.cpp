@@ -112,7 +112,7 @@ void MemoryManager::InitMMIO(Core::System& system)
   delete m_mmio_mapping;
   m_mmio_mapping = new MMIO::Mapping();
 
-  system.GetCommandProcessor().RegisterMMIO(m_mmio_mapping, 0x0C000000);
+  cp_register_mmio(&system.GetCommandProcessor(), m_mmio_mapping, 0x0C000000);
   system.GetPixelEngine().RegisterMMIO(m_mmio_mapping, 0x0C001000);
   system.GetVideoInterface().RegisterMMIO(m_mmio_mapping, 0x0C002000);
   system.GetProcessorInterface().RegisterMMIO(m_mmio_mapping, 0x0C003000);

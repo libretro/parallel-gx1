@@ -68,7 +68,11 @@ struct System::Impl
 
   AudioInterface::AudioInterfaceManager m_audio_interface;
   CoreTiming::CoreTimingManager m_core_timing;
-  CommandProcessor::CommandProcessorManager m_command_processor;
+  struct OwnedCommandProcessor
+  {
+    command_processor_t cp;
+    explicit OwnedCommandProcessor(System& system) { cp_construct(&cp, &system); }
+  } m_command_processor;
   CPU::CPUManager m_cpu;
   DSP::DSPManager m_dsp;
   DVD::DVDInterface m_dvd_interface;
@@ -154,9 +158,9 @@ CoreTiming::CoreTimingManager& System::GetCoreTiming() const
   return m_impl->m_core_timing;
 }
 
-CommandProcessor::CommandProcessorManager& System::GetCommandProcessor() const
+command_processor_t& System::GetCommandProcessor() const
 {
-  return m_impl->m_command_processor;
+  return m_impl->m_command_processor.cp;
 }
 
 DSP::DSPManager& System::GetDSP() const

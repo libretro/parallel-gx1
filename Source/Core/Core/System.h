@@ -24,10 +24,7 @@ namespace CPU
 {
 class CPUManager;
 }
-namespace CommandProcessor
-{
-class CommandProcessorManager;
-}
+typedef struct command_processor command_processor_t;
 namespace CoreTiming
 {
 class CoreTimingManager;
@@ -151,7 +148,7 @@ public:
   AudioInterface::AudioInterfaceManager& GetAudioInterface() const;
   CPU::CPUManager& GetCPU() const;
   CoreTiming::CoreTimingManager& GetCoreTiming() const;
-  CommandProcessor::CommandProcessorManager& GetCommandProcessor() const;
+  command_processor_t& GetCommandProcessor() const;
   DSP::DSPManager& GetDSP() const;
   DVD::DVDInterface& GetDVDInterface() const;
   DVD::DVDThread& GetDVDThread() const;

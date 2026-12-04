@@ -66,8 +66,7 @@ void VideoCommon_DoState(PointerWrap& p)
   fifo_do_state(&system.GetFifo(), p);
   p.DoMarker("Fifo");
 
-  auto& command_processor = system.GetCommandProcessor();
-  command_processor.DoState(p);
+  cp_do_state(&system.GetCommandProcessor(), p);
   p.DoMarker("CommandProcessor");
 
   system.GetPixelEngine().DoState(p);

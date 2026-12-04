@@ -416,7 +416,7 @@ bool VideoBackendBase::InitializeShared(AbstractGfx* gfx,
   /* the emulated state, set up once: a context reset mid-game keeps it */
   if (!is_initialized)
   {
-    system.GetCommandProcessor().Init();
+    cp_init(&system.GetCommandProcessor());
     fifo_init(&system.GetFifo());
     system.GetPixelEngine().Init();
     BPInit();

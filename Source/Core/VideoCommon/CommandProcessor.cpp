@@ -3,12 +3,11 @@
 
 #include "VideoCommon/CommandProcessor.h"
 
-#include <cstdio>
+#include <stdio.h>
 
 #include "Common/Assert.h"
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
-#include "Common/Flag.h"
 #include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
 #include "Core/CoreTiming.h"
@@ -19,83 +18,104 @@
 #include "Core/System.h"
 #include "VideoCommon/Fifo.h"
 
-namespace CommandProcessor
+/* FIFO MMIO registers in [cc000020-cc00003e] have bits that always read as 0: of a _LO one only
+ * 0xffe0 can be set, of a _HI one only 0x03ff on GCN and 0x1fff on Wii */
+#define WMASK_LO_ALIGN_32BIT 0xffe0
+
+static bool cp_on_thread(const Core::System* system)
 {
-static bool IsOnThread(const Core::System& system)
-{
-  return system.IsDualCoreMode();
+  return system->IsDualCoreMode();
 }
 
-static void UpdateInterrupts_Wrapper(Core::System& system, u64 userdata, s64 cyclesLate)
+static bool cp_flag(const retro_atomic_int_t* flag)
 {
-  system.GetCommandProcessor().UpdateInterrupts(userdata);
+  return retro_atomic_load_seq_cst_int(flag) != 0;
 }
 
-void SCPFifoStruct::Init()
+static void cp_set_flag(retro_atomic_int_t* flag, bool value)
 {
-  StoreReg(&CPBase, 0);
-  StoreReg(&CPEnd, 0);
-  CPHiWatermark = 0;
-  CPLoWatermark = 0;
-  StoreReg(&CPReadWriteDistance, 0);
-  StoreReg(&CPWritePointer, 0);
-  StoreReg(&CPReadPointer, 0);
-  StoreReg(&CPBreakpoint, 0);
-  StoreReg(&SafeCPReadPointer, 0);
-
-  StoreReg(&bFF_GPLinkEnable, 0);
-  StoreReg(&bFF_GPReadEnable, 0);
-  StoreReg(&bFF_BPEnable, 0);
-  StoreReg(&bFF_BPInt, 0);
-
-  StoreReg(&bFF_Breakpoint, 0);
-  StoreReg(&bFF_HiWatermark, 0);
-  StoreReg(&bFF_HiWatermarkInt, 0);
-  StoreReg(&bFF_LoWatermark, 0);
-  StoreReg(&bFF_LoWatermarkInt, 0);
+  retro_atomic_exchange_int(flag, value ? 1 : 0);
 }
 
-void SCPFifoStruct::DoState(PointerWrap& p)
+/* A flag goes into the state as a bool, as Common::Flag did */
+static void cp_do_flag(PointerWrap& p, retro_atomic_int_t* flag)
 {
-  p.Do(CPBase);
-  p.Do(CPEnd);
-  p.Do(CPHiWatermark);
-  p.Do(CPLoWatermark);
-  p.Do(CPReadWriteDistance);
-  p.Do(CPWritePointer);
-  p.Do(CPReadPointer);
-  p.Do(CPBreakpoint);
-  p.Do(SafeCPReadPointer);
-
-  p.Do(bFF_GPLinkEnable);
-  p.Do(bFF_GPReadEnable);
-  p.Do(bFF_BPEnable);
-  p.Do(bFF_BPInt);
-  p.Do(bFF_Breakpoint);
-
-  p.Do(bFF_LoWatermarkInt);
-  p.Do(bFF_HiWatermarkInt);
-
-  p.Do(bFF_LoWatermark);
-  p.Do(bFF_HiWatermark);
+  bool value = cp_flag(flag);
+  p.Do(value);
+  if (p.IsReadMode())
+    cp_set_flag(flag, value);
 }
 
-void CommandProcessorManager::DoState(PointerWrap& p)
+static void cp_update_interrupts_event(Core::System& system, u64 userdata, s64 cycles_late)
 {
-  p.Do(m_cp_status_reg);
-  p.Do(m_cp_ctrl_reg);
-  p.Do(m_cp_clear_reg);
-  p.Do(m_perf_select);
-  p.Do(m_unk_0a_reg);
-  m_fifo.DoState(p);
-
-  p.Do(m_interrupt_set);
-  p.Do(m_interrupt_waiting);
+  cp_update_interrupts(&system.GetCommandProcessor(), userdata);
 }
 
-static inline void WriteHigh(retro_atomic_int_t* reg, u16 highbits)
+static void cp_fifo_init(cp_fifo_t* fifo)
 {
-  StoreReg(reg, (LoadReg(reg) & 0x0000FFFF) | (static_cast<u32>(highbits) << 16));
+  cp_store_reg(&fifo->CPBase, 0);
+  cp_store_reg(&fifo->CPEnd, 0);
+  fifo->CPHiWatermark = 0;
+  fifo->CPLoWatermark = 0;
+  cp_store_reg(&fifo->CPReadWriteDistance, 0);
+  cp_store_reg(&fifo->CPWritePointer, 0);
+  cp_store_reg(&fifo->CPReadPointer, 0);
+  cp_store_reg(&fifo->CPBreakpoint, 0);
+  cp_store_reg(&fifo->SafeCPReadPointer, 0);
+
+  cp_store_reg(&fifo->bFF_GPLinkEnable, 0);
+  cp_store_reg(&fifo->bFF_GPReadEnable, 0);
+  cp_store_reg(&fifo->bFF_BPEnable, 0);
+  cp_store_reg(&fifo->bFF_BPInt, 0);
+
+  cp_store_reg(&fifo->bFF_Breakpoint, 0);
+  cp_store_reg(&fifo->bFF_HiWatermark, 0);
+  cp_store_reg(&fifo->bFF_HiWatermarkInt, 0);
+  cp_store_reg(&fifo->bFF_LoWatermark, 0);
+  cp_store_reg(&fifo->bFF_LoWatermarkInt, 0);
+}
+
+static void cp_fifo_do_state(cp_fifo_t* fifo, PointerWrap& p)
+{
+  p.Do(fifo->CPBase);
+  p.Do(fifo->CPEnd);
+  p.Do(fifo->CPHiWatermark);
+  p.Do(fifo->CPLoWatermark);
+  p.Do(fifo->CPReadWriteDistance);
+  p.Do(fifo->CPWritePointer);
+  p.Do(fifo->CPReadPointer);
+  p.Do(fifo->CPBreakpoint);
+  p.Do(fifo->SafeCPReadPointer);
+
+  p.Do(fifo->bFF_GPLinkEnable);
+  p.Do(fifo->bFF_GPReadEnable);
+  p.Do(fifo->bFF_BPEnable);
+  p.Do(fifo->bFF_BPInt);
+  p.Do(fifo->bFF_Breakpoint);
+
+  p.Do(fifo->bFF_LoWatermarkInt);
+  p.Do(fifo->bFF_HiWatermarkInt);
+
+  p.Do(fifo->bFF_LoWatermark);
+  p.Do(fifo->bFF_HiWatermark);
+}
+
+void cp_do_state(command_processor_t* cp, PointerWrap& p)
+{
+  p.Do(cp->cp_status_reg);
+  p.Do(cp->cp_ctrl_reg);
+  p.Do(cp->cp_clear_reg);
+  p.Do(cp->perf_select);
+  p.Do(cp->unk_0a_reg);
+  cp_fifo_do_state(&cp->fifo, p);
+
+  cp_do_flag(p, &cp->interrupt_set);
+  cp_do_flag(p, &cp->interrupt_waiting);
+}
+
+static void cp_write_high(retro_atomic_int_t* reg, u16 highbits)
+{
+  cp_store_reg(reg, (cp_load_reg(reg) & 0x0000FFFF) | ((u32)highbits << 16));
 }
 
 /* Dual core, before the CPU reads where the GPU reads or how far behind it is. The CP fetches
@@ -103,505 +123,518 @@ static inline void WriteHigh(retro_atomic_int_t* reg, u16 highbits)
  * GPU thread takes a block only as it runs it, so it runs that block first. Else a game that
  * flushes, reads the pointers to save its FIFO and later puts them back has the block run again,
  * from inside a command, and the GPU reads garbage. */
-static void FetchLastBlock(Core::System& system)
+static void cp_fetch_last_block(Core::System& system)
 {
-  const auto& fifo = system.GetCommandProcessor().GetFifo();
-  const u32 distance = LoadReg(&fifo.CPReadWriteDistance);
-  if (distance && distance <= GPFifo::GATHER_PIPE_SIZE && LoadReg(&fifo.bFF_GPReadEnable) &&
-      !fifo_at_breakpoint(system))
+  const cp_fifo_t* const fifo = &system.GetCommandProcessor().fifo;
+  const u32 distance = cp_load_reg(&fifo->CPReadWriteDistance);
+  if (distance && distance <= GPFifo::GATHER_PIPE_SIZE &&
+      cp_load_reg(&fifo->bFF_GPReadEnable) && !fifo_at_breakpoint(system))
   {
     fifo_wait_for_gpu_to_take_fifo(&system.GetFifo());
   }
 }
 
-CommandProcessorManager::CommandProcessorManager(Core::System& system) : m_system{system}
+void cp_construct(command_processor_t* cp, Core::System* system)
 {
+  cp->system = system;
+  cp_fifo_init(&cp->fifo);
+  cp->event_type_update_interrupts = NULL;
+  cp->cp_status_reg.Hex = 0;
+  cp->cp_ctrl_reg.Hex = 0;
+  cp->cp_clear_reg.Hex = 0;
+  cp->perf_select = 0;
+  cp->unk_0a_reg = 0;
+  retro_atomic_int_init(&cp->interrupt_set, 0);
+  retro_atomic_int_init(&cp->interrupt_waiting, 0);
+  cp->is_fifo_error_seen = false;
 }
 
-void CommandProcessorManager::Init()
+void cp_init(command_processor_t* cp)
 {
-  m_cp_status_reg.Hex = 0;
-  m_cp_status_reg.CommandIdle = 1;
-  m_cp_status_reg.ReadIdle = 1;
+  cp->cp_status_reg.Hex = 0;
+  cp->cp_status_reg.CommandIdle = 1;
+  cp->cp_status_reg.ReadIdle = 1;
 
-  m_cp_ctrl_reg.Hex = 0;
+  cp->cp_ctrl_reg.Hex = 0;
 
-  m_cp_clear_reg.Hex = 0;
+  cp->cp_clear_reg.Hex = 0;
 
-  m_fifo.Init();
+  cp_fifo_init(&cp->fifo);
 
-  m_is_fifo_error_seen = false;
+  cp->is_fifo_error_seen = false;
 
-  m_interrupt_set.Clear();
-  m_interrupt_waiting.Clear();
+  cp_set_flag(&cp->interrupt_set, false);
+  cp_set_flag(&cp->interrupt_waiting, false);
 
-  m_event_type_update_interrupts =
-      m_system.GetCoreTiming().RegisterEvent("CPInterrupt", UpdateInterrupts_Wrapper);
+  cp->event_type_update_interrupts =
+      cp->system->GetCoreTiming().RegisterEvent("CPInterrupt", cp_update_interrupts_event);
 }
 
-void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+static u16 cp_status_read(Core::System& system, uintptr_t ctx, u32 addr)
 {
-  constexpr u16 WMASK_LO_ALIGN_32BIT = 0xffe0;
-  const u16 WMASK_HI_RESTRICT = GetPhysicalAddressMask(m_system.IsWii()) >> 16;
+  command_processor_t* const cp = &system.GetCommandProcessor();
+  fifo_sync_gpu_for_register_access(&system.GetFifo());
+  cp_set_status_register(cp);
+  return cp->cp_status_reg.Hex;
+}
 
-  struct
-  {
-    u32 addr;
-    u16* ptr;
-    // FIFO mmio regs in the range [cc000020-cc00003e] have certain bits that always read as 0
-    // For _LO registers in this range, only bits 0xffe0 can be set
-    // For _HI registers in this range, only bits 0x03ff can be set on GCN and 0x1fff on Wii
-    u16 wmask;
-  } directly_mapped_vars[] = {
-      {FIFO_BASE_LO, MMIO::Utils::LowPart(&m_fifo.CPBase), WMASK_LO_ALIGN_32BIT},
-      {FIFO_BASE_HI, MMIO::Utils::HighPart(&m_fifo.CPBase), WMASK_HI_RESTRICT},
-      {FIFO_END_LO, MMIO::Utils::LowPart(&m_fifo.CPEnd), WMASK_LO_ALIGN_32BIT},
-      {FIFO_END_HI, MMIO::Utils::HighPart(&m_fifo.CPEnd), WMASK_HI_RESTRICT},
-      {FIFO_HI_WATERMARK_LO, MMIO::Utils::LowPart(&m_fifo.CPHiWatermark), WMASK_LO_ALIGN_32BIT},
-      {FIFO_HI_WATERMARK_HI, MMIO::Utils::HighPart(&m_fifo.CPHiWatermark), WMASK_HI_RESTRICT},
-      {FIFO_LO_WATERMARK_LO, MMIO::Utils::LowPart(&m_fifo.CPLoWatermark), WMASK_LO_ALIGN_32BIT},
-      {FIFO_LO_WATERMARK_HI, MMIO::Utils::HighPart(&m_fifo.CPLoWatermark), WMASK_HI_RESTRICT},
-      // FIFO_RW_DISTANCE has some complex read code different for
-      // single/dual core.
-      {FIFO_WRITE_POINTER_LO, MMIO::Utils::LowPart(&m_fifo.CPWritePointer), WMASK_LO_ALIGN_32BIT},
-      {FIFO_WRITE_POINTER_HI, MMIO::Utils::HighPart(&m_fifo.CPWritePointer), WMASK_HI_RESTRICT},
-      // FIFO_READ_POINTER has different code for single/dual core.
-      {FIFO_BP_LO, MMIO::Utils::LowPart(&m_fifo.CPBreakpoint), WMASK_LO_ALIGN_32BIT},
-      {FIFO_BP_HI, MMIO::Utils::HighPart(&m_fifo.CPBreakpoint), WMASK_HI_RESTRICT},
-  };
+static void cp_ctrl_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  command_processor_t* const cp = &system.GetCommandProcessor();
+  cp->cp_ctrl_reg.Hex = val & 0x3F;
+  cp_set_control_register(cp);
+  fifo_run_gpu(&system.GetFifo());
+}
 
-  for (auto& mapped_var : directly_mapped_vars)
-  {
-    mmio->Register(base | mapped_var.addr, MMIO::DirectRead<u16>(mapped_var.ptr),
-                   MMIO::DirectWrite<u16>(mapped_var.ptr, mapped_var.wmask));
-  }
+/* Not emulated: GP timing is not either, so it would only slow emulation down */
+static void cp_clear_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  command_processor_t* const cp = &system.GetCommandProcessor();
+  cp->cp_clear_reg.Hex = val;
+  fifo_run_gpu(&system.GetFifo());
+}
 
-  // Timing and metrics MMIOs are stubbed with fixed values.
-  struct
+/* Dual core: the distance as the CPU sees it */
+static u32 cp_distance_on_thread(const cp_fifo_t* fifo)
+{
+  if (cp_load_reg(&fifo->CPWritePointer) >= cp_load_reg(&fifo->SafeCPReadPointer))
+    return cp_load_reg(&fifo->CPWritePointer) - cp_load_reg(&fifo->SafeCPReadPointer);
+  return cp_load_reg(&fifo->CPEnd) - cp_load_reg(&fifo->SafeCPReadPointer) +
+         cp_load_reg(&fifo->CPWritePointer) - cp_load_reg(&fifo->CPBase) + 32;
+}
+
+static u16 cp_distance_lo_read_on_thread(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  cp_fetch_last_block(system);
+  return (u16)cp_distance_on_thread(&system.GetCommandProcessor().fifo);
+}
+
+static u16 cp_distance_hi_read_on_thread(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  fifo_sync_gpu_for_register_access(&system.GetFifo());
+  cp_fetch_last_block(system);
+  return (u16)(cp_distance_on_thread(&system.GetCommandProcessor().fifo) >> 16);
+}
+
+static u16 cp_distance_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  fifo_sync_gpu_for_register_access(&system.GetFifo());
+  return (u16)(cp_load_reg(&system.GetCommandProcessor().fifo.CPReadWriteDistance) >> 16);
+}
+
+static void cp_distance_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  const u16 mask_hi = (u16)ctx;
+  fifo_sync_gpu_for_register_access(&system.GetFifo());
+  cp_write_high(&system.GetCommandProcessor().fifo.CPReadWriteDistance, val & mask_hi);
+  fifo_run_gpu(&system.GetFifo());
+}
+
+static u16 cp_read_pointer_lo_read_on_thread(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  cp_fetch_last_block(system);
+  return (u16)cp_load_reg(&system.GetCommandProcessor().fifo.SafeCPReadPointer);
+}
+
+static u16 cp_read_pointer_hi_read_on_thread(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  fifo_sync_gpu_for_register_access(&system.GetFifo());
+  cp_fetch_last_block(system);
+  return (u16)(cp_load_reg(&system.GetCommandProcessor().fifo.SafeCPReadPointer) >> 16);
+}
+
+static void cp_read_pointer_hi_write_on_thread(Core::System& system, uintptr_t ctx, u32 addr,
+                                               u16 val)
+{
+  const u16 mask_hi = (u16)ctx;
+  cp_fifo_t* const fifo = &system.GetCommandProcessor().fifo;
+  fifo_sync_gpu_for_register_access(&system.GetFifo());
+  cp_write_high(&fifo->CPReadPointer, val & mask_hi);
+  cp_store_reg(&fifo->SafeCPReadPointer, cp_load_reg(&fifo->CPReadPointer));
+}
+
+static u16 cp_read_pointer_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  fifo_sync_gpu_for_register_access(&system.GetFifo());
+  return (u16)(cp_load_reg(&system.GetCommandProcessor().fifo.CPReadPointer) >> 16);
+}
+
+static void cp_read_pointer_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  const u16 mask_hi = (u16)ctx;
+  fifo_sync_gpu_for_register_access(&system.GetFifo());
+  cp_write_high(&system.GetCommandProcessor().fifo.CPReadPointer, val & mask_hi);
+}
+
+void cp_register_mmio(command_processor_t* cp, MMIO::Mapping* mmio, u32 base)
+{
+  const u16 wmask_hi_restrict = cp_physical_address_mask(cp->system->IsWii()) >> 16;
+  cp_fifo_t* const fifo = &cp->fifo;
+  /* the timing and metrics registers read as fixed values */
+  static const struct
   {
     u32 addr;
     u16 value;
   } metrics_mmios[] = {
-      {XF_RASBUSY_L, 0},
-      {XF_RASBUSY_H, 0},
-      {XF_CLKS_L, 0},
-      {XF_CLKS_H, 0},
-      {XF_WAIT_IN_L, 0},
-      {XF_WAIT_IN_H, 0},
-      {XF_WAIT_OUT_L, 0},
-      {XF_WAIT_OUT_H, 0},
-      {VCACHE_METRIC_CHECK_L, 0},
-      {VCACHE_METRIC_CHECK_H, 0},
-      {VCACHE_METRIC_MISS_L, 0},
-      {VCACHE_METRIC_MISS_H, 0},
-      {VCACHE_METRIC_STALL_L, 0},
-      {VCACHE_METRIC_STALL_H, 0},
-      {CLKS_PER_VTX_OUT, 4},
+      {CP_XF_RASBUSY_L, 0},
+      {CP_XF_RASBUSY_H, 0},
+      {CP_XF_CLKS_L, 0},
+      {CP_XF_CLKS_H, 0},
+      {CP_XF_WAIT_IN_L, 0},
+      {CP_XF_WAIT_IN_H, 0},
+      {CP_XF_WAIT_OUT_L, 0},
+      {CP_XF_WAIT_OUT_H, 0},
+      {CP_VCACHE_METRIC_CHECK_L, 0},
+      {CP_VCACHE_METRIC_CHECK_H, 0},
+      {CP_VCACHE_METRIC_MISS_L, 0},
+      {CP_VCACHE_METRIC_MISS_H, 0},
+      {CP_VCACHE_METRIC_STALL_L, 0},
+      {CP_VCACHE_METRIC_STALL_H, 0},
+      {CP_CLKS_PER_VTX_OUT, 4},
   };
-  for (auto& metrics_mmio : metrics_mmios)
+  /* some read differently on one core and on two */
+  const bool is_on_thread = cp_on_thread(cp->system);
+  struct
   {
-    mmio->Register(base | metrics_mmio.addr, MMIO::Constant<u16>(metrics_mmio.value),
+    u32 addr;
+    u16* ptr;
+    u16 wmask;
+  } directly_mapped_vars[12];
+  size_t i;
+
+  directly_mapped_vars[0].addr = CP_FIFO_BASE_LO;
+  directly_mapped_vars[0].ptr = MMIO::Utils::LowPart(&fifo->CPBase);
+  directly_mapped_vars[0].wmask = WMASK_LO_ALIGN_32BIT;
+  directly_mapped_vars[1].addr = CP_FIFO_BASE_HI;
+  directly_mapped_vars[1].ptr = MMIO::Utils::HighPart(&fifo->CPBase);
+  directly_mapped_vars[1].wmask = wmask_hi_restrict;
+  directly_mapped_vars[2].addr = CP_FIFO_END_LO;
+  directly_mapped_vars[2].ptr = MMIO::Utils::LowPart(&fifo->CPEnd);
+  directly_mapped_vars[2].wmask = WMASK_LO_ALIGN_32BIT;
+  directly_mapped_vars[3].addr = CP_FIFO_END_HI;
+  directly_mapped_vars[3].ptr = MMIO::Utils::HighPart(&fifo->CPEnd);
+  directly_mapped_vars[3].wmask = wmask_hi_restrict;
+  directly_mapped_vars[4].addr = CP_FIFO_HI_WATERMARK_LO;
+  directly_mapped_vars[4].ptr = MMIO::Utils::LowPart(&fifo->CPHiWatermark);
+  directly_mapped_vars[4].wmask = WMASK_LO_ALIGN_32BIT;
+  directly_mapped_vars[5].addr = CP_FIFO_HI_WATERMARK_HI;
+  directly_mapped_vars[5].ptr = MMIO::Utils::HighPart(&fifo->CPHiWatermark);
+  directly_mapped_vars[5].wmask = wmask_hi_restrict;
+  directly_mapped_vars[6].addr = CP_FIFO_LO_WATERMARK_LO;
+  directly_mapped_vars[6].ptr = MMIO::Utils::LowPart(&fifo->CPLoWatermark);
+  directly_mapped_vars[6].wmask = WMASK_LO_ALIGN_32BIT;
+  directly_mapped_vars[7].addr = CP_FIFO_LO_WATERMARK_HI;
+  directly_mapped_vars[7].ptr = MMIO::Utils::HighPart(&fifo->CPLoWatermark);
+  directly_mapped_vars[7].wmask = wmask_hi_restrict;
+  /* the distance and the read pointer read differently on one core and on two: below */
+  directly_mapped_vars[8].addr = CP_FIFO_WRITE_POINTER_LO;
+  directly_mapped_vars[8].ptr = MMIO::Utils::LowPart(&fifo->CPWritePointer);
+  directly_mapped_vars[8].wmask = WMASK_LO_ALIGN_32BIT;
+  directly_mapped_vars[9].addr = CP_FIFO_WRITE_POINTER_HI;
+  directly_mapped_vars[9].ptr = MMIO::Utils::HighPart(&fifo->CPWritePointer);
+  directly_mapped_vars[9].wmask = wmask_hi_restrict;
+  directly_mapped_vars[10].addr = CP_FIFO_BP_LO;
+  directly_mapped_vars[10].ptr = MMIO::Utils::LowPart(&fifo->CPBreakpoint);
+  directly_mapped_vars[10].wmask = WMASK_LO_ALIGN_32BIT;
+  directly_mapped_vars[11].addr = CP_FIFO_BP_HI;
+  directly_mapped_vars[11].ptr = MMIO::Utils::HighPart(&fifo->CPBreakpoint);
+  directly_mapped_vars[11].wmask = wmask_hi_restrict;
+
+  for (i = 0; i < sizeof(directly_mapped_vars) / sizeof(directly_mapped_vars[0]); i++)
+  {
+    mmio->Register(base | directly_mapped_vars[i].addr,
+                   MMIO::DirectRead<u16>(directly_mapped_vars[i].ptr),
+                   MMIO::DirectWrite<u16>(directly_mapped_vars[i].ptr,
+                                          directly_mapped_vars[i].wmask));
+  }
+
+  for (i = 0; i < sizeof(metrics_mmios) / sizeof(metrics_mmios[0]); i++)
+  {
+    mmio->Register(base | metrics_mmios[i].addr, MMIO::Constant<u16>(metrics_mmios[i].value),
                    MMIO::InvalidWrite<u16>());
   }
 
-  mmio->Register(base | STATUS_REGISTER, MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
-                   auto& cp = system_.GetCommandProcessor();
-                   fifo_sync_gpu_for_register_access(&system_.GetFifo());
-                   cp.SetCpStatusRegister();
-                   return cp.m_cp_status_reg.Hex;
-                 }),
+  mmio->Register(base | CP_STATUS_REGISTER, MMIO::ComplexRead<u16>(cp_status_read),
                  MMIO::InvalidWrite<u16>());
 
-  mmio->Register(base | CTRL_REGISTER, MMIO::DirectRead<u16>(&m_cp_ctrl_reg.Hex),
-                 MMIO::ComplexWrite<u16>([](Core::System& system_, uintptr_t, u32, u16 val) {
-                   auto& cp = system_.GetCommandProcessor();
-                   UCPCtrlReg tmp(val & 0x3F);
-                   cp.m_cp_ctrl_reg.Hex = tmp.Hex;
-                   cp.SetCpControlRegister();
-                   fifo_run_gpu(&system_.GetFifo());
-                 }));
+  mmio->Register(base | CP_CTRL_REGISTER, MMIO::DirectRead<u16>(&cp->cp_ctrl_reg.Hex),
+                 MMIO::ComplexWrite<u16>(cp_ctrl_write));
 
-  mmio->Register(base | CLEAR_REGISTER, MMIO::Constant<u16>(0),
-                 MMIO::ComplexWrite<u16>([](Core::System& system_, uintptr_t, u32, u16 val) {
-                   auto& cp = system_.GetCommandProcessor();
-                   UCPClearReg tmp(val);
-                   cp.m_cp_clear_reg.Hex = tmp.Hex;
-                   cp.SetCpClearRegister();
-                   fifo_run_gpu(&system_.GetFifo());
-                 }));
+  mmio->Register(base | CP_CLEAR_REGISTER, MMIO::Constant<u16>(0),
+                 MMIO::ComplexWrite<u16>(cp_clear_write));
 
-  // TODO: Figure out how this works. Written by GXSetGPMetric. Nicktoons MLB has DWARF v2 with enum
-  // names.
-  mmio->Register(base | PERF_SELECT, MMIO::DirectRead<u16>(&m_perf_select),
-                 MMIO::DirectWrite<u16>(&m_perf_select, 0x0007));
+  /* written by GXSetGPMetric; what it does is not known */
+  mmio->Register(base | CP_PERF_SELECT, MMIO::DirectRead<u16>(&cp->perf_select),
+                 MMIO::DirectWrite<u16>(&cp->perf_select, 0x0007));
 
-  // TODO: Figure out what this is.
-  mmio->Register(base | UNK_0A_REGISTER, MMIO::DirectRead<u16>(&m_unk_0a_reg),
-                 MMIO::DirectWrite<u16>(&m_unk_0a_reg, 0x00FF));
+  /* not known */
+  mmio->Register(base | CP_UNK_0A_REGISTER, MMIO::DirectRead<u16>(&cp->unk_0a_reg),
+                 MMIO::DirectWrite<u16>(&cp->unk_0a_reg, 0x00FF));
 
-  // Some MMIOs have different handlers for single core vs. dual core mode.
-  const bool is_on_thread = IsOnThread(m_system);
-  MMIO::ReadHandlingMethod<u16> fifo_rw_distance_lo_r;
-  if (is_on_thread)
-  {
-    fifo_rw_distance_lo_r = MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
-      const auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-      FetchLastBlock(system_);
-      if (LoadReg(&fifo_.CPWritePointer) >= LoadReg(&fifo_.SafeCPReadPointer))
-      {
-        return static_cast<u16>(LoadReg(&fifo_.CPWritePointer) - LoadReg(&fifo_.SafeCPReadPointer));
-      }
-      else
-      {
-        return static_cast<u16>(LoadReg(&fifo_.CPEnd) - LoadReg(&fifo_.SafeCPReadPointer) +
-                                LoadReg(&fifo_.CPWritePointer) - LoadReg(&fifo_.CPBase) + 32);
-      }
-    });
-  }
-  else
-  {
-    fifo_rw_distance_lo_r =
-        MMIO::DirectRead<u16>(MMIO::Utils::LowPart(&m_fifo.CPReadWriteDistance));
-  }
-  mmio->Register(base | FIFO_RW_DISTANCE_LO, std::move(fifo_rw_distance_lo_r),
-                 MMIO::DirectWrite<u16>(MMIO::Utils::LowPart(&m_fifo.CPReadWriteDistance),
+  mmio->Register(base | CP_FIFO_RW_DISTANCE_LO,
+                 is_on_thread ?
+                     MMIO::ComplexRead<u16>(cp_distance_lo_read_on_thread) :
+                     MMIO::DirectRead<u16>(MMIO::Utils::LowPart(&fifo->CPReadWriteDistance)),
+                 MMIO::DirectWrite<u16>(MMIO::Utils::LowPart(&fifo->CPReadWriteDistance),
                                         WMASK_LO_ALIGN_32BIT));
 
-  MMIO::ReadHandlingMethod<u16> fifo_rw_distance_hi_r;
-  if (is_on_thread)
-  {
-    fifo_rw_distance_hi_r = MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
-      const auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-      fifo_sync_gpu_for_register_access(&system_.GetFifo());
-      FetchLastBlock(system_);
-      if (LoadReg(&fifo_.CPWritePointer) >= LoadReg(&fifo_.SafeCPReadPointer))
-      {
-        return (LoadReg(&fifo_.CPWritePointer) - LoadReg(&fifo_.SafeCPReadPointer)) >> 16;
-      }
-      else
-      {
-        return (LoadReg(&fifo_.CPEnd) - LoadReg(&fifo_.SafeCPReadPointer) +
-                LoadReg(&fifo_.CPWritePointer) - LoadReg(&fifo_.CPBase) + 32) >>
-               16;
-      }
-    });
-  }
-  else
-  {
-    fifo_rw_distance_hi_r = MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
-      const auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-      fifo_sync_gpu_for_register_access(&system_.GetFifo());
-      return LoadReg(&fifo_.CPReadWriteDistance) >> 16;
-    });
-  }
-  mmio->Register(base | FIFO_RW_DISTANCE_HI, std::move(fifo_rw_distance_hi_r),
-                 MMIO::ComplexWrite<u16>([](Core::System& system_, uintptr_t ctx, u32, u16 val) {
-                   const u16 mask_hi = static_cast<u16>(ctx);
-                   auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-                   fifo_sync_gpu_for_register_access(&system_.GetFifo());
-                   WriteHigh(&fifo_.CPReadWriteDistance, val & mask_hi);
-                   fifo_run_gpu(&system_.GetFifo());
-                 }, WMASK_HI_RESTRICT));
+  mmio->Register(base | CP_FIFO_RW_DISTANCE_HI,
+                 MMIO::ComplexRead<u16>(is_on_thread ? cp_distance_hi_read_on_thread :
+                                                       cp_distance_hi_read),
+                 MMIO::ComplexWrite<u16>(cp_distance_hi_write, wmask_hi_restrict));
 
-  mmio->Register(
-      base | FIFO_READ_POINTER_LO,
-      is_on_thread ? MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
-        FetchLastBlock(system_);
-        return static_cast<u16>(
-            LoadReg(&system_.GetCommandProcessor().GetFifo().SafeCPReadPointer));
-      }) :
-                     MMIO::DirectRead<u16>(MMIO::Utils::LowPart(&m_fifo.CPReadPointer)),
-      MMIO::DirectWrite<u16>(MMIO::Utils::LowPart(&m_fifo.CPReadPointer), WMASK_LO_ALIGN_32BIT));
+  mmio->Register(base | CP_FIFO_READ_POINTER_LO,
+                 is_on_thread ?
+                     MMIO::ComplexRead<u16>(cp_read_pointer_lo_read_on_thread) :
+                     MMIO::DirectRead<u16>(MMIO::Utils::LowPart(&fifo->CPReadPointer)),
+                 MMIO::DirectWrite<u16>(MMIO::Utils::LowPart(&fifo->CPReadPointer),
+                                        WMASK_LO_ALIGN_32BIT));
 
-  MMIO::ReadHandlingMethod<u16> fifo_read_hi_r;
-  MMIO::WriteHandlingMethod<u16> fifo_read_hi_w;
-  if (is_on_thread)
-  {
-    fifo_read_hi_r = MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
-      auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-      fifo_sync_gpu_for_register_access(&system_.GetFifo());
-      FetchLastBlock(system_);
-      return LoadReg(&fifo_.SafeCPReadPointer) >> 16;
-    });
-    fifo_read_hi_w =
-        MMIO::ComplexWrite<u16>([](Core::System& system_, uintptr_t ctx, u32, u16 val) {
-          const u16 mask_hi = static_cast<u16>(ctx);
-          auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-          fifo_sync_gpu_for_register_access(&system_.GetFifo());
-          WriteHigh(&fifo_.CPReadPointer, val & mask_hi);
-          StoreReg(&fifo_.SafeCPReadPointer, LoadReg(&fifo_.CPReadPointer));
-        }, WMASK_HI_RESTRICT);
-  }
-  else
-  {
-    fifo_read_hi_r = MMIO::ComplexRead<u16>([](Core::System& system_, uintptr_t, u32) -> u16 {
-      const auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-      fifo_sync_gpu_for_register_access(&system_.GetFifo());
-      return LoadReg(&fifo_.CPReadPointer) >> 16;
-    });
-    fifo_read_hi_w =
-        MMIO::ComplexWrite<u16>([](Core::System& system_, uintptr_t ctx, u32, u16 val) {
-          const u16 mask_hi = static_cast<u16>(ctx);
-          auto& fifo_ = system_.GetCommandProcessor().GetFifo();
-          fifo_sync_gpu_for_register_access(&system_.GetFifo());
-          WriteHigh(&fifo_.CPReadPointer, val & mask_hi);
-        }, WMASK_HI_RESTRICT);
-  }
-  mmio->Register(base | FIFO_READ_POINTER_HI, std::move(fifo_read_hi_r),
-                 std::move(fifo_read_hi_w));
+  mmio->Register(base | CP_FIFO_READ_POINTER_HI,
+                 MMIO::ComplexRead<u16>(is_on_thread ? cp_read_pointer_hi_read_on_thread :
+                                                       cp_read_pointer_hi_read),
+                 MMIO::ComplexWrite<u16>(is_on_thread ? cp_read_pointer_hi_write_on_thread :
+                                                        cp_read_pointer_hi_write,
+                                         wmask_hi_restrict));
 }
 
-void CommandProcessorManager::GatherPipeBursted()
+void cp_gather_pipe_bursted(command_processor_t* cp)
 {
-  SetCPStatusFromCPU();
+  cp_fifo_t* const fifo = &cp->fifo;
+  ProcessorInterface::ProcessorInterfaceManager& processor_interface =
+      cp->system->GetProcessorInterface();
 
-  auto& processor_interface = m_system.GetProcessorInterface();
+  cp_set_status_from_cpu(cp);
 
-  // if we aren't linked, we don't care about gather pipe data
-  if (!m_cp_ctrl_reg.GPLinkEnable)
+  /* not linked: the gather pipe's data is not ours */
+  if (!cp->cp_ctrl_reg.GPLinkEnable)
   {
-    if (IsOnThread(m_system) && !fifo_use_deterministic_gpu_thread(&m_system.GetFifo()))
+    if (cp_on_thread(cp->system) && !fifo_use_deterministic_gpu_thread(&cp->system->GetFifo()))
     {
-      // In multibuffer mode is not allowed write in the same FIFO attached to the GPU.
-      // Fix Pokemon XD in DC mode.
-      if ((processor_interface.m_fifo_cpu_end == LoadReg(&m_fifo.CPEnd)) &&
-          (processor_interface.m_fifo_cpu_base == LoadReg(&m_fifo.CPBase)) &&
-          LoadReg(&m_fifo.CPReadWriteDistance) > 0)
+      /* In multibuffer mode the FIFO attached to the GPU cannot be written to. Dual core needs
+       * this for one game. */
+      if ((processor_interface.m_fifo_cpu_end == cp_load_reg(&fifo->CPEnd)) &&
+          (processor_interface.m_fifo_cpu_base == cp_load_reg(&fifo->CPBase)) &&
+          cp_load_reg(&fifo->CPReadWriteDistance) > 0)
       {
-        fifo_flush_gpu(&m_system.GetFifo());
+        fifo_flush_gpu(&cp->system->GetFifo());
       }
     }
-    fifo_run_gpu(&m_system.GetFifo());
+    fifo_run_gpu(&cp->system->GetFifo());
     return;
   }
 
-  // update the fifo pointer
-  if (LoadReg(&m_fifo.CPWritePointer) == LoadReg(&m_fifo.CPEnd))
-  {
-    StoreReg(&m_fifo.CPWritePointer, LoadReg(&m_fifo.CPBase));
-  }
+  /* the write pointer moves on */
+  if (cp_load_reg(&fifo->CPWritePointer) == cp_load_reg(&fifo->CPEnd))
+    cp_store_reg(&fifo->CPWritePointer, cp_load_reg(&fifo->CPBase));
   else
+    retro_atomic_fetch_add_int(&fifo->CPWritePointer, GPFifo::GATHER_PIPE_SIZE);
+
+  if (cp->cp_ctrl_reg.GPReadEnable && cp->cp_ctrl_reg.GPLinkEnable)
   {
-    retro_atomic_fetch_add_int(&m_fifo.CPWritePointer, GPFifo::GATHER_PIPE_SIZE);
+    processor_interface.m_fifo_cpu_write_pointer = cp_load_reg(&fifo->CPWritePointer);
+    processor_interface.m_fifo_cpu_base = cp_load_reg(&fifo->CPBase);
+    processor_interface.m_fifo_cpu_end = cp_load_reg(&fifo->CPEnd);
   }
 
-  if (m_cp_ctrl_reg.GPReadEnable && m_cp_ctrl_reg.GPLinkEnable)
-  {
-    processor_interface.m_fifo_cpu_write_pointer = LoadReg(&m_fifo.CPWritePointer);
-    processor_interface.m_fifo_cpu_base = LoadReg(&m_fifo.CPBase);
-    processor_interface.m_fifo_cpu_end = LoadReg(&m_fifo.CPEnd);
-  }
+  /* close to overflowing: exceptions checked more often */
+  if (cp_load_reg(&fifo->bFF_HiWatermark) != 0)
+    cp->system->GetCoreTiming().ForceExceptionCheck(0);
 
-  // If the game is running close to overflowing, make the exception checking more frequent.
-  if (LoadReg(&m_fifo.bFF_HiWatermark) != 0)
-    m_system.GetCoreTiming().ForceExceptionCheck(0);
+  retro_atomic_fetch_add_seq_cst_int(&fifo->CPReadWriteDistance, GPFifo::GATHER_PIPE_SIZE);
 
-  retro_atomic_fetch_add_seq_cst_int(&m_fifo.CPReadWriteDistance, GPFifo::GATHER_PIPE_SIZE);
-
-  fifo_run_gpu_burst(&m_system.GetFifo());
+  fifo_run_gpu_burst(&cp->system->GetFifo());
 
   ASSERT_MSG(COMMANDPROCESSOR,
-             LoadReg(&m_fifo.CPReadWriteDistance) <=
-                 LoadReg(&m_fifo.CPEnd) - LoadReg(&m_fifo.CPBase),
+             cp_load_reg(&fifo->CPReadWriteDistance) <=
+                 cp_load_reg(&fifo->CPEnd) - cp_load_reg(&fifo->CPBase),
              "FIFO is overflowed by GatherPipe !\nCPU thread is too fast!");
 
-  // check if we are in sync
+  /* in sync */
   ASSERT_MSG(COMMANDPROCESSOR,
-             LoadReg(&m_fifo.CPWritePointer) == processor_interface.m_fifo_cpu_write_pointer,
+             cp_load_reg(&fifo->CPWritePointer) == processor_interface.m_fifo_cpu_write_pointer,
              "FIFOs linked but out of sync");
-  ASSERT_MSG(COMMANDPROCESSOR, LoadReg(&m_fifo.CPBase) == processor_interface.m_fifo_cpu_base,
+  ASSERT_MSG(COMMANDPROCESSOR,
+             cp_load_reg(&fifo->CPBase) == processor_interface.m_fifo_cpu_base,
              "FIFOs linked but out of sync");
-  ASSERT_MSG(COMMANDPROCESSOR, LoadReg(&m_fifo.CPEnd) == processor_interface.m_fifo_cpu_end,
+  ASSERT_MSG(COMMANDPROCESSOR, cp_load_reg(&fifo->CPEnd) == processor_interface.m_fifo_cpu_end,
              "FIFOs linked but out of sync");
 }
 
-void CommandProcessorManager::UpdateInterrupts(u64 userdata)
+void cp_update_interrupts(command_processor_t* cp, u64 userdata)
 {
   if (userdata)
   {
-    m_interrupt_set.Set();
+    cp_set_flag(&cp->interrupt_set, true);
     DEBUG_LOG(COMMANDPROCESSOR, "Interrupt set");
-    m_system.GetProcessorInterface().SetInterrupt(INT_CAUSE_CP, true);
+    cp->system->GetProcessorInterface().SetInterrupt(CP_INT_CAUSE, true);
   }
   else
   {
-    m_interrupt_set.Clear();
+    cp_set_flag(&cp->interrupt_set, false);
     DEBUG_LOG(COMMANDPROCESSOR, "Interrupt cleared");
-    m_system.GetProcessorInterface().SetInterrupt(INT_CAUSE_CP, false);
+    cp->system->GetProcessorInterface().SetInterrupt(CP_INT_CAUSE, false);
   }
-  m_system.GetCoreTiming().ForceExceptionCheck(0);
-  m_interrupt_waiting.Clear();
-  fifo_run_gpu(&m_system.GetFifo());
+  cp->system->GetCoreTiming().ForceExceptionCheck(0);
+  cp_set_flag(&cp->interrupt_waiting, false);
+  fifo_run_gpu(&cp->system->GetFifo());
 }
 
-void CommandProcessorManager::UpdateInterruptsFromVideoBackend(u64 userdata)
+static void cp_update_interrupts_from_video_backend(command_processor_t* cp, u64 userdata)
 {
-  if (!fifo_use_deterministic_gpu_thread(&m_system.GetFifo()))
+  if (!fifo_use_deterministic_gpu_thread(&cp->system->GetFifo()))
   {
-    m_system.GetCoreTiming().ScheduleEvent(0, m_event_type_update_interrupts, userdata,
-                                           CoreTiming::FromThread::NON_CPU);
+    cp->system->GetCoreTiming().ScheduleEvent(0, cp->event_type_update_interrupts, userdata,
+                                              CoreTiming::FromThread::NON_CPU);
   }
 }
 
-bool CommandProcessorManager::IsInterruptWaiting() const
+/* The watermarks from the distance, and whether the interrupt is to be raised */
+static bool cp_check_watermarks(command_processor_t* cp, bool* bp_int, bool* ovf_int,
+                                bool* undf_int)
 {
-  return m_interrupt_waiting.IsSet();
+  cp_fifo_t* const fifo = &cp->fifo;
+  cp_store_reg(&fifo->bFF_HiWatermark,
+               cp_load_reg(&fifo->CPReadWriteDistance) > fifo->CPHiWatermark);
+  cp_store_reg(&fifo->bFF_LoWatermark,
+               cp_load_reg(&fifo->CPReadWriteDistance) < fifo->CPLoWatermark);
+
+  *bp_int = cp_load_reg(&fifo->bFF_Breakpoint) && cp_load_reg(&fifo->bFF_BPInt);
+  *ovf_int = cp_load_reg(&fifo->bFF_HiWatermark) && cp_load_reg(&fifo->bFF_HiWatermarkInt);
+  *undf_int = cp_load_reg(&fifo->bFF_LoWatermark) && cp_load_reg(&fifo->bFF_LoWatermarkInt);
+
+  return (*bp_int || *ovf_int || *undf_int) && cp->cp_ctrl_reg.GPReadEnable;
 }
 
-void CommandProcessorManager::SetCPStatusFromGPU()
+void cp_set_status_from_gpu(command_processor_t* cp)
 {
-  // breakpoint
-  const bool breakpoint = LoadReg(&m_fifo.bFF_Breakpoint);
-  if (LoadReg(&m_fifo.bFF_BPEnable) != 0)
+  cp_fifo_t* const fifo = &cp->fifo;
+  const bool breakpoint = cp_load_reg(&fifo->bFF_Breakpoint);
+  bool bp_int, ovf_int, undf_int, interrupt;
+
+  if (cp_load_reg(&fifo->bFF_BPEnable) != 0 &&
+      cp_load_reg(&fifo->CPBreakpoint) == cp_load_reg(&fifo->CPReadPointer))
   {
-    if (LoadReg(&m_fifo.CPBreakpoint) == LoadReg(&m_fifo.CPReadPointer))
+    if (!breakpoint)
     {
-      if (!breakpoint)
+      DEBUG_LOG(COMMANDPROCESSOR, "Hit breakpoint at %u", cp_load_reg(&fifo->CPReadPointer));
+      cp_store_reg(&fifo->bFF_Breakpoint, 1);
+    }
+  }
+  else if (breakpoint)
+  {
+    DEBUG_LOG(COMMANDPROCESSOR, "Cleared breakpoint at %u", cp_load_reg(&fifo->CPReadPointer));
+    cp_store_reg(&fifo->bFF_Breakpoint, 0);
+  }
+
+  interrupt = cp_check_watermarks(cp, &bp_int, &ovf_int, &undf_int);
+
+  if (interrupt != cp_flag(&cp->interrupt_set) && !cp_flag(&cp->interrupt_waiting))
+  {
+    const u64 userdata = interrupt ? 1 : 0;
+    if (cp_on_thread(cp->system))
+    {
+      if (!interrupt || bp_int || undf_int || ovf_int)
       {
-        DEBUG_LOG(COMMANDPROCESSOR, "Hit breakpoint at %u", LoadReg(&m_fifo.CPReadPointer));
-        StoreReg(&m_fifo.bFF_Breakpoint, 1);
+        /* raised from the CPU thread */
+        cp_set_flag(&cp->interrupt_waiting, true);
+        cp_update_interrupts_from_video_backend(cp, userdata);
       }
     }
     else
     {
-      if (breakpoint)
-      {
-        DEBUG_LOG(COMMANDPROCESSOR, "Cleared breakpoint at %u", LoadReg(&m_fifo.CPReadPointer));
-        StoreReg(&m_fifo.bFF_Breakpoint, 0);
-      }
-    }
-  }
-  else
-  {
-    if (breakpoint)
-    {
-      DEBUG_LOG(COMMANDPROCESSOR, "Cleared breakpoint at %u", LoadReg(&m_fifo.CPReadPointer));
-      StoreReg(&m_fifo.bFF_Breakpoint, 0);
-    }
-  }
-
-  // overflow & underflow check
-  StoreReg(&m_fifo.bFF_HiWatermark, (LoadReg(&m_fifo.CPReadWriteDistance) > m_fifo.CPHiWatermark));
-  StoreReg(&m_fifo.bFF_LoWatermark, (LoadReg(&m_fifo.CPReadWriteDistance) < m_fifo.CPLoWatermark));
-
-  bool bpInt = LoadReg(&m_fifo.bFF_Breakpoint) && LoadReg(&m_fifo.bFF_BPInt);
-  bool ovfInt = LoadReg(&m_fifo.bFF_HiWatermark) && LoadReg(&m_fifo.bFF_HiWatermarkInt);
-  bool undfInt = LoadReg(&m_fifo.bFF_LoWatermark) && LoadReg(&m_fifo.bFF_LoWatermarkInt);
-
-  bool interrupt = (bpInt || ovfInt || undfInt) && m_cp_ctrl_reg.GPReadEnable;
-
-  if (interrupt != m_interrupt_set.IsSet() && !m_interrupt_waiting.IsSet())
-  {
-    const u64 userdata = interrupt ? 1 : 0;
-    if (IsOnThread(m_system))
-    {
-      if (!interrupt || bpInt || undfInt || ovfInt)
-      {
-        // Schedule the interrupt asynchronously
-        m_interrupt_waiting.Set();
-        UpdateInterruptsFromVideoBackend(userdata);
-      }
-    }
-    else
-    {
-      UpdateInterrupts(userdata);
+      cp_update_interrupts(cp, userdata);
     }
   }
 }
 
-void CommandProcessorManager::SetCPStatusFromCPU()
+void cp_set_status_from_cpu(command_processor_t* cp)
 {
-  // overflow & underflow check
-  StoreReg(&m_fifo.bFF_HiWatermark, (LoadReg(&m_fifo.CPReadWriteDistance) > m_fifo.CPHiWatermark));
-  StoreReg(&m_fifo.bFF_LoWatermark, (LoadReg(&m_fifo.CPReadWriteDistance) < m_fifo.CPLoWatermark));
+  bool bp_int, ovf_int, undf_int;
+  const bool interrupt = cp_check_watermarks(cp, &bp_int, &ovf_int, &undf_int);
 
-  bool bpInt = LoadReg(&m_fifo.bFF_Breakpoint) && LoadReg(&m_fifo.bFF_BPInt);
-  bool ovfInt = LoadReg(&m_fifo.bFF_HiWatermark) && LoadReg(&m_fifo.bFF_HiWatermarkInt);
-  bool undfInt = LoadReg(&m_fifo.bFF_LoWatermark) && LoadReg(&m_fifo.bFF_LoWatermarkInt);
-
-  bool interrupt = (bpInt || ovfInt || undfInt) && m_cp_ctrl_reg.GPReadEnable;
-
-  if (interrupt != m_interrupt_set.IsSet() && !m_interrupt_waiting.IsSet())
+  if (interrupt != cp_flag(&cp->interrupt_set) && !cp_flag(&cp->interrupt_waiting))
   {
     const u64 userdata = interrupt ? 1 : 0;
-    if (IsOnThread(m_system))
+    if (cp_on_thread(cp->system))
     {
-      if (!interrupt || bpInt || undfInt || ovfInt)
+      if (!interrupt || bp_int || undf_int || ovf_int)
       {
-        m_interrupt_set.Set(interrupt);
+        cp_set_flag(&cp->interrupt_set, interrupt);
         DEBUG_LOG(COMMANDPROCESSOR, "Interrupt set");
-        m_system.GetProcessorInterface().SetInterrupt(INT_CAUSE_CP, interrupt);
+        cp->system->GetProcessorInterface().SetInterrupt(CP_INT_CAUSE, interrupt);
       }
     }
     else
     {
-      UpdateInterrupts(userdata);
+      cp_update_interrupts(cp, userdata);
     }
   }
 }
 
-void CommandProcessorManager::SetCpStatusRegister()
+void cp_set_status_register(command_processor_t* cp)
 {
-  // Here always there is one fifo attached to the GPU
-  m_cp_status_reg.Breakpoint = LoadReg(&m_fifo.bFF_Breakpoint);
-  m_cp_status_reg.ReadIdle = !LoadReg(&m_fifo.CPReadWriteDistance) ||
-                             (LoadReg(&m_fifo.CPReadPointer) == LoadReg(&m_fifo.CPWritePointer));
-  m_cp_status_reg.CommandIdle = !LoadReg(&m_fifo.CPReadWriteDistance) ||
-                                fifo_at_breakpoint(m_system) || !LoadReg(&m_fifo.bFF_GPReadEnable);
-  m_cp_status_reg.UnderflowLoWatermark = LoadReg(&m_fifo.bFF_LoWatermark);
-  m_cp_status_reg.OverflowHiWatermark = LoadReg(&m_fifo.bFF_HiWatermark);
+  cp_fifo_t* const fifo = &cp->fifo;
+  /* one FIFO is always attached to the GPU */
+  cp->cp_status_reg.Breakpoint = cp_load_reg(&fifo->bFF_Breakpoint);
+  cp->cp_status_reg.ReadIdle =
+      !cp_load_reg(&fifo->CPReadWriteDistance) ||
+      (cp_load_reg(&fifo->CPReadPointer) == cp_load_reg(&fifo->CPWritePointer));
+  cp->cp_status_reg.CommandIdle = !cp_load_reg(&fifo->CPReadWriteDistance) ||
+                                  fifo_at_breakpoint(*cp->system) ||
+                                  !cp_load_reg(&fifo->bFF_GPReadEnable);
+  cp->cp_status_reg.UnderflowLoWatermark = cp_load_reg(&fifo->bFF_LoWatermark);
+  cp->cp_status_reg.OverflowHiWatermark = cp_load_reg(&fifo->bFF_HiWatermark);
 
-  DEBUG_LOG(COMMANDPROCESSOR, "\t Read from STATUS_REGISTER : %04x", (unsigned)m_cp_status_reg.Hex);
+  DEBUG_LOG(COMMANDPROCESSOR, "\t Read from STATUS_REGISTER : %04x",
+            (unsigned)cp->cp_status_reg.Hex);
   DEBUG_LOG(COMMANDPROCESSOR,
             "(r) status: iBP %s | fReadIdle %s | fCmdIdle %s | iOvF %s | iUndF %s",
-            m_cp_status_reg.Breakpoint ? "ON" : "OFF", m_cp_status_reg.ReadIdle ? "ON" : "OFF",
-            m_cp_status_reg.CommandIdle ? "ON" : "OFF",
-            m_cp_status_reg.OverflowHiWatermark ? "ON" : "OFF",
-            m_cp_status_reg.UnderflowLoWatermark ? "ON" : "OFF");
+            cp->cp_status_reg.Breakpoint ? "ON" : "OFF",
+            cp->cp_status_reg.ReadIdle ? "ON" : "OFF",
+            cp->cp_status_reg.CommandIdle ? "ON" : "OFF",
+            cp->cp_status_reg.OverflowHiWatermark ? "ON" : "OFF",
+            cp->cp_status_reg.UnderflowLoWatermark ? "ON" : "OFF");
 }
 
-void CommandProcessorManager::SetCpControlRegister()
+void cp_set_control_register(command_processor_t* cp)
 {
-  // Just before disabling reads, give the GPU a chance to catch up.
-  if (LoadReg(&m_fifo.bFF_GPReadEnable) && !m_cp_ctrl_reg.GPReadEnable)
-  {
-    fifo_sync_gpu_for_register_access(&m_system.GetFifo());
-  }
-  StoreReg(&m_fifo.bFF_GPReadEnable, m_cp_ctrl_reg.GPReadEnable);
-  StoreReg(&m_fifo.bFF_BPInt, m_cp_ctrl_reg.BPInt);
-  StoreReg(&m_fifo.bFF_BPEnable, m_cp_ctrl_reg.BPEnable);
-  StoreReg(&m_fifo.bFF_HiWatermarkInt, m_cp_ctrl_reg.FifoOverflowIntEnable);
-  StoreReg(&m_fifo.bFF_LoWatermarkInt, m_cp_ctrl_reg.FifoUnderflowIntEnable);
-  StoreReg(&m_fifo.bFF_GPLinkEnable, m_cp_ctrl_reg.GPLinkEnable);
+  cp_fifo_t* const fifo = &cp->fifo;
+  /* the GPU catches up just before reads are turned off */
+  if (cp_load_reg(&fifo->bFF_GPReadEnable) && !cp->cp_ctrl_reg.GPReadEnable)
+    fifo_sync_gpu_for_register_access(&cp->system->GetFifo());
+  cp_store_reg(&fifo->bFF_GPReadEnable, cp->cp_ctrl_reg.GPReadEnable);
+  cp_store_reg(&fifo->bFF_BPInt, cp->cp_ctrl_reg.BPInt);
+  cp_store_reg(&fifo->bFF_BPEnable, cp->cp_ctrl_reg.BPEnable);
+  cp_store_reg(&fifo->bFF_HiWatermarkInt, cp->cp_ctrl_reg.FifoOverflowIntEnable);
+  cp_store_reg(&fifo->bFF_LoWatermarkInt, cp->cp_ctrl_reg.FifoUnderflowIntEnable);
+  cp_store_reg(&fifo->bFF_GPLinkEnable, cp->cp_ctrl_reg.GPLinkEnable);
 
   DEBUG_LOG(COMMANDPROCESSOR, "\t GPREAD %s | BP %s | Int %s | OvF %s | UndF %s | LINK %s",
-            LoadReg(&m_fifo.bFF_GPReadEnable) ? "ON" : "OFF",
-            LoadReg(&m_fifo.bFF_BPEnable) ? "ON" : "OFF", LoadReg(&m_fifo.bFF_BPInt) ? "ON" : "OFF",
-            m_cp_ctrl_reg.FifoOverflowIntEnable ? "ON" : "OFF",
-            m_cp_ctrl_reg.FifoUnderflowIntEnable ? "ON" : "OFF",
-            m_cp_ctrl_reg.GPLinkEnable ? "ON" : "OFF");
+            cp_load_reg(&fifo->bFF_GPReadEnable) ? "ON" : "OFF",
+            cp_load_reg(&fifo->bFF_BPEnable) ? "ON" : "OFF",
+            cp_load_reg(&fifo->bFF_BPInt) ? "ON" : "OFF",
+            cp->cp_ctrl_reg.FifoOverflowIntEnable ? "ON" : "OFF",
+            cp->cp_ctrl_reg.FifoUnderflowIntEnable ? "ON" : "OFF",
+            cp->cp_ctrl_reg.GPLinkEnable ? "ON" : "OFF");
 }
 
-// NOTE: We intentionally don't emulate this function at the moment.
-// We don't emulate proper GP timing anyway at the moment, so it would just slow down emulation.
-void CommandProcessorManager::SetCpClearRegister()
+void cp_reset_fifo(command_processor_t* cp)
 {
+  /* FIFOs linked, interrupts and reads off */
+  cp->cp_ctrl_reg.Hex = 0x0010;
+  cp_set_control_register(cp);
+  cp->perf_select = 0;
+  cp->unk_0a_reg = 0;
+  cp->fifo.CPLoWatermark = 0;
+  cp->fifo.CPHiWatermark = cp_physical_address_mask(cp->system->IsWii()) & ~31u;
+  cp_set_status_register(cp);
 }
 
-void CommandProcessorManager::ResetFifo()
+void cp_handle_unknown_opcode(command_processor_t* cp, u8 cmd_byte, const u8* buffer,
+                              bool preprocess)
 {
-  // Link fifos, disable interrupts, disable reads.
-  m_cp_ctrl_reg.Hex = 0x0010;
-  SetCpControlRegister();
-  m_perf_select = 0;
-  m_unk_0a_reg = 0;
-  m_fifo.CPLoWatermark = 0;
-  m_fifo.CPHiWatermark = GetPhysicalAddressMask(m_system.IsWii()) & ~31u;
-  SetCpStatusRegister();
-}
-
-void CommandProcessorManager::HandleUnknownOpcode(u8 cmd_byte, const u8* buffer, bool preprocess)
-{
+  const cp_fifo_t* const fifo = &cp->fifo;
   // Datel software uses 0x01 during startup, and Mario Party 5's Wiggler capsule accidentally uses
   // 0x01-0x03 due to sending 4 more vertices than intended (see https://dolp.in/i8104).
   // Prince of Persia: Rival Swords sends 0x3f if the home menu is opened during the intro cutscene
@@ -614,7 +647,7 @@ void CommandProcessorManager::HandleUnknownOpcode(u8 cmd_byte, const u8* buffer,
   // to keep around for unexpected cases.
   const bool suppress_panic_alert = (cmd_byte <= 0x7) || (cmd_byte == 0x3f);
 
-  const auto log_level =
+  const Common::Log::LogLevel log_level =
       suppress_panic_alert ? Common::Log::LogLevel::LWARNING : Common::Log::LogLevel::LERROR;
 
   // We always generate this log message, though we only generate the panic alerts once.
@@ -626,7 +659,7 @@ void CommandProcessorManager::HandleUnknownOpcode(u8 cmd_byte, const u8* buffer,
   // PC and LR are meaningless when using the fifoplayer, and will generally not be helpful if the
   // unknown opcode is inside of a display list.  Also note that the changes in GPFifo.h are not
   // accurate and may introduce timing issues.
-  const auto& ppc_state = m_system.GetPPCState();
+  const PowerPC::PowerPCState& ppc_state = cp->system->GetPPCState();
   GENERIC_LOG(
       Common::Log::LogType::VIDEO, log_level,
       "FIFO: Unknown Opcode %#04x @ %p, preprocessing = %s, CPBase: %#010x, CPEnd: "
@@ -635,32 +668,33 @@ void CommandProcessorManager::HandleUnknownOpcode(u8 cmd_byte, const u8* buffer,
       "%#010x, bFF_GPReadEnable: %s, bFF_BPEnable: %s, bFF_BPInt: %s, bFF_Breakpoint: "
       "%s, bFF_GPLinkEnable: %s, bFF_HiWatermarkInt: %s, bFF_LoWatermarkInt: %s, "
       "approximate PC: %08x, approximate LR: %08x",
-      static_cast<unsigned>(cmd_byte), static_cast<const void*>(buffer), preprocess ? "yes" : "no",
-      static_cast<unsigned>(LoadReg(&m_fifo.CPBase)), static_cast<unsigned>(LoadReg(&m_fifo.CPEnd)),
-      static_cast<unsigned>(m_fifo.CPHiWatermark), static_cast<unsigned>(m_fifo.CPLoWatermark),
-      static_cast<unsigned>(LoadReg(&m_fifo.CPReadWriteDistance)),
-      static_cast<unsigned>(LoadReg(&m_fifo.CPWritePointer)),
-      static_cast<unsigned>(LoadReg(&m_fifo.CPReadPointer)),
-      static_cast<unsigned>(LoadReg(&m_fifo.CPBreakpoint)),
-      LoadReg(&m_fifo.bFF_GPReadEnable) ? "true" : "false",
-      LoadReg(&m_fifo.bFF_BPEnable) ? "true" : "false",
-      LoadReg(&m_fifo.bFF_BPInt) ? "true" : "false",
-      LoadReg(&m_fifo.bFF_Breakpoint) ? "true" : "false",
-      LoadReg(&m_fifo.bFF_GPLinkEnable) ? "true" : "false",
-      LoadReg(&m_fifo.bFF_HiWatermarkInt) ? "true" : "false",
-      LoadReg(&m_fifo.bFF_LoWatermarkInt) ? "true" : "false", static_cast<unsigned>(ppc_state.pc),
-      static_cast<unsigned>(LR(ppc_state)));
+      (unsigned)cmd_byte, (const void*)buffer, preprocess ? "yes" : "no",
+      (unsigned)cp_load_reg(&fifo->CPBase), (unsigned)cp_load_reg(&fifo->CPEnd),
+      (unsigned)(fifo->CPHiWatermark), (unsigned)(fifo->CPLoWatermark),
+      (unsigned)(cp_load_reg(&fifo->CPReadWriteDistance)),
+      (unsigned)(cp_load_reg(&fifo->CPWritePointer)),
+      (unsigned)(cp_load_reg(&fifo->CPReadPointer)),
+      (unsigned)(cp_load_reg(&fifo->CPBreakpoint)),
+      cp_load_reg(&fifo->bFF_GPReadEnable) ? "true" : "false",
+      cp_load_reg(&fifo->bFF_BPEnable) ? "true" : "false",
+      cp_load_reg(&fifo->bFF_BPInt) ? "true" : "false",
+      cp_load_reg(&fifo->bFF_Breakpoint) ? "true" : "false",
+      cp_load_reg(&fifo->bFF_GPLinkEnable) ? "true" : "false",
+      cp_load_reg(&fifo->bFF_HiWatermarkInt) ? "true" : "false",
+      cp_load_reg(&fifo->bFF_LoWatermarkInt) ? "true" : "false", (unsigned)ppc_state.pc,
+      (unsigned)LR(ppc_state));
 
-  if (!m_is_fifo_error_seen && !suppress_panic_alert)
+  if (!cp->is_fifo_error_seen && !suppress_panic_alert)
   {
-    m_is_fifo_error_seen = true;
+    cp->is_fifo_error_seen = true;
 
     // The panic alert contains an explanatory part that's worded differently depending on the
     // user's settings, so as to offer the most relevant advice to the user.
     const char* advice;
-    if (IsOnThread(m_system) && !fifo_use_deterministic_gpu_thread(&m_system.GetFifo()))
+    if (cp_on_thread(cp->system) && !fifo_use_deterministic_gpu_thread(&cp->system->GetFifo()))
     {
-      if (!m_system.GetCoreTiming().UseSyncOnSkipIdle() && !fifo_use_sync_gpu(&m_system.GetFifo()))
+      if (!cp->system->GetCoreTiming().UseSyncOnSkipIdle() &&
+          !fifo_use_sync_gpu(&cp->system->GetFifo()))
       {
 // The SyncOnSkipIdle setting is only in the Android GUI, so we use the INI name on other platforms.
 //
@@ -698,9 +732,7 @@ void CommandProcessorManager::HandleUnknownOpcode(u8 cmd_byte, const u8* buffer,
                "\n"
                "Further errors will be sent to the Video Backend log and "
                "Dolphin will now likely crash or hang.",
-               (unsigned)cmd_byte, static_cast<const void*>(buffer), preprocess ? "true" : "false",
+               (unsigned)cmd_byte, (const void*)buffer, preprocess ? "true" : "false",
                Common::GetStringT(advice).c_str());
   }
 }
-
-}  // namespace CommandProcessor

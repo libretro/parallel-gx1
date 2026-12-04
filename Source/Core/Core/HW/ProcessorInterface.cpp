@@ -95,21 +95,21 @@ void ProcessorInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
 
   mmio->Register(base | PI_FIFO_BASE, MMIO::DirectRead<u32>(&m_fifo_cpu_base),
                  MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   u32 mask = CommandProcessor::GetPhysicalAddressMask(system.IsWii()) & 0xFFFFFFE0;
+                   u32 mask = cp_physical_address_mask(system.IsWii()) & 0xFFFFFFE0;
                    auto& processor_interface = system.GetProcessorInterface();
                    processor_interface.m_fifo_cpu_base = val & mask;
                  }));
 
   mmio->Register(base | PI_FIFO_END, MMIO::DirectRead<u32>(&m_fifo_cpu_end),
                  MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   u32 mask = CommandProcessor::GetPhysicalAddressMask(system.IsWii()) & 0xFFFFFFE0;
+                   u32 mask = cp_physical_address_mask(system.IsWii()) & 0xFFFFFFE0;
                    auto& processor_interface = system.GetProcessorInterface();
                    processor_interface.m_fifo_cpu_end = val & mask;
                  }));
 
   mmio->Register(base | PI_FIFO_WPTR, MMIO::DirectRead<u32>(&m_fifo_cpu_write_pointer),
                  MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   u32 mask = CommandProcessor::GetPhysicalAddressMask(system.IsWii()) & 0xFFFFFFE0;
+                   u32 mask = cp_physical_address_mask(system.IsWii()) & 0xFFFFFFE0;
                    auto& processor_interface = system.GetProcessorInterface();
                    processor_interface.m_fifo_cpu_write_pointer = val & mask;
                  }));
@@ -124,7 +124,7 @@ void ProcessorInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
                      system.GetGPFifo().ResetGatherPipe();
 
                      // Reset some CP registers. This may trigger an ad-hoc GPU time slice.
-                     system.GetCommandProcessor().ResetFifo();
+                     cp_reset_fifo(&system.GetCommandProcessor());
 
                      // Call fifo_reset_video_buffer() from the video thread. Since that function
                      // resets various pointers used by the video thread, we can't call it directly

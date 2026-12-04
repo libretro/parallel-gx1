@@ -133,7 +133,7 @@ void CPState::LoadCPReg(u8 sub_cmd, u32 value)
   // Pointers to vertex arrays in GC RAM
   case ARRAY_BASE:
     array_bases[static_cast<CPArray>(sub_cmd & CP_ARRAY_MASK)] =
-        value & CommandProcessor::GetPhysicalAddressMask(Core::System::GetInstance().IsWii());
+        value & cp_physical_address_mask(Core::System::GetInstance().IsWii());
     break;
 
   case ARRAY_STRIDE:

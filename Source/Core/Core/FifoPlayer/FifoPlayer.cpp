@@ -494,31 +494,31 @@ void FifoPlayer::WriteFifo(const u8* data, u32 start, u32 end)
 
 void FifoPlayer::SetupFifo()
 {
-  WriteCP(CommandProcessor::CTRL_REGISTER, 0);   // disable read, BP, interrupts
-  WriteCP(CommandProcessor::CLEAR_REGISTER, 7);  // clear overflow, underflow, metrics
+  WriteCP(CP_CTRL_REGISTER, 0);   // disable read, BP, interrupts
+  WriteCP(CP_CLEAR_REGISTER, 7);  // clear overflow, underflow, metrics
 
   const FifoFrameInfo& frame = m_File->GetFrame(m_CurrentFrame);
 
   // Set fifo bounds
-  WriteCP(CommandProcessor::FIFO_BASE_LO, frame.fifoStart);
-  WriteCP(CommandProcessor::FIFO_BASE_HI, frame.fifoStart >> 16);
-  WriteCP(CommandProcessor::FIFO_END_LO, frame.fifoEnd);
-  WriteCP(CommandProcessor::FIFO_END_HI, frame.fifoEnd >> 16);
+  WriteCP(CP_FIFO_BASE_LO, frame.fifoStart);
+  WriteCP(CP_FIFO_BASE_HI, frame.fifoStart >> 16);
+  WriteCP(CP_FIFO_END_LO, frame.fifoEnd);
+  WriteCP(CP_FIFO_END_HI, frame.fifoEnd >> 16);
 
   // Set watermarks, high at 75%, low at 0%
   u32 hi_watermark = (frame.fifoEnd - frame.fifoStart) * 3 / 4;
-  WriteCP(CommandProcessor::FIFO_HI_WATERMARK_LO, hi_watermark);
-  WriteCP(CommandProcessor::FIFO_HI_WATERMARK_HI, hi_watermark >> 16);
-  WriteCP(CommandProcessor::FIFO_LO_WATERMARK_LO, 0);
-  WriteCP(CommandProcessor::FIFO_LO_WATERMARK_HI, 0);
+  WriteCP(CP_FIFO_HI_WATERMARK_LO, hi_watermark);
+  WriteCP(CP_FIFO_HI_WATERMARK_HI, hi_watermark >> 16);
+  WriteCP(CP_FIFO_LO_WATERMARK_LO, 0);
+  WriteCP(CP_FIFO_LO_WATERMARK_HI, 0);
 
   // Set R/W pointers to fifo start
-  WriteCP(CommandProcessor::FIFO_RW_DISTANCE_LO, 0);
-  WriteCP(CommandProcessor::FIFO_RW_DISTANCE_HI, 0);
-  WriteCP(CommandProcessor::FIFO_WRITE_POINTER_LO, frame.fifoStart);
-  WriteCP(CommandProcessor::FIFO_WRITE_POINTER_HI, frame.fifoStart >> 16);
-  WriteCP(CommandProcessor::FIFO_READ_POINTER_LO, frame.fifoStart);
-  WriteCP(CommandProcessor::FIFO_READ_POINTER_HI, frame.fifoStart >> 16);
+  WriteCP(CP_FIFO_RW_DISTANCE_LO, 0);
+  WriteCP(CP_FIFO_RW_DISTANCE_HI, 0);
+  WriteCP(CP_FIFO_WRITE_POINTER_LO, frame.fifoStart);
+  WriteCP(CP_FIFO_WRITE_POINTER_HI, frame.fifoStart >> 16);
+  WriteCP(CP_FIFO_READ_POINTER_LO, frame.fifoStart);
+  WriteCP(CP_FIFO_READ_POINTER_HI, frame.fifoStart >> 16);
 
   // Set fifo bounds
   WritePI(ProcessorInterface::PI_FIFO_BASE, frame.fifoStart);
@@ -529,7 +529,7 @@ void FifoPlayer::SetupFifo()
   FlushWGP();
   WritePI(ProcessorInterface::PI_FIFO_WPTR, frame.fifoStart);
 
-  WriteCP(CommandProcessor::CTRL_REGISTER, 17);  // enable read & GP link
+  WriteCP(CP_CTRL_REGISTER, 17);  // enable read & GP link
 }
 
 void FifoPlayer::ClearEfb()
@@ -770,14 +770,14 @@ bool FifoPlayer::ShouldLoadXF(u8 reg)
 
 bool FifoPlayer::IsIdleSet() const
 {
-  CommandProcessor::UCPStatusReg status =
-      m_system.GetMMU().Read<u16>(0xCC000000 | CommandProcessor::STATUS_REGISTER);
+  cp_status_reg_t status;
+  status.Hex = m_system.GetMMU().Read<u16>(0xCC000000 | CP_STATUS_REGISTER);
   return status.CommandIdle;
 }
 
 bool FifoPlayer::IsHighWatermarkSet() const
 {
-  CommandProcessor::UCPStatusReg status =
-      m_system.GetMMU().Read<u16>(0xCC000000 | CommandProcessor::STATUS_REGISTER);
+  cp_status_reg_t status;
+  status.Hex = m_system.GetMMU().Read<u16>(0xCC000000 | CP_STATUS_REGISTER);
   return status.OverflowHiWatermark;
 }

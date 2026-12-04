@@ -32,9 +32,6 @@
 #include "VideoCommon/VertexManagerBase.h"
 #include "VideoCommon/VideoBackendBase.h"
 
-using CommandProcessor::LoadReg;
-using CommandProcessor::StoreReg;
-using CommandProcessor::SCPFifoStruct;
 
 #define GPU_TIME_SLOT_SIZE 1000
 
@@ -193,10 +190,10 @@ void fifo_shutdown(fifo_manager_t* fifo)
 
 void fifo_exit_gpu_loop(fifo_manager_t* fifo)
 {
-  SCPFifoStruct& cp_fifo = fifo->system->GetCommandProcessor().GetFifo();
+  cp_fifo_t& cp_fifo = fifo->system->GetCommandProcessor().fifo;
 
   /* breaks the CPU thread's wait */
-  StoreReg(&cp_fifo.bFF_GPReadEnable, 0);
+  cp_store_reg(&cp_fifo.bFF_GPReadEnable, 0);
   gpu_loop_notify(&fifo->gpu_loop);
   fifo_flush_gpu(fifo);
 
@@ -307,19 +304,19 @@ void* fifo_pop_aux_buffer(fifo_manager_t* fifo, size_t size)
 static u32 fifo_blocks_to_take(fifo_manager_t* fifo, u32 read_ptr)
 {
   const u32 most = 0x2000 / GPFifo::GATHER_PIPE_SIZE;
-  const SCPFifoStruct& cp_fifo = fifo->system->GetCommandProcessor().GetFifo();
-  const u32 distance = LoadReg(&cp_fifo.CPReadWriteDistance);
+  const cp_fifo_t& cp_fifo = fifo->system->GetCommandProcessor().fifo;
+  const u32 distance = cp_load_reg(&cp_fifo.CPReadWriteDistance);
   u32 blocks = distance / GPFifo::GATHER_PIPE_SIZE;
 
   if (fifo->config_sync_gpu || blocks <= 1)
     return 1;
   if (blocks > most)
     blocks = most;
-  if (LoadReg(&cp_fifo.bFF_BPEnable))
+  if (cp_load_reg(&cp_fifo.bFF_BPEnable))
   {
-    const u32 breakpoint = LoadReg(&cp_fifo.CPBreakpoint);
-    const u32 base = LoadReg(&cp_fifo.CPBase);
-    const u32 end = LoadReg(&cp_fifo.CPEnd);
+    const u32 breakpoint = cp_load_reg(&cp_fifo.CPBreakpoint);
+    const u32 base = cp_load_reg(&cp_fifo.CPBase);
+    const u32 end = cp_load_reg(&cp_fifo.CPEnd);
     /* the blocks before the breakpoint's, around the end of the FIFO if it is behind */
     u32 before = 0xFFFFFFFF;
     if (breakpoint >= read_ptr)
@@ -354,7 +351,7 @@ static u32 fifo_blocks_to_take(fifo_manager_t* fifo, u32 read_ptr)
 static u32 fifo_read_data(fifo_manager_t* fifo, u32 read_ptr, u32 blocks)
 {
   const size_t size = (size_t)blocks * GPFifo::GATHER_PIPE_SIZE;
-  const SCPFifoStruct& cp_fifo = fifo->system->GetCommandProcessor().GetFifo();
+  const cp_fifo_t& cp_fifo = fifo->system->GetCommandProcessor().fifo;
   Memory::MemoryManager& memory = fifo->system->GetMemory();
   u8* write_ptr = fifo_write_ptr(fifo);
   if (size > (size_t)(fifo->video_buffer + FIFO_VIDEO_BUFFER_SIZE - write_ptr))
@@ -372,7 +369,7 @@ static u32 fifo_read_data(fifo_manager_t* fifo, u32 read_ptr, u32 blocks)
   }
   while (blocks)
   {
-    const u32 end = LoadReg(&cp_fifo.CPEnd);
+    const u32 end = cp_load_reg(&cp_fifo.CPEnd);
     /* up to the FIFO's last block in one piece */
     u32 run = blocks;
     if (read_ptr <= end && (end - read_ptr) / GPFifo::GATHER_PIPE_SIZE + 1 < run)
@@ -383,7 +380,7 @@ static u32 fifo_read_data(fifo_manager_t* fifo, u32 read_ptr, u32 blocks)
     write_ptr += (size_t)run * GPFifo::GATHER_PIPE_SIZE;
     read_ptr += (run - 1) * GPFifo::GATHER_PIPE_SIZE;
     if (read_ptr == end)
-      read_ptr = LoadReg(&cp_fifo.CPBase);
+      read_ptr = cp_load_reg(&cp_fifo.CPBase);
     else
       read_ptr += GPFifo::GATHER_PIPE_SIZE;
     blocks -= run;
@@ -475,13 +472,13 @@ static void fifo_gpu_loop_step(void* user)
   }
 
   {
-    CommandProcessor::CommandProcessorManager& command_processor =
-        fifo->system->GetCommandProcessor();
-    SCPFifoStruct& cp_fifo = command_processor.GetFifo();
-    command_processor.SetCPStatusFromGPU();
+    command_processor_t* const command_processor =
+        &fifo->system->GetCommandProcessor();
+    cp_fifo_t& cp_fifo = command_processor->fifo;
+    cp_set_status_from_gpu(command_processor);
 
-    while (!command_processor.IsInterruptWaiting() && LoadReg(&cp_fifo.bFF_GPReadEnable) &&
-           LoadReg(&cp_fifo.CPReadWriteDistance) && !fifo_at_breakpoint(*fifo->system))
+    while (!cp_is_interrupt_waiting(command_processor) && cp_load_reg(&cp_fifo.bFF_GPReadEnable) &&
+           cp_load_reg(&cp_fifo.CPReadWriteDistance) && !fifo_at_breakpoint(*fifo->system))
     {
       u32 cycles_executed = 0;
       u32 read_ptr;
@@ -492,7 +489,7 @@ static void fifo_gpu_loop_step(void* user)
           retro_atomic_load_seq_cst_int(&fifo->sync_ticks) < fifo->config_sync_gpu_min_distance)
         break;
 
-      read_ptr = LoadReg(&cp_fifo.CPReadPointer);
+      read_ptr = cp_load_reg(&cp_fifo.CPReadPointer);
       blocks = fifo_blocks_to_take(fifo, read_ptr);
       read_ptr = fifo_read_data(fifo, read_ptr, blocks);
 
@@ -500,13 +497,13 @@ static void fifo_gpu_loop_step(void* user)
       fifo->video_buffer_read_ptr = OpcodeDecoder::RunFifo(
           DataReader(fifo->video_buffer_read_ptr, write_ptr), &cycles_executed);
 
-      StoreReg(&cp_fifo.CPReadPointer, read_ptr);
+      cp_store_reg(&cp_fifo.CPReadPointer, read_ptr);
       retro_atomic_fetch_add_seq_cst_int(&cp_fifo.CPReadWriteDistance,
                                          -(int)(blocks * GPFifo::GATHER_PIPE_SIZE));
       if (write_ptr == fifo->video_buffer_read_ptr)
-        StoreReg(&cp_fifo.SafeCPReadPointer, LoadReg(&cp_fifo.CPReadPointer));
+        cp_store_reg(&cp_fifo.SafeCPReadPointer, cp_load_reg(&cp_fifo.CPReadPointer));
 
-      command_processor.SetCPStatusFromGPU();
+      cp_set_status_from_gpu(command_processor);
 
       if (fifo->config_sync_gpu)
       {
@@ -557,11 +554,11 @@ int fifo_run_gpu_loop(fifo_manager_t* fifo, s64 wedge_us)
 static int fifo_taken_or_held(void* user)
 {
   fifo_manager_t* const fifo = (fifo_manager_t*)user;
-  CommandProcessor::CommandProcessorManager& command_processor =
-      fifo->system->GetCommandProcessor();
-  const SCPFifoStruct& cp_fifo = command_processor.GetFifo();
-  return !LoadReg(&cp_fifo.CPReadWriteDistance) || !LoadReg(&cp_fifo.bFF_GPReadEnable) ||
-         fifo_at_breakpoint(*fifo->system) || command_processor.IsInterruptWaiting() ||
+  command_processor_t* const command_processor =
+      &fifo->system->GetCommandProcessor();
+  const cp_fifo_t& cp_fifo = command_processor->fifo;
+  return !cp_load_reg(&cp_fifo.CPReadWriteDistance) || !cp_load_reg(&cp_fifo.bFF_GPReadEnable) ||
+         fifo_at_breakpoint(*fifo->system) || cp_is_interrupt_waiting(command_processor) ||
          !fifo_emu_running(fifo);
 }
 
@@ -596,16 +593,16 @@ void fifo_flush_gpu(fifo_manager_t* fifo)
 
 bool fifo_at_breakpoint(Core::System& system)
 {
-  const SCPFifoStruct& cp_fifo = system.GetCommandProcessor().GetFifo();
-  return LoadReg(&cp_fifo.bFF_BPEnable) &&
-         (LoadReg(&cp_fifo.CPReadPointer) == LoadReg(&cp_fifo.CPBreakpoint));
+  const cp_fifo_t& cp_fifo = system.GetCommandProcessor().fifo;
+  return cp_load_reg(&cp_fifo.bFF_BPEnable) &&
+         (cp_load_reg(&cp_fifo.CPReadPointer) == cp_load_reg(&cp_fifo.CPBreakpoint));
 }
 
 void fifo_run_gpu_burst(fifo_manager_t* fifo)
 {
   if (fifo->system->IsDualCoreMode() && !fifo->use_deterministic_gpu_thread &&
       !fifo->config_sync_gpu &&
-      LoadReg(&fifo->system->GetCommandProcessor().GetFifo().CPReadWriteDistance) <
+      cp_load_reg(&fifo->system->GetCommandProcessor().fifo.CPReadWriteDistance) <
           FIFO_BURST_SIGNAL_AT)
   {
     if (!fifo->burst_waits)
@@ -640,18 +637,18 @@ void fifo_run_gpu(fifo_manager_t* fifo)
 
 static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
 {
-  CommandProcessor::CommandProcessorManager& command_processor =
-      fifo->system->GetCommandProcessor();
-  SCPFifoStruct& cp_fifo = command_processor.GetFifo();
+  command_processor_t* const command_processor =
+      &fifo->system->GetCommandProcessor();
+  cp_fifo_t& cp_fifo = command_processor->fifo;
   bool reset_simd_state = false;
   int available_ticks = (int)(ticks * fifo->config_sync_gpu_overclock) +
                         retro_atomic_load_seq_cst_int(&fifo->sync_ticks);
-  while (LoadReg(&cp_fifo.bFF_GPReadEnable) && LoadReg(&cp_fifo.CPReadWriteDistance) &&
+  while (cp_load_reg(&cp_fifo.bFF_GPReadEnable) && cp_load_reg(&cp_fifo.CPReadWriteDistance) &&
          !fifo_at_breakpoint(*fifo->system) && available_ticks >= 0)
   {
     if (fifo->use_deterministic_gpu_thread)
     {
-      fifo_read_data_on_cpu(fifo, LoadReg(&cp_fifo.CPReadPointer));
+      fifo_read_data_on_cpu(fifo, cp_load_reg(&cp_fifo.CPReadPointer));
       gpu_loop_signal(&fifo->gpu_loop);
     }
     else
@@ -663,21 +660,21 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
         Common::FPU::LoadDefaultSIMDState();
         reset_simd_state = true;
       }
-      fifo_read_data(fifo, LoadReg(&cp_fifo.CPReadPointer), 1);
+      fifo_read_data(fifo, cp_load_reg(&cp_fifo.CPReadPointer), 1);
       fifo->video_buffer_read_ptr = OpcodeDecoder::RunFifo(
           DataReader(fifo->video_buffer_read_ptr, fifo_write_ptr(fifo)), &cycles);
       available_ticks -= cycles;
     }
 
-    if (LoadReg(&cp_fifo.CPReadPointer) == LoadReg(&cp_fifo.CPEnd))
-      StoreReg(&cp_fifo.CPReadPointer, LoadReg(&cp_fifo.CPBase));
+    if (cp_load_reg(&cp_fifo.CPReadPointer) == cp_load_reg(&cp_fifo.CPEnd))
+      cp_store_reg(&cp_fifo.CPReadPointer, cp_load_reg(&cp_fifo.CPBase));
     else
       retro_atomic_fetch_add_int(&cp_fifo.CPReadPointer, GPFifo::GATHER_PIPE_SIZE);
 
     retro_atomic_fetch_sub_int(&cp_fifo.CPReadWriteDistance, GPFifo::GATHER_PIPE_SIZE);
   }
 
-  command_processor.SetCPStatusFromGPU();
+  cp_set_status_from_gpu(command_processor);
 
   if (reset_simd_state)
     Common::FPU::LoadSIMDState();

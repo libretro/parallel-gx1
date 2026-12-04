@@ -103,7 +103,7 @@ void GPFifoManager::UpdateGatherPipe()
     else
       processor_interface.m_fifo_cpu_write_pointer += GATHER_PIPE_SIZE;
 
-    system.GetCommandProcessor().GatherPipeBursted();
+    cp_gather_pipe_bursted(&system.GetCommandProcessor());
   }
 
   // move back the spill bytes
