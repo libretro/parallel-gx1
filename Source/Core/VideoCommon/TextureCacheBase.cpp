@@ -3728,20 +3728,24 @@ bool TextureCacheBase::DecodeTextureOnGPU(RcTcacheEntry& entry, u32 dst_level, c
 
   // Allocate space in stream buffer, and copy texture + palette across.
   u32 src_offset = 0, palette_offset = 0;
+  bool uploaded;
+  /* with no room for it until the GPU has read more of the buffer, the caller decodes it on
+   * the CPU: the video thread does not wait */
+  g_vertex_manager->SetTexelUploadWaits(false);
   if (info->palette_size > 0)
   {
-    if (!g_vertex_manager->UploadTexelBuffer(data, data_size, info->buffer_format, &src_offset,
-                                             palette, info->palette_size,
-                                             TEXEL_BUFFER_FORMAT_R16_UINT, &palette_offset))
-    {
-      return false;
-    }
+    uploaded = g_vertex_manager->UploadTexelBuffer(data, data_size, info->buffer_format,
+                                                   &src_offset, palette, info->palette_size,
+                                                   TEXEL_BUFFER_FORMAT_R16_UINT, &palette_offset);
   }
   else
   {
-    if (!g_vertex_manager->UploadTexelBuffer(data, data_size, info->buffer_format, &src_offset))
-      return false;
+    uploaded =
+        g_vertex_manager->UploadTexelBuffer(data, data_size, info->buffer_format, &src_offset);
   }
+  g_vertex_manager->SetTexelUploadWaits(true);
+  if (!uploaded)
+    return false;
 
   // Set up uniforms.
   struct Uniforms

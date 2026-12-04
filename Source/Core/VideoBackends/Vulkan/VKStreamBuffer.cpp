@@ -70,6 +70,11 @@ bool StreamBuffer::AllocateBuffer()
 
 bool StreamBuffer::ReserveMemory(u32 num_bytes, u32 alignment)
 {
+  return ReserveMemory(num_bytes, alignment, true);
+}
+
+bool StreamBuffer::ReserveMemory(u32 num_bytes, u32 alignment, bool wait_for_gpu)
+{
   const u32 required_bytes = num_bytes + alignment;
 
   // Check for sane allocations
@@ -121,7 +126,7 @@ bool StreamBuffer::ReserveMemory(u32 num_bytes, u32 alignment)
   }
 
   // Can we find a fence to wait on that will give us enough memory?
-  if (WaitForClearSpace(required_bytes))
+  if (wait_for_gpu && WaitForClearSpace(required_bytes))
   {
     m_current_offset = Common::AlignUp(m_current_offset, alignment);
     m_last_allocation_size = num_bytes;

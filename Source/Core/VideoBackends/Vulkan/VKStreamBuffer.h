@@ -28,6 +28,9 @@ public:
   u32 GetCurrentSize() const { return m_size; }
   u32 GetCurrentOffset() const { return m_current_offset; }
   bool ReserveMemory(u32 num_bytes, u32 alignment);
+  // Without wait_for_gpu, false where there is only room once the GPU has finished with more of
+  // the buffer: the caller has another place to put its data
+  bool ReserveMemory(u32 num_bytes, u32 alignment, bool wait_for_gpu);
   void CommitMemory(u32 final_num_bytes);
 
 private:

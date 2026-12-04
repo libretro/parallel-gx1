@@ -343,8 +343,13 @@ bool VertexManager::UploadTexelBuffer(const void* data, u32 data_size, TexelBuff
     return false;
 
   const u32 elem_size = GetTexelBufferElementSize(format);
-  if (!m_texel_stream_buffer.ReserveMemory(data_size, elem_size))
+  if (!m_texel_stream_buffer.ReserveMemory(data_size, elem_size, false))
   {
+    /* No room until the GPU has read more of the buffer. A texture to decode is not worth the
+     * video thread waiting for that: the caller decodes it on the CPU. The palette of a
+     * conversion has no other way to the GPU. */
+    if (!m_texel_upload_waits)
+      return false;
     // Try submitting cmdbuffer.
     WARN_LOG(VIDEO, "Submitting command buffer while waiting for space in texel buffer");
     VKGfx::GetInstance()->ExecuteCommandBuffer(false, false);
@@ -372,17 +377,9 @@ bool VertexManager::UploadTexelBuffer(const void* data, u32 data_size, TexelBuff
   if (reserve_size > m_texel_stream_buffer.GetCurrentSize())
     return false;
 
-  if (!m_texel_stream_buffer.ReserveMemory(reserve_size, elem_size))
-  {
-    // Try submitting cmdbuffer.
-    WARN_LOG(VIDEO, "Submitting command buffer while waiting for space in texel buffer");
-    VKGfx::GetInstance()->ExecuteCommandBuffer(false, false);
-    if (!m_texel_stream_buffer.ReserveMemory(reserve_size, elem_size))
-    {
-      PanicAlert("Failed to allocate %u bytes from texel buffer", reserve_size);
-      return false;
-    }
-  }
+  /* a texture and its palette, to decode: on the CPU where the GPU has yet to make room */
+  if (!m_texel_stream_buffer.ReserveMemory(reserve_size, elem_size, false))
+    return false;
 
   const u32 palette_byte_offset = Common::AlignUp(data_size, palette_elem_size);
   std::memcpy(m_texel_stream_buffer.GetCurrentHostPointer(), data, data_size);

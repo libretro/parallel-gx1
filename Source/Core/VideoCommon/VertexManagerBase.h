@@ -128,6 +128,9 @@ public:
   // Texel buffer, used for palette conversion.
   bool UploadTexelBuffer(const void* data, u32 data_size, TexelBufferFormat format,
                          u32* out_offset);
+  // Whether an upload with no room in the texel buffer waits for the GPU to make some, or
+  // fails: off around the upload of a texture to decode, which the CPU decodes instead.
+  void SetTexelUploadWaits(bool waits) { m_texel_upload_waits = waits; }
 
   // The second set of parameters uploads a second blob in the same buffer, used for GPU texture
   // decoding for palette textures, as both the texture data and palette must be uploaded.
@@ -151,6 +154,7 @@ public:
   void OnEndFrame();
 
 protected:
+  bool m_texel_upload_waits = true;
   // When utility uniforms are used, the GX uniforms need to be re-written afterwards.
   static void InvalidateConstants();
 
