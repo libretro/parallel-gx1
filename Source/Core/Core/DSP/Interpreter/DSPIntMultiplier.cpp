@@ -5,11 +5,12 @@
 
 // Multiplier and product register control
 
+#include "Core/DSP/DSPCore.h"
 #include "Core/DSP/Interpreter/DSPInterpreter.h"
 
 #include "Core/DSP/Interpreter/DSPIntCCUtil.h"
 
-namespace DSP::Interpreter
+namespace DSP
 {
 // CLRP
 // 1000 0100 xxxx xxxx
@@ -20,15 +21,15 @@ namespace DSP::Interpreter
 //
 // It's not ok, to just zero all of them, correct values should be set because of
 // direct use of prod regs by AX/AXWII (look @that part of ucode).
-void Interpreter::clrp(const UDSPInstruction)
+void dspint_clrp(dsp_interpreter_t* in, const UDSPInstruction)
 {
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  auto& state = m_dsp_core.DSPState();
-  state.r.prod.l = 0x0000;
-  state.r.prod.m = 0xfff0;
-  state.r.prod.h = 0x00ff;
-  state.r.prod.m2 = 0x0010;
+  SDSP* const state = &in->dsp_core->DSPState();
+  state->r.prod.l = 0x0000;
+  state->r.prod.m = 0xfff0;
+  state->r.prod.h = 0x00ff;
+  state->r.prod.m2 = 0x0010;
 }
 
 // TSTPROD
@@ -36,11 +37,11 @@ void Interpreter::clrp(const UDSPInstruction)
 // Test prod regs value.
 //
 // flags out: --xx xx0x
-void Interpreter::tstprod(const UDSPInstruction)
+void dspint_tstprod(dsp_interpreter_t* in, const UDSPInstruction)
 {
-  const s64 prod = GetLongProduct();
-  UpdateSR64(prod);
-  ZeroWriteBackLog();
+  const s64 prod = dspint_get_long_product(in);
+  dspint_update_sr64(in, prod, false, false);
+  dspint_zero_write_back_log(in);
 }
 
 //----
@@ -50,15 +51,15 @@ void Interpreter::tstprod(const UDSPInstruction)
 // Moves multiply product from $prod register to accumulator $acD register.
 //
 // flags out: --xx xx0x
-void Interpreter::movp(const UDSPInstruction opc)
+void dspint_movp(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
-  const s64 acc = GetLongProduct();
+  const s64 acc = dspint_get_long_product(in);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, acc);
-  UpdateSR64(acc);
+  dspint_set_long_acc(in, dreg, acc);
+  dspint_update_sr64(in, acc, false, false);
 }
 
 // MOVNP $acD
@@ -67,15 +68,15 @@ void Interpreter::movp(const UDSPInstruction opc)
 // $acD register.
 //
 // flags out: --xx xx0x
-void Interpreter::movnp(const UDSPInstruction opc)
+void dspint_movnp(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
-  const s64 acc = -GetLongProduct();
+  const s64 acc = -dspint_get_long_product(in);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, acc);
-  UpdateSR64(acc);
+  dspint_set_long_acc(in, dreg, acc);
+  dspint_update_sr64(in, acc, false, false);
 }
 
 // MOVPZ $acD
@@ -84,15 +85,15 @@ void Interpreter::movnp(const UDSPInstruction opc)
 // register and sets (rounds) $acD.l to 0
 //
 // flags out: --xx xx0x
-void Interpreter::movpz(const UDSPInstruction opc)
+void dspint_movpz(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x01;
-  const s64 acc = GetLongProductRounded();
+  const s64 acc = dspint_get_long_product_rounded(in);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, acc);
-  UpdateSR64(acc);
+  dspint_set_long_acc(in, dreg, acc);
+  dspint_update_sr64(in, acc, false, false);
 }
 
 // ADDPAXZ $acD, $axS
@@ -102,21 +103,22 @@ void Interpreter::movpz(const UDSPInstruction opc)
 //
 // TODO: ugly code and still small error here (+/- 1 in .m - randomly)
 // flags out: --xx xx0x
-void Interpreter::addpaxz(const UDSPInstruction opc)
+void dspint_addpaxz(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
 
-  const s64 oldprod = GetLongProduct();
-  const s64 prod = GetLongProductRounded();
-  const s64 ax = GetLongACX(sreg);
+  const s64 oldprod = dspint_get_long_product(in);
+  const s64 prod = dspint_get_long_product_rounded(in);
+  const s64 ax = dspint_get_long_acx(in, sreg);
   s64 res = prod + (ax & ~0xffff);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  res = GetLongAcc(dreg);
-  UpdateSR64(res, isCarryAdd(oldprod, res), false);  // TODO: Why doesn't this set the overflow bit?
+  dspint_set_long_acc(in, dreg, res);
+  res = dspint_get_long_acc(in, dreg);
+  dspint_update_sr64(in, res, isCarryAdd(oldprod, res),
+                     false);  // TODO: Why doesn't this set the overflow bit?
 }
 
 //----
@@ -124,14 +126,14 @@ void Interpreter::addpaxz(const UDSPInstruction opc)
 // MULAXH
 // 1000 0011 xxxx xxxx
 // Multiply $ax0.h by $ax0.h
-void Interpreter::mulaxh(const UDSPInstruction)
+void dspint_mulaxh(dsp_interpreter_t* in, const UDSPInstruction)
 {
-  const s16 value = GetAXHigh(0);
-  const s64 prod = Multiply(value, value);
+  const s16 value = dspint_get_ax_high(in, 0);
+  const s64 prod = dspint_multiply(in, value, value, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
+  dspint_set_long_product(in, prod);
 }
 
 //----
@@ -140,16 +142,16 @@ void Interpreter::mulaxh(const UDSPInstruction)
 // 1001 s000 xxxx xxxx
 // Multiply low part $axS.l of secondary accumulator $axS by high part
 // $axS.h of secondary accumulator $axS (treat them both as signed).
-void Interpreter::mul(const UDSPInstruction opc)
+void dspint_mul(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 11) & 0x1;
-  const u16 axl = GetAXLow(sreg);
-  const u16 axh = GetAXHigh(sreg);
-  const s64 prod = Multiply(axh, axl);
+  const u16 axl = dspint_get_ax_low(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, sreg);
+  const s64 prod = dspint_multiply(in, axh, axl, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
+  dspint_set_long_product(in, prod);
 }
 
 // MULAC $axS.l, $axS.h, $acR
@@ -159,21 +161,21 @@ void Interpreter::mul(const UDSPInstruction opc)
 // accumulator $axS (treat them both as signed).
 //
 // flags out: --xx xx0x
-void Interpreter::mulac(const UDSPInstruction opc)
+void dspint_mulac(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 11) & 0x1;
 
-  const s64 acc = GetLongAcc(rreg) + GetLongProduct();
-  const u16 axl = GetAXLow(sreg);
-  const u16 axh = GetAXHigh(sreg);
-  const s64 prod = Multiply(axl, axh);
+  const s64 acc = dspint_get_long_acc(in, rreg) + dspint_get_long_product(in);
+  const u16 axl = dspint_get_ax_low(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, sreg);
+  const s64 prod = dspint_multiply(in, axl, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_product(in, prod);
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 // MULMV $axS.l, $axS.h, $acR
@@ -183,21 +185,21 @@ void Interpreter::mulac(const UDSPInstruction opc)
 // accumulator $axS (treat them both as signed).
 //
 // flags out: --xx xx0x
-void Interpreter::mulmv(const UDSPInstruction opc)
+void dspint_mulmv(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x1;
   const u8 sreg = ((opc >> 11) & 0x1);
 
-  const s64 acc = GetLongProduct();
-  const u16 axl = GetAXLow(sreg);
-  const u16 axh = GetAXHigh(sreg);
-  const s64 prod = Multiply(axl, axh);
+  const s64 acc = dspint_get_long_product(in);
+  const u16 axl = dspint_get_ax_low(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, sreg);
+  const s64 prod = dspint_multiply(in, axl, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_product(in, prod);
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 // MULMVZ $axS.l, $axS.h, $acR
@@ -208,21 +210,21 @@ void Interpreter::mulmv(const UDSPInstruction opc)
 // them both as signed).
 //
 // flags out: --xx xx0x
-void Interpreter::mulmvz(const UDSPInstruction opc)
+void dspint_mulmvz(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 11) & 0x1;
 
-  const s64 acc = GetLongProductRounded();
-  const u16 axl = GetAXLow(sreg);
-  const u16 axh = GetAXHigh(sreg);
-  const s64 prod = Multiply(axl, axh);
+  const s64 acc = dspint_get_long_product_rounded(in);
+  const u16 axl = dspint_get_ax_low(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, sreg);
+  const s64 prod = dspint_multiply(in, axl, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_product(in, prod);
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 //----
@@ -231,18 +233,18 @@ void Interpreter::mulmvz(const UDSPInstruction opc)
 // 101s t000 xxxx xxxx
 // Multiply one part $ax0 by one part $ax1.
 // Part is selected by S and T bits. Zero selects low part, one selects high part.
-void Interpreter::mulx(const UDSPInstruction opc)
+void dspint_mulx(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 treg = ((opc >> 11) & 0x1);
   const u8 sreg = ((opc >> 12) & 0x1);
 
-  const u16 val1 = (sreg == 0) ? GetAXLow(0) : GetAXHigh(0);
-  const u16 val2 = (treg == 0) ? GetAXLow(1) : GetAXHigh(1);
-  const s64 prod = MultiplyMulX(sreg, treg, val1, val2);
+  const u16 val1 = (sreg == 0) ? dspint_get_ax_low(in, 0) : dspint_get_ax_high(in, 0);
+  const u16 val2 = (treg == 0) ? dspint_get_ax_low(in, 1) : dspint_get_ax_high(in, 1);
+  const s64 prod = dspint_multiply_mul_x(in, sreg, treg, val1, val2);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
+  dspint_set_long_product(in, prod);
 }
 
 // MULXAC $ax0.S, $ax1.T, $acR
@@ -252,22 +254,22 @@ void Interpreter::mulx(const UDSPInstruction opc)
 // T bits. Zero selects low part, one selects high part.
 //
 // flags out: --xx xx0x
-void Interpreter::mulxac(const UDSPInstruction opc)
+void dspint_mulxac(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x1;
   const u8 treg = (opc >> 11) & 0x1;
   const u8 sreg = (opc >> 12) & 0x1;
 
-  const s64 acc = GetLongAcc(rreg) + GetLongProduct();
-  const u16 val1 = (sreg == 0) ? GetAXLow(0) : GetAXHigh(0);
-  const u16 val2 = (treg == 0) ? GetAXLow(1) : GetAXHigh(1);
-  const s64 prod = MultiplyMulX(sreg, treg, val1, val2);
+  const s64 acc = dspint_get_long_acc(in, rreg) + dspint_get_long_product(in);
+  const u16 val1 = (sreg == 0) ? dspint_get_ax_low(in, 0) : dspint_get_ax_high(in, 0);
+  const u16 val2 = (treg == 0) ? dspint_get_ax_low(in, 1) : dspint_get_ax_high(in, 1);
+  const s64 prod = dspint_multiply_mul_x(in, sreg, treg, val1, val2);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_product(in, prod);
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 // MULXMV $ax0.S, $ax1.T, $acR
@@ -277,22 +279,22 @@ void Interpreter::mulxac(const UDSPInstruction opc)
 // T bits. Zero selects low part, one selects high part.
 //
 // flags out: --xx xx0x
-void Interpreter::mulxmv(const UDSPInstruction opc)
+void dspint_mulxmv(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = ((opc >> 8) & 0x1);
   const u8 treg = (opc >> 11) & 0x1;
   const u8 sreg = (opc >> 12) & 0x1;
 
-  const s64 acc = GetLongProduct();
-  const u16 val1 = (sreg == 0) ? GetAXLow(0) : GetAXHigh(0);
-  const u16 val2 = (treg == 0) ? GetAXLow(1) : GetAXHigh(1);
-  const s64 prod = MultiplyMulX(sreg, treg, val1, val2);
+  const s64 acc = dspint_get_long_product(in);
+  const u16 val1 = (sreg == 0) ? dspint_get_ax_low(in, 0) : dspint_get_ax_high(in, 0);
+  const u16 val2 = (treg == 0) ? dspint_get_ax_low(in, 1) : dspint_get_ax_high(in, 1);
+  const s64 prod = dspint_multiply_mul_x(in, sreg, treg, val1, val2);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_product(in, prod);
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 // MULXMVZ $ax0.S, $ax1.T, $acR
@@ -303,22 +305,22 @@ void Interpreter::mulxmv(const UDSPInstruction opc)
 // one selects high part.
 //
 // flags out: --xx xx0x
-void Interpreter::mulxmvz(const UDSPInstruction opc)
+void dspint_mulxmvz(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x1;
   const u8 treg = (opc >> 11) & 0x1;
   const u8 sreg = (opc >> 12) & 0x1;
 
-  const s64 acc = GetLongProductRounded();
-  const u16 val1 = (sreg == 0) ? GetAXLow(0) : GetAXHigh(0);
-  const u16 val2 = (treg == 0) ? GetAXLow(1) : GetAXHigh(1);
-  const s64 prod = MultiplyMulX(sreg, treg, val1, val2);
+  const s64 acc = dspint_get_long_product_rounded(in);
+  const u16 val1 = (sreg == 0) ? dspint_get_ax_low(in, 0) : dspint_get_ax_high(in, 0);
+  const u16 val2 = (treg == 0) ? dspint_get_ax_low(in, 1) : dspint_get_ax_high(in, 1);
+  const s64 prod = dspint_multiply_mul_x(in, sreg, treg, val1, val2);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_product(in, prod);
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 //----
@@ -327,18 +329,18 @@ void Interpreter::mulxmvz(const UDSPInstruction opc)
 // 110s t000 xxxx xxxx
 // Multiply mid part of accumulator register $acS.m by high part $axS.h of
 // secondary accumulator $axS (treat them both as signed).
-void Interpreter::mulc(const UDSPInstruction opc)
+void dspint_mulc(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 treg = (opc >> 11) & 0x1;
   const u8 sreg = (opc >> 12) & 0x1;
 
-  const u16 accm = GetAccMid(sreg);
-  const u16 axh = GetAXHigh(treg);
-  const s64 prod = Multiply(accm, axh);
+  const u16 accm = dspint_get_acc_mid(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, treg);
+  const s64 prod = dspint_multiply(in, accm, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
+  dspint_set_long_product(in, prod);
 }
 
 // MULCAC $acS.m, $axT.h, $acR
@@ -348,22 +350,22 @@ void Interpreter::mulc(const UDSPInstruction opc)
 // register before multiplication to accumulator $acR.
 //
 // flags out: --xx xx0x
-void Interpreter::mulcac(const UDSPInstruction opc)
+void dspint_mulcac(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x1;
   const u8 treg = (opc >> 11) & 0x1;
   const u8 sreg = (opc >> 12) & 0x1;
 
-  const s64 acc = GetLongAcc(rreg) + GetLongProduct();
-  const u16 accm = GetAccMid(sreg);
-  const u16 axh = GetAXHigh(treg);
-  const s64 prod = Multiply(accm, axh);
+  const s64 acc = dspint_get_long_acc(in, rreg) + dspint_get_long_product(in);
+  const u16 accm = dspint_get_acc_mid(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, treg);
+  const s64 prod = dspint_multiply(in, accm, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_product(in, prod);
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 // MULCMV $acS.m, $axT.h, $acR
@@ -373,22 +375,22 @@ void Interpreter::mulcac(const UDSPInstruction opc)
 // register before multiplication to accumulator $acR.
 //
 // flags out: --xx xx0x
-void Interpreter::mulcmv(const UDSPInstruction opc)
+void dspint_mulcmv(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x1;
   const u8 treg = (opc >> 11) & 0x1;
   const u8 sreg = (opc >> 12) & 0x1;
 
-  const s64 acc = GetLongProduct();
-  const u16 accm = GetAccMid(sreg);
-  const u16 axh = GetAXHigh(treg);
-  const s64 prod = Multiply(accm, axh);
+  const s64 acc = dspint_get_long_product(in);
+  const u16 accm = dspint_get_acc_mid(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, treg);
+  const s64 prod = dspint_multiply(in, accm, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_product(in, prod);
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 // MULCMVZ $acS.m, $axT.h, $acR
@@ -399,22 +401,22 @@ void Interpreter::mulcmv(const UDSPInstruction opc)
 // accumulator $acR.l to zero.
 //
 // flags out: --xx xx0x
-void Interpreter::mulcmvz(const UDSPInstruction opc)
+void dspint_mulcmvz(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x1;
   const u8 treg = (opc >> 11) & 0x1;
   const u8 sreg = (opc >> 12) & 0x1;
 
-  const s64 acc = GetLongProductRounded();
-  const u16 accm = GetAccMid(sreg);
-  const u16 axh = GetAXHigh(treg);
-  const s64 prod = Multiply(accm, axh);
+  const s64 acc = dspint_get_long_product_rounded(in);
+  const u16 accm = dspint_get_acc_mid(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, treg);
+  const s64 prod = dspint_multiply(in, accm, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_product(in, prod);
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 //----
@@ -424,18 +426,18 @@ void Interpreter::mulcmvz(const UDSPInstruction opc)
 // Multiply one part of secondary accumulator $ax0 (selected by S) by
 // one part of secondary accumulator $ax1 (selected by T) (treat them both as
 // signed) and add result to product register.
-void Interpreter::maddx(const UDSPInstruction opc)
+void dspint_maddx(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 treg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
 
-  const u16 val1 = (sreg == 0) ? GetAXLow(0) : GetAXHigh(0);
-  const u16 val2 = (treg == 0) ? GetAXLow(1) : GetAXHigh(1);
-  const s64 prod = MultiplyAdd(val1, val2);
+  const u16 val1 = (sreg == 0) ? dspint_get_ax_low(in, 0) : dspint_get_ax_high(in, 0);
+  const u16 val2 = (treg == 0) ? dspint_get_ax_low(in, 1) : dspint_get_ax_high(in, 1);
+  const s64 prod = dspint_multiply_add(in, val1, val2, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
+  dspint_set_long_product(in, prod);
 }
 
 // MSUBX $(0x18+S*2), $(0x19+T*2)
@@ -443,18 +445,18 @@ void Interpreter::maddx(const UDSPInstruction opc)
 // Multiply one part of secondary accumulator $ax0 (selected by S) by
 // one part of secondary accumulator $ax1 (selected by T) (treat them both as
 // signed) and subtract result from product register.
-void Interpreter::msubx(const UDSPInstruction opc)
+void dspint_msubx(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 treg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
 
-  const u16 val1 = (sreg == 0) ? GetAXLow(0) : GetAXHigh(0);
-  const u16 val2 = (treg == 0) ? GetAXLow(1) : GetAXHigh(1);
-  const s64 prod = MultiplySub(val1, val2);
+  const u16 val1 = (sreg == 0) ? dspint_get_ax_low(in, 0) : dspint_get_ax_high(in, 0);
+  const u16 val2 = (treg == 0) ? dspint_get_ax_low(in, 1) : dspint_get_ax_high(in, 1);
+  const s64 prod = dspint_multiply_sub(in, val1, val2, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
+  dspint_set_long_product(in, prod);
 }
 
 // MADDC $acS.m, $axT.h
@@ -462,18 +464,18 @@ void Interpreter::msubx(const UDSPInstruction opc)
 // Multiply middle part of accumulator $acS.m by high part of secondary
 // accumulator $axT.h (treat them both as signed) and add result to product
 // register.
-void Interpreter::maddc(const UDSPInstruction opc)
+void dspint_maddc(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 treg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
 
-  const u16 accm = GetAccMid(sreg);
-  const u16 axh = GetAXHigh(treg);
-  const s64 prod = MultiplyAdd(accm, axh);
+  const u16 accm = dspint_get_acc_mid(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, treg);
+  const s64 prod = dspint_multiply_add(in, accm, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
+  dspint_set_long_product(in, prod);
 }
 
 // MSUBC $acS.m, $axT.h
@@ -481,18 +483,18 @@ void Interpreter::maddc(const UDSPInstruction opc)
 // Multiply middle part of accumulator $acS.m by high part of secondary
 // accumulator $axT.h (treat them both as signed) and subtract result from
 // product register.
-void Interpreter::msubc(const UDSPInstruction opc)
+void dspint_msubc(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 treg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
 
-  const u16 accm = GetAccMid(sreg);
-  const u16 axh = GetAXHigh(treg);
-  const s64 prod = MultiplySub(accm, axh);
+  const u16 accm = dspint_get_acc_mid(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, treg);
+  const s64 prod = dspint_multiply_sub(in, accm, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
+  dspint_set_long_product(in, prod);
 }
 
 // MADD $axS.l, $axS.h
@@ -500,16 +502,16 @@ void Interpreter::msubc(const UDSPInstruction opc)
 // Multiply low part $axS.l of secondary accumulator $axS by high part
 // $axS.h of secondary accumulator $axS (treat them both as signed) and add
 // result to product register.
-void Interpreter::madd(const UDSPInstruction opc)
+void dspint_madd(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 8) & 0x1;
-  const u16 axl = GetAXLow(sreg);
-  const u16 axh = GetAXHigh(sreg);
-  const s64 prod = MultiplyAdd(axl, axh);
+  const u16 axl = dspint_get_ax_low(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, sreg);
+  const s64 prod = dspint_multiply_add(in, axl, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
+  dspint_set_long_product(in, prod);
 }
 
 // MSUB $axS.l, $axS.h
@@ -517,15 +519,15 @@ void Interpreter::madd(const UDSPInstruction opc)
 // Multiply low part $axS.l of secondary accumulator $axS by high part
 // $axS.h of secondary accumulator $axS (treat them both as signed) and
 // subtract result from product register.
-void Interpreter::msub(const UDSPInstruction opc)
+void dspint_msub(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 8) & 0x1;
-  const u16 axl = GetAXLow(sreg);
-  const u16 axh = GetAXHigh(sreg);
-  const s64 prod = MultiplySub(axl, axh);
+  const u16 axl = dspint_get_ax_low(in, sreg);
+  const u16 axh = dspint_get_ax_high(in, sreg);
+  const s64 prod = dspint_multiply_sub(in, axl, axh, 0);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongProduct(prod);
+  dspint_set_long_product(in, prod);
 }
-}  // namespace DSP::Interpreter
+}  // namespace DSP

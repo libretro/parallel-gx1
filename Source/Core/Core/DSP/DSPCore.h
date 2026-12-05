@@ -12,17 +12,13 @@
 #include "Common/PcapFile.h"
 #include "Core/DSP/DSPAccelerator.h"
 #include "Core/DSP/DSPAnalyzer.h"
+#include "Core/DSP/Interpreter/DSPInterpreter.h"
 
 class PointerWrap;
 
 namespace DSP
 {
 class DSPCore;
-
-namespace Interpreter
-{
-class Interpreter;
-}
 
 namespace JIT::x64
 {
@@ -557,14 +553,13 @@ public:
   SDSP& DSPState() { return m_dsp; }
   const SDSP& DSPState() const { return m_dsp; }
 
-  Interpreter::Interpreter& GetInterpreter() { return *m_dsp_interpreter; }
-  const Interpreter::Interpreter& GetInterpreter() const { return *m_dsp_interpreter; }
+  dsp_interpreter_t* GetInterpreter() { return &m_dsp_interpreter; }
 
 private:
   SDSP m_dsp;
   State m_core_state = State::Stopped;
   // made with the core, kept until it goes
-  Interpreter::Interpreter* const m_dsp_interpreter;
+  dsp_interpreter_t m_dsp_interpreter;
   // the x64 JIT, when asked for and there is one
   JIT::x64::DSPEmitter* m_dsp_jit = nullptr;
   // The capture of internal data transfers, open when one was asked for

@@ -397,13 +397,13 @@ void SDSP::DoState(PointerWrap& p)
   p.DoArray(dram, DSP_DRAM_SIZE);
 }
 
-DSPCore::DSPCore() : m_dsp{*this}, m_dsp_interpreter{new Interpreter::Interpreter(*this)}
+DSPCore::DSPCore() : m_dsp{*this}
 {
+  dspint_init(&m_dsp_interpreter, this);
 }
 
 DSPCore::~DSPCore()
 {
-  delete m_dsp_interpreter;
 }
 
 bool DSPCore::Initialize(const DSPInitOptions& opts)
@@ -450,7 +450,7 @@ int DSPCore::RunCycles(int cycles)
   while (cycles > 0)
   {
     if (m_core_state == State::Running)
-      cycles = m_dsp_interpreter->RunCycles(cycles);
+      cycles = dspint_run_cycles(&m_dsp_interpreter, cycles);
   }
   return cycles;
 }

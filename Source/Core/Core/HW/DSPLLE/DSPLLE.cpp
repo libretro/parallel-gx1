@@ -69,7 +69,7 @@ void DSPLLE::DSPThread(void* data)
       }
       else
       {
-        dsp_lle->m_dsp_core.GetInterpreter().RunCyclesThread(cycles);
+        dspint_run_cycles_thread(dsp_lle->m_dsp_core.GetInterpreter(), cycles);
       }
       retro_atomic_store_release_int(&dsp_lle->m_cycle_count, 0);
       continue;
@@ -195,7 +195,7 @@ void DSPLLE::Shutdown()
 
 u16 DSPLLE::DSP_WriteControlRegister(u16 value)
 {
-  m_dsp_core.GetInterpreter().WriteControlRegister(value);
+  dspint_write_control_register(m_dsp_core.GetInterpreter(), value);
 
   if ((value & CR_EXTERNAL_INT) != 0)
   {
@@ -219,7 +219,7 @@ u16 DSPLLE::DSP_WriteControlRegister(u16 value)
 
 u16 DSPLLE::DSP_ReadControlRegister()
 {
-  return m_dsp_core.GetInterpreter().ReadControlRegister();
+  return dspint_read_control_register(m_dsp_core.GetInterpreter());
 }
 
 u16 DSPLLE::DSP_ReadMailBoxHigh(bool cpu_mailbox)

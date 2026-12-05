@@ -1,6 +1,7 @@
 // Copyright 2009 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "Core/DSP/DSPCore.h"
 #include "Core/DSP/Interpreter/DSPInterpreter.h"
 
 // Extended opcodes do not exist on their own. These opcodes can only be
@@ -13,7 +14,7 @@
 // registers will wrap in odd ways, dictated by the corresponding wrapping
 // register, WR0-3.
 
-namespace DSP::Interpreter
+namespace DSP
 {
 static bool IsSameMemArea(u16 a, u16 b)
 {
@@ -24,91 +25,94 @@ static bool IsSameMemArea(u16 a, u16 b)
 // DR $arR
 // xxxx xxxx 0000 01rr
 // Decrement addressing register $arR.
-void Interpreter::dr(const UDSPInstruction opc)
+void dspint_dr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  WriteToBackLog(0, opc & 0x3, DecrementAddressRegister(opc & 0x3));
+  dspint_write_to_back_log(in, 0, opc & 0x3, dspint_decrement_address_register(in, opc & 0x3));
 }
 
 // IR $arR
 // xxxx xxxx 0000 10rr
 // Increment addressing register $arR.
-void Interpreter::ir(const UDSPInstruction opc)
+void dspint_ir(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  WriteToBackLog(0, opc & 0x3, IncrementAddressRegister(opc & 0x3));
+  dspint_write_to_back_log(in, 0, opc & 0x3, dspint_increment_address_register(in, opc & 0x3));
 }
 
 // NR $arR
 // xxxx xxxx 0000 11rr
 // Add corresponding indexing register $ixR to addressing register $arR.
-void Interpreter::nr(const UDSPInstruction opc)
+void dspint_nr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 reg = opc & 0x3;
-  const auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  WriteToBackLog(0, reg, IncreaseAddressRegister(reg, static_cast<s16>(state.r.ix[reg])));
+  dspint_write_to_back_log(in, 0, reg,
+                           dspint_increase_address_register(in, reg, (s16)state->r.ix[reg]));
 }
 
 // MV $axD.D, $acS.S
 // xxxx xxxx 0001 ddss
 // Move value of $acS.S to the $axD.D.
-void Interpreter::mv(const UDSPInstruction opc)
+void dspint_mv(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc & 0x3) + DSP_REG_ACL0;
   const u8 dreg = ((opc >> 2) & 0x3);
 
-  WriteToBackLog(0, dreg + DSP_REG_AXL0, OpReadRegister(sreg));
+  dspint_write_to_back_log(in, 0, dreg + DSP_REG_AXL0, dspint_op_read_register(in, sreg));
 }
 
 // S @$arD, $acS.S
 // xxxx xxxx 001s s0dd
 // Store value of $acS.S in the memory pointed by register $arD.
 // Post increment register $arD.
-void Interpreter::s(const UDSPInstruction opc)
+void dspint_s(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = opc & 0x3;
   const u8 sreg = ((opc >> 3) & 0x3) + DSP_REG_ACL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[dreg], OpReadRegister(sreg));
-  WriteToBackLog(0, dreg, IncrementAddressRegister(dreg));
+  state->WriteDMEM(state->r.ar[dreg], dspint_op_read_register(in, sreg));
+  dspint_write_to_back_log(in, 0, dreg, dspint_increment_address_register(in, dreg));
 }
 
 // SN @$arD, $acS.S
 // xxxx xxxx 001s s1dd
 // Store value of register $acS.S in the memory pointed by register $arD.
 // Add indexing register $ixD to register $arD.
-void Interpreter::sn(const UDSPInstruction opc)
+void dspint_sn(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = opc & 0x3;
   const u8 sreg = ((opc >> 3) & 0x3) + DSP_REG_ACL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[dreg], OpReadRegister(sreg));
-  WriteToBackLog(0, dreg, IncreaseAddressRegister(dreg, static_cast<s16>(state.r.ix[dreg])));
+  state->WriteDMEM(state->r.ar[dreg], dspint_op_read_register(in, sreg));
+  dspint_write_to_back_log(in, 0, dreg,
+                           dspint_increase_address_register(in, dreg, (s16)state->r.ix[dreg]));
 }
 
 // L $axD.D, @$arS
 // xxxx xxxx 01dd d0ss
 // Load $axD.D/$acD.D with value from memory pointed by register $arS.
 // Post increment register $arS.
-void Interpreter::l(const UDSPInstruction opc)
+void dspint_l(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = opc & 0x3;
   const u8 dreg = ((opc >> 3) & 0x7) + DSP_REG_AXL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  if (dreg >= DSP_REG_ACM0 && IsSRFlagSet(SR_40_MODE_BIT))
+  if (dreg >= DSP_REG_ACM0 && dspint_is_sr_flag_set(in, SR_40_MODE_BIT))
   {
-    const u16 val = state.ReadDMEM(state.r.ar[sreg]);
-    WriteToBackLog(0, dreg - DSP_REG_ACM0 + DSP_REG_ACH0, (val & 0x8000) != 0 ? 0xFFFF : 0x0000);
-    WriteToBackLog(1, dreg, val);
-    WriteToBackLog(2, dreg - DSP_REG_ACM0 + DSP_REG_ACL0, 0);
-    WriteToBackLog(3, sreg, IncrementAddressRegister(sreg));
+    const u16 val = state->ReadDMEM(state->r.ar[sreg]);
+    dspint_write_to_back_log(in, 0, dreg - DSP_REG_ACM0 + DSP_REG_ACH0,
+                             (val & 0x8000) != 0 ? 0xFFFF : 0x0000);
+    dspint_write_to_back_log(in, 1, dreg, val);
+    dspint_write_to_back_log(in, 2, dreg - DSP_REG_ACM0 + DSP_REG_ACL0, 0);
+    dspint_write_to_back_log(in, 3, sreg, dspint_increment_address_register(in, sreg));
   }
   else
   {
-    WriteToBackLog(0, dreg, state.ReadDMEM(state.r.ar[sreg]));
-    WriteToBackLog(1, sreg, IncrementAddressRegister(sreg));
+    dspint_write_to_back_log(in, 0, dreg, state->ReadDMEM(state->r.ar[sreg]));
+    dspint_write_to_back_log(in, 1, sreg, dspint_increment_address_register(in, sreg));
   }
 }
 
@@ -116,24 +120,27 @@ void Interpreter::l(const UDSPInstruction opc)
 // xxxx xxxx 01dd d1ss
 // Load $axD.D/$acD.D with value from memory pointed by register $arS.
 // Add indexing register $ixS to register $arS.
-void Interpreter::ln(const UDSPInstruction opc)
+void dspint_ln(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = opc & 0x3;
   const u8 dreg = ((opc >> 3) & 0x7) + DSP_REG_AXL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  if (dreg >= DSP_REG_ACM0 && IsSRFlagSet(SR_40_MODE_BIT))
+  if (dreg >= DSP_REG_ACM0 && dspint_is_sr_flag_set(in, SR_40_MODE_BIT))
   {
-    const u16 val = state.ReadDMEM(state.r.ar[sreg]);
-    WriteToBackLog(0, dreg - DSP_REG_ACM0 + DSP_REG_ACH0, (val & 0x8000) != 0 ? 0xFFFF : 0x0000);
-    WriteToBackLog(1, dreg, val);
-    WriteToBackLog(2, dreg - DSP_REG_ACM0 + DSP_REG_ACL0, 0);
-    WriteToBackLog(3, sreg, IncreaseAddressRegister(sreg, static_cast<s16>(state.r.ix[sreg])));
+    const u16 val = state->ReadDMEM(state->r.ar[sreg]);
+    dspint_write_to_back_log(in, 0, dreg - DSP_REG_ACM0 + DSP_REG_ACH0,
+                             (val & 0x8000) != 0 ? 0xFFFF : 0x0000);
+    dspint_write_to_back_log(in, 1, dreg, val);
+    dspint_write_to_back_log(in, 2, dreg - DSP_REG_ACM0 + DSP_REG_ACL0, 0);
+    dspint_write_to_back_log(in, 3, sreg,
+                             dspint_increase_address_register(in, sreg, (s16)state->r.ix[sreg]));
   }
   else
   {
-    WriteToBackLog(0, dreg, state.ReadDMEM(state.r.ar[sreg]));
-    WriteToBackLog(1, sreg, IncreaseAddressRegister(sreg, static_cast<s16>(state.r.ix[sreg])));
+    dspint_write_to_back_log(in, 0, dreg, state->ReadDMEM(state->r.ar[sreg]));
+    dspint_write_to_back_log(in, 1, sreg,
+                             dspint_increase_address_register(in, sreg, (s16)state->r.ix[sreg]));
   }
 }
 
@@ -142,17 +149,17 @@ void Interpreter::ln(const UDSPInstruction opc)
 // Load register $axD.D with value from memory pointed by register
 // $ar0. Store value from register $acS.m to memory location pointed by
 // register $ar3. Increment both $ar0 and $ar3.
-void Interpreter::ls(const UDSPInstruction opc)
+void dspint_ls(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc & 0x1) + DSP_REG_ACM0;
   const u8 dreg = ((opc >> 4) & 0x3) + DSP_REG_AXL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[3], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[3], dspint_op_read_register(in, sreg));
 
-  WriteToBackLog(0, dreg, state.ReadDMEM(state.r.ar[0]));
-  WriteToBackLog(1, DSP_REG_AR3, IncrementAddressRegister(DSP_REG_AR3));
-  WriteToBackLog(2, DSP_REG_AR0, IncrementAddressRegister(DSP_REG_AR0));
+  dspint_write_to_back_log(in, 0, dreg, state->ReadDMEM(state->r.ar[0]));
+  dspint_write_to_back_log(in, 1, DSP_REG_AR3, dspint_increment_address_register(in, DSP_REG_AR3));
+  dspint_write_to_back_log(in, 2, DSP_REG_AR0, dspint_increment_address_register(in, DSP_REG_AR0));
 }
 
 // LSN $axD.D, $acS.m
@@ -161,18 +168,18 @@ void Interpreter::ls(const UDSPInstruction opc)
 // $ar0. Store value from register $acS.m to memory location pointed by
 // register $ar3. Add corresponding indexing register $ix0 to addressing
 // register $ar0 and increment $ar3.
-void Interpreter::lsn(const UDSPInstruction opc)
+void dspint_lsn(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc & 0x1) + DSP_REG_ACM0;
   const u8 dreg = ((opc >> 4) & 0x3) + DSP_REG_AXL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[3], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[3], dspint_op_read_register(in, sreg));
 
-  WriteToBackLog(0, dreg, state.ReadDMEM(state.r.ar[0]));
-  WriteToBackLog(1, DSP_REG_AR3, IncrementAddressRegister(DSP_REG_AR3));
-  WriteToBackLog(2, DSP_REG_AR0,
-                 IncreaseAddressRegister(DSP_REG_AR0, static_cast<s16>(state.r.ix[0])));
+  dspint_write_to_back_log(in, 0, dreg, state->ReadDMEM(state->r.ar[0]));
+  dspint_write_to_back_log(in, 1, DSP_REG_AR3, dspint_increment_address_register(in, DSP_REG_AR3));
+  dspint_write_to_back_log(in, 2, DSP_REG_AR0,
+                           dspint_increase_address_register(in, DSP_REG_AR0, (s16)state->r.ix[0]));
 }
 
 // LSM $axD.D, $acS.m
@@ -181,18 +188,18 @@ void Interpreter::lsn(const UDSPInstruction opc)
 // $ar0. Store value from register $acS.m to memory location pointed by
 // register $ar3. Add corresponding indexing register $ix3 to addressing
 // register $ar3 and increment $ar0.
-void Interpreter::lsm(const UDSPInstruction opc)
+void dspint_lsm(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc & 0x1) + DSP_REG_ACM0;
   const u8 dreg = ((opc >> 4) & 0x3) + DSP_REG_AXL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[3], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[3], dspint_op_read_register(in, sreg));
 
-  WriteToBackLog(0, dreg, state.ReadDMEM(state.r.ar[0]));
-  WriteToBackLog(1, DSP_REG_AR3,
-                 IncreaseAddressRegister(DSP_REG_AR3, static_cast<s16>(state.r.ix[3])));
-  WriteToBackLog(2, DSP_REG_AR0, IncrementAddressRegister(DSP_REG_AR0));
+  dspint_write_to_back_log(in, 0, dreg, state->ReadDMEM(state->r.ar[0]));
+  dspint_write_to_back_log(in, 1, DSP_REG_AR3,
+                           dspint_increase_address_register(in, DSP_REG_AR3, (s16)state->r.ix[3]));
+  dspint_write_to_back_log(in, 2, DSP_REG_AR0, dspint_increment_address_register(in, DSP_REG_AR0));
 }
 
 // LSMN $axD.D, $acS.m
@@ -202,19 +209,19 @@ void Interpreter::lsm(const UDSPInstruction opc)
 // register $ar3. Add corresponding indexing register $ix0 to addressing
 // register $ar0 and add corresponding indexing register $ix3 to addressing
 // register $ar3.
-void Interpreter::lsnm(const UDSPInstruction opc)
+void dspint_lsnm(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc & 0x1) + DSP_REG_ACM0;
   const u8 dreg = ((opc >> 4) & 0x3) + DSP_REG_AXL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[3], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[3], dspint_op_read_register(in, sreg));
 
-  WriteToBackLog(0, dreg, state.ReadDMEM(state.r.ar[0]));
-  WriteToBackLog(1, DSP_REG_AR3,
-                 IncreaseAddressRegister(DSP_REG_AR3, static_cast<s16>(state.r.ix[3])));
-  WriteToBackLog(2, DSP_REG_AR0,
-                 IncreaseAddressRegister(DSP_REG_AR0, static_cast<s16>(state.r.ix[0])));
+  dspint_write_to_back_log(in, 0, dreg, state->ReadDMEM(state->r.ar[0]));
+  dspint_write_to_back_log(in, 1, DSP_REG_AR3,
+                           dspint_increase_address_register(in, DSP_REG_AR3, (s16)state->r.ix[3]));
+  dspint_write_to_back_log(in, 2, DSP_REG_AR0,
+                           dspint_increase_address_register(in, DSP_REG_AR0, (s16)state->r.ix[0]));
 }
 
 // SL $acS.m, $axD.D
@@ -222,17 +229,17 @@ void Interpreter::lsnm(const UDSPInstruction opc)
 // Store value from register $acS.m to memory location pointed by register
 // $ar0. Load register $axD.D with value from memory pointed by register
 // $ar3. Increment both $ar0 and $ar3.
-void Interpreter::sl(const UDSPInstruction opc)
+void dspint_sl(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc & 0x1) + DSP_REG_ACM0;
   const u8 dreg = ((opc >> 4) & 0x3) + DSP_REG_AXL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[0], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[0], dspint_op_read_register(in, sreg));
 
-  WriteToBackLog(0, dreg, state.ReadDMEM(state.r.ar[3]));
-  WriteToBackLog(1, DSP_REG_AR3, IncrementAddressRegister(DSP_REG_AR3));
-  WriteToBackLog(2, DSP_REG_AR0, IncrementAddressRegister(DSP_REG_AR0));
+  dspint_write_to_back_log(in, 0, dreg, state->ReadDMEM(state->r.ar[3]));
+  dspint_write_to_back_log(in, 1, DSP_REG_AR3, dspint_increment_address_register(in, DSP_REG_AR3));
+  dspint_write_to_back_log(in, 2, DSP_REG_AR0, dspint_increment_address_register(in, DSP_REG_AR0));
 }
 
 // SLN $acS.m, $axD.D
@@ -241,18 +248,18 @@ void Interpreter::sl(const UDSPInstruction opc)
 // $ar0. Load register $axD.D with value from memory pointed by register
 // $ar3. Add corresponding indexing register $ix0 to addressing register $ar0
 // and increment $ar3.
-void Interpreter::sln(const UDSPInstruction opc)
+void dspint_sln(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc & 0x1) + DSP_REG_ACM0;
   const u8 dreg = ((opc >> 4) & 0x3) + DSP_REG_AXL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[0], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[0], dspint_op_read_register(in, sreg));
 
-  WriteToBackLog(0, dreg, state.ReadDMEM(state.r.ar[3]));
-  WriteToBackLog(1, DSP_REG_AR3, IncrementAddressRegister(DSP_REG_AR3));
-  WriteToBackLog(2, DSP_REG_AR0,
-                 IncreaseAddressRegister(DSP_REG_AR0, static_cast<s16>(state.r.ix[0])));
+  dspint_write_to_back_log(in, 0, dreg, state->ReadDMEM(state->r.ar[3]));
+  dspint_write_to_back_log(in, 1, DSP_REG_AR3, dspint_increment_address_register(in, DSP_REG_AR3));
+  dspint_write_to_back_log(in, 2, DSP_REG_AR0,
+                           dspint_increase_address_register(in, DSP_REG_AR0, (s16)state->r.ix[0]));
 }
 
 // SLM $acS.m, $axD.D
@@ -261,18 +268,18 @@ void Interpreter::sln(const UDSPInstruction opc)
 // $ar0. Load register $axD.D with value from memory pointed by register
 // $ar3. Add corresponding indexing register $ix3 to addressing register $ar3
 // and increment $ar0.
-void Interpreter::slm(const UDSPInstruction opc)
+void dspint_slm(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc & 0x1) + DSP_REG_ACM0;
   const u8 dreg = ((opc >> 4) & 0x3) + DSP_REG_AXL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[0], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[0], dspint_op_read_register(in, sreg));
 
-  WriteToBackLog(0, dreg, state.ReadDMEM(state.r.ar[3]));
-  WriteToBackLog(1, DSP_REG_AR3,
-                 IncreaseAddressRegister(DSP_REG_AR3, static_cast<s16>(state.r.ix[3])));
-  WriteToBackLog(2, DSP_REG_AR0, IncrementAddressRegister(DSP_REG_AR0));
+  dspint_write_to_back_log(in, 0, dreg, state->ReadDMEM(state->r.ar[3]));
+  dspint_write_to_back_log(in, 1, DSP_REG_AR3,
+                           dspint_increase_address_register(in, DSP_REG_AR3, (s16)state->r.ix[3]));
+  dspint_write_to_back_log(in, 2, DSP_REG_AR0, dspint_increment_address_register(in, DSP_REG_AR0));
 }
 
 // SLMN $acS.m, $axD.D
@@ -281,19 +288,19 @@ void Interpreter::slm(const UDSPInstruction opc)
 // $ar0. Load register $axD.D with value from memory pointed by register
 // $ar3. Add corresponding indexing register $ix0 to addressing register $ar0
 // and add corresponding indexing register $ix3 to addressing register $ar3.
-void Interpreter::slnm(const UDSPInstruction opc)
+void dspint_slnm(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc & 0x1) + DSP_REG_ACM0;
   const u8 dreg = ((opc >> 4) & 0x3) + DSP_REG_AXL0;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[0], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[0], dspint_op_read_register(in, sreg));
 
-  WriteToBackLog(0, dreg, state.ReadDMEM(state.r.ar[3]));
-  WriteToBackLog(1, DSP_REG_AR3,
-                 IncreaseAddressRegister(DSP_REG_AR3, static_cast<s16>(state.r.ix[3])));
-  WriteToBackLog(2, DSP_REG_AR0,
-                 IncreaseAddressRegister(DSP_REG_AR0, static_cast<s16>(state.r.ix[0])));
+  dspint_write_to_back_log(in, 0, dreg, state->ReadDMEM(state->r.ar[3]));
+  dspint_write_to_back_log(in, 1, DSP_REG_AR3,
+                           dspint_increase_address_register(in, DSP_REG_AR3, (s16)state->r.ix[3]));
+  dspint_write_to_back_log(in, 2, DSP_REG_AR0,
+                           dspint_increase_address_register(in, DSP_REG_AR0, (s16)state->r.ix[0]));
 }
 
 // LD $ax0.D, $ax1.R, @$arS
@@ -308,23 +315,23 @@ void Interpreter::slnm(const UDSPInstruction opc)
 // implemented yet)
 // If $ar3 points into an invalid memory page, then $ax1.R gets the same value as $ax0.D. (not
 // implemented yet)
-void Interpreter::ld(const UDSPInstruction opc)
+void dspint_ld(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 5) & 0x1;
   const u8 rreg = (opc >> 4) & 0x1;
   const u8 sreg = opc & 0x3;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  WriteToBackLog(0, (dreg << 1) + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[sreg]));
+  dspint_write_to_back_log(in, 0, (dreg << 1) + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[sreg]));
 
-  if (IsSameMemArea(state.r.ar[sreg], state.r.ar[3]))
-    WriteToBackLog(1, (rreg << 1) + DSP_REG_AXL1, state.ReadDMEM(state.r.ar[sreg]));
+  if (IsSameMemArea(state->r.ar[sreg], state->r.ar[3]))
+    dspint_write_to_back_log(in, 1, (rreg << 1) + DSP_REG_AXL1, state->ReadDMEM(state->r.ar[sreg]));
   else
-    WriteToBackLog(1, (rreg << 1) + DSP_REG_AXL1, state.ReadDMEM(state.r.ar[3]));
+    dspint_write_to_back_log(in, 1, (rreg << 1) + DSP_REG_AXL1, state->ReadDMEM(state->r.ar[3]));
 
-  WriteToBackLog(2, sreg, IncrementAddressRegister(sreg));
+  dspint_write_to_back_log(in, 2, sreg, dspint_increment_address_register(in, sreg));
 
-  WriteToBackLog(3, DSP_REG_AR3, IncrementAddressRegister(DSP_REG_AR3));
+  dspint_write_to_back_log(in, 3, DSP_REG_AR3, dspint_increment_address_register(in, DSP_REG_AR3));
 }
 
 // LDAX $axR, @$arS
@@ -332,152 +339,156 @@ void Interpreter::ld(const UDSPInstruction opc)
 // Load register $axR.h with value from memory pointed by register $arS.
 // Load register $axR.l with value from memory pointed by register $ar3.
 // Increment both $arS and $ar3.
-void Interpreter::ldax(const UDSPInstruction opc)
+void dspint_ldax(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 5) & 0x1;
   const u8 rreg = (opc >> 4) & 0x1;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  WriteToBackLog(0, rreg + DSP_REG_AXH0, state.ReadDMEM(state.r.ar[sreg]));
+  dspint_write_to_back_log(in, 0, rreg + DSP_REG_AXH0, state->ReadDMEM(state->r.ar[sreg]));
 
-  if (IsSameMemArea(state.r.ar[sreg], state.r.ar[3]))
-    WriteToBackLog(1, rreg + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[sreg]));
+  if (IsSameMemArea(state->r.ar[sreg], state->r.ar[3]))
+    dspint_write_to_back_log(in, 1, rreg + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[sreg]));
   else
-    WriteToBackLog(1, rreg + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[3]));
+    dspint_write_to_back_log(in, 1, rreg + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[3]));
 
-  WriteToBackLog(2, sreg, IncrementAddressRegister(sreg));
+  dspint_write_to_back_log(in, 2, sreg, dspint_increment_address_register(in, sreg));
 
-  WriteToBackLog(3, DSP_REG_AR3, IncrementAddressRegister(DSP_REG_AR3));
+  dspint_write_to_back_log(in, 3, DSP_REG_AR3, dspint_increment_address_register(in, DSP_REG_AR3));
 }
 
 // LDN $ax0.D, $ax1.R, @$arS
 // xxxx xxxx 11dr 01ss
-void Interpreter::ldn(const UDSPInstruction opc)
+void dspint_ldn(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 5) & 0x1;
   const u8 rreg = (opc >> 4) & 0x1;
   const u8 sreg = opc & 0x3;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  WriteToBackLog(0, (dreg << 1) + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[sreg]));
+  dspint_write_to_back_log(in, 0, (dreg << 1) + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[sreg]));
 
-  if (IsSameMemArea(state.r.ar[sreg], state.r.ar[3]))
-    WriteToBackLog(1, (rreg << 1) + DSP_REG_AXL1, state.ReadDMEM(state.r.ar[sreg]));
+  if (IsSameMemArea(state->r.ar[sreg], state->r.ar[3]))
+    dspint_write_to_back_log(in, 1, (rreg << 1) + DSP_REG_AXL1, state->ReadDMEM(state->r.ar[sreg]));
   else
-    WriteToBackLog(1, (rreg << 1) + DSP_REG_AXL1, state.ReadDMEM(state.r.ar[3]));
+    dspint_write_to_back_log(in, 1, (rreg << 1) + DSP_REG_AXL1, state->ReadDMEM(state->r.ar[3]));
 
-  WriteToBackLog(2, sreg, IncreaseAddressRegister(sreg, static_cast<s16>(state.r.ix[sreg])));
+  dspint_write_to_back_log(in, 2, sreg,
+                           dspint_increase_address_register(in, sreg, (s16)state->r.ix[sreg]));
 
-  WriteToBackLog(3, DSP_REG_AR3, IncrementAddressRegister(DSP_REG_AR3));
+  dspint_write_to_back_log(in, 3, DSP_REG_AR3, dspint_increment_address_register(in, DSP_REG_AR3));
 }
 
 // LDAXN $axR, @$arS
 // xxxx xxxx 11sr 0111
-void Interpreter::ldaxn(const UDSPInstruction opc)
+void dspint_ldaxn(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 5) & 0x1;
   const u8 rreg = (opc >> 4) & 0x1;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  WriteToBackLog(0, rreg + DSP_REG_AXH0, state.ReadDMEM(state.r.ar[sreg]));
+  dspint_write_to_back_log(in, 0, rreg + DSP_REG_AXH0, state->ReadDMEM(state->r.ar[sreg]));
 
-  if (IsSameMemArea(state.r.ar[sreg], state.r.ar[3]))
-    WriteToBackLog(1, rreg + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[sreg]));
+  if (IsSameMemArea(state->r.ar[sreg], state->r.ar[3]))
+    dspint_write_to_back_log(in, 1, rreg + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[sreg]));
   else
-    WriteToBackLog(1, rreg + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[3]));
+    dspint_write_to_back_log(in, 1, rreg + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[3]));
 
-  WriteToBackLog(2, sreg, IncreaseAddressRegister(sreg, static_cast<s16>(state.r.ix[sreg])));
+  dspint_write_to_back_log(in, 2, sreg,
+                           dspint_increase_address_register(in, sreg, (s16)state->r.ix[sreg]));
 
-  WriteToBackLog(3, DSP_REG_AR3, IncrementAddressRegister(DSP_REG_AR3));
+  dspint_write_to_back_log(in, 3, DSP_REG_AR3, dspint_increment_address_register(in, DSP_REG_AR3));
 }
 
 // LDM $ax0.D, $ax1.R, @$arS
 // xxxx xxxx 11dr 10ss
-void Interpreter::ldm(const UDSPInstruction opc)
+void dspint_ldm(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 5) & 0x1;
   const u8 rreg = (opc >> 4) & 0x1;
   const u8 sreg = opc & 0x3;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  WriteToBackLog(0, (dreg << 1) + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[sreg]));
+  dspint_write_to_back_log(in, 0, (dreg << 1) + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[sreg]));
 
-  if (IsSameMemArea(state.r.ar[sreg], state.r.ar[3]))
-    WriteToBackLog(1, (rreg << 1) + DSP_REG_AXL1, state.ReadDMEM(state.r.ar[sreg]));
+  if (IsSameMemArea(state->r.ar[sreg], state->r.ar[3]))
+    dspint_write_to_back_log(in, 1, (rreg << 1) + DSP_REG_AXL1, state->ReadDMEM(state->r.ar[sreg]));
   else
-    WriteToBackLog(1, (rreg << 1) + DSP_REG_AXL1, state.ReadDMEM(state.r.ar[3]));
+    dspint_write_to_back_log(in, 1, (rreg << 1) + DSP_REG_AXL1, state->ReadDMEM(state->r.ar[3]));
 
-  WriteToBackLog(2, sreg, IncrementAddressRegister(sreg));
+  dspint_write_to_back_log(in, 2, sreg, dspint_increment_address_register(in, sreg));
 
-  WriteToBackLog(3, DSP_REG_AR3,
-                 IncreaseAddressRegister(DSP_REG_AR3, static_cast<s16>(state.r.ix[3])));
+  dspint_write_to_back_log(in, 3, DSP_REG_AR3,
+                           dspint_increase_address_register(in, DSP_REG_AR3, (s16)state->r.ix[3]));
 }
 
 // LDAXM $axR, @$arS
 // xxxx xxxx 11sr 1011
-void Interpreter::ldaxm(const UDSPInstruction opc)
+void dspint_ldaxm(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 5) & 0x1;
   const u8 rreg = (opc >> 4) & 0x1;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  WriteToBackLog(0, rreg + DSP_REG_AXH0, state.ReadDMEM(state.r.ar[sreg]));
+  dspint_write_to_back_log(in, 0, rreg + DSP_REG_AXH0, state->ReadDMEM(state->r.ar[sreg]));
 
-  if (IsSameMemArea(state.r.ar[sreg], state.r.ar[3]))
-    WriteToBackLog(1, rreg + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[sreg]));
+  if (IsSameMemArea(state->r.ar[sreg], state->r.ar[3]))
+    dspint_write_to_back_log(in, 1, rreg + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[sreg]));
   else
-    WriteToBackLog(1, rreg + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[3]));
+    dspint_write_to_back_log(in, 1, rreg + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[3]));
 
-  WriteToBackLog(2, sreg, IncrementAddressRegister(sreg));
+  dspint_write_to_back_log(in, 2, sreg, dspint_increment_address_register(in, sreg));
 
-  WriteToBackLog(3, DSP_REG_AR3,
-                 IncreaseAddressRegister(DSP_REG_AR3, static_cast<s16>(state.r.ix[3])));
+  dspint_write_to_back_log(in, 3, DSP_REG_AR3,
+                           dspint_increase_address_register(in, DSP_REG_AR3, (s16)state->r.ix[3]));
 }
 
 // LDNM $ax0.D, $ax1.R, @$arS
 // xxxx xxxx 11dr 11ss
-void Interpreter::ldnm(const UDSPInstruction opc)
+void dspint_ldnm(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 5) & 0x1;
   const u8 rreg = (opc >> 4) & 0x1;
   const u8 sreg = opc & 0x3;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  WriteToBackLog(0, (dreg << 1) + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[sreg]));
+  dspint_write_to_back_log(in, 0, (dreg << 1) + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[sreg]));
 
-  if (IsSameMemArea(state.r.ar[sreg], state.r.ar[3]))
-    WriteToBackLog(1, (rreg << 1) + DSP_REG_AXL1, state.ReadDMEM(state.r.ar[sreg]));
+  if (IsSameMemArea(state->r.ar[sreg], state->r.ar[3]))
+    dspint_write_to_back_log(in, 1, (rreg << 1) + DSP_REG_AXL1, state->ReadDMEM(state->r.ar[sreg]));
   else
-    WriteToBackLog(1, (rreg << 1) + DSP_REG_AXL1, state.ReadDMEM(state.r.ar[3]));
+    dspint_write_to_back_log(in, 1, (rreg << 1) + DSP_REG_AXL1, state->ReadDMEM(state->r.ar[3]));
 
-  WriteToBackLog(2, sreg, IncreaseAddressRegister(sreg, static_cast<s16>(state.r.ix[sreg])));
+  dspint_write_to_back_log(in, 2, sreg,
+                           dspint_increase_address_register(in, sreg, (s16)state->r.ix[sreg]));
 
-  WriteToBackLog(3, DSP_REG_AR3,
-                 IncreaseAddressRegister(DSP_REG_AR3, static_cast<s16>(state.r.ix[3])));
+  dspint_write_to_back_log(in, 3, DSP_REG_AR3,
+                           dspint_increase_address_register(in, DSP_REG_AR3, (s16)state->r.ix[3]));
 }
 
 // LDAXNM $axR, @$arS
 // xxxx xxxx 11dr 1111
-void Interpreter::ldaxnm(const UDSPInstruction opc)
+void dspint_ldaxnm(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 5) & 0x1;
   const u8 rreg = (opc >> 4) & 0x1;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  WriteToBackLog(0, rreg + DSP_REG_AXH0, state.ReadDMEM(state.r.ar[sreg]));
+  dspint_write_to_back_log(in, 0, rreg + DSP_REG_AXH0, state->ReadDMEM(state->r.ar[sreg]));
 
-  if (IsSameMemArea(state.r.ar[sreg], state.r.ar[3]))
-    WriteToBackLog(1, rreg + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[sreg]));
+  if (IsSameMemArea(state->r.ar[sreg], state->r.ar[3]))
+    dspint_write_to_back_log(in, 1, rreg + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[sreg]));
   else
-    WriteToBackLog(1, rreg + DSP_REG_AXL0, state.ReadDMEM(state.r.ar[3]));
+    dspint_write_to_back_log(in, 1, rreg + DSP_REG_AXL0, state->ReadDMEM(state->r.ar[3]));
 
-  WriteToBackLog(2, sreg, IncreaseAddressRegister(sreg, static_cast<s16>(state.r.ix[sreg])));
+  dspint_write_to_back_log(in, 2, sreg,
+                           dspint_increase_address_register(in, sreg, (s16)state->r.ix[sreg]));
 
-  WriteToBackLog(3, DSP_REG_AR3,
-                 IncreaseAddressRegister(DSP_REG_AR3, static_cast<s16>(state.r.ix[3])));
+  dspint_write_to_back_log(in, 3, DSP_REG_AR3,
+                           dspint_increase_address_register(in, DSP_REG_AR3, (s16)state->r.ix[3]));
 }
 
-void Interpreter::nop_ext(const UDSPInstruction)
+void dspint_nop_ext(dsp_interpreter_t* in, const UDSPInstruction)
 {
 }
-}  // namespace DSP::Interpreter
+}  // namespace DSP

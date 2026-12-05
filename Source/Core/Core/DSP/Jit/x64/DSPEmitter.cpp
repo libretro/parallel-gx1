@@ -17,7 +17,6 @@
 #include "Core/DSP/DSPCore.h"
 #include "Core/DSP/DSPHost.h"
 #include "Core/DSP/DSPTables.h"
-#include "Core/DSP/Interpreter/DSPIntTables.h"
 #include "Core/DSP/Interpreter/DSPInterpreter.h"
 #include "Core/DSP/Jit/x64/DSPJitTables.h"
 
@@ -200,11 +199,6 @@ bool DSPEmitter::FlagsNeeded() const
   return !analyzer.IsStartOfInstruction(m_compile_pc) || analyzer.IsUpdateSR(m_compile_pc);
 }
 
-static void FallbackThunk(Interpreter::Interpreter& interpreter, UDSPInstruction inst)
-{
-  (interpreter.*Interpreter::GetOp(inst))(inst);
-}
-
 void DSPEmitter::FallBackToInterpreter(UDSPInstruction inst)
 {
   const DSPOPCTemplate* const op_template = GetOpTemplate(inst);
@@ -219,22 +213,12 @@ void DSPEmitter::FallBackToInterpreter(UDSPInstruction inst)
   }
 
   // Fall back to interpreter
-  const auto interpreter_function = Interpreter::GetOp(inst);
+  const dspint_fn_t interpreter_function = dspint_get_op(inst);
 
   m_gpr.PushRegs();
   ASSERT_MSG(DSPLLE, interpreter_function != nullptr, "No function for %04x", (unsigned)inst);
-  ABI_CallFunctionPC(FallbackThunk, &m_dsp_core.GetInterpreter(), inst);
+  ABI_CallFunctionPC(interpreter_function, m_dsp_core.GetInterpreter(), inst);
   m_gpr.PopRegs();
-}
-
-static void FallbackExtThunk(Interpreter::Interpreter& interpreter, UDSPInstruction inst)
-{
-  (interpreter.*Interpreter::GetExtOp(inst))(inst);
-}
-
-static void ApplyWriteBackLogThunk(Interpreter::Interpreter& interpreter)
-{
-  interpreter.ApplyWriteBackLog();
 }
 
 void DSPEmitter::EmitInstruction(UDSPInstruction inst)
@@ -256,7 +240,7 @@ void DSPEmitter::EmitInstruction(UDSPInstruction inst)
     {
       // Fall back to interpreter
       m_gpr.PushRegs();
-      ABI_CallFunctionPC(FallbackExtThunk, &m_dsp_core.GetInterpreter(), inst);
+      ABI_CallFunctionPC(dspint_get_ext_op(inst), m_dsp_core.GetInterpreter(), inst);
       m_gpr.PopRegs();
       INFO_LOG(DSPLLE, "Instruction not JITed(ext part): %04x", (unsigned)inst);
       ext_is_jit = false;
@@ -283,7 +267,7 @@ void DSPEmitter::EmitInstruction(UDSPInstruction inst)
       // need to call the online cleanup function because
       // the writeBackLog gets populated at runtime
       m_gpr.PushRegs();
-      ABI_CallFunctionP(ApplyWriteBackLogThunk, &m_dsp_core.GetInterpreter());
+      ABI_CallFunctionP(dspint_apply_write_back_log, m_dsp_core.GetInterpreter());
       m_gpr.PopRegs();
     }
     else

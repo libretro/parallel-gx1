@@ -6,19 +6,19 @@
 
 #include "Common/CommonTypes.h"
 
-namespace DSP::Interpreter
+namespace DSP
 {
 // ---------------------------------------------------------------------------------------
 // --- ACC - main accumulators (40-bit)
 // ---------------------------------------------------------------------------------------
 
 // s64 -> s40
-inline s64 dsp_convert_long_acc(s64 val)
+static inline s64 dsp_convert_long_acc(s64 val)
 {
   return ((val << 24) >> 24);
 }
 
-inline s64 dsp_round_long_acc(s64 val)
+static inline s64 dsp_round_long_acc(s64 val)
 {
   if ((val & 0x10000) != 0)
     val = (val + 0x8000) & ~0xffff;
@@ -27,4 +27,4 @@ inline s64 dsp_round_long_acc(s64 val)
 
   return val;
 }
-}  // namespace DSP::Interpreter
+}  // namespace DSP

@@ -3,6 +3,7 @@
 //
 // Additional copyrights go to Duddie and Tratax (c) 2004
 
+#include "Core/DSP/DSPCore.h"
 #include "Core/DSP/Interpreter/DSPInterpreter.h"
 
 #include "Core/DSP/Interpreter/DSPIntCCUtil.h"
@@ -10,20 +11,20 @@
 
 // Arithmetic and accumulator control.
 
-namespace DSP::Interpreter
+namespace DSP
 {
 // CLR $acR
 // 1000 r001 xxxx xxxx
 // Clears accumulator $acR
 //
 // flags out: --10 0100
-void Interpreter::clr(const UDSPInstruction opc)
+void dspint_clr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 reg = (opc >> 11) & 0x1;
 
-  SetLongAcc(reg, 0);
-  UpdateSR64(0);
-  ZeroWriteBackLog();
+  dspint_set_long_acc(in, reg, 0);
+  dspint_update_sr64(in, 0, false, false);
+  dspint_zero_write_back_log(in);
 }
 
 // CLRL $acR.l
@@ -31,15 +32,15 @@ void Interpreter::clr(const UDSPInstruction opc)
 // Clears (and rounds!) $acR.l - low 16 bits of accumulator $acR.
 //
 // flags out: --xx xx00
-void Interpreter::clrl(const UDSPInstruction opc)
+void dspint_clrl(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 reg = (opc >> 8) & 0x1;
-  const s64 acc = dsp_round_long_acc(GetLongAcc(reg));
+  const s64 acc = dsp_round_long_acc(dspint_get_long_acc(in, reg));
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(reg, acc);
-  UpdateSR64(acc);
+  dspint_set_long_acc(in, reg, acc);
+  dspint_update_sr64(in, acc, false, false);
 }
 
 //----
@@ -51,13 +52,13 @@ void Interpreter::clrl(const UDSPInstruction opc)
 // accumulator mid part $acD.m with immediate value I is equal to I.
 //
 // flags out: -x-- ----
-void Interpreter::andcf(const UDSPInstruction opc)
+void dspint_andcf(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 reg = (opc >> 8) & 0x1;
-  const u16 imm = m_dsp_core.DSPState().FetchInstruction();
-  const u16 val = GetAccMid(reg);
+  const u16 imm = in->dsp_core->DSPState().FetchInstruction();
+  const u16 val = dspint_get_acc_mid(in, reg);
 
-  UpdateSRLogicZero((val & imm) == imm);
+  dspint_update_sr_logic_zero(in, (val & imm) == imm);
 }
 
 // ANDF $acD.m, #I
@@ -68,13 +69,13 @@ void Interpreter::andcf(const UDSPInstruction opc)
 // to immediate value 0.
 //
 // flags out: -x-- ----
-void Interpreter::andf(const UDSPInstruction opc)
+void dspint_andf(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 reg = (opc >> 8) & 0x1;
-  const u16 imm = m_dsp_core.DSPState().FetchInstruction();
-  const u16 val = GetAccMid(reg);
+  const u16 imm = in->dsp_core->DSPState().FetchInstruction();
+  const u16 val = dspint_get_acc_mid(in, reg);
 
-  UpdateSRLogicZero((val & imm) == 0);
+  dspint_update_sr_logic_zero(in, (val & imm) == 0);
 }
 
 //----
@@ -84,13 +85,13 @@ void Interpreter::andf(const UDSPInstruction opc)
 // Test accumulator $acR.
 //
 // flags out: --xx xx00
-void Interpreter::tst(const UDSPInstruction opc)
+void dspint_tst(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 reg = (opc >> 11) & 0x1;
-  const s64 acc = GetLongAcc(reg);
+  const s64 acc = dspint_get_long_acc(in, reg);
 
-  UpdateSR64(acc);
-  ZeroWriteBackLog();
+  dspint_update_sr64(in, acc, false, false);
+  dspint_zero_write_back_log(in);
 }
 
 // TSTAXH $axR.h
@@ -98,13 +99,13 @@ void Interpreter::tst(const UDSPInstruction opc)
 // Test high part of secondary accumulator $axR.h.
 //
 // flags out: --x0 xx00
-void Interpreter::tstaxh(const UDSPInstruction opc)
+void dspint_tstaxh(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 reg = (opc >> 8) & 0x1;
-  const s16 val = GetAXHigh(reg);
+  const s16 val = dspint_get_ax_high(in, reg);
 
-  UpdateSR16(val);
-  ZeroWriteBackLog();
+  dspint_update_sr16(in, val, false, false, false);
+  dspint_zero_write_back_log(in);
 }
 
 //----
@@ -114,14 +115,14 @@ void Interpreter::tstaxh(const UDSPInstruction opc)
 // Compares accumulator $ac0 with accumulator $ac1.
 //
 // flags out: x-xx xxxx
-void Interpreter::cmp(const UDSPInstruction)
+void dspint_cmp(dsp_interpreter_t* in, const UDSPInstruction)
 {
-  const s64 acc0 = GetLongAcc(0);
-  const s64 acc1 = GetLongAcc(1);
+  const s64 acc0 = dspint_get_long_acc(in, 0);
+  const s64 acc1 = dspint_get_long_acc(in, 1);
   const s64 res = dsp_convert_long_acc(acc0 - acc1);
 
-  UpdateSR64Sub(acc0, acc1, res);
-  ZeroWriteBackLog();
+  dspint_update_sr64_sub(in, acc0, acc1, res);
+  dspint_zero_write_back_log(in);
 }
 
 // CMPAXH $acS, $axR.h
@@ -129,18 +130,18 @@ void Interpreter::cmp(const UDSPInstruction)
 // Compares accumulator $acS with high part of secondary accumulator $axR.h.
 //
 // flags out: x-xx xxxx
-void Interpreter::cmpaxh(const UDSPInstruction opc)
+void dspint_cmpaxh(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 12) & 0x1;
   const u8 sreg = (opc >> 11) & 0x1;
 
-  const s64 acc = GetLongAcc(sreg);
-  s64 ax = GetAXHigh(rreg);
+  const s64 acc = dspint_get_long_acc(in, sreg);
+  s64 ax = dspint_get_ax_high(in, rreg);
   ax <<= 16;
   const s64 res = dsp_convert_long_acc(acc - ax);
 
-  UpdateSR64Sub(acc, ax, res);
-  ZeroWriteBackLog();
+  dspint_update_sr64_sub(in, acc, ax, res);
+  dspint_zero_write_back_log(in);
 }
 
 // CMPI $acD, #I
@@ -151,18 +152,18 @@ void Interpreter::cmpaxh(const UDSPInstruction opc)
 // $acD.hm and computing flags based on whole accumulator $acD.
 //
 // flags out: x-xx xxxx
-void Interpreter::cmpi(const UDSPInstruction opc)
+void dspint_cmpi(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 reg = (opc >> 8) & 0x1;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  const s64 val = GetLongAcc(reg);
+  const s64 val = dspint_get_long_acc(in, reg);
   // Immediate is considered to be at M level in the 40-bit accumulator.
-  s64 imm = static_cast<s16>(state.FetchInstruction());
+  s64 imm = (s16)(state->FetchInstruction());
   imm <<= 16;
   const s64 res = dsp_convert_long_acc(val - imm);
 
-  UpdateSR64Sub(val, imm, res);
+  dspint_update_sr64_sub(in, val, imm, res);
 }
 
 // CMPIS $acD, #I
@@ -172,16 +173,16 @@ void Interpreter::cmpi(const UDSPInstruction opc)
 // $acD.hm and computing flags based on whole accumulator $acD.
 //
 // flags out: x-xx xxxx
-void Interpreter::cmpis(const UDSPInstruction opc)
+void dspint_cmpis(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 areg = (opc >> 8) & 0x1;
 
-  const s64 acc = GetLongAcc(areg);
-  s64 imm = static_cast<s8>(opc);
+  const s64 acc = dspint_get_long_acc(in, areg);
+  s64 imm = (s8)opc;
   imm <<= 16;
   const s64 res = dsp_convert_long_acc(acc - imm);
 
-  UpdateSR64Sub(acc, imm, res);
+  dspint_update_sr64_sub(in, acc, imm, res);
 }
 
 //----
@@ -193,17 +194,17 @@ void Interpreter::cmpis(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::xorr(const UDSPInstruction opc)
+void dspint_xorr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  const u16 accm = state.r.ac[dreg].m ^ state.r.ax[sreg].h;
-  ZeroWriteBackLogPreserveAcc(dreg);
+  const u16 accm = state->r.ac[dreg].m ^ state->r.ax[sreg].h;
+  dspint_zero_write_back_log_preserve_acc(in, dreg);
 
-  state.r.ac[dreg].m = accm;
-  UpdateSR16(static_cast<s16>(accm), false, false, isOverS32(GetLongAcc(dreg)));
+  state->r.ac[dreg].m = accm;
+  dspint_update_sr16(in, (s16)accm, false, false, isOverS32(dspint_get_long_acc(in, dreg)));
 }
 
 // ANDR $acD.m, $axS.h
@@ -213,17 +214,17 @@ void Interpreter::xorr(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::andr(const UDSPInstruction opc)
+void dspint_andr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  const u16 accm = state.r.ac[dreg].m & state.r.ax[sreg].h;
-  ZeroWriteBackLogPreserveAcc(dreg);
+  const u16 accm = state->r.ac[dreg].m & state->r.ax[sreg].h;
+  dspint_zero_write_back_log_preserve_acc(in, dreg);
 
-  state.r.ac[dreg].m = accm;
-  UpdateSR16(static_cast<s16>(accm), false, false, isOverS32(GetLongAcc(dreg)));
+  state->r.ac[dreg].m = accm;
+  dspint_update_sr16(in, (s16)accm, false, false, isOverS32(dspint_get_long_acc(in, dreg)));
 }
 
 // ORR $acD.m, $axS.h
@@ -233,17 +234,17 @@ void Interpreter::andr(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::orr(const UDSPInstruction opc)
+void dspint_orr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  const u16 accm = state.r.ac[dreg].m | state.r.ax[sreg].h;
-  ZeroWriteBackLogPreserveAcc(dreg);
+  const u16 accm = state->r.ac[dreg].m | state->r.ax[sreg].h;
+  dspint_zero_write_back_log_preserve_acc(in, dreg);
 
-  state.r.ac[dreg].m = accm;
-  UpdateSR16(static_cast<s16>(accm), false, false, isOverS32(GetLongAcc(dreg)));
+  state->r.ac[dreg].m = accm;
+  dspint_update_sr16(in, (s16)accm, false, false, isOverS32(dspint_get_long_acc(in, dreg)));
 }
 
 // ANDC $acD.m, $ac(1-D).m
@@ -253,16 +254,16 @@ void Interpreter::orr(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::andc(const UDSPInstruction opc)
+void dspint_andc(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 dreg = (opc >> 8) & 0x1;
-  const u16 accm = state.r.ac[dreg].m & state.r.ac[1 - dreg].m;
+  const u16 accm = state->r.ac[dreg].m & state->r.ac[1 - dreg].m;
 
-  ZeroWriteBackLogPreserveAcc(dreg);
+  dspint_zero_write_back_log_preserve_acc(in, dreg);
 
-  state.r.ac[dreg].m = accm;
-  UpdateSR16(static_cast<s16>(accm), false, false, isOverS32(GetLongAcc(dreg)));
+  state->r.ac[dreg].m = accm;
+  dspint_update_sr16(in, (s16)accm, false, false, isOverS32(dspint_get_long_acc(in, dreg)));
 }
 
 // ORC $acD.m, $ac(1-D).m
@@ -272,16 +273,16 @@ void Interpreter::andc(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::orc(const UDSPInstruction opc)
+void dspint_orc(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 dreg = (opc >> 8) & 0x1;
-  const u16 accm = state.r.ac[dreg].m | state.r.ac[1 - dreg].m;
+  const u16 accm = state->r.ac[dreg].m | state->r.ac[1 - dreg].m;
 
-  ZeroWriteBackLogPreserveAcc(dreg);
+  dspint_zero_write_back_log_preserve_acc(in, dreg);
 
-  state.r.ac[dreg].m = accm;
-  UpdateSR16(static_cast<s16>(accm), false, false, isOverS32(GetLongAcc(dreg)));
+  state->r.ac[dreg].m = accm;
+  dspint_update_sr16(in, (s16)accm, false, false, isOverS32(dspint_get_long_acc(in, dreg)));
 }
 
 // XORC $acD.m
@@ -290,16 +291,16 @@ void Interpreter::orc(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::xorc(const UDSPInstruction opc)
+void dspint_xorc(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 dreg = (opc >> 8) & 0x1;
-  const u16 accm = state.r.ac[dreg].m ^ state.r.ac[1 - dreg].m;
+  const u16 accm = state->r.ac[dreg].m ^ state->r.ac[1 - dreg].m;
 
-  ZeroWriteBackLogPreserveAcc(dreg);
+  dspint_zero_write_back_log_preserve_acc(in, dreg);
 
-  state.r.ac[dreg].m = accm;
-  UpdateSR16(static_cast<s16>(accm), false, false, isOverS32(GetLongAcc(dreg)));
+  state->r.ac[dreg].m = accm;
+  dspint_update_sr16(in, (s16)accm, false, false, isOverS32(dspint_get_long_acc(in, dreg)));
 }
 
 // NOT $acD.m
@@ -308,16 +309,16 @@ void Interpreter::xorc(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::notc(const UDSPInstruction opc)
+void dspint_notc(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 dreg = (opc >> 8) & 0x1;
-  const u16 accm = state.r.ac[dreg].m ^ 0xffff;
+  const u16 accm = state->r.ac[dreg].m ^ 0xffff;
 
-  ZeroWriteBackLogPreserveAcc(dreg);
+  dspint_zero_write_back_log_preserve_acc(in, dreg);
 
-  state.r.ac[dreg].m = accm;
-  UpdateSR16(static_cast<s16>(accm), false, false, isOverS32(GetLongAcc(dreg)));
+  state->r.ac[dreg].m = accm;
+  dspint_update_sr16(in, (s16)accm, false, false, isOverS32(dspint_get_long_acc(in, dreg)));
 }
 
 // XORI $acD.m, #I
@@ -327,14 +328,15 @@ void Interpreter::notc(const UDSPInstruction opc)
 // immediate value I.
 //
 // flags out: --xx xx00
-void Interpreter::xori(const UDSPInstruction opc)
+void dspint_xori(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 reg = (opc >> 8) & 0x1;
-  const u16 imm = state.FetchInstruction();
-  state.r.ac[reg].m ^= imm;
+  const u16 imm = state->FetchInstruction();
+  state->r.ac[reg].m ^= imm;
 
-  UpdateSR16(static_cast<s16>(state.r.ac[reg].m), false, false, isOverS32(GetLongAcc(reg)));
+  dspint_update_sr16(in, (s16)state->r.ac[reg].m, false, false,
+                     isOverS32(dspint_get_long_acc(in, reg)));
 }
 
 // ANDI $acD.m, #I
@@ -343,15 +345,16 @@ void Interpreter::xori(const UDSPInstruction opc)
 // Logic AND of accumulator mid part $acD.m with immediate value I.
 //
 // flags out: --xx xx00
-void Interpreter::andi(const UDSPInstruction opc)
+void dspint_andi(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 reg = (opc >> 8) & 0x1;
-  const u16 imm = state.FetchInstruction();
+  const u16 imm = state->FetchInstruction();
 
-  state.r.ac[reg].m &= imm;
+  state->r.ac[reg].m &= imm;
 
-  UpdateSR16(static_cast<s16>(state.r.ac[reg].m), false, false, isOverS32(GetLongAcc(reg)));
+  dspint_update_sr16(in, (s16)state->r.ac[reg].m, false, false,
+                     isOverS32(dspint_get_long_acc(in, reg)));
 }
 
 // ORI $acD.m, #I
@@ -360,15 +363,16 @@ void Interpreter::andi(const UDSPInstruction opc)
 // Logic OR of accumulator mid part $acD.m with immediate value I.
 //
 // flags out: --xx xx00
-void Interpreter::ori(const UDSPInstruction opc)
+void dspint_ori(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 reg = (opc >> 8) & 0x1;
-  const u16 imm = state.FetchInstruction();
+  const u16 imm = state->FetchInstruction();
 
-  state.r.ac[reg].m |= imm;
+  state->r.ac[reg].m |= imm;
 
-  UpdateSR16(static_cast<s16>(state.r.ac[reg].m), false, false, isOverS32(GetLongAcc(reg)));
+  dspint_update_sr16(in, (s16)state->r.ac[reg].m, false, false,
+                     isOverS32(dspint_get_long_acc(in, reg)));
 }
 
 //----
@@ -378,24 +382,24 @@ void Interpreter::ori(const UDSPInstruction opc)
 // Adds register $axS.L to accumulator $acD.M register.
 //
 // flags out: x-xx xxxx
-void Interpreter::addr(const UDSPInstruction opc)
+void dspint_addr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = ((opc >> 9) & 0x3) + DSP_REG_AXL0;
 
-  const s64 acc = GetLongAcc(dreg);
+  const s64 acc = dspint_get_long_acc(in, dreg);
   s64 ax = 0;
 
   switch (sreg)
   {
   case DSP_REG_AXL0:
   case DSP_REG_AXL1:
-    ax = static_cast<s16>(state.r.ax[sreg - DSP_REG_AXL0].l);
+    ax = (s16)(state->r.ax[sreg - DSP_REG_AXL0].l);
     break;
   case DSP_REG_AXH0:
   case DSP_REG_AXH1:
-    ax = static_cast<s16>(state.r.ax[sreg - DSP_REG_AXH0].h);
+    ax = (s16)(state->r.ax[sreg - DSP_REG_AXH0].h);
     break;
   default:
     ax = 0;
@@ -405,10 +409,10 @@ void Interpreter::addr(const UDSPInstruction opc)
   ax <<= 16;
   const s64 res = acc + ax;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Add(acc, ax, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_add(in, acc, ax, dspint_get_long_acc(in, dreg));
 }
 
 // ADDAX $acD, $axS
@@ -416,19 +420,19 @@ void Interpreter::addr(const UDSPInstruction opc)
 // Adds secondary accumulator $axS to accumulator register $acD.
 //
 // flags out: x-xx xxxx
-void Interpreter::addax(const UDSPInstruction opc)
+void dspint_addax(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
 
-  const s64 acc = GetLongAcc(dreg);
-  const s64 ax = GetLongACX(sreg);
+  const s64 acc = dspint_get_long_acc(in, dreg);
+  const s64 ax = dspint_get_long_acx(in, sreg);
   const s64 res = acc + ax;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Add(acc, ax, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_add(in, acc, ax, dspint_get_long_acc(in, dreg));
 }
 
 // ADD $acD, $ac(1-D)
@@ -436,18 +440,18 @@ void Interpreter::addax(const UDSPInstruction opc)
 // Adds accumulator $ac(1-D) to accumulator register $acD.
 //
 // flags out: x-xx xxxx
-void Interpreter::add(const UDSPInstruction opc)
+void dspint_add(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
 
-  const s64 acc0 = GetLongAcc(dreg);
-  const s64 acc1 = GetLongAcc(1 - dreg);
+  const s64 acc0 = dspint_get_long_acc(in, dreg);
+  const s64 acc1 = dspint_get_long_acc(in, 1 - dreg);
   const s64 res = acc0 + acc1;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Add(acc0, acc1, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_add(in, acc0, acc1, dspint_get_long_acc(in, dreg));
 }
 
 // ADDP $acD
@@ -455,18 +459,18 @@ void Interpreter::add(const UDSPInstruction opc)
 // Adds product register to accumulator register.
 //
 // flags out: x-xx xxxx
-void Interpreter::addp(const UDSPInstruction opc)
+void dspint_addp(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
 
-  const s64 acc = GetLongAcc(dreg);
-  const s64 prod = GetLongProduct();
+  const s64 acc = dspint_get_long_acc(in, dreg);
+  const s64 prod = dspint_get_long_product(in);
   const s64 res = acc + prod;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Add(acc, prod, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_add(in, acc, prod, dspint_get_long_acc(in, dreg));
 }
 
 // ADDAXL $acD, $axS.l
@@ -475,19 +479,19 @@ void Interpreter::addp(const UDSPInstruction opc)
 // should be unsigned values!!
 //
 // flags out: x-xx xxxx
-void Interpreter::addaxl(const UDSPInstruction opc)
+void dspint_addaxl(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 9) & 0x1;
   const u8 dreg = (opc >> 8) & 0x1;
 
-  const u64 acc = GetLongAcc(dreg);
-  const u16 acx = static_cast<u16>(GetAXLow(sreg));
+  const u64 acc = dspint_get_long_acc(in, dreg);
+  const u16 acx = (u16)(dspint_get_ax_low(in, sreg));
   const u64 res = acc + acx;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, static_cast<s64>(res));
-  UpdateSR64Add(acc, acx, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, (s64)res);
+  dspint_update_sr64_add(in, acc, acx, dspint_get_long_acc(in, dreg));
 }
 
 // ADDI $acD, #I
@@ -496,18 +500,18 @@ void Interpreter::addaxl(const UDSPInstruction opc)
 // Adds immediate (16-bit sign extended) to mid accumulator $acD.hm.
 //
 // flags out: x-xx xxxx
-void Interpreter::addi(const UDSPInstruction opc)
+void dspint_addi(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 areg = (opc >> 8) & 0x1;
 
-  const s64 acc = GetLongAcc(areg);
-  s64 imm = static_cast<s16>(state.FetchInstruction());
+  const s64 acc = dspint_get_long_acc(in, areg);
+  s64 imm = (s16)(state->FetchInstruction());
   imm <<= 16;
   const s64 res = acc + imm;
 
-  SetLongAcc(areg, res);
-  UpdateSR64Add(acc, imm, GetLongAcc(areg));
+  dspint_set_long_acc(in, areg, res);
+  dspint_update_sr64_add(in, acc, imm, dspint_get_long_acc(in, areg));
 }
 
 // ADDIS $acD, #I
@@ -515,17 +519,17 @@ void Interpreter::addi(const UDSPInstruction opc)
 // Adds short immediate (8-bit sign extended) to mid accumulator $acD.hm.
 //
 // flags out: x-xx xxxx
-void Interpreter::addis(const UDSPInstruction opc)
+void dspint_addis(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
 
-  const s64 acc = GetLongAcc(dreg);
-  s64 imm = static_cast<s8>(opc);
+  const s64 acc = dspint_get_long_acc(in, dreg);
+  s64 imm = (s8)opc;
   imm <<= 16;
   const s64 res = acc + imm;
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Add(acc, imm, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_add(in, acc, imm, dspint_get_long_acc(in, dreg));
 }
 
 // INCM $acsD
@@ -533,18 +537,18 @@ void Interpreter::addis(const UDSPInstruction opc)
 // Increment 24-bit mid-accumulator $acsD.
 //
 // flags out: x-xx xxxx
-void Interpreter::incm(const UDSPInstruction opc)
+void dspint_incm(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
 
   const s64 sub = 0x10000;
-  const s64 acc = GetLongAcc(dreg);
+  const s64 acc = dspint_get_long_acc(in, dreg);
   const s64 res = acc + sub;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Add(acc, sub, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_add(in, acc, sub, dspint_get_long_acc(in, dreg));
 }
 
 // INC $acD
@@ -552,17 +556,17 @@ void Interpreter::incm(const UDSPInstruction opc)
 // Increment accumulator $acD.
 //
 // flags out: x-xx xxxx
-void Interpreter::inc(const UDSPInstruction opc)
+void dspint_inc(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
 
-  const s64 acc = GetLongAcc(dreg);
+  const s64 acc = dspint_get_long_acc(in, dreg);
   const s64 res = acc + 1;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Add(acc, 1, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_add(in, acc, 1, dspint_get_long_acc(in, dreg));
 }
 
 //----
@@ -572,24 +576,24 @@ void Interpreter::inc(const UDSPInstruction opc)
 // Subtracts register $axS.L from accumulator $acD.M register.
 //
 // flags out: x-xx xxxx
-void Interpreter::subr(const UDSPInstruction opc)
+void dspint_subr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = ((opc >> 9) & 0x3) + DSP_REG_AXL0;
 
-  const s64 acc = GetLongAcc(dreg);
+  const s64 acc = dspint_get_long_acc(in, dreg);
   s64 ax = 0;
 
   switch (sreg)
   {
   case DSP_REG_AXL0:
   case DSP_REG_AXL1:
-    ax = static_cast<s16>(state.r.ax[sreg - DSP_REG_AXL0].l);
+    ax = (s16)(state->r.ax[sreg - DSP_REG_AXL0].l);
     break;
   case DSP_REG_AXH0:
   case DSP_REG_AXH1:
-    ax = static_cast<s16>(state.r.ax[sreg - DSP_REG_AXH0].h);
+    ax = (s16)(state->r.ax[sreg - DSP_REG_AXH0].h);
     break;
   default:
     ax = 0;
@@ -599,10 +603,10 @@ void Interpreter::subr(const UDSPInstruction opc)
   ax <<= 16;
   const s64 res = acc - ax;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Sub(acc, ax, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_sub(in, acc, ax, dspint_get_long_acc(in, dreg));
 }
 
 // SUBAX $acD, $axS
@@ -610,19 +614,19 @@ void Interpreter::subr(const UDSPInstruction opc)
 // Subtracts secondary accumulator $axS from accumulator register $acD.
 //
 // flags out: x-xx xxxx
-void Interpreter::subax(const UDSPInstruction opc)
+void dspint_subax(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
 
-  const s64 acc = GetLongAcc(dreg);
-  const s64 acx = GetLongACX(sreg);
+  const s64 acc = dspint_get_long_acc(in, dreg);
+  const s64 acx = dspint_get_long_acx(in, sreg);
   const s64 res = acc - acx;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Sub(acc, acx, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_sub(in, acc, acx, dspint_get_long_acc(in, dreg));
 }
 
 // SUB $acD, $ac(1-D)
@@ -630,18 +634,18 @@ void Interpreter::subax(const UDSPInstruction opc)
 // Subtracts accumulator $ac(1-D) from accumulator register $acD.
 //
 // flags out: x-xx xxxx
-void Interpreter::sub(const UDSPInstruction opc)
+void dspint_sub(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
 
-  const s64 acc1 = GetLongAcc(dreg);
-  const s64 acc2 = GetLongAcc(1 - dreg);
+  const s64 acc1 = dspint_get_long_acc(in, dreg);
+  const s64 acc2 = dspint_get_long_acc(in, 1 - dreg);
   const s64 res = acc1 - acc2;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Sub(acc1, acc2, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_sub(in, acc1, acc2, dspint_get_long_acc(in, dreg));
 }
 
 // SUBP $acD
@@ -649,18 +653,18 @@ void Interpreter::sub(const UDSPInstruction opc)
 // Subtracts product register from accumulator register.
 //
 // flags out: x-xx xxxx
-void Interpreter::subp(const UDSPInstruction opc)
+void dspint_subp(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
 
-  const s64 acc = GetLongAcc(dreg);
-  const s64 prod = GetLongProduct();
+  const s64 acc = dspint_get_long_acc(in, dreg);
+  const s64 prod = dspint_get_long_product(in);
   const s64 res = acc - prod;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Sub(acc, prod, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_sub(in, acc, prod, dspint_get_long_acc(in, dreg));
 }
 
 // DECM $acsD
@@ -668,18 +672,18 @@ void Interpreter::subp(const UDSPInstruction opc)
 // Decrement 24-bit mid-accumulator $acsD.
 //
 // flags out: x-xx xxxx
-void Interpreter::decm(const UDSPInstruction opc)
+void dspint_decm(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x01;
 
   const s64 sub = 0x10000;
-  const s64 acc = GetLongAcc(dreg);
+  const s64 acc = dspint_get_long_acc(in, dreg);
   const s64 res = acc - sub;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Sub(acc, sub, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_sub(in, acc, sub, dspint_get_long_acc(in, dreg));
 }
 
 // DEC $acD
@@ -687,17 +691,17 @@ void Interpreter::decm(const UDSPInstruction opc)
 // Decrement accumulator $acD.
 //
 // flags out: x-xx xxxx
-void Interpreter::dec(const UDSPInstruction opc)
+void dspint_dec(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x01;
 
-  const s64 acc = GetLongAcc(dreg);
+  const s64 acc = dspint_get_long_acc(in, dreg);
   const s64 res = acc - 1;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Sub(acc, 1, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_sub(in, acc, 1, dspint_get_long_acc(in, dreg));
 }
 
 //----
@@ -712,17 +716,17 @@ void Interpreter::dec(const UDSPInstruction opc)
 // The overflow flag is set only if $acD was 0x8000000000 (the minimum value),
 // as -INT_MIN is INT_MIN in two's complement. In both of these cases,
 // the value of $acD after the operation is the same as it was before.
-void Interpreter::neg(const UDSPInstruction opc)
+void dspint_neg(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
 
-  const s64 acc = GetLongAcc(dreg);
+  const s64 acc = dspint_get_long_acc(in, dreg);
   const s64 res = 0 - acc;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, res);
-  UpdateSR64Sub(0, acc, GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, res);
+  dspint_update_sr64_sub(in, 0, acc, dspint_get_long_acc(in, dreg));
 }
 
 // ABS  $acD
@@ -730,19 +734,19 @@ void Interpreter::neg(const UDSPInstruction opc)
 // absolute value of $acD
 //
 // flags out: --xx xx00
-void Interpreter::abs(const UDSPInstruction opc)
+void dspint_abs(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 11) & 0x1;
 
-  s64 acc = GetLongAcc(dreg);
+  s64 acc = dspint_get_long_acc(in, dreg);
 
   if (acc < 0)
     acc = 0 - acc;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, acc);
-  UpdateSR64(GetLongAcc(dreg));  // TODO: Is this right?
+  dspint_set_long_acc(in, dreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, dreg), false, false);  // TODO: Is this right?
 }
 //----
 
@@ -752,9 +756,9 @@ void Interpreter::abs(const UDSPInstruction opc)
 // Sets $acD.l to 0.
 //
 // flags out: --xx xx00
-void Interpreter::movr(const UDSPInstruction opc)
+void dspint_movr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 areg = (opc >> 8) & 0x1;
   const u8 sreg = ((opc >> 9) & 0x3) + DSP_REG_AXL0;
 
@@ -763,11 +767,11 @@ void Interpreter::movr(const UDSPInstruction opc)
   {
   case DSP_REG_AXL0:
   case DSP_REG_AXL1:
-    ax = static_cast<s16>(state.r.ax[sreg - DSP_REG_AXL0].l);
+    ax = (s16)(state->r.ax[sreg - DSP_REG_AXL0].l);
     break;
   case DSP_REG_AXH0:
   case DSP_REG_AXH1:
-    ax = static_cast<s16>(state.r.ax[sreg - DSP_REG_AXH0].h);
+    ax = (s16)(state->r.ax[sreg - DSP_REG_AXH0].h);
     break;
   default:
     ax = 0;
@@ -775,10 +779,10 @@ void Interpreter::movr(const UDSPInstruction opc)
   }
   ax <<= 16;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(areg, ax);
-  UpdateSR64(ax);
+  dspint_set_long_acc(in, areg, ax);
+  dspint_update_sr64(in, ax, false, false);
 }
 
 // MOVAX $acD, $axS
@@ -786,17 +790,17 @@ void Interpreter::movr(const UDSPInstruction opc)
 // Moves secondary accumulator $axS to accumulator $acD.
 //
 // flags out: --xx xx00
-void Interpreter::movax(const UDSPInstruction opc)
+void dspint_movax(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
 
-  const s64 acx = GetLongACX(sreg);
+  const s64 acx = dspint_get_long_acx(in, sreg);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, acx);
-  UpdateSR64(acx);
+  dspint_set_long_acc(in, dreg, acx);
+  dspint_update_sr64(in, acx, false, false);
 }
 
 // MOV $acD, $ac(1-D)
@@ -804,15 +808,15 @@ void Interpreter::movax(const UDSPInstruction opc)
 // Moves accumulator $ac(1-D) to accumulator $acD.
 //
 // flags out: --x0 xx00
-void Interpreter::mov(const UDSPInstruction opc)
+void dspint_mov(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
-  const u64 acc = GetLongAcc(1 - dreg);
+  const u64 acc = dspint_get_long_acc(in, 1 - dreg);
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, acc);
-  UpdateSR64(acc);
+  dspint_set_long_acc(in, dreg, acc);
+  dspint_update_sr64(in, acc, false, false);
 }
 
 //----
@@ -822,17 +826,17 @@ void Interpreter::mov(const UDSPInstruction opc)
 // Logically shifts left accumulator $acR by 16.
 //
 // flags out: --xx xx00
-void Interpreter::lsl16(const UDSPInstruction opc)
+void dspint_lsl16(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 areg = (opc >> 8) & 0x1;
 
-  s64 acc = GetLongAcc(areg);
+  s64 acc = dspint_get_long_acc(in, areg);
   acc <<= 16;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(areg, acc);
-  UpdateSR64(GetLongAcc(areg));
+  dspint_set_long_acc(in, areg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, areg), false, false);
 }
 
 // LSR16 $acR
@@ -840,19 +844,19 @@ void Interpreter::lsl16(const UDSPInstruction opc)
 // Logically shifts right accumulator $acR by 16.
 //
 // flags out: --xx xx00
-void Interpreter::lsr16(const UDSPInstruction opc)
+void dspint_lsr16(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 areg = (opc >> 8) & 0x1;
 
-  u64 acc = GetLongAcc(areg);
+  u64 acc = dspint_get_long_acc(in, areg);
   // Lop off the extraneous sign extension our 64-bit fake accum causes
   acc &= 0x0000'00FF'FFFF'FFFFULL;
   acc >>= 16;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(areg, static_cast<s64>(acc));
-  UpdateSR64(GetLongAcc(areg));
+  dspint_set_long_acc(in, areg, (s64)acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, areg), false, false);
 }
 
 // ASR16 $acR
@@ -860,17 +864,17 @@ void Interpreter::lsr16(const UDSPInstruction opc)
 // Arithmetically shifts right accumulator $acR by 16.
 //
 // flags out: --xx xx00
-void Interpreter::asr16(const UDSPInstruction opc)
+void dspint_asr16(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 areg = (opc >> 11) & 0x1;
 
-  s64 acc = GetLongAcc(areg);
+  s64 acc = dspint_get_long_acc(in, areg);
   acc >>= 16;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(areg, acc);
-  UpdateSR64(GetLongAcc(areg));
+  dspint_set_long_acc(in, areg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, areg), false, false);
 }
 
 // LSL $acR, #I
@@ -878,16 +882,16 @@ void Interpreter::asr16(const UDSPInstruction opc)
 // Logically shifts left accumulator $acR by number specified by value I.
 //
 // flags out: --xx xx00
-void Interpreter::lsl(const UDSPInstruction opc)
+void dspint_lsl(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x01;
   const u16 shift = opc & 0x3f;
-  u64 acc = GetLongAcc(rreg);
+  u64 acc = dspint_get_long_acc(in, rreg);
 
   acc <<= shift;
 
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 // LSR $acR, #I
@@ -896,11 +900,11 @@ void Interpreter::lsl(const UDSPInstruction opc)
 // calculated by negating sign extended bits 0-6.
 //
 // flags out: --xx xx00
-void Interpreter::lsr(const UDSPInstruction opc)
+void dspint_lsr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x01;
   u16 shift;
-  u64 acc = GetLongAcc(rreg);
+  u64 acc = dspint_get_long_acc(in, rreg);
   // Lop off the extraneous sign extension our 64-bit fake accum causes
   acc &= 0x0000'00FF'FFFF'FFFFULL;
 
@@ -911,8 +915,8 @@ void Interpreter::lsr(const UDSPInstruction opc)
 
   acc >>= shift;
 
-  SetLongAcc(rreg, static_cast<s64>(acc));
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_acc(in, rreg, (s64)acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 // ASL $acR, #I
@@ -920,16 +924,16 @@ void Interpreter::lsr(const UDSPInstruction opc)
 // Logically shifts left accumulator $acR by number specified by value I.
 //
 // flags out: --xx xx00
-void Interpreter::asl(const UDSPInstruction opc)
+void dspint_asl(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 rreg = (opc >> 8) & 0x01;
   const u16 shift = opc & 0x3f;
-  u64 acc = GetLongAcc(rreg);
+  u64 acc = dspint_get_long_acc(in, rreg);
 
   acc <<= shift;
 
-  SetLongAcc(rreg, acc);
-  UpdateSR64(GetLongAcc(rreg));
+  dspint_set_long_acc(in, rreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, rreg), false, false);
 }
 
 // ASR $acR, #I
@@ -938,7 +942,7 @@ void Interpreter::asl(const UDSPInstruction opc)
 // value calculated by negating sign extended bits 0-6.
 //
 // flags out: --xx xx00
-void Interpreter::asr(const UDSPInstruction opc)
+void dspint_asr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x01;
   u16 shift;
@@ -949,11 +953,11 @@ void Interpreter::asr(const UDSPInstruction opc)
     shift = 0x40 - (opc & 0x3f);
 
   // arithmetic shift
-  s64 acc = GetLongAcc(dreg);
+  s64 acc = dspint_get_long_acc(in, dreg);
   acc >>= shift;
 
-  SetLongAcc(dreg, acc);
-  UpdateSR64(GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, dreg), false, false);
 }
 
 // LSRN  (fixed parameters)
@@ -962,11 +966,11 @@ void Interpreter::asr(const UDSPInstruction opc)
 // (if value negative, becomes left shift).
 //
 // flags out: --xx xx00
-void Interpreter::lsrn(const UDSPInstruction opc)
+void dspint_lsrn(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   s16 shift;
-  const u16 accm = static_cast<u16>(GetAccMid(1));
-  u64 acc = GetLongAcc(0);
+  const u16 accm = (u16)(dspint_get_acc_mid(in, 1));
+  u64 acc = dspint_get_long_acc(in, 0);
   acc &= 0x0000'00FF'FFFF'FFFFULL;
 
   if ((accm & 0x3f) == 0)
@@ -985,8 +989,8 @@ void Interpreter::lsrn(const UDSPInstruction opc)
     acc <<= -shift;
   }
 
-  SetLongAcc(0, static_cast<s64>(acc));
-  UpdateSR64(GetLongAcc(0));
+  dspint_set_long_acc(in, 0, (s64)acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, 0), false, false);
 }
 
 // ASRN  (fixed parameters)
@@ -995,11 +999,11 @@ void Interpreter::lsrn(const UDSPInstruction opc)
 // (if value negative, becomes left shift).
 //
 // flags out: --xx xx00
-void Interpreter::asrn(const UDSPInstruction opc)
+void dspint_asrn(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   s16 shift;
-  const u16 accm = static_cast<u16>(GetAccMid(1));
-  s64 acc = GetLongAcc(0);
+  const u16 accm = (u16)(dspint_get_acc_mid(in, 1));
+  s64 acc = dspint_get_long_acc(in, 0);
 
   if ((accm & 0x3f) == 0)
     shift = 0;
@@ -1017,8 +1021,8 @@ void Interpreter::asrn(const UDSPInstruction opc)
     acc <<= -shift;
   }
 
-  SetLongAcc(0, acc);
-  UpdateSR64(GetLongAcc(0));
+  dspint_set_long_acc(in, 0, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, 0), false, false);
 }
 
 // LSRNRX $acD, $axS.h
@@ -1027,15 +1031,15 @@ void Interpreter::asrn(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::lsrnrx(const UDSPInstruction opc)
+void dspint_lsrnrx(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
 
   s16 shift;
-  const u16 axh = state.r.ax[sreg].h;
-  u64 acc = GetLongAcc(dreg);
+  const u16 axh = state->r.ax[sreg].h;
+  u64 acc = dspint_get_long_acc(in, dreg);
   acc &= 0x0000'00FF'FFFF'FFFFULL;
 
   if ((axh & 0x3f) == 0)
@@ -1054,10 +1058,10 @@ void Interpreter::lsrnrx(const UDSPInstruction opc)
     acc >>= -shift;
   }
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, static_cast<s64>(acc));
-  UpdateSR64(GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, (s64)acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, dreg), false, false);
 }
 
 // ASRNRX $acD, $axS.h
@@ -1066,15 +1070,15 @@ void Interpreter::lsrnrx(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::asrnrx(const UDSPInstruction opc)
+void dspint_asrnrx(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 dreg = (opc >> 8) & 0x1;
   const u8 sreg = (opc >> 9) & 0x1;
 
   s16 shift;
-  const u16 axh = state.r.ax[sreg].h;
-  s64 acc = GetLongAcc(dreg);
+  const u16 axh = state->r.ax[sreg].h;
+  s64 acc = dspint_get_long_acc(in, dreg);
 
   if ((axh & 0x3f) == 0)
     shift = 0;
@@ -1092,10 +1096,10 @@ void Interpreter::asrnrx(const UDSPInstruction opc)
     acc >>= -shift;
   }
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, acc);
-  UpdateSR64(GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, dreg), false, false);
 }
 
 // LSRNR  $acD
@@ -1104,13 +1108,13 @@ void Interpreter::asrnrx(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::lsrnr(const UDSPInstruction opc)
+void dspint_lsrnr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
 
   s16 shift;
-  const u16 accm = static_cast<u16>(GetAccMid(1 - dreg));
-  u64 acc = GetLongAcc(dreg);
+  const u16 accm = (u16)(dspint_get_acc_mid(in, 1 - dreg));
+  u64 acc = dspint_get_long_acc(in, dreg);
   acc &= 0x0000'00FF'FFFF'FFFFULL;
 
   if ((accm & 0x3f) == 0)
@@ -1125,10 +1129,10 @@ void Interpreter::lsrnr(const UDSPInstruction opc)
   else if (shift < 0)
     acc >>= -shift;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, static_cast<s64>(acc));
-  UpdateSR64(GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, (s64)acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, dreg), false, false);
 }
 
 // ASRNR  $acD
@@ -1137,13 +1141,13 @@ void Interpreter::lsrnr(const UDSPInstruction opc)
 // x = extension (7 bits!!)
 //
 // flags out: --xx xx00
-void Interpreter::asrnr(const UDSPInstruction opc)
+void dspint_asrnr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 8) & 0x1;
 
   s16 shift;
-  const u16 accm = static_cast<u16>(GetAccMid(1 - dreg));
-  s64 acc = GetLongAcc(dreg);
+  const u16 accm = (u16)(dspint_get_acc_mid(in, 1 - dreg));
+  s64 acc = dspint_get_long_acc(in, dreg);
 
   if ((accm & 0x3f) == 0)
     shift = 0;
@@ -1157,9 +1161,9 @@ void Interpreter::asrnr(const UDSPInstruction opc)
   else if (shift < 0)
     acc >>= -shift;
 
-  ZeroWriteBackLog();
+  dspint_zero_write_back_log(in);
 
-  SetLongAcc(dreg, acc);
-  UpdateSR64(GetLongAcc(dreg));
+  dspint_set_long_acc(in, dreg, acc);
+  dspint_update_sr64(in, dspint_get_long_acc(in, dreg), false, false);
 }
-}  // namespace DSP::Interpreter
+}  // namespace DSP

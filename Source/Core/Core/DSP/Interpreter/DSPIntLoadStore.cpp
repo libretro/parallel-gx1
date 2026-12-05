@@ -3,24 +3,25 @@
 //
 // Additional copyrights go to Duddie and Tratax (c) 2004
 
+#include "Core/DSP/DSPCore.h"
 #include "Core/DSP/Interpreter/DSPInterpreter.h"
 
 #include "Common/CommonTypes.h"
 
-namespace DSP::Interpreter
+namespace DSP
 {
 // SRSH @M, $acS.h
 // 0010 10ss mmmm mmmm
 // Move value from register $acS.h to data memory pointed by address
 // CR[0-7] | M. That is, the upper 8 bits of the address are the
 // bottom 8 bits from CR, and the lower 8 bits are from the 8-bit immediate.
-void Interpreter::srsh(const UDSPInstruction opc)
+void dspint_srsh(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
-  const auto reg = static_cast<u8>(((opc >> 8) & 0x1) + DSP_REG_ACH0);
-  const auto addr = static_cast<u16>((state.r.cr << 8) | (opc & 0xFF));
+  SDSP* const state = &in->dsp_core->DSPState();
+  const u8 reg = (u8)(((opc >> 8) & 0x1) + DSP_REG_ACH0);
+  const u16 addr = (u16)((state->r.cr << 8) | (opc & 0xFF));
 
-  state.WriteDMEM(addr, OpReadRegister(reg));
+  state->WriteDMEM(addr, dspint_op_read_register(in, reg));
 }
 
 // SRS @M, $(0x1C+S)
@@ -28,13 +29,13 @@ void Interpreter::srsh(const UDSPInstruction opc)
 // Move value from register $(0x1C+S) to data memory pointed by address
 // CR[0-7] | M. That is, the upper 8 bits of the address are the
 // bottom 8 bits from CR, and the lower 8 bits are from the 8-bit immediate.
-void Interpreter::srs(const UDSPInstruction opc)
+void dspint_srs(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
-  const auto reg = static_cast<u8>(((opc >> 8) & 0x3) + DSP_REG_ACL0);
-  const auto addr = static_cast<u16>((state.r.cr << 8) | (opc & 0xFF));
+  SDSP* const state = &in->dsp_core->DSPState();
+  const u8 reg = (u8)(((opc >> 8) & 0x3) + DSP_REG_ACL0);
+  const u16 addr = (u16)((state->r.cr << 8) | (opc & 0xFF));
 
-  state.WriteDMEM(addr, OpReadRegister(reg));
+  state->WriteDMEM(addr, dspint_op_read_register(in, reg));
 }
 
 // LRS $(0x18+D), @M
@@ -42,42 +43,42 @@ void Interpreter::srs(const UDSPInstruction opc)
 // Move value from data memory pointed by address CR[0-7] | M to register
 // $(0x18+D).  That is, the upper 8 bits of the address are the bottom 8 bits
 // from CR, and the lower 8 bits are from the 8-bit immediate.
-void Interpreter::lrs(const UDSPInstruction opc)
+void dspint_lrs(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
-  const auto reg = static_cast<u8>(((opc >> 8) & 0x7) + 0x18);
-  const auto addr = static_cast<u16>((state.r.cr << 8) | (opc & 0xFF));
+  SDSP* const state = &in->dsp_core->DSPState();
+  const u8 reg = (u8)(((opc >> 8) & 0x7) + 0x18);
+  const u16 addr = (u16)((state->r.cr << 8) | (opc & 0xFF));
 
-  OpWriteRegister(reg, state.ReadDMEM(addr));
-  ConditionalExtendAccum(reg);
+  dspint_op_write_register(in, reg, state->ReadDMEM(addr));
+  dspint_conditional_extend_accum(in, reg);
 }
 
 // LR $D, @M
 // 0000 0000 110d dddd
 // mmmm mmmm mmmm mmmm
 // Move value from data memory pointed by address M to register $D.
-void Interpreter::lr(const UDSPInstruction opc)
+void dspint_lr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 reg = opc & 0x1F;
-  const u16 addr = state.FetchInstruction();
-  const u16 val = state.ReadDMEM(addr);
+  const u16 addr = state->FetchInstruction();
+  const u16 val = state->ReadDMEM(addr);
 
-  OpWriteRegister(reg, val);
-  ConditionalExtendAccum(reg);
+  dspint_op_write_register(in, reg, val);
+  dspint_conditional_extend_accum(in, reg);
 }
 
 // SR @M, $S
 // 0000 0000 111s ssss
 // mmmm mmmm mmmm mmmm
 // Store value from register $S to a memory pointed by address M.
-void Interpreter::sr(const UDSPInstruction opc)
+void dspint_sr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
   const u8 reg = opc & 0x1F;
-  const u16 addr = state.FetchInstruction();
+  const u16 addr = state->FetchInstruction();
 
-  state.WriteDMEM(addr, OpReadRegister(reg));
+  state->WriteDMEM(addr, dspint_op_read_register(in, reg));
 }
 
 // SI @M, #I
@@ -85,177 +86,177 @@ void Interpreter::sr(const UDSPInstruction opc)
 // iiii iiii iiii iiii
 // Store 16-bit immediate value I to a memory location pointed by address
 // M (M is 8-bit value sign extended).
-void Interpreter::si(const UDSPInstruction opc)
+void dspint_si(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
-  auto& state = m_dsp_core.DSPState();
-  const u16 addr = static_cast<u16>(static_cast<s8>(opc));
-  const u16 imm = state.FetchInstruction();
+  SDSP* const state = &in->dsp_core->DSPState();
+  const u16 addr = (u16)((s8)opc);
+  const u16 imm = state->FetchInstruction();
 
-  state.WriteDMEM(addr, imm);
+  state->WriteDMEM(addr, imm);
 }
 
 // LRR $D, @$arS
 // 0001 1000 0ssd dddd
 // Move value from data memory pointed by addressing register $arS to register $D.
-void Interpreter::lrr(const UDSPInstruction opc)
+void dspint_lrr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 5) & 0x3;
   const u8 dreg = opc & 0x1f;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  const u16 val = state.ReadDMEM(OpReadRegister(sreg));
-  OpWriteRegister(dreg, val);
-  ConditionalExtendAccum(dreg);
+  const u16 val = state->ReadDMEM(dspint_op_read_register(in, sreg));
+  dspint_op_write_register(in, dreg, val);
+  dspint_conditional_extend_accum(in, dreg);
 }
 
 // LRRD $D, @$arS
 // 0001 1000 1ssd dddd
 // Move value from data memory pointed by addressing register $arS to register $D.
 // Decrement register $arS.
-void Interpreter::lrrd(const UDSPInstruction opc)
+void dspint_lrrd(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 5) & 0x3;
   const u8 dreg = opc & 0x1f;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  const u16 val = state.ReadDMEM(OpReadRegister(sreg));
-  OpWriteRegister(dreg, val);
-  ConditionalExtendAccum(dreg);
-  state.r.ar[sreg] = DecrementAddressRegister(sreg);
+  const u16 val = state->ReadDMEM(dspint_op_read_register(in, sreg));
+  dspint_op_write_register(in, dreg, val);
+  dspint_conditional_extend_accum(in, dreg);
+  state->r.ar[sreg] = dspint_decrement_address_register(in, sreg);
 }
 
 // LRRI $D, @$arS
 // 0001 1001 0ssd dddd
 // Move value from data memory pointed by addressing register $arS to register $D.
 // Increment register $arS.
-void Interpreter::lrri(const UDSPInstruction opc)
+void dspint_lrri(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 5) & 0x3;
   const u8 dreg = opc & 0x1f;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  const u16 val = state.ReadDMEM(OpReadRegister(sreg));
-  OpWriteRegister(dreg, val);
-  ConditionalExtendAccum(dreg);
-  state.r.ar[sreg] = IncrementAddressRegister(sreg);
+  const u16 val = state->ReadDMEM(dspint_op_read_register(in, sreg));
+  dspint_op_write_register(in, dreg, val);
+  dspint_conditional_extend_accum(in, dreg);
+  state->r.ar[sreg] = dspint_increment_address_register(in, sreg);
 }
 
 // LRRN $D, @$arS
 // 0001 1001 1ssd dddd
 // Move value from data memory pointed by addressing register $arS to register $D.
 // Add corresponding indexing register $ixS to register $arS.
-void Interpreter::lrrn(const UDSPInstruction opc)
+void dspint_lrrn(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 sreg = (opc >> 5) & 0x3;
   const u8 dreg = opc & 0x1f;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  const u16 val = state.ReadDMEM(OpReadRegister(sreg));
-  OpWriteRegister(dreg, val);
-  ConditionalExtendAccum(dreg);
-  state.r.ar[sreg] = IncreaseAddressRegister(sreg, static_cast<s16>(state.r.ix[sreg]));
+  const u16 val = state->ReadDMEM(dspint_op_read_register(in, sreg));
+  dspint_op_write_register(in, dreg, val);
+  dspint_conditional_extend_accum(in, dreg);
+  state->r.ar[sreg] = dspint_increase_address_register(in, sreg, (s16)state->r.ix[sreg]);
 }
 
 // SRR @$arD, $S
 // 0001 1010 0dds ssss
 // Store value from source register $S to a memory location pointed by
 // addressing register $arD.
-void Interpreter::srr(const UDSPInstruction opc)
+void dspint_srr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 5) & 0x3;
   const u8 sreg = opc & 0x1f;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[dreg], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[dreg], dspint_op_read_register(in, sreg));
 }
 
 // SRRD @$arD, $S
 // 0001 1010 1dds ssss
 // Store value from source register $S to a memory location pointed by
 // addressing register $arD. Decrement register $arD.
-void Interpreter::srrd(const UDSPInstruction opc)
+void dspint_srrd(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 5) & 0x3;
   const u8 sreg = opc & 0x1f;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[dreg], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[dreg], dspint_op_read_register(in, sreg));
 
-  state.r.ar[dreg] = DecrementAddressRegister(dreg);
+  state->r.ar[dreg] = dspint_decrement_address_register(in, dreg);
 }
 
 // SRRI @$arD, $S
 // 0001 1011 0dds ssss
 // Store value from source register $S to a memory location pointed by
 // addressing register $arD. Increment register $arD.
-void Interpreter::srri(const UDSPInstruction opc)
+void dspint_srri(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 5) & 0x3;
   const u8 sreg = opc & 0x1f;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[dreg], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[dreg], dspint_op_read_register(in, sreg));
 
-  state.r.ar[dreg] = IncrementAddressRegister(dreg);
+  state->r.ar[dreg] = dspint_increment_address_register(in, dreg);
 }
 
 // SRRN @$arD, $S
 // 0001 1011 1dds ssss
 // Store value from source register $S to a memory location pointed by
 // addressing register $arD. Add corresponding indexing register $ixD to register $arD.
-void Interpreter::srrn(const UDSPInstruction opc)
+void dspint_srrn(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u8 dreg = (opc >> 5) & 0x3;
   const u8 sreg = opc & 0x1f;
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.WriteDMEM(state.r.ar[dreg], OpReadRegister(sreg));
+  state->WriteDMEM(state->r.ar[dreg], dspint_op_read_register(in, sreg));
 
-  state.r.ar[dreg] = IncreaseAddressRegister(dreg, static_cast<s16>(state.r.ix[dreg]));
+  state->r.ar[dreg] = dspint_increase_address_register(in, dreg, (s16)state->r.ix[dreg]);
 }
 
 // ILRR $acD.m, @$arS
 // 0000 001d 0001 00ss
 // Move value from instruction memory pointed by addressing register
 // $arS to mid accumulator register $acD.m.
-void Interpreter::ilrr(const UDSPInstruction opc)
+void dspint_ilrr(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u16 reg = opc & 0x3;
   const u16 dreg = DSP_REG_ACM0 + ((opc >> 8) & 1);
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.r.ac[dreg - DSP_REG_ACM0].m = state.ReadIMEM(state.r.ar[reg]);
-  ConditionalExtendAccum(dreg);
+  state->r.ac[dreg - DSP_REG_ACM0].m = state->ReadIMEM(state->r.ar[reg]);
+  dspint_conditional_extend_accum(in, dreg);
 }
 
 // ILRRD $acD.m, @$arS
 // 0000 001d 0001 01ss
 // Move value from instruction memory pointed by addressing register
 // $arS to mid accumulator register $acD.m. Decrement addressing register $arS.
-void Interpreter::ilrrd(const UDSPInstruction opc)
+void dspint_ilrrd(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u16 reg = opc & 0x3;
   const u16 dreg = DSP_REG_ACM0 + ((opc >> 8) & 1);
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.r.ac[dreg - DSP_REG_ACM0].m = state.ReadIMEM(state.r.ar[reg]);
-  ConditionalExtendAccum(dreg);
-  state.r.ar[reg] = DecrementAddressRegister(reg);
+  state->r.ac[dreg - DSP_REG_ACM0].m = state->ReadIMEM(state->r.ar[reg]);
+  dspint_conditional_extend_accum(in, dreg);
+  state->r.ar[reg] = dspint_decrement_address_register(in, reg);
 }
 
 // ILRRI $acD.m, @$S
 // 0000 001d 0001 10ss
 // Move value from instruction memory pointed by addressing register
 // $arS to mid accumulator register $acD.m. Increment addressing register $arS.
-void Interpreter::ilrri(const UDSPInstruction opc)
+void dspint_ilrri(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u16 reg = opc & 0x3;
   const u16 dreg = DSP_REG_ACM0 + ((opc >> 8) & 1);
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.r.ac[dreg - DSP_REG_ACM0].m = state.ReadIMEM(state.r.ar[reg]);
-  ConditionalExtendAccum(dreg);
-  state.r.ar[reg] = IncrementAddressRegister(reg);
+  state->r.ac[dreg - DSP_REG_ACM0].m = state->ReadIMEM(state->r.ar[reg]);
+  dspint_conditional_extend_accum(in, dreg);
+  state->r.ar[reg] = dspint_increment_address_register(in, reg);
 }
 
 // ILRRN $acD.m, @$arS
@@ -263,14 +264,14 @@ void Interpreter::ilrri(const UDSPInstruction opc)
 // Move value from instruction memory pointed by addressing register
 // $arS to mid accumulator register $acD.m. Add corresponding indexing
 // register $ixS to addressing register $arS.
-void Interpreter::ilrrn(const UDSPInstruction opc)
+void dspint_ilrrn(dsp_interpreter_t* in, const UDSPInstruction opc)
 {
   const u16 reg = opc & 0x3;
   const u16 dreg = DSP_REG_ACM0 + ((opc >> 8) & 1);
-  auto& state = m_dsp_core.DSPState();
+  SDSP* const state = &in->dsp_core->DSPState();
 
-  state.r.ac[dreg - DSP_REG_ACM0].m = state.ReadIMEM(state.r.ar[reg]);
-  ConditionalExtendAccum(dreg);
-  state.r.ar[reg] = IncreaseAddressRegister(reg, static_cast<s16>(state.r.ix[reg]));
+  state->r.ac[dreg - DSP_REG_ACM0].m = state->ReadIMEM(state->r.ar[reg]);
+  dspint_conditional_extend_accum(in, dreg);
+  state->r.ar[reg] = dspint_increase_address_register(in, reg, (s16)state->r.ix[reg]);
 }
-}  // namespace DSP::Interpreter
+}  // namespace DSP
