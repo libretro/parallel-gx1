@@ -65,10 +65,7 @@ namespace VideoCommon
 {
 class CustomResourceManager;
 }  // namespace VideoCommon
-namespace VideoInterface
-{
-class VideoInterfaceManager;
-}
+typedef struct video_interface video_interface_t;
 
 namespace Core
 {
@@ -145,7 +142,7 @@ public:
 #endif
   vertex_shader_manager_t& GetVertexShaderManager() const;
   xf_state_t& GetXFState() const;
-  VideoInterface::VideoInterfaceManager& GetVideoInterface() const;
+  video_interface_t& GetVideoInterface() const;
   VideoCommon::CustomResourceManager& GetCustomResourceManager() const;
   VideoEvents& GetVideoEvents() const;
 

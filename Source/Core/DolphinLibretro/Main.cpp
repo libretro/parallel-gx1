@@ -302,7 +302,7 @@ void retro_get_system_av_info(retro_system_av_info* info)
     info->geometry.aspect_ratio *= 2.0;
 
   Core::System& system = Core::System::GetInstance();
-  double fps = system.GetVideoInterface().GetTargetRefreshRate();
+  double fps = vi_target_refresh_rate(&system.GetVideoInterface());
   if (fps <= 0.0)
     fps = (retro_get_region() == RETRO_REGION_NTSC) ? (60.0 / 1.001) : 50.0;
   // Before the game runs the console has no fields yet: a patch that changes how many it has
@@ -432,7 +432,7 @@ void retro_run(void)
 
     Libretro::g_emuthread_launched = true;
 
-    Libretro::g_core_refresh_rate = system.GetVideoInterface().GetTargetRefreshRate();
+    Libretro::g_core_refresh_rate = vi_target_refresh_rate(&system.GetVideoInterface());
     Libretro::s_refresh_rate_settled = false;
 
     // Expose GameCube and Wii memory maps to libretro
@@ -520,7 +520,7 @@ void retro_run(void)
   }
 
   // target refresh rate has changed - e.g. user has chosen 60 Hz for a PAL game
-  double new_rate = system.GetVideoInterface().GetTargetRefreshRate();
+  double new_rate = vi_target_refresh_rate(&system.GetVideoInterface());
 
   if (round(Libretro::g_core_refresh_rate * 1e6) != round(new_rate * 1e6))
   {

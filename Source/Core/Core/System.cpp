@@ -166,7 +166,14 @@ struct System::Impl
   IOS::HLE::USBScanner m_usb_scanner;
   vertex_shader_manager_t m_vertex_shader_manager{};
   xf_state_t m_xf_state_manager;
-  VideoInterface::VideoInterfaceManager m_video_interface;
+  struct OwnedVI
+  {
+    video_interface_t vi{};
+    explicit OwnedVI(System& system) { vi_construct(&vi, &system); }
+    ~OwnedVI() { vi_destroy(&vi); }
+    OwnedVI(const OwnedVI&) = delete;
+    OwnedVI& operator=(const OwnedVI&) = delete;
+  } m_video_interface;
   Interpreter m_interpreter;
   JitInterface m_jit_interface;
   VideoCommon::CustomResourceManager m_custom_resource_manager;
@@ -376,9 +383,9 @@ xf_state_t& System::GetXFState() const
   return m_impl->m_xf_state_manager;
 }
 
-VideoInterface::VideoInterfaceManager& System::GetVideoInterface() const
+video_interface_t& System::GetVideoInterface() const
 {
-  return m_impl->m_video_interface;
+  return m_impl->m_video_interface.vi;
 }
 
 VideoCommon::CustomResourceManager& System::GetCustomResourceManager() const

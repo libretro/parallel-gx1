@@ -33,15 +33,21 @@
 #include "VideoCommon/VideoConfig.h"
 #include "VideoCommon/VideoEvents.h"
 
-namespace VideoInterface
+using namespace VideoInterface;
+
+
+static void vi_update_refresh_rate(video_interface_t* vi);
+
+void vi_construct(video_interface_t* vi, Core::System* system)
 {
-VideoInterfaceManager::VideoInterfaceManager(Core::System& system) : m_system(system)
-{
+  vi->system = system;
+  vi->target_refresh_rate_denominator = 1;
+  vi->config_vi_oc_factor = 1.0f;
 }
 
-VideoInterfaceManager::~VideoInterfaceManager()
+void vi_destroy(video_interface_t* vi)
 {
-  Config::RemoveConfigChangedCallback(m_config_changed_callback_id);
+  Config::RemoveConfigChangedCallback(vi->config_changed_callback_id);
 }
 
 static const u32 CLOCK_FREQUENCIES[2] = {
@@ -51,412 +57,440 @@ static const u32 CLOCK_FREQUENCIES[2] = {
 
 static constexpr u32 NUM_HALF_LINES_FOR_SI_POLL = (7 * 2) + 1;  // this is how long an SI poll takes
 
-void VideoInterfaceManager::DoState(PointerWrap& p)
+void vi_do_state(video_interface_t* vi, PointerWrap& p)
 {
-  p.Do(m_vertical_timing_register);
-  p.Do(m_display_control_register);
-  p.Do(m_h_timing_0);
-  p.Do(m_h_timing_1);
-  p.Do(m_vblank_timing_odd);
-  p.Do(m_vblank_timing_even);
-  p.Do(m_burst_blanking_odd);
-  p.Do(m_burst_blanking_even);
-  p.Do(m_xfb_info_top);
-  p.Do(m_xfb_info_bottom);
-  p.Do(m_xfb_3d_info_top);
-  p.Do(m_xfb_3d_info_bottom);
-  p.DoArray(m_interrupt_register);
-  p.DoArray(m_latch_register);
-  p.Do(m_picture_configuration);
-  p.Do(m_horizontal_scaling);
-  p.DoArray(m_filter_coef_tables.Tables02);
-  p.DoArray(m_filter_coef_tables.Tables36);
-  p.Do(m_unknown_aa_register);
-  p.Do(m_clock);
-  p.Do(m_dtv_status);
-  p.Do(m_fb_width);
-  p.Do(m_border_hblank);
-  p.Do(m_target_refresh_rate);
-  p.Do(m_target_refresh_rate_numerator);
-  p.Do(m_target_refresh_rate_denominator);
-  p.Do(m_ticks_last_line_start);
-  p.Do(m_half_line_count);
-  p.Do(m_half_line_of_next_si_poll);
-  p.Do(m_even_field_first_hl);
-  p.Do(m_odd_field_first_hl);
-  p.Do(m_even_field_last_hl);
-  p.Do(m_odd_field_last_hl);
+  p.Do(vi->vertical_timing_register);
+  p.Do(vi->display_control_register);
+  p.Do(vi->h_timing_0);
+  p.Do(vi->h_timing_1);
+  p.Do(vi->vblank_timing_odd);
+  p.Do(vi->vblank_timing_even);
+  p.Do(vi->burst_blanking_odd);
+  p.Do(vi->burst_blanking_even);
+  p.Do(vi->xfb_info_top);
+  p.Do(vi->xfb_info_bottom);
+  p.Do(vi->xfb_3d_info_top);
+  p.Do(vi->xfb_3d_info_bottom);
+  p.DoArray(vi->interrupt_register);
+  p.DoArray(vi->latch_register);
+  p.Do(vi->picture_configuration);
+  p.Do(vi->horizontal_scaling);
+  p.DoArray(vi->filter_coef_tables.Tables02);
+  p.DoArray(vi->filter_coef_tables.Tables36);
+  p.Do(vi->unknown_aa_register);
+  p.Do(vi->clock);
+  p.Do(vi->dtv_status);
+  p.Do(vi->fb_width);
+  p.Do(vi->border_hblank);
+  p.Do(vi->target_refresh_rate);
+  p.Do(vi->target_refresh_rate_numerator);
+  p.Do(vi->target_refresh_rate_denominator);
+  p.Do(vi->ticks_last_line_start);
+  p.Do(vi->half_line_count);
+  p.Do(vi->half_line_of_next_si_poll);
+  p.Do(vi->even_field_first_hl);
+  p.Do(vi->odd_field_first_hl);
+  p.Do(vi->even_field_last_hl);
+  p.Do(vi->odd_field_last_hl);
   // A loaded state has the VI event on its very next half-line (PrepareForState), and the
   // refresh rate of this run's fields, not of the run it was made in.
   if (p.IsReadMode())
   {
-    m_half_line_clock_known = false;
-    UpdateRefreshRate();
+    vi->half_line_clock_known = false;
+    vi_update_refresh_rate(vi);
   }
 }
 
 // Executed after Init, before game boot
-void VideoInterfaceManager::Preset(bool _bNTSC)
+void vi_preset(video_interface_t* vi, bool _bNTSC)
 {
   // NOTE: Make sure all registers are set to the correct initial state. The
   //	variables are not going to start zeroed if another game has been run
   //	previously (and mutated everything).
 
-  m_vertical_timing_register.EQU = 6;
-  m_vertical_timing_register.ACV = 0;
+  vi->vertical_timing_register.EQU = 6;
+  vi->vertical_timing_register.ACV = 0;
 
-  m_display_control_register.ENB = 1;
-  m_display_control_register.RST = 0;
-  m_display_control_register.NIN = 0;
-  m_display_control_register.DLR = 0;
-  m_display_control_register.LE0 = 0;
-  m_display_control_register.LE1 = 0;
-  m_display_control_register.FMT = _bNTSC ? 0 : 1;
+  vi->display_control_register.ENB = 1;
+  vi->display_control_register.RST = 0;
+  vi->display_control_register.NIN = 0;
+  vi->display_control_register.DLR = 0;
+  vi->display_control_register.LE0 = 0;
+  vi->display_control_register.LE1 = 0;
+  vi->display_control_register.FMT = _bNTSC ? 0 : 1;
 
-  m_h_timing_0.HLW = 429;
-  m_h_timing_0.HCE = 105;
-  m_h_timing_0.HCS = 71;
-  m_h_timing_1.HSY = 64;
-  m_h_timing_1.HBE640 = 162;
-  m_h_timing_1.HBS640 = 373;
+  vi->h_timing_0.HLW = 429;
+  vi->h_timing_0.HCE = 105;
+  vi->h_timing_0.HCS = 71;
+  vi->h_timing_1.HSY = 64;
+  vi->h_timing_1.HBE640 = 162;
+  vi->h_timing_1.HBS640 = 373;
 
-  m_vblank_timing_odd.PRB = 502;
-  m_vblank_timing_odd.PSB = 5;
-  m_vblank_timing_even.PRB = 503;
-  m_vblank_timing_even.PSB = 4;
+  vi->vblank_timing_odd.PRB = 502;
+  vi->vblank_timing_odd.PSB = 5;
+  vi->vblank_timing_even.PRB = 503;
+  vi->vblank_timing_even.PSB = 4;
 
-  m_burst_blanking_odd.BS0 = 12;
-  m_burst_blanking_odd.BE0 = 520;
-  m_burst_blanking_odd.BS2 = 12;
-  m_burst_blanking_odd.BE2 = 520;
-  m_burst_blanking_even.BS0 = 13;
-  m_burst_blanking_even.BE0 = 519;
-  m_burst_blanking_even.BS2 = 13;
-  m_burst_blanking_even.BE2 = 519;
+  vi->burst_blanking_odd.BS0 = 12;
+  vi->burst_blanking_odd.BE0 = 520;
+  vi->burst_blanking_odd.BS2 = 12;
+  vi->burst_blanking_odd.BE2 = 520;
+  vi->burst_blanking_even.BS0 = 13;
+  vi->burst_blanking_even.BE0 = 519;
+  vi->burst_blanking_even.BS2 = 13;
+  vi->burst_blanking_even.BE2 = 519;
 
-  m_xfb_info_top.Hex = 0;
-  m_xfb_info_bottom.Hex = 0;
-  m_xfb_3d_info_top.Hex = 0;
-  m_xfb_3d_info_bottom.Hex = 0;
+  vi->xfb_info_top.Hex = 0;
+  vi->xfb_info_bottom.Hex = 0;
+  vi->xfb_3d_info_top.Hex = 0;
+  vi->xfb_3d_info_bottom.Hex = 0;
 
-  m_interrupt_register[0].HCT = 430;
-  m_interrupt_register[0].VCT = 263;
-  m_interrupt_register[0].IR_MASK = 1;
-  m_interrupt_register[0].IR_INT = 0;
-  m_interrupt_register[1].HCT = 1;
-  m_interrupt_register[1].VCT = 1;
-  m_interrupt_register[1].IR_MASK = 1;
-  m_interrupt_register[1].IR_INT = 0;
-  m_interrupt_register[2].Hex = 0;
-  m_interrupt_register[3].Hex = 0;
+  vi->interrupt_register[0].HCT = 430;
+  vi->interrupt_register[0].VCT = 263;
+  vi->interrupt_register[0].IR_MASK = 1;
+  vi->interrupt_register[0].IR_INT = 0;
+  vi->interrupt_register[1].HCT = 1;
+  vi->interrupt_register[1].VCT = 1;
+  vi->interrupt_register[1].IR_MASK = 1;
+  vi->interrupt_register[1].IR_INT = 0;
+  vi->interrupt_register[2].Hex = 0;
+  vi->interrupt_register[3].Hex = 0;
 
-  memset(static_cast<void*>(m_latch_register), 0, sizeof(m_latch_register));
+  memset(static_cast<void*>(vi->latch_register), 0, sizeof(vi->latch_register));
 
-  m_picture_configuration.STD = 40;
-  m_picture_configuration.WPL = 40;
+  vi->picture_configuration.STD = 40;
+  vi->picture_configuration.WPL = 40;
 
-  m_horizontal_scaling.Hex = 0;
-  m_filter_coef_tables = {};
-  m_unknown_aa_register = 0;
+  vi->horizontal_scaling.Hex = 0;
+  vi->filter_coef_tables = {};
+  vi->unknown_aa_register = 0;
 
   DiscIO::Region region = SConfig::GetInstance().m_region;
 
   // 54MHz, capable of progressive scan
-  m_clock = DiscIO::IsNTSC(region);
+  vi->clock = DiscIO::IsNTSC(region);
 
   // Say component cable is plugged
-  m_dtv_status.component_plugged = Config::Get(Config::SYSCONF_PROGRESSIVE_SCAN);
+  vi->dtv_status.component_plugged = Config::Get(Config::SYSCONF_PROGRESSIVE_SCAN);
 
   // Triforce IPL requires the DTV NTSC-J flag to be set.
-  m_dtv_status.ntsc_j = m_system.IsTriforce() || region == DiscIO::Region::NTSC_J;
+  vi->dtv_status.ntsc_j = vi->system->IsTriforce() || region == DiscIO::Region::NTSC_J;
 
-  m_fb_width.Hex = 0;
-  m_border_hblank.Hex = 0;
+  vi->fb_width.Hex = 0;
+  vi->border_hblank.Hex = 0;
 
-  m_ticks_last_line_start = 0;
-  m_half_line_count = 0;
-  m_half_line_of_next_si_poll = NUM_HALF_LINES_FOR_SI_POLL;  // first sampling starts at vsync
-  m_half_line_clock_known = false;
+  vi->ticks_last_line_start = 0;
+  vi->half_line_count = 0;
+  vi->half_line_of_next_si_poll = NUM_HALF_LINES_FOR_SI_POLL;  // first sampling starts at vsync
+  vi->half_line_clock_known = false;
 
-  UpdateParameters();
+  vi_update_parameters(vi);
 }
 
-void VideoInterfaceManager::Init()
-{
-  Preset(true);
+static void vi_refresh_config(video_interface_t* vi);
 
-  m_config_changed_callback_id = Config::AddConfigChangedCallback(
-      [](void* user) { static_cast<VideoInterfaceManager*>(user)->RefreshConfig(); }, this);
-  RefreshConfig();
+static void vi_config_changed(void* user)
+{
+  vi_refresh_config((video_interface_t*)user);
 }
 
-void VideoInterfaceManager::RefreshConfig()
+void vi_init(video_interface_t* vi)
 {
-  m_config_early_xfb_output = Config::Get(Config::GFX_HACK_EARLY_XFB_OUTPUT);
-  m_config_force_progressive = Config::Get(Config::GFX_HACK_FORCE_PROGRESSIVE);
-  m_config_background_input = Config::Get(Config::MAIN_INPUT_BACKGROUND_INPUT);
-  m_config_lock_cursor = Config::Get(Config::MAIN_LOCK_CURSOR);
-  m_config_vi_oc_factor =
+  vi_preset(vi, true);
+
+  vi->config_changed_callback_id = Config::AddConfigChangedCallback(vi_config_changed, vi);
+  vi_refresh_config(vi);
+}
+
+static void vi_refresh_config(video_interface_t* vi)
+{
+  vi->config_early_xfb_output = Config::Get(Config::GFX_HACK_EARLY_XFB_OUTPUT);
+  vi->config_force_progressive = Config::Get(Config::GFX_HACK_FORCE_PROGRESSIVE);
+  vi->config_background_input = Config::Get(Config::MAIN_INPUT_BACKGROUND_INPUT);
+  vi->config_lock_cursor = Config::Get(Config::MAIN_LOCK_CURSOR);
+  vi->config_vi_oc_factor =
       Config::Get(Config::MAIN_VI_OVERCLOCK_ENABLE) ? Config::Get(Config::MAIN_VI_OVERCLOCK) : 1.0f;
-  UpdateRefreshRate();
+  vi_update_refresh_rate(vi);
 }
 
-void VideoInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+/* A timing register written: the half-line count and its event made right for it */
+static void vi_timing_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
 {
-  struct MappedVar
-  {
-    u32 addr;
-    u16* ptr;
-  };
+  video_interface_t* const vi = &system.GetVideoInterface();
+  vi_sync(vi);
+  *(u16*)ctx = val;
+  vi_update_parameters(vi);
+  vi_reschedule(vi);
+}
 
-  const MappedVar directly_mapped_vars[42] = {
-      {VI_VERTICAL_TIMING, &m_vertical_timing_register.Hex},
-      {VI_HORIZONTAL_TIMING_0_HI, &m_h_timing_0.Hi},
-      {VI_HORIZONTAL_TIMING_0_LO, &m_h_timing_0.Lo},
-      {VI_HORIZONTAL_TIMING_1_HI, &m_h_timing_1.Hi},
-      {VI_HORIZONTAL_TIMING_1_LO, &m_h_timing_1.Lo},
-      {VI_VBLANK_TIMING_ODD_HI, &m_vblank_timing_odd.Hi},
-      {VI_VBLANK_TIMING_ODD_LO, &m_vblank_timing_odd.Lo},
-      {VI_VBLANK_TIMING_EVEN_HI, &m_vblank_timing_even.Hi},
-      {VI_VBLANK_TIMING_EVEN_LO, &m_vblank_timing_even.Lo},
-      {VI_BURST_BLANKING_ODD_HI, &m_burst_blanking_odd.Hi},
-      {VI_BURST_BLANKING_ODD_LO, &m_burst_blanking_odd.Lo},
-      {VI_BURST_BLANKING_EVEN_HI, &m_burst_blanking_even.Hi},
-      {VI_BURST_BLANKING_EVEN_LO, &m_burst_blanking_even.Lo},
-      {VI_FB_LEFT_TOP_LO, &m_xfb_info_top.Lo},
-      {VI_FB_RIGHT_TOP_LO, &m_xfb_3d_info_top.Lo},
-      {VI_FB_LEFT_BOTTOM_LO, &m_xfb_info_bottom.Lo},
-      {VI_FB_RIGHT_BOTTOM_LO, &m_xfb_3d_info_bottom.Lo},
-      {VI_DISPLAY_LATCH_0_HI, &m_latch_register[0].Hi},
-      {VI_DISPLAY_LATCH_0_LO, &m_latch_register[0].Lo},
-      {VI_DISPLAY_LATCH_1_HI, &m_latch_register[1].Hi},
-      {VI_DISPLAY_LATCH_1_LO, &m_latch_register[1].Lo},
-      {VI_HSCALEW, &m_picture_configuration.Hex},
-      {VI_HSCALER, &m_horizontal_scaling.Hex},
-      {VI_FILTER_COEF_0_HI, &m_filter_coef_tables.Tables02[0].Hi},
-      {VI_FILTER_COEF_0_LO, &m_filter_coef_tables.Tables02[0].Lo},
-      {VI_FILTER_COEF_1_HI, &m_filter_coef_tables.Tables02[1].Hi},
-      {VI_FILTER_COEF_1_LO, &m_filter_coef_tables.Tables02[1].Lo},
-      {VI_FILTER_COEF_2_HI, &m_filter_coef_tables.Tables02[2].Hi},
-      {VI_FILTER_COEF_2_LO, &m_filter_coef_tables.Tables02[2].Lo},
-      {VI_FILTER_COEF_3_HI, &m_filter_coef_tables.Tables36[0].Hi},
-      {VI_FILTER_COEF_3_LO, &m_filter_coef_tables.Tables36[0].Lo},
-      {VI_FILTER_COEF_4_HI, &m_filter_coef_tables.Tables36[1].Hi},
-      {VI_FILTER_COEF_4_LO, &m_filter_coef_tables.Tables36[1].Lo},
-      {VI_FILTER_COEF_5_HI, &m_filter_coef_tables.Tables36[2].Hi},
-      {VI_FILTER_COEF_5_LO, &m_filter_coef_tables.Tables36[2].Lo},
-      {VI_FILTER_COEF_6_HI, &m_filter_coef_tables.Tables36[3].Hi},
-      {VI_FILTER_COEF_6_LO, &m_filter_coef_tables.Tables36[3].Lo},
-      {VI_CLOCK, &m_clock},
-      {VI_DTV_STATUS, &m_dtv_status.Hex},
-      {VI_FBWIDTH, &m_fb_width.Hex},
-      {VI_BORDER_BLANK_END, &m_border_hblank.Lo},
-      {VI_BORDER_BLANK_START, &m_border_hblank.Hi},
-  };
+/* An interrupt's horizontal count, which picks the half-line it is raised on */
+static void vi_interrupt_lo_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  video_interface_t* const vi = &system.GetVideoInterface();
+  vi_sync(vi);
+  *(u16*)ctx = val;
+  vi_reschedule(vi);
+}
 
-  // Declare all the boilerplate direct MMIOs.
-  for (const MappedVar& mapped_var : directly_mapped_vars)
+/* An interrupt's vertical count and enable */
+static void vi_interrupt_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  video_interface_t* const vi = &system.GetVideoInterface();
+  vi_sync(vi);
+  *(u16*)ctx = val;
+  vi_update_interrupts(vi);
+  vi_reschedule(vi);
+}
+
+/* An XFB's high half: CLRPOFF clears POFF */
+static void vi_xfb_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  UVIFBInfoRegister* const xfb = (UVIFBInfoRegister*)ctx;
+  xfb->Hi = val;
+  if (xfb->CLRPOFF)
+    xfb->POFF = 0;
+}
+
+static u16 vi_vertical_beam_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  video_interface_t* const vi = &system.GetVideoInterface();
+  vi_sync(vi);
+  return 1 + (vi->half_line_count) / 2;
+}
+
+static void vi_vertical_beam_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  WARN_LOG(VIDEOINTERFACE,
+           "Changing vertical beam position to %#06x - not documented or implemented yet",
+           (unsigned)val);
+}
+
+static u16 vi_horizontal_beam_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  video_interface_t* const vi = &system.GetVideoInterface();
+  u16 value;
+  u16 most;
+  vi_sync(vi);
+  value = (u16)(1 + vi->h_timing_0.HLW *
+                        (system.GetCoreTiming().GetTicks() - vi->ticks_last_line_start) /
+                        (vi_ticks_per_half_line(vi)));
+  most = (u16)(vi->h_timing_0.HLW * 2);
+  if (value < 1)
+    return 1;
+  return value > most ? most : value;
+}
+
+static void vi_horizontal_beam_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  WARN_LOG(VIDEOINTERFACE,
+           "Changing horizontal beam position to %#06x - not documented or implemented yet",
+           (unsigned)val);
+}
+
+static u16 vi_unk_aa_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  return system.GetVideoInterface().unknown_aa_register >> 16;
+}
+
+static void vi_unk_aa_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  video_interface_t* const vi = &system.GetVideoInterface();
+  vi->unknown_aa_register = (vi->unknown_aa_register & 0x0000FFFF) | ((u32)val << 16);
+  WARN_LOG(VIDEOINTERFACE, "Writing to the unknown AA register (hi)");
+}
+
+static u16 vi_unk_aa_lo_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  return system.GetVideoInterface().unknown_aa_register & 0xFFFF;
+}
+
+static void vi_unk_aa_lo_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  video_interface_t* const vi = &system.GetVideoInterface();
+  vi->unknown_aa_register = (vi->unknown_aa_register & 0xFFFF0000) | val;
+  WARN_LOG(VIDEOINTERFACE, "Writing to the unknown AA register (lo)");
+}
+
+/* Only some bits are written, and a reset asked for clears the interrupts */
+static void vi_control_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  video_interface_t* const vi = &system.GetVideoInterface();
+  UVIDisplayControlRegister tmpConfig(val);
+  vi_sync(vi);
+
+  vi->display_control_register.ENB = tmpConfig.ENB;
+  vi->display_control_register.NIN = tmpConfig.NIN;
+  vi->display_control_register.DLR = tmpConfig.DLR;
+  vi->display_control_register.LE0 = tmpConfig.LE0;
+  vi->display_control_register.LE1 = tmpConfig.LE1;
+  vi->display_control_register.FMT = tmpConfig.FMT;
+
+  if (tmpConfig.RST)
   {
-    mmio->Register(base | mapped_var.addr, MMIO::DirectRead<u16>(mapped_var.ptr),
-                   MMIO::DirectWrite<u16>(mapped_var.ptr));
+    // shuffle2 clear all data, reset to default vals, and enter idle mode
+    vi->display_control_register.RST = 0;
+    memset((void*)vi->interrupt_register, 0, sizeof(vi->interrupt_register));
+    vi_update_interrupts(vi);
   }
 
-  const MappedVar update_params_on_read_vars[8] = {
-      {VI_VERTICAL_TIMING, &m_vertical_timing_register.Hex},
-      {VI_HORIZONTAL_TIMING_0_HI, &m_h_timing_0.Hi},
-      {VI_HORIZONTAL_TIMING_0_LO, &m_h_timing_0.Lo},
-      {VI_VBLANK_TIMING_ODD_HI, &m_vblank_timing_odd.Hi},
-      {VI_VBLANK_TIMING_ODD_LO, &m_vblank_timing_odd.Lo},
-      {VI_VBLANK_TIMING_EVEN_HI, &m_vblank_timing_even.Hi},
-      {VI_VBLANK_TIMING_EVEN_LO, &m_vblank_timing_even.Lo},
-      {VI_CLOCK, &m_clock},
+  vi_update_parameters(vi);
+  vi_reschedule(vi);
+}
+
+typedef struct vi_mapped_var
+{
+  u32 addr;
+  u16* ptr;
+} vi_mapped_var_t;
+
+void vi_register_mmio(video_interface_t* vi, MMIO::Mapping* mmio, u32 base)
+{
+  typedef vi_mapped_var_t MappedVar;
+  const MappedVar directly_mapped_vars[42] = {
+      {VI_VERTICAL_TIMING, &vi->vertical_timing_register.Hex},
+      {VI_HORIZONTAL_TIMING_0_HI, &vi->h_timing_0.Hi},
+      {VI_HORIZONTAL_TIMING_0_LO, &vi->h_timing_0.Lo},
+      {VI_HORIZONTAL_TIMING_1_HI, &vi->h_timing_1.Hi},
+      {VI_HORIZONTAL_TIMING_1_LO, &vi->h_timing_1.Lo},
+      {VI_VBLANK_TIMING_ODD_HI, &vi->vblank_timing_odd.Hi},
+      {VI_VBLANK_TIMING_ODD_LO, &vi->vblank_timing_odd.Lo},
+      {VI_VBLANK_TIMING_EVEN_HI, &vi->vblank_timing_even.Hi},
+      {VI_VBLANK_TIMING_EVEN_LO, &vi->vblank_timing_even.Lo},
+      {VI_BURST_BLANKING_ODD_HI, &vi->burst_blanking_odd.Hi},
+      {VI_BURST_BLANKING_ODD_LO, &vi->burst_blanking_odd.Lo},
+      {VI_BURST_BLANKING_EVEN_HI, &vi->burst_blanking_even.Hi},
+      {VI_BURST_BLANKING_EVEN_LO, &vi->burst_blanking_even.Lo},
+      {VI_FB_LEFT_TOP_LO, &vi->xfb_info_top.Lo},
+      {VI_FB_RIGHT_TOP_LO, &vi->xfb_3d_info_top.Lo},
+      {VI_FB_LEFT_BOTTOM_LO, &vi->xfb_info_bottom.Lo},
+      {VI_FB_RIGHT_BOTTOM_LO, &vi->xfb_3d_info_bottom.Lo},
+      {VI_DISPLAY_LATCH_0_HI, &vi->latch_register[0].Hi},
+      {VI_DISPLAY_LATCH_0_LO, &vi->latch_register[0].Lo},
+      {VI_DISPLAY_LATCH_1_HI, &vi->latch_register[1].Hi},
+      {VI_DISPLAY_LATCH_1_LO, &vi->latch_register[1].Lo},
+      {VI_HSCALEW, &vi->picture_configuration.Hex},
+      {VI_HSCALER, &vi->horizontal_scaling.Hex},
+      {VI_FILTER_COEF_0_HI, &vi->filter_coef_tables.Tables02[0].Hi},
+      {VI_FILTER_COEF_0_LO, &vi->filter_coef_tables.Tables02[0].Lo},
+      {VI_FILTER_COEF_1_HI, &vi->filter_coef_tables.Tables02[1].Hi},
+      {VI_FILTER_COEF_1_LO, &vi->filter_coef_tables.Tables02[1].Lo},
+      {VI_FILTER_COEF_2_HI, &vi->filter_coef_tables.Tables02[2].Hi},
+      {VI_FILTER_COEF_2_LO, &vi->filter_coef_tables.Tables02[2].Lo},
+      {VI_FILTER_COEF_3_HI, &vi->filter_coef_tables.Tables36[0].Hi},
+      {VI_FILTER_COEF_3_LO, &vi->filter_coef_tables.Tables36[0].Lo},
+      {VI_FILTER_COEF_4_HI, &vi->filter_coef_tables.Tables36[1].Hi},
+      {VI_FILTER_COEF_4_LO, &vi->filter_coef_tables.Tables36[1].Lo},
+      {VI_FILTER_COEF_5_HI, &vi->filter_coef_tables.Tables36[2].Hi},
+      {VI_FILTER_COEF_5_LO, &vi->filter_coef_tables.Tables36[2].Lo},
+      {VI_FILTER_COEF_6_HI, &vi->filter_coef_tables.Tables36[3].Hi},
+      {VI_FILTER_COEF_6_LO, &vi->filter_coef_tables.Tables36[3].Lo},
+      {VI_CLOCK, &vi->clock},
+      {VI_DTV_STATUS, &vi->dtv_status.Hex},
+      {VI_FBWIDTH, &vi->fb_width.Hex},
+      {VI_BORDER_BLANK_END, &vi->border_hblank.Lo},
+      {VI_BORDER_BLANK_START, &vi->border_hblank.Hi},
   };
 
-  // Declare all the MMIOs that update timing params.
-  for (const MappedVar& mapped_var : update_params_on_read_vars)
+  const MappedVar update_params_on_read_vars[8] = {
+      {VI_VERTICAL_TIMING, &vi->vertical_timing_register.Hex},
+      {VI_HORIZONTAL_TIMING_0_HI, &vi->h_timing_0.Hi},
+      {VI_HORIZONTAL_TIMING_0_LO, &vi->h_timing_0.Lo},
+      {VI_VBLANK_TIMING_ODD_HI, &vi->vblank_timing_odd.Hi},
+      {VI_VBLANK_TIMING_ODD_LO, &vi->vblank_timing_odd.Lo},
+      {VI_VBLANK_TIMING_EVEN_HI, &vi->vblank_timing_even.Hi},
+      {VI_VBLANK_TIMING_EVEN_LO, &vi->vblank_timing_even.Lo},
+      {VI_CLOCK, &vi->clock},
+  };
+
+  const MappedVar interrupt_lo[4] = {
+      {VI_PRERETRACE_LO, &vi->interrupt_register[0].Lo},
+      {VI_POSTRETRACE_LO, &vi->interrupt_register[1].Lo},
+      {VI_DISPLAY_INTERRUPT_2_LO, &vi->interrupt_register[2].Lo},
+      {VI_DISPLAY_INTERRUPT_3_LO, &vi->interrupt_register[3].Lo},
+  };
+
+
+  const MappedVar interrupt_hi[4] = {
+      {VI_PRERETRACE_HI, &vi->interrupt_register[0].Hi},
+      {VI_POSTRETRACE_HI, &vi->interrupt_register[1].Hi},
+      {VI_DISPLAY_INTERRUPT_2_HI, &vi->interrupt_register[2].Hi},
+      {VI_DISPLAY_INTERRUPT_3_HI, &vi->interrupt_register[3].Hi},
+  };
+  const struct
   {
-    mmio->Register(base | mapped_var.addr, MMIO::DirectRead<u16>(mapped_var.ptr),
-                   MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t ctx, u32, u16 val) {
-                     u16* const ptr = reinterpret_cast<u16*>(ctx);
-                     auto& vi = system.GetVideoInterface();
-                     vi.Sync();
-                     *ptr = val;
-                     vi.UpdateParameters();
-                     vi.Reschedule();
-                   }, reinterpret_cast<uintptr_t>(mapped_var.ptr)));
+    u32 addr;
+    UVIFBInfoRegister* xfb;
+  } xfb_hi[4] = {
+      {VI_FB_LEFT_TOP_HI, &vi->xfb_info_top},
+      {VI_FB_LEFT_BOTTOM_HI, &vi->xfb_info_bottom},
+      {VI_FB_RIGHT_TOP_HI, &vi->xfb_3d_info_top},
+      {VI_FB_RIGHT_BOTTOM_HI, &vi->xfb_3d_info_bottom},
+  };
+  size_t n;
+  u32 i;
+
+  // Declare all the boilerplate direct MMIOs.
+  for (n = 0; n < sizeof(directly_mapped_vars) / sizeof(directly_mapped_vars[0]); n++)
+  {
+    mmio->Register(base | directly_mapped_vars[n].addr,
+                   MMIO::DirectRead<u16>(directly_mapped_vars[n].ptr),
+                   MMIO::DirectWrite<u16>(directly_mapped_vars[n].ptr));
+  }
+
+  // Declare all the MMIOs that update timing params.
+  for (n = 0; n < sizeof(update_params_on_read_vars) / sizeof(update_params_on_read_vars[0]); n++)
+  {
+    u16* const ptr = update_params_on_read_vars[n].ptr;
+    mmio->Register(base | update_params_on_read_vars[n].addr, MMIO::DirectRead<u16>(ptr),
+                   MMIO::ComplexWrite<u16>(vi_timing_write, (uintptr_t)ptr));
   }
 
   // An interrupt's horizontal count picks the half-line it is raised on.
+  for (n = 0; n < 4; n++)
   {
-    const MappedVar interrupt_lo[4] = {
-        {VI_PRERETRACE_LO, &m_interrupt_register[0].Lo},
-        {VI_POSTRETRACE_LO, &m_interrupt_register[1].Lo},
-        {VI_DISPLAY_INTERRUPT_2_LO, &m_interrupt_register[2].Lo},
-        {VI_DISPLAY_INTERRUPT_3_LO, &m_interrupt_register[3].Lo},
-    };
-    for (const MappedVar& mapped_var : interrupt_lo)
-    {
-      mmio->Register(base | mapped_var.addr, MMIO::DirectRead<u16>(mapped_var.ptr),
-                     MMIO::ComplexWrite<u16>(
-                         [](Core::System& system, uintptr_t ctx, u32, u16 val) {
-                           auto& vi = system.GetVideoInterface();
-                           vi.Sync();
-                           *reinterpret_cast<u16*>(ctx) = val;
-                           vi.Reschedule();
-                         },
-                         reinterpret_cast<uintptr_t>(mapped_var.ptr)));
-    }
+    u16* const ptr = interrupt_lo[n].ptr;
+    mmio->Register(base | interrupt_lo[n].addr, MMIO::DirectRead<u16>(ptr),
+                   MMIO::ComplexWrite<u16>(vi_interrupt_lo_write, (uintptr_t)ptr));
   }
 
   // XFB related MMIOs that require special handling on writes.
-  mmio->Register(base | VI_FB_LEFT_TOP_HI, MMIO::DirectRead<u16>(&m_xfb_info_top.Hi),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.m_xfb_info_top.Hi = val;
-                   if (vi.m_xfb_info_top.CLRPOFF)
-                     vi.m_xfb_info_top.POFF = 0;
-                 }));
-  mmio->Register(base | VI_FB_LEFT_BOTTOM_HI, MMIO::DirectRead<u16>(&m_xfb_info_bottom.Hi),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.m_xfb_info_bottom.Hi = val;
-                   if (vi.m_xfb_info_bottom.CLRPOFF)
-                     vi.m_xfb_info_bottom.POFF = 0;
-                 }));
-  mmio->Register(base | VI_FB_RIGHT_TOP_HI, MMIO::DirectRead<u16>(&m_xfb_3d_info_top.Hi),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.m_xfb_3d_info_top.Hi = val;
-                   if (vi.m_xfb_3d_info_top.CLRPOFF)
-                     vi.m_xfb_3d_info_top.POFF = 0;
-                 }));
-  mmio->Register(base | VI_FB_RIGHT_BOTTOM_HI, MMIO::DirectRead<u16>(&m_xfb_3d_info_bottom.Hi),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.m_xfb_3d_info_bottom.Hi = val;
-                   if (vi.m_xfb_3d_info_bottom.CLRPOFF)
-                     vi.m_xfb_3d_info_bottom.POFF = 0;
-                 }));
+  for (n = 0; n < 4; n++)
+  {
+    mmio->Register(base | xfb_hi[n].addr, MMIO::DirectRead<u16>(&xfb_hi[n].xfb->Hi),
+                   MMIO::ComplexWrite<u16>(vi_xfb_hi_write, (uintptr_t)xfb_hi[n].xfb));
+  }
 
   // MMIOs with unimplemented writes that trigger warnings.
-  mmio->Register(
-      base | VI_VERTICAL_BEAM_POSITION,
-      MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t, u32) -> u16 {
-        auto& vi = system.GetVideoInterface();
-        vi.Sync();
-        return 1 + (vi.m_half_line_count) / 2;
-      }),
-      MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-        WARN_LOG(VIDEOINTERFACE,
-                 "Changing vertical beam position to %#06x - not documented or implemented yet",
-                 (unsigned)val);
-      }));
-  mmio->Register(
-      base | VI_HORIZONTAL_BEAM_POSITION,
-      MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t, u32) -> u16 {
-        auto& vi = system.GetVideoInterface();
-        vi.Sync();
-        u16 value = static_cast<u16>(
-            1 + vi.m_h_timing_0.HLW *
-                    (system.GetCoreTiming().GetTicks() - vi.m_ticks_last_line_start) /
-                    (vi.GetTicksPerHalfLine()));
-        return std::clamp<u16>(value, 1, vi.m_h_timing_0.HLW * 2);
-      }),
-      MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-        WARN_LOG(VIDEOINTERFACE,
-                 "Changing horizontal beam position to %#06x - not documented or implemented yet",
-                 (unsigned)val);
-      }));
+  mmio->Register(base | VI_VERTICAL_BEAM_POSITION, MMIO::ComplexRead<u16>(vi_vertical_beam_read),
+                 MMIO::ComplexWrite<u16>(vi_vertical_beam_write));
+  mmio->Register(base | VI_HORIZONTAL_BEAM_POSITION,
+                 MMIO::ComplexRead<u16>(vi_horizontal_beam_read),
+                 MMIO::ComplexWrite<u16>(vi_horizontal_beam_write));
 
   // The following MMIOs are interrupts related and update interrupt status
   // on writes.
-  mmio->Register(base | VI_PRERETRACE_HI, MMIO::DirectRead<u16>(&m_interrupt_register[0].Hi),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.Sync();
-                   vi.m_interrupt_register[0].Hi = val;
-                   vi.UpdateInterrupts();
-                   vi.Reschedule();
-                 }));
-  mmio->Register(base | VI_POSTRETRACE_HI, MMIO::DirectRead<u16>(&m_interrupt_register[1].Hi),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.Sync();
-                   vi.m_interrupt_register[1].Hi = val;
-                   vi.UpdateInterrupts();
-                   vi.Reschedule();
-                 }));
-  mmio->Register(base | VI_DISPLAY_INTERRUPT_2_HI,
-                 MMIO::DirectRead<u16>(&m_interrupt_register[2].Hi),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.Sync();
-                   vi.m_interrupt_register[2].Hi = val;
-                   vi.UpdateInterrupts();
-                   vi.Reschedule();
-                 }));
-  mmio->Register(base | VI_DISPLAY_INTERRUPT_3_HI,
-                 MMIO::DirectRead<u16>(&m_interrupt_register[3].Hi),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.Sync();
-                   vi.m_interrupt_register[3].Hi = val;
-                   vi.UpdateInterrupts();
-                   vi.Reschedule();
-                 }));
+  for (n = 0; n < 4; n++)
+  {
+    u16* const ptr = interrupt_hi[n].ptr;
+    mmio->Register(base | interrupt_hi[n].addr, MMIO::DirectRead<u16>(ptr),
+                   MMIO::ComplexWrite<u16>(vi_interrupt_hi_write, (uintptr_t)ptr));
+  }
 
   // Unknown anti-aliasing related MMIO register: puts a warning on log and
   // needs to shift/mask when reading/writing.
-  mmio->Register(base | VI_UNK_AA_REG_HI, MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t, u32) -> u16 {
-                   auto& vi = system.GetVideoInterface();
-                   return vi.m_unknown_aa_register >> 16;
-                 }),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.m_unknown_aa_register =
-                       (vi.m_unknown_aa_register & 0x0000FFFF) | ((u32)val << 16);
-                   WARN_LOG(VIDEOINTERFACE, "Writing to the unknown AA register (hi)");
-                 }));
-  mmio->Register(base | VI_UNK_AA_REG_LO, MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t, u32) -> u16 {
-                   auto& vi = system.GetVideoInterface();
-                   return vi.m_unknown_aa_register & 0xFFFF;
-                 }),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.m_unknown_aa_register = (vi.m_unknown_aa_register & 0xFFFF0000) | val;
-                   WARN_LOG(VIDEOINTERFACE, "Writing to the unknown AA register (lo)");
-                 }));
+  mmio->Register(base | VI_UNK_AA_REG_HI, MMIO::ComplexRead<u16>(vi_unk_aa_hi_read),
+                 MMIO::ComplexWrite<u16>(vi_unk_aa_hi_write));
+  mmio->Register(base | VI_UNK_AA_REG_LO, MMIO::ComplexRead<u16>(vi_unk_aa_lo_read),
+                 MMIO::ComplexWrite<u16>(vi_unk_aa_lo_write));
 
   // Control register writes only updates some select bits, and additional
   // processing needs to be done if a reset is requested.
-  mmio->Register(base | VI_CONTROL_REGISTER, MMIO::DirectRead<u16>(&m_display_control_register.Hex),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& vi = system.GetVideoInterface();
-                   vi.Sync();
-
-                   UVIDisplayControlRegister tmpConfig(val);
-                   vi.m_display_control_register.ENB = tmpConfig.ENB;
-                   vi.m_display_control_register.NIN = tmpConfig.NIN;
-                   vi.m_display_control_register.DLR = tmpConfig.DLR;
-                   vi.m_display_control_register.LE0 = tmpConfig.LE0;
-                   vi.m_display_control_register.LE1 = tmpConfig.LE1;
-                   vi.m_display_control_register.FMT = tmpConfig.FMT;
-
-                   if (tmpConfig.RST)
-                   {
-                     // shuffle2 clear all data, reset to default vals, and enter idle mode
-                     vi.m_display_control_register.RST = 0;
-                     memset(static_cast<void*>(vi.m_interrupt_register), 0,
-                            sizeof(vi.m_interrupt_register));
-                     vi.UpdateInterrupts();
-                   }
-
-                   vi.UpdateParameters();
-                   vi.Reschedule();
-                 }));
+  mmio->Register(base | VI_CONTROL_REGISTER,
+                 MMIO::DirectRead<u16>(&vi->display_control_register.Hex),
+                 MMIO::ComplexWrite<u16>(vi_control_write));
 
   // Map 8 bit reads (not writes) to 16 bit reads.
-  for (u32 i = 0; i < 0x1000; i += 2)
+  for (i = 0; i < 0x1000; i += 2)
   {
     mmio->Register(base | i, MMIO::ReadToLarger<u8>(mmio, base | i, 8), MMIO::InvalidWrite<u8>());
     mmio->Register(base | (i + 1), MMIO::ReadToLarger<u8>(mmio, base | i, 0),
@@ -464,69 +498,69 @@ void VideoInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
   }
 
   // Map 32 bit reads and writes to 16 bit reads and writes.
-  for (u32 i = 0; i < 0x1000; i += 4)
+  for (i = 0; i < 0x1000; i += 4)
   {
     mmio->Register(base | i, MMIO::ReadToSmaller<u32>(mmio, base | i, base | (i + 2)),
                    MMIO::WriteToSmaller<u32>(mmio, base | i, base | (i + 2)));
   }
 }
 
-void VideoInterfaceManager::UpdateInterrupts()
+void vi_update_interrupts(video_interface_t* vi)
 {
-  if ((m_interrupt_register[0].IR_INT && m_interrupt_register[0].IR_MASK) ||
-      (m_interrupt_register[1].IR_INT && m_interrupt_register[1].IR_MASK) ||
-      (m_interrupt_register[2].IR_INT && m_interrupt_register[2].IR_MASK) ||
-      (m_interrupt_register[3].IR_INT && m_interrupt_register[3].IR_MASK))
+  if ((vi->interrupt_register[0].IR_INT && vi->interrupt_register[0].IR_MASK) ||
+      (vi->interrupt_register[1].IR_INT && vi->interrupt_register[1].IR_MASK) ||
+      (vi->interrupt_register[2].IR_INT && vi->interrupt_register[2].IR_MASK) ||
+      (vi->interrupt_register[3].IR_INT && vi->interrupt_register[3].IR_MASK))
   {
-    pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_VI, true);
+    pi_set_interrupt(&vi->system->GetProcessorInterface(), PI_INT_CAUSE_VI, true);
   }
   else
   {
-    pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_VI, false);
+    pi_set_interrupt(&vi->system->GetProcessorInterface(), PI_INT_CAUSE_VI, false);
   }
 }
 
-u32 VideoInterfaceManager::GetXFBAddressTop() const
+u32 vi_xfb_address_top(const video_interface_t* vi)
 {
-  if (m_xfb_info_top.POFF)
-    return m_xfb_info_top.FBB << 5;
+  if (vi->xfb_info_top.POFF)
+    return vi->xfb_info_top.FBB << 5;
   else
-    return m_xfb_info_top.FBB;
+    return vi->xfb_info_top.FBB;
 }
 
-u32 VideoInterfaceManager::GetXFBAddressBottom() const
+u32 vi_xfb_address_bottom(const video_interface_t* vi)
 {
   // POFF for XFB bottom is connected to POFF for XFB top
-  if (m_xfb_info_top.POFF)
-    return m_xfb_info_bottom.FBB << 5;
+  if (vi->xfb_info_top.POFF)
+    return vi->xfb_info_bottom.FBB << 5;
   else
-    return m_xfb_info_bottom.FBB;
+    return vi->xfb_info_bottom.FBB;
 }
 
-u32 VideoInterfaceManager::GetHalfLinesPerEvenField() const
+static u32 vi_half_lines_per_even_field(const video_interface_t* vi)
 {
-  return (3 * m_vertical_timing_register.EQU + m_vblank_timing_even.PRB +
-          2 * m_vertical_timing_register.ACV + m_vblank_timing_even.PSB);
+  return (3 * vi->vertical_timing_register.EQU + vi->vblank_timing_even.PRB +
+          2 * vi->vertical_timing_register.ACV + vi->vblank_timing_even.PSB);
 }
 
-u32 VideoInterfaceManager::GetHalfLinesPerOddField() const
+static u32 vi_half_lines_per_odd_field(const video_interface_t* vi)
 {
-  return (3 * m_vertical_timing_register.EQU + m_vblank_timing_odd.PRB +
-          2 * m_vertical_timing_register.ACV + m_vblank_timing_odd.PSB);
+  return (3 * vi->vertical_timing_register.EQU + vi->vblank_timing_odd.PRB +
+          2 * vi->vertical_timing_register.ACV + vi->vblank_timing_odd.PSB);
 }
 
-u32 VideoInterfaceManager::GetTicksPerEvenField() const
+static u32 vi_ticks_per_even_field(const video_interface_t* vi)
 {
-  return GetTicksPerHalfLine() * GetHalfLinesPerEvenField();
+  return vi_ticks_per_half_line(vi) * vi_half_lines_per_even_field(vi);
 }
 
-u32 VideoInterfaceManager::GetTicksPerOddField() const
+static u32 vi_ticks_per_odd_field(const video_interface_t* vi)
 {
-  return GetTicksPerHalfLine() * GetHalfLinesPerOddField();
+  return vi_ticks_per_half_line(vi) * vi_half_lines_per_odd_field(vi);
 }
 
 // Get the aspect ratio of VI's active area.
-float VideoInterfaceManager::GetAspectRatio() const
+float vi_aspect_ratio(const video_interface_t* vi)
 {
   // The picture of a PAL/NTSC TV signal is defined to have a 4:3 aspect ratio,
   // but it's only 4:3 if the picture fill the entire active area.
@@ -542,16 +576,16 @@ float VideoInterfaceManager::GetAspectRatio() const
   // multiply the result by 1.33333... (the ratio between 16:9 and 4:3)
 
   // 1. Get our active area in BT.601 samples (more or less pixels)
-  int active_lines = m_vertical_timing_register.ACV;
-  int active_width_samples = (m_h_timing_0.HLW + m_h_timing_1.HBS640 - m_h_timing_1.HBE640);
+  int active_lines = vi->vertical_timing_register.ACV;
+  int active_width_samples = (vi->h_timing_0.HLW + vi->h_timing_1.HBS640 - vi->h_timing_1.HBE640);
 
   // 2. TVs are analog and don't have pixels. So we convert to seconds.
-  const auto ticks_per_halfline = GetNominalTicksPerHalfLine();
-  float tick_length = (1.0f / st_ticks_per_second(&m_system.GetSystemTimers()));
-  float vertical_period = tick_length * ticks_per_halfline * GetHalfLinesPerEvenField();
+  const auto ticks_per_halfline = vi_nominal_ticks_per_half_line(vi);
+  float tick_length = (1.0f / st_ticks_per_second(&vi->system->GetSystemTimers()));
+  float vertical_period = tick_length * ticks_per_halfline * vi_half_lines_per_even_field(vi);
   float horizontal_period = tick_length * ticks_per_halfline * 2;
   float vertical_active_area = active_lines * horizontal_period;
-  float horizontal_active_area = tick_length * GetTicksPerSample() * active_width_samples;
+  float horizontal_active_area = tick_length * vi_ticks_per_sample(vi) * active_width_samples;
 
   // We are approximating the horizontal/vertical flyback transformers that control the
   // position of the electron beam on the screen. Our flyback transformers create a
@@ -569,7 +603,7 @@ float VideoInterfaceManager::GetAspectRatio() const
   //    NOTE: With the exception of selecting between PAL-M and NTSC color encoding on Brazilian
   //          GameCubes, the FMT field doesn't actually do anything on real hardware. But
   //          Nintendo's SDK always sets it appropriately to match the number of lines.
-  if (m_display_control_register.FMT == 1)  // 625 line TV (PAL)
+  if (vi->display_control_register.FMT == 1)  // 625 line TV (PAL)
   {
     // PAL defines the horizontal active area as 52us of the 64us line.
     // BT.470-6 defines the blanking period as 12.0us +0.0 -0.3 [table on page 5]
@@ -608,7 +642,8 @@ float VideoInterfaceManager::GetAspectRatio() const
 
   // 5. Calculate the final ratio and scale to 4:3
   float ratio = horizontal_active_ratio / vertical_active_ratio;
-  const bool running_fifo_log = m_system.GetFifoPlayer().IsRunningWithFakeVideoInterfaceUpdates();
+  const bool running_fifo_log =
+      vi->system->GetFifoPlayer().IsRunningWithFakeVideoInterfaceUpdates();
   if (std::isnormal(ratio) &&      // Check we have a sane ratio without any infs/nans/zeros
       !running_fifo_log)           // we don't know the correct ratio for fifos
     return ratio * (4.0f / 3.0f);  // Scale to 4:3
@@ -748,81 +783,81 @@ float VideoInterfaceManager::GetAspectRatio() const
 // L523 [ ACV | ACV ] [hl1046:hl1047]
 // L524 [ ePS | ePS ] [hl1048:hl1049]
 
-void VideoInterfaceManager::UpdateParameters()
+void vi_update_parameters(video_interface_t* vi)
 {
-  const u32 equ_hl = 3 * m_vertical_timing_register.EQU;
-  const u32 acv_hl = 2 * m_vertical_timing_register.ACV;
+  const u32 equ_hl = 3 * vi->vertical_timing_register.EQU;
+  const u32 acv_hl = 2 * vi->vertical_timing_register.ACV;
 
   // Odd field:
-  m_odd_field_first_hl = equ_hl + m_vblank_timing_odd.PRB;
-  const u32 odd_field_end = m_odd_field_first_hl + acv_hl;
-  m_odd_field_last_hl = odd_field_end - 1;
+  vi->odd_field_first_hl = equ_hl + vi->vblank_timing_odd.PRB;
+  const u32 odd_field_end = vi->odd_field_first_hl + acv_hl;
+  vi->odd_field_last_hl = odd_field_end - 1;
 
   // Many GC games establish differing PRB/PSB values for odd/even fields.
   // Added together they are equal, but because we OutputField *before* PSB
   //  that can result in inconsistent pacing between odd/even fields.
   // This will adjust the even-field to match the odd-field pacing,
   //  accounting for the otherwise-ignored even-field PSB.
-  const s32 odd_even_psb_diff = m_vblank_timing_odd.PSB - m_vblank_timing_even.PSB;
+  const s32 odd_even_psb_diff = vi->vblank_timing_odd.PSB - vi->vblank_timing_even.PSB;
 
   // Even field:
-  m_even_field_first_hl = odd_field_end + m_vblank_timing_odd.PSB + equ_hl +
-                          m_vblank_timing_even.PRB - odd_even_psb_diff;
-  m_even_field_last_hl = m_even_field_first_hl + acv_hl - 1;
+  vi->even_field_first_hl = odd_field_end + vi->vblank_timing_odd.PSB + equ_hl +
+                          vi->vblank_timing_even.PRB - odd_even_psb_diff;
+  vi->even_field_last_hl = vi->even_field_first_hl + acv_hl - 1;
 
-  UpdateRefreshRate();
+  vi_update_refresh_rate(vi);
 }
 
-void VideoInterfaceManager::UpdateRefreshRate()
+static void vi_update_refresh_rate(video_interface_t* vi)
 {
-  m_target_refresh_rate_numerator = st_ticks_per_second(&m_system.GetSystemTimers()) * 2;
-  m_target_refresh_rate_denominator = GetTicksPerEvenField() + GetTicksPerOddField();
-  m_target_refresh_rate =
-      static_cast<double>(m_target_refresh_rate_numerator) / m_target_refresh_rate_denominator;
+  vi->target_refresh_rate_numerator = st_ticks_per_second(&vi->system->GetSystemTimers()) * 2;
+  vi->target_refresh_rate_denominator = vi_ticks_per_even_field(vi) + vi_ticks_per_odd_field(vi);
+  vi->target_refresh_rate =
+      static_cast<double>(vi->target_refresh_rate_numerator) / vi->target_refresh_rate_denominator;
 }
 
-double VideoInterfaceManager::GetTargetRefreshRate() const
+double vi_target_refresh_rate(const video_interface_t* vi)
 {
-  return m_target_refresh_rate;
+  return vi->target_refresh_rate;
 }
 
-u32 VideoInterfaceManager::GetTargetRefreshRateNumerator() const
+u32 vi_target_refresh_rate_numerator(const video_interface_t* vi)
 {
-  return m_target_refresh_rate_numerator;
+  return vi->target_refresh_rate_numerator;
 }
 
-u32 VideoInterfaceManager::GetTargetRefreshRateDenominator() const
+u32 vi_target_refresh_rate_denominator(const video_interface_t* vi)
 {
-  return m_target_refresh_rate_denominator;
+  return vi->target_refresh_rate_denominator;
 }
 
-u32 VideoInterfaceManager::GetTicksPerSample() const
+u32 vi_ticks_per_sample(const video_interface_t* vi)
 {
-  return 2 * st_ticks_per_second(&m_system.GetSystemTimers()) / CLOCK_FREQUENCIES[m_clock & 1];
+  return 2 * st_ticks_per_second(&vi->system->GetSystemTimers()) / CLOCK_FREQUENCIES[vi->clock & 1];
 }
 
-u32 VideoInterfaceManager::GetNominalTicksPerHalfLine() const
+u32 vi_nominal_ticks_per_half_line(const video_interface_t* vi)
 {
-  return GetTicksPerSample() * m_h_timing_0.HLW;
+  return vi_ticks_per_sample(vi) * vi->h_timing_0.HLW;
 }
 
-u32 VideoInterfaceManager::GetTicksPerHalfLine() const
+u32 vi_ticks_per_half_line(const video_interface_t* vi)
 {
-  return GetNominalTicksPerHalfLine() / m_config_vi_oc_factor;
+  return vi_nominal_ticks_per_half_line(vi) / vi->config_vi_oc_factor;
 }
 
-u32 VideoInterfaceManager::GetTicksPerField() const
+u32 vi_ticks_per_field(const video_interface_t* vi)
 {
-  return GetTicksPerEvenField();
+  return vi_ticks_per_even_field(vi);
 }
 
-void VideoInterfaceManager::LogField(FieldType field, u32 xfb_address) const
+static void vi_log_field(const video_interface_t* vi, FieldType field, u32 xfb_address)
 {
   static const char* const field_type_names[2] = {"Odd", "Even"};
 
   const UVIVBlankTimingRegister* const vert_timing[2] = {
-      &m_vblank_timing_odd,
-      &m_vblank_timing_even,
+      &vi->vblank_timing_odd,
+      &vi->vblank_timing_even,
   };
 
   const auto field_index = static_cast<size_t>(field);
@@ -830,46 +865,46 @@ void VideoInterfaceManager::LogField(FieldType field, u32 xfb_address) const
   DEBUG_LOG(VIDEOINTERFACE,
             "(VI->BeginField): Address: %08X | WPL %u | STD %u | EQ %u | PRB %u | "
             "ACV %u | PSB %u | Field %s",
-            xfb_address, (unsigned)m_picture_configuration.WPL,
-            (unsigned)m_picture_configuration.STD, (unsigned)m_vertical_timing_register.EQU,
-            vert_timing[field_index]->PRB, (unsigned)m_vertical_timing_register.ACV,
+            xfb_address, (unsigned)vi->picture_configuration.WPL,
+            (unsigned)vi->picture_configuration.STD, (unsigned)vi->vertical_timing_register.EQU,
+            vert_timing[field_index]->PRB, (unsigned)vi->vertical_timing_register.ACV,
             vert_timing[field_index]->PSB, field_type_names[field_index]);
 
   DEBUG_LOG(VIDEOINTERFACE, "HorizScaling: %04x | fbwidth %u | %u | %u",
-            (unsigned)m_horizontal_scaling.Hex, (unsigned)m_fb_width.Hex, GetTicksPerEvenField(),
-            GetTicksPerOddField());
+            (unsigned)vi->horizontal_scaling.Hex, (unsigned)vi->fb_width.Hex,
+            vi_ticks_per_even_field(vi), vi_ticks_per_odd_field(vi));
 }
 
-void VideoInterfaceManager::OutputField(FieldType field, u64 ticks)
+static void vi_output_field(video_interface_t* vi, FieldType field, u64 ticks)
 {
   // Could we fit a second line of data in the stride?
   // (Datel's Wii FreeLoaders are the only titles known to set WPL to 0)
   bool potentially_interlaced_xfb =
-      m_picture_configuration.WPL != 0 &&
-      ((m_picture_configuration.STD / m_picture_configuration.WPL) == 2);
+      vi->picture_configuration.WPL != 0 &&
+      ((vi->picture_configuration.STD / vi->picture_configuration.WPL) == 2);
   // Are there an odd number of half-lines per field (definition of interlaced video)
-  bool interlaced_video_mode = (GetHalfLinesPerEvenField() & 1) == 1;
+  bool interlaced_video_mode = (vi_half_lines_per_even_field(vi) & 1) == 1;
 
-  u32 fbStride = m_picture_configuration.STD * 16;
-  u32 fbWidth = m_picture_configuration.WPL * 16;
-  u32 fbHeight = m_vertical_timing_register.ACV;
+  u32 fbStride = vi->picture_configuration.STD * 16;
+  u32 fbWidth = vi->picture_configuration.WPL * 16;
+  u32 fbHeight = vi->vertical_timing_register.ACV;
 
   u32 xfbAddr;
 
   if (field == FieldType::Even)
   {
-    xfbAddr = GetXFBAddressBottom();
+    xfbAddr = vi_xfb_address_bottom(vi);
   }
   else
   {
-    xfbAddr = GetXFBAddressTop();
+    xfbAddr = vi_xfb_address_top(vi);
   }
 
   // Multiply the stride by 2 to get the byte offset for each subsequent line.
   fbStride *= 2;
 
   if (potentially_interlaced_xfb && interlaced_video_mode &&
-      m_config_force_progressive)
+      vi->config_force_progressive)
   {
     // Strictly speaking, in interlaced mode, we're only supposed to read
     // half of the lines of the XFB, and use that to display a field; the
@@ -886,20 +921,20 @@ void VideoInterfaceManager::OutputField(FieldType field, u64 ticks)
     // has the first line. For the field with the second line, we
     // offset the xfb by (-stride_of_one_line) to get the start
     // address of the full xfb.
-    if (field == FieldType::Odd && m_vblank_timing_odd.PRB == m_vblank_timing_even.PRB + 1 &&
+    if (field == FieldType::Odd && vi->vblank_timing_odd.PRB == vi->vblank_timing_even.PRB + 1 &&
         xfbAddr)
     {
       xfbAddr -= fbStride;
     }
 
-    if (field == FieldType::Even && m_vblank_timing_odd.PRB == m_vblank_timing_even.PRB - 1 &&
+    if (field == FieldType::Even && vi->vblank_timing_odd.PRB == vi->vblank_timing_even.PRB - 1 &&
         xfbAddr)
     {
       xfbAddr -= fbStride;
     }
   }
 
-  LogField(field, xfbAddr);
+  vi_log_field(vi, field, xfbAddr);
 
   // Outputting the entire frame using a single set of VI register values isn't accurate, as games
   // can change the register values during scanout. To correctly emulate the scanout process, we
@@ -908,71 +943,71 @@ void VideoInterfaceManager::OutputField(FieldType field, u64 ticks)
     g_video_backend->Video_OutputXFB(xfbAddr, fbWidth, fbStride, fbHeight, ticks);
 }
 
-void VideoInterfaceManager::BeginField(FieldType field, u64 ticks)
+static void vi_begin_field(video_interface_t* vi, FieldType field, u64 ticks)
 {
   // Outputting the frame at the beginning of scanout reduces latency. This assumes the game isn't
   // going to change the VI registers while a frame is scanning out.
-  if (m_config_early_xfb_output)
-    OutputField(field, ticks);
+  if (vi->config_early_xfb_output)
+    vi_output_field(vi, field, ticks);
 }
 
-void VideoInterfaceManager::EndField(FieldType field, u64 ticks)
+static void vi_end_field(video_interface_t* vi, FieldType field, u64 ticks)
 {
   // If the game does change VI registers while a frame is scanning out, we can defer output
   // until the end so the last register values are used. This still isn't accurate, but it does
   // produce more acceptable results in some problematic cases.
   // Currently, this is only known to be necessary to eliminate flickering in WWE Crush Hour.
-  if (!m_config_early_xfb_output)
-    OutputField(field, ticks);
+  if (!vi->config_early_xfb_output)
+    vi_output_field(vi, field, ticks);
 
-  m_system.GetVideoEvents().vi_end_field_event.Trigger();
+  vi->system->GetVideoEvents().vi_end_field_event.Trigger();
 }
 
 // Purpose: Send VI interrupt when triggered
 // Run when: When a frame is scanned (progressive/interlace)
-void VideoInterfaceManager::Update(u64 ticks)
+void vi_update(video_interface_t* vi, u64 ticks)
 {
   constexpr u32 odd_field_begin = 0;
   // Even-field begins where the odd-field ends.
-  const u32 even_field_begin = GetHalfLinesPerOddField();
+  const u32 even_field_begin = vi_half_lines_per_odd_field(vi);
 
   const bool is_at_field_boundary =
-      m_half_line_count == odd_field_begin || m_half_line_count == even_field_begin;
+      vi->half_line_count == odd_field_begin || vi->half_line_count == even_field_begin;
 
   // If this half-line is at some boundary of the "active video lines" in either field, we either
   // need to (a) send a request to the GPU thread to actually render the XFB, or (b) increment
   // the number of frames we've actually drawn
 
-  if (m_half_line_count == m_odd_field_first_hl)
+  if (vi->half_line_count == vi->odd_field_first_hl)
   {
-    BeginField(FieldType::Odd, ticks);
+    vi_begin_field(vi, FieldType::Odd, ticks);
   }
-  else if (m_half_line_count == m_even_field_first_hl)
+  else if (vi->half_line_count == vi->even_field_first_hl)
   {
-    BeginField(FieldType::Even, ticks);
+    vi_begin_field(vi, FieldType::Even, ticks);
   }
-  else if (m_half_line_count == m_odd_field_last_hl)
+  else if (vi->half_line_count == vi->odd_field_last_hl)
   {
-    EndField(FieldType::Odd, ticks);
+    vi_end_field(vi, FieldType::Odd, ticks);
   }
-  else if (m_half_line_count == m_even_field_last_hl)
+  else if (vi->half_line_count == vi->even_field_last_hl)
   {
-    EndField(FieldType::Even, ticks);
+    vi_end_field(vi, FieldType::Even, ticks);
   }
 
   // If this half-line is at a field boundary, deal with frame stepping before potentially
   // dealing with SI polls, but after potentially sending a swap request to the GPU thread
 
   if (is_at_field_boundary)
-    Core::Callback_NewField(m_system);
+    Core::Callback_NewField(*vi->system);
 
   // If an SI poll is scheduled to happen on this half-line, do it!
-  if (m_half_line_count == m_half_line_of_next_si_poll)
+  if (vi->half_line_count == vi->half_line_of_next_si_poll)
   {
-    Core::UpdateInputGate(!m_config_background_input, m_config_lock_cursor);
-    serial_interface_t* const si = &m_system.GetSerialInterface();
+    Core::UpdateInputGate(!vi->config_background_input, vi->config_lock_cursor);
+    serial_interface_t* const si = &vi->system->GetSerialInterface();
     si_update_devices(si);
-    m_half_line_of_next_si_poll += 2 * si_poll_x_lines(si);
+    vi->half_line_of_next_si_poll += 2 * si_poll_x_lines(si);
   }
 
   // If this half-line is at the actual boundary of either field, schedule an SI poll to happen
@@ -981,55 +1016,56 @@ void VideoInterfaceManager::Update(u64 ticks)
   if (is_at_field_boundary)
   {
     // first results start at vsync
-    m_half_line_of_next_si_poll = m_half_line_count + NUM_HALF_LINES_FOR_SI_POLL;
+    vi->half_line_of_next_si_poll = vi->half_line_count + NUM_HALF_LINES_FOR_SI_POLL;
   }
 
   // Move to the next half-line and potentially roll-over the count to zero. If we've reached
   // the beginning of a new full-line, update the timer
 
-  ++m_half_line_count;
-  if (m_half_line_count == GetHalfLinesPerEvenField() + GetHalfLinesPerOddField())
+  ++vi->half_line_count;
+  if (vi->half_line_count == vi_half_lines_per_even_field(vi) + vi_half_lines_per_odd_field(vi))
   {
-    m_half_line_count = 0;
+    vi->half_line_count = 0;
   }
 
-  if (!(m_half_line_count & 1))
+  if (!(vi->half_line_count & 1))
   {
-    m_ticks_last_line_start = ticks;
+    vi->ticks_last_line_start = ticks;
   }
 
   // Check if we need to assert IR_INT. Note that the granularity of our current horizontal
   // position is limited to half-lines.
 
-  for (UVIInterruptRegister& reg : m_interrupt_register)
+  for (UVIInterruptRegister& reg : vi->interrupt_register)
   {
-    u32 target_halfline = (reg.HCT > m_h_timing_0.HLW) ? 1 : 0;
-    if ((1 + (m_half_line_count) / 2 == reg.VCT) && ((m_half_line_count & 1) == target_halfline))
+    u32 target_halfline = (reg.HCT > vi->h_timing_0.HLW) ? 1 : 0;
+    if ((1 + (vi->half_line_count) / 2 == reg.VCT) &&
+        ((vi->half_line_count & 1) == target_halfline))
     {
       reg.IR_INT = 1;
     }
   }
 
-  UpdateInterrupts();
+  vi_update_interrupts(vi);
 }
 
 /* What Update does on a half-line besides counting it: a field's first
  * or last line, a field boundary, the SI poll, or an interrupt raised on
  * the half-line the count moves to. */
-bool VideoInterfaceManager::HalfLineHasWork(u32 half_line) const
+static bool vi_half_line_has_work(const video_interface_t* vi, u32 half_line)
 {
-  const u32 total = GetHalfLinesPerEvenField() + GetHalfLinesPerOddField();
+  const u32 total = vi_half_lines_per_even_field(vi) + vi_half_lines_per_odd_field(vi);
   const u32 next = half_line + 1 == total ? 0 : half_line + 1;
-  if (half_line == 0 || half_line == GetHalfLinesPerOddField() ||
-      half_line == m_odd_field_first_hl || half_line == m_even_field_first_hl ||
-      half_line == m_odd_field_last_hl || half_line == m_even_field_last_hl ||
-      half_line == m_half_line_of_next_si_poll)
+  if (half_line == 0 || half_line == vi_half_lines_per_odd_field(vi) ||
+      half_line == vi->odd_field_first_hl || half_line == vi->even_field_first_hl ||
+      half_line == vi->odd_field_last_hl || half_line == vi->even_field_last_hl ||
+      half_line == vi->half_line_of_next_si_poll)
   {
     return true;
   }
-  for (const UVIInterruptRegister& reg : m_interrupt_register)
+  for (const UVIInterruptRegister& reg : vi->interrupt_register)
   {
-    const u32 target_halfline = (reg.HCT > m_h_timing_0.HLW) ? 1 : 0;
+    const u32 target_halfline = (reg.HCT > vi->h_timing_0.HLW) ? 1 : 0;
     if (1 + next / 2 == reg.VCT && (next & 1) == target_halfline)
       return true;
   }
@@ -1050,17 +1086,17 @@ static void NearerWork(u32 half_line, u32 count, u32 total, u32* best)
 /* Half-lines from the count to the next with work (0: the count's own),
  * as HalfLineHasWork would find them one by one: the nearest of the few
  * that can have any. */
-u32 VideoInterfaceManager::StepsToWork() const
+static u32 vi_steps_to_work(const video_interface_t* vi)
 {
-  const u32 total = GetHalfLinesPerEvenField() + GetHalfLinesPerOddField();
-  const u32 count = m_half_line_count;
+  const u32 total = vi_half_lines_per_even_field(vi) + vi_half_lines_per_odd_field(vi);
+  const u32 count = vi->half_line_count;
   u32 best = total;
   if (count >= total)
   {
     /* past the frame's end the count only grows, as Update has it: one by one */
     u32 half_line = count;
     u32 ahead = 0;
-    while (ahead < 2 * total + 2 && !HalfLineHasWork(half_line))
+    while (ahead < 2 * total + 2 && !vi_half_line_has_work(vi, half_line))
     {
       half_line = half_line + 1 == total ? 0 : half_line + 1;
       ahead++;
@@ -1068,16 +1104,16 @@ u32 VideoInterfaceManager::StepsToWork() const
     return ahead;
   }
   NearerWork(0, count, total, &best);
-  NearerWork(GetHalfLinesPerOddField(), count, total, &best);
-  NearerWork(m_odd_field_first_hl, count, total, &best);
-  NearerWork(m_even_field_first_hl, count, total, &best);
-  NearerWork(m_odd_field_last_hl, count, total, &best);
-  NearerWork(m_even_field_last_hl, count, total, &best);
-  NearerWork(m_half_line_of_next_si_poll, count, total, &best);
-  for (const UVIInterruptRegister& reg : m_interrupt_register)
+  NearerWork(vi_half_lines_per_odd_field(vi), count, total, &best);
+  NearerWork(vi->odd_field_first_hl, count, total, &best);
+  NearerWork(vi->even_field_first_hl, count, total, &best);
+  NearerWork(vi->odd_field_last_hl, count, total, &best);
+  NearerWork(vi->even_field_last_hl, count, total, &best);
+  NearerWork(vi->half_line_of_next_si_poll, count, total, &best);
+  for (const UVIInterruptRegister& reg : vi->interrupt_register)
   {
     /* raised as the count moves to 2 * (VCT - 1) + target: from the half-line before */
-    const u32 target_halfline = (reg.HCT > m_h_timing_0.HLW) ? 1 : 0;
+    const u32 target_halfline = (reg.HCT > vi->h_timing_0.HLW) ? 1 : 0;
     if (reg.VCT >= 1)
     {
       const u32 next = 2 * (reg.VCT - 1) + target_halfline;
@@ -1099,30 +1135,30 @@ static u32 CountAfter(u32 count, u32 steps, u32 total)
  * which its event runs. A run of ones with none is counted at once, as
  * Update would count them one by one: the count, and the start of the
  * last full line among them. */
-void VideoInterfaceManager::CatchUp(u64 now, bool with_work)
+static void vi_catch_up(video_interface_t* vi, u64 now, bool with_work)
 {
-  if (!m_half_line_clock_known)
+  if (!vi->half_line_clock_known)
     return;
-  while (m_next_half_line_ticks <= now)
+  while (vi->next_half_line_ticks <= now)
   {
-    const u32 ticks_per_half_line = GetTicksPerHalfLine();
-    const u32 steps = StepsToWork();
+    const u32 ticks_per_half_line = vi_ticks_per_half_line(vi);
+    const u32 steps = vi_steps_to_work(vi);
     if (steps == 0)
     {
-      const u64 ticks = m_next_half_line_ticks;
+      const u64 ticks = vi->next_half_line_ticks;
       if (!with_work)
         return;
-      Update(ticks);
-      m_next_half_line_ticks = ticks + GetTicksPerHalfLine();
+      vi_update(vi, ticks);
+      vi->next_half_line_ticks = ticks + vi_ticks_per_half_line(vi);
       continue;
     }
     {
-      const u32 total = GetHalfLinesPerEvenField() + GetHalfLinesPerOddField();
+      const u32 total = vi_half_lines_per_even_field(vi) + vi_half_lines_per_odd_field(vi);
       const u64 due = ticks_per_half_line ?
-                          (now - m_next_half_line_ticks) / ticks_per_half_line + 1 :
+                          (now - vi->next_half_line_ticks) / ticks_per_half_line + 1 :
                           steps;
       const u32 k = due < steps ? static_cast<u32>(due) : steps;
-      const u32 after = CountAfter(m_half_line_count, k, total);
+      const u32 after = CountAfter(vi->half_line_count, k, total);
       /* the last of the k whose count is even starts a line: the k-th, or the one before */
       u32 even_step = 0;
       if (!(after & 1))
@@ -1131,89 +1167,90 @@ void VideoInterfaceManager::CatchUp(u64 now, bool with_work)
         even_step = k - 1;
       if (even_step)
       {
-        m_ticks_last_line_start =
-            m_next_half_line_ticks + static_cast<u64>(even_step - 1) * ticks_per_half_line;
+        vi->ticks_last_line_start =
+            vi->next_half_line_ticks + static_cast<u64>(even_step - 1) * ticks_per_half_line;
       }
-      m_half_line_count = after;
-      m_next_half_line_ticks += static_cast<u64>(k) * ticks_per_half_line;
+      vi->half_line_count = after;
+      vi->next_half_line_ticks += static_cast<u64>(k) * ticks_per_half_line;
     }
   }
 }
 
 /* When the next half-line with work is due, counting as Update would. */
-u64 VideoInterfaceManager::NextWorkTicks() const
+static u64 vi_next_work_ticks(const video_interface_t* vi)
 {
-  return m_next_half_line_ticks + static_cast<u64>(StepsToWork()) * GetTicksPerHalfLine();
+  return vi->next_half_line_ticks +
+         static_cast<u64>(vi_steps_to_work(vi)) * vi_ticks_per_half_line(vi);
 }
 
-void VideoInterfaceManager::OnEvent(u64 event_ticks)
+void vi_on_event(video_interface_t* vi, u64 event_ticks)
 {
-  auto& core_timing = m_system.GetCoreTiming();
-  if (!m_half_line_clock_known)
+  auto& core_timing = vi->system->GetCoreTiming();
+  if (!vi->half_line_clock_known)
   {
     /* the first event after boot or a load is on the very next half-line */
-    m_next_half_line_ticks = event_ticks;
-    m_half_line_clock_known = true;
+    vi->next_half_line_ticks = event_ticks;
+    vi->half_line_clock_known = true;
   }
-  CatchUp(event_ticks, true);
-  core_timing.ScheduleEvent(static_cast<s64>(NextWorkTicks() - core_timing.GetTicks()),
-                            m_system.GetSystemTimers().event_type_vi);
+  vi_catch_up(vi, event_ticks, true);
+  core_timing.ScheduleEvent(static_cast<s64>(vi_next_work_ticks(vi) - core_timing.GetTicks()),
+                            vi->system->GetSystemTimers().event_type_vi);
 }
 
-void VideoInterfaceManager::Sync()
+void vi_sync(video_interface_t* vi)
 {
-  CatchUp(m_system.GetCoreTiming().GetProcessedTicks(), false);
+  vi_catch_up(vi, vi->system->GetCoreTiming().GetProcessedTicks(), false);
 }
 
 /* The half-line count as it would be at ticks, counting without changing
  * anything: for a thread that reads it but does not own it. */
-u32 VideoInterfaceManager::HalfLineAt(u64 ticks) const
+static u32 vi_half_line_at(const video_interface_t* vi, u64 ticks)
 {
-  const u32 total = GetHalfLinesPerEvenField() + GetHalfLinesPerOddField();
-  const u32 ticks_per_half_line = GetTicksPerHalfLine();
+  const u32 total = vi_half_lines_per_even_field(vi) + vi_half_lines_per_odd_field(vi);
+  const u32 ticks_per_half_line = vi_ticks_per_half_line(vi);
   u32 steps;
   u64 due;
-  if (!m_half_line_clock_known || m_next_half_line_ticks > ticks || !ticks_per_half_line)
-    return m_half_line_count;
-  steps = StepsToWork();
-  due = (ticks - m_next_half_line_ticks) / ticks_per_half_line + 1;
-  return CountAfter(m_half_line_count, due < steps ? static_cast<u32>(due) : steps, total);
+  if (!vi->half_line_clock_known || vi->next_half_line_ticks > ticks || !ticks_per_half_line)
+    return vi->half_line_count;
+  steps = vi_steps_to_work(vi);
+  due = (ticks - vi->next_half_line_ticks) / ticks_per_half_line + 1;
+  return CountAfter(vi->half_line_count, due < steps ? static_cast<u32>(due) : steps, total);
 }
 
-void VideoInterfaceManager::Reschedule()
+void vi_reschedule(video_interface_t* vi)
 {
-  auto& core_timing = m_system.GetCoreTiming();
-  CoreTiming::EventType* const event = m_system.GetSystemTimers().event_type_vi;
-  if (!m_half_line_clock_known || !event)
+  auto& core_timing = vi->system->GetCoreTiming();
+  CoreTiming::EventType* const event = vi->system->GetSystemTimers().event_type_vi;
+  if (!vi->half_line_clock_known || !event)
     return;
-  const s64 until = static_cast<s64>(NextWorkTicks() - core_timing.GetTicks());
+  const s64 until = static_cast<s64>(vi_next_work_ticks(vi) - core_timing.GetTicks());
   core_timing.RemoveEvent(event);
   core_timing.ScheduleEvent(until > 0 ? until : 0, event);
 }
 
-void VideoInterfaceManager::PrepareForState()
+void vi_prepare_for_state(video_interface_t* vi)
 {
-  auto& core_timing = m_system.GetCoreTiming();
-  CoreTiming::EventType* const event = m_system.GetSystemTimers().event_type_vi;
-  if (!m_half_line_clock_known || !event)
+  auto& core_timing = vi->system->GetCoreTiming();
+  CoreTiming::EventType* const event = vi->system->GetSystemTimers().event_type_vi;
+  if (!vi->half_line_clock_known || !event)
     return;
-  Sync();
-  const s64 until = static_cast<s64>(m_next_half_line_ticks - core_timing.GetTicks());
+  vi_sync(vi);
+  const s64 until = static_cast<s64>(vi->next_half_line_ticks - core_timing.GetTicks());
   core_timing.RemoveEvent(event);
   core_timing.ScheduleEvent(until > 0 ? until : 0, event);
   /* the event is the very next half-line's again: the next one picks the clock up from it */
-  m_half_line_clock_known = false;
+  vi->half_line_clock_known = false;
 }
 
 // Create a fake VI mode for a fifolog
-void VideoInterfaceManager::FakeVIUpdate(u32 xfb_address, u32 fb_width, u32 fb_stride,
+void vi_fake_update(video_interface_t* vi, u32 xfb_address, u32 fb_width, u32 fb_stride,
                                          u32 fb_height)
 {
   /* Called where the GPU runs: the CPU thread in single core, which owns the
    * count, and the GPU thread in dual core, which only reads it. */
   const bool cpu_thread = Core::IsCPUThread();
   if (cpu_thread)
-    Sync();
+    vi_sync(vi);
   bool interlaced = fb_height > 480 / 2;
   if (interlaced)
   {
@@ -1221,38 +1258,37 @@ void VideoInterfaceManager::FakeVIUpdate(u32 xfb_address, u32 fb_width, u32 fb_s
     fb_stride = fb_stride * 2;
   }
 
-  m_xfb_info_top.POFF = 1;
-  m_xfb_info_bottom.POFF = 1;
-  m_vertical_timing_register.ACV = fb_height;
-  m_vertical_timing_register.EQU = 6;
-  m_vblank_timing_odd.PRB = 502 - fb_height * 2;
-  m_vblank_timing_odd.PSB = 5;
-  m_vblank_timing_even.PRB = 503 - fb_height * 2;
-  m_vblank_timing_even.PSB = 4;
-  m_picture_configuration.WPL = fb_width / 16;
-  m_picture_configuration.STD = (fb_stride / 2) / 16;
+  vi->xfb_info_top.POFF = 1;
+  vi->xfb_info_bottom.POFF = 1;
+  vi->vertical_timing_register.ACV = fb_height;
+  vi->vertical_timing_register.EQU = 6;
+  vi->vblank_timing_odd.PRB = 502 - fb_height * 2;
+  vi->vblank_timing_odd.PSB = 5;
+  vi->vblank_timing_even.PRB = 503 - fb_height * 2;
+  vi->vblank_timing_even.PSB = 4;
+  vi->picture_configuration.WPL = fb_width / 16;
+  vi->picture_configuration.STD = (fb_stride / 2) / 16;
 
-  UpdateParameters();
+  vi_update_parameters(vi);
 
-  u32 total_halflines = GetHalfLinesPerEvenField() + GetHalfLinesPerOddField();
+  u32 total_halflines = vi_half_lines_per_even_field(vi) + vi_half_lines_per_odd_field(vi);
 
   const u32 half_line =
-      cpu_thread ? m_half_line_count :
-                   HalfLineAt(m_system.GetCoreTiming().GetProcessedTicks());
-  if ((half_line - m_even_field_first_hl) % total_halflines <
-      (half_line - m_odd_field_first_hl) % total_halflines)
+      cpu_thread ? vi->half_line_count :
+                   vi_half_line_at(vi, vi->system->GetCoreTiming().GetProcessedTicks());
+  if ((half_line - vi->even_field_first_hl) % total_halflines <
+      (half_line - vi->odd_field_first_hl) % total_halflines)
   {
     // Even/Bottom field is next.
-    m_xfb_info_bottom.FBB = interlaced ? (xfb_address + fb_width * 2) >> 5 : xfb_address >> 5;
+    vi->xfb_info_bottom.FBB = interlaced ? (xfb_address + fb_width * 2) >> 5 : xfb_address >> 5;
   }
   else
   {
     // Odd/Top field is next
-    m_xfb_info_top.FBB = (xfb_address >> 5);
+    vi->xfb_info_top.FBB = (xfb_address >> 5);
   }
 
   if (cpu_thread)
-    Reschedule();
+    vi_reschedule(vi);
 }
 
-}  // namespace VideoInterface

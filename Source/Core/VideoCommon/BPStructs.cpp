@@ -369,8 +369,8 @@ static void BPWritten(pixel_shader_manager_t& pixel_shader_manager, xf_state_t* 
         {
           if (system.GetFifoPlayer().IsRunningWithFakeVideoInterfaceUpdates())
           {
-            auto& vi = system.GetVideoInterface();
-            vi.FakeVIUpdate(destAddr, srcRect.GetWidth(), destStride, height);
+            video_interface_t* const vi = &system.GetVideoInterface();
+            vi_fake_update(vi, destAddr, srcRect.GetWidth(), destStride, height);
           }
         }
       }

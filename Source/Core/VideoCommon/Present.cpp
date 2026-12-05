@@ -407,9 +407,9 @@ float Presenter::CalculateDrawAspectRatio(AspectMode aspect_mode, bool allow_str
   else
   {
     // The actual aspect ratio of the XFB texture is irrelevant, the VI one is the one that matters
-    const auto& vi = Core::System::GetInstance().GetVideoInterface();
-    const float vi_aspect_ratio = vi.GetAspectRatio();
-    const float source_aspect_ratio = AdjustAspectRatioForCustomCrop(vi_aspect_ratio);
+    const video_interface_t* const vi = &Core::System::GetInstance().GetVideoInterface();
+    const float vi_ratio = vi_aspect_ratio(vi);
+    const float source_aspect_ratio = AdjustAspectRatioForCustomCrop(vi_ratio);
 
     // This will scale up the source ~4:3 resolution to its equivalent ~16:9 resolution
     if (aspect_mode == AspectMode::ForceWide ||
@@ -604,8 +604,8 @@ void Presenter::UpdateDrawRectangle()
   // Don't know if there is a better place for this code so there isn't a 1 frame delay
   if (g_ActiveConfig.bWidescreenHack)
   {
-    const auto& vi = Core::System::GetInstance().GetVideoInterface();
-    float source_aspect_ratio = vi.GetAspectRatio();
+    const video_interface_t* const vi = &Core::System::GetInstance().GetVideoInterface();
+    float source_aspect_ratio = vi_aspect_ratio(vi);
     // If the game is meant to be in widescreen (or forced to),
     // scale the source aspect ratio to it.
     if (g_widescreen->IsGameWidescreen())

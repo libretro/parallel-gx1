@@ -340,9 +340,10 @@ bool FifoPlayer::IsRunningWithFakeVideoInterfaceUpdates() const
 void FifoPlayer::WriteFrame(const FifoFrameInfo& frame, const AnalyzedFrameInfo& info)
 {
   // Core timing information
-  auto& vi = m_system.GetVideoInterface();
+  video_interface_t* const vi = &m_system.GetVideoInterface();
   m_CyclesPerFrame = static_cast<u64>(st_ticks_per_second(&m_system.GetSystemTimers())) *
-                     vi.GetTargetRefreshRateDenominator() / vi.GetTargetRefreshRateNumerator();
+                     vi_target_refresh_rate_denominator(vi) /
+                     vi_target_refresh_rate_numerator(vi);
   m_ElapsedCycles = 0;
   m_FrameFifoSize = frame.fifoDataSize;
 

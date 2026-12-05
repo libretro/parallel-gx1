@@ -111,7 +111,7 @@ static void st_gpu_sleep_callback(Core::System& system, u64 userdata, s64 cycles
 static void st_vi_callback(Core::System& system, u64 userdata, s64 cycles_late)
 {
   // VideoInterface runs the half-lines up to the event's time and schedules the next with work.
-  system.GetVideoInterface().OnEvent(system.GetCoreTiming().GetTicks() - cycles_late);
+  vi_on_event(&system.GetVideoInterface(), system.GetCoreTiming().GetTicks() - cycles_late);
 }
 
 static void st_decrementer_callback(Core::System& system, u64 userdata, s64 cycles_late)
@@ -125,7 +125,7 @@ static void st_patch_engine_callback(Core::System& system, u64 userdata, s64 cyc
 {
   // We have 2 periods, a 1000 cycle error period and the VI period.
   // We have to carefully combine these together so that we stay on the VI period without drifting.
-  const u32 vi_interval = system.GetVideoInterface().GetTicksPerField();
+  const u32 vi_interval = vi_ticks_per_field(&system.GetVideoInterface());
   s64 cycles_pruned = (userdata + cycles_late) % vi_interval;
   s64 next_schedule = 0;
 
@@ -217,7 +217,7 @@ void st_init(system_timers_t* st)
 {
   Core::System& system = *st->system;
   CoreTiming::CoreTimingManager& core_timing = system.GetCoreTiming();
-  VideoInterface::VideoInterfaceManager& vi = system.GetVideoInterface();
+  video_interface_t* const vi = &system.GetVideoInterface();
   int audio_dma_callback_period;
 
   if (system.IsWii())
@@ -255,14 +255,14 @@ void st_init(system_timers_t* st)
   st->event_type_patch_engine =
       core_timing.RegisterEvent("PatchEngine", st_patch_engine_callback);
 
-  core_timing.ScheduleEvent(vi.GetTicksPerHalfLine(), st->event_type_vi);
+  core_timing.ScheduleEvent(vi_ticks_per_half_line(vi), st->event_type_vi);
   core_timing.ScheduleEvent(0, st->event_type_dsp);
 
   audio_dma_callback_period = st_audio_dma_period(
       st->cpu_core_clock, ai_aid_sample_rate_divisor(&system.GetAudioInterface()));
   core_timing.ScheduleEvent(audio_dma_callback_period, st->event_type_audio_dma);
 
-  core_timing.ScheduleEvent(vi.GetTicksPerField(), st->event_type_patch_engine);
+  core_timing.ScheduleEvent(vi_ticks_per_field(vi), st->event_type_patch_engine);
 
   if (system.IsWii())
     core_timing.ScheduleEvent(st->ipc_hle_period, st->event_type_ipc_hle);

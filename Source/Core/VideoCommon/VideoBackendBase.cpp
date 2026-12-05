@@ -157,9 +157,9 @@ void VideoBackendBase::Video_OutputXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride
 
   // Inform the Presenter of the next estimated swap time.
 
-  auto& vi = system.GetVideoInterface();
-  const s64 refresh_rate_den = vi.GetTargetRefreshRateDenominator();
-  const s64 refresh_rate_num = vi.GetTargetRefreshRateNumerator();
+  video_interface_t* const vi = &system.GetVideoInterface();
+  const s64 refresh_rate_den = vi_target_refresh_rate_denominator(vi);
+  const s64 refresh_rate_num = vi_target_refresh_rate_numerator(vi);
 
   const u64 next_swap_estimated_ticks =
       ticks +

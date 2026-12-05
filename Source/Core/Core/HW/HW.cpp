@@ -36,7 +36,7 @@ void Init(Core::System& system, const Sram* override_sram)
 
   // Init the whole Hardware
   ai_init(&system.GetAudioInterface());
-  system.GetVideoInterface().Init();
+  vi_init(&system.GetVideoInterface());
   si_init(&system.GetSerialInterface());
   pi_init(&system.GetProcessorInterface());
   // Needs to be initialized before Memory
@@ -83,7 +83,7 @@ void DoState(Core::System& system, PointerWrap& p)
   p.DoMarker("Memory");
   mi_do_state(&system.GetMemoryInterface(), p);
   p.DoMarker("MemoryInterface");
-  system.GetVideoInterface().DoState(p);
+  vi_do_state(&system.GetVideoInterface(), p);
   p.DoMarker("VideoInterface");
   si_do_state(&system.GetSerialInterface(), p);
   p.DoMarker("SerialInterface");

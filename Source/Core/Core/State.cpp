@@ -75,7 +75,7 @@ void DoState(Core::System& system, PointerWrap& p)
   // The VI event goes back on the very next half-line before the event queue is saved, as one
   // event per half-line had it: a state is the same whichever build saved it.
   if (!p.IsReadMode())
-    system.GetVideoInterface().PrepareForState();
+    vi_prepare_for_state(&system.GetVideoInterface());
 
   // CoreTiming needs to be restored before restoring Hardware because
   // the controller code might need to schedule an event if the controller has changed.

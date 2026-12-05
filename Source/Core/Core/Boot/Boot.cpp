@@ -598,8 +598,9 @@ bool CBoot::BootUp(Core::System& system, BootParameters* boot)
   }
 
   // PAL Wii uses NTSC framerate and linecount in 60Hz modes
-  system.GetVideoInterface().Preset(DiscIO::IsNTSC(config.m_region) ||
-                                    (system.IsWii() && Config::Get(Config::SYSCONF_PAL60)));
+  vi_preset(&system.GetVideoInterface(),
+            DiscIO::IsNTSC(config.m_region) ||
+                (system.IsWii() && Config::Get(Config::SYSCONF_PAL60)));
 
   struct BootTitle
   {

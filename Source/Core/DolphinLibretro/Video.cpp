@@ -120,7 +120,7 @@ int GetAdjustedBaseHeight()
     // since the cartridge region stays PAL even after the in-game 60 Hz switch.
     const bool is_480_line_output =
       retro_get_region() == RETRO_REGION_NTSC ||
-      Core::System::GetInstance().GetVideoInterface().GetTargetRefreshRate() > 55.0;
+      vi_target_refresh_rate(&Core::System::GetInstance().GetVideoInterface()) > 55.0;
 
     return is_480_line_output ? 480 : 576;
   }

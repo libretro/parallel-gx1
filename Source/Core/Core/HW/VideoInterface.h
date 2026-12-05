@@ -349,143 +349,123 @@ union UVIHorizontalStepping
   };
 };
 
-class VideoInterfaceManager
-{
-public:
-  explicit VideoInterfaceManager(Core::System& system);
-  VideoInterfaceManager(const VideoInterfaceManager&) = delete;
-  VideoInterfaceManager(VideoInterfaceManager&&) = delete;
-  VideoInterfaceManager& operator=(const VideoInterfaceManager&) = delete;
-  VideoInterfaceManager& operator=(VideoInterfaceManager&&) = delete;
-  ~VideoInterfaceManager();
-
-  // For BS2 HLE
-  void Preset(bool _bNTSC);
-
-  void Init();
-  void DoState(PointerWrap& p);
-
-  void RegisterMMIO(MMIO::Mapping* mmio, u32 base);
-
-  // returns a pointer to the current visible xfb
-  u32 GetXFBAddressTop() const;
-  u32 GetXFBAddressBottom() const;
-
-  // Update and draw framebuffer
-  void Update(u64 ticks);
-
-  /* The VI event fires only on a half-line where something happens: a
-   * field's first or last line, a field boundary, an SI poll, an
-   * interrupt's line. OnEvent runs every half-line up to the event's
-   * time, the ones between with no work, and schedules the next one with
-   * work. Sync brings the half-line count up to now for whatever reads or
-   * changes it, short of a half-line with work, which stays its event's;
-   * Reschedule moves the event after a write that changes where the next
-   * one with work is. PrepareForState leaves the event on the very next
-   * half-line, as one per half-line had it, before a savestate is taken. */
-  void OnEvent(u64 event_ticks);
-  void Sync();
-  void Reschedule();
-  void PrepareForState();
-
-  // UpdateInterrupts: check if we have to generate a new VI Interrupt
-  void UpdateInterrupts();
-
-  // Change values pertaining to video mode
-  void UpdateParameters();
-
-  double GetTargetRefreshRate() const;
-  u32 GetTargetRefreshRateNumerator() const;
-  u32 GetTargetRefreshRateDenominator() const;
-
-  u32 GetTicksPerSample() const;
-  u32 GetTicksPerHalfLine() const;
-  u32 GetTicksPerField() const;
-
-  // Not adjusted by VBI Clock Override.
-  u32 GetNominalTicksPerHalfLine() const;
-
-  // Get the aspect ratio of VI's active area (rarely matching pure 4:3).
-  // This function only deals with standard aspect ratios. For widescreen aspect ratios, multiply
-  // the result by 1.33333... (the ratio between 16:9 and 4:3)
-  float GetAspectRatio() const;
-
-  // Create a fake VI mode for a fifolog
-  void FakeVIUpdate(u32 xfb_address, u32 fb_width, u32 fb_stride, u32 fb_height);
-
-private:
-  u32 GetHalfLinesPerEvenField() const;
-  u32 GetHalfLinesPerOddField() const;
-  u32 GetTicksPerEvenField() const;
-  u32 GetTicksPerOddField() const;
-
-  void LogField(FieldType field, u32 xfb_address) const;
-  void OutputField(FieldType field, u64 ticks);
-  void BeginField(FieldType field, u64 ticks);
-  void EndField(FieldType field, u64 ticks);
-
-  void RefreshConfig();
-  void UpdateRefreshRate();
-
-  bool HalfLineHasWork(u32 half_line) const;
-  void CatchUp(u64 now, bool with_work);
-  u64 NextWorkTicks() const;
-  u32 StepsToWork() const;
-  u32 HalfLineAt(u64 ticks) const;
-
-  // Registers listed in order:
-  UVIVerticalTimingRegister m_vertical_timing_register;
-  UVIDisplayControlRegister m_display_control_register;
-  UVIHorizontalTiming0 m_h_timing_0;
-  UVIHorizontalTiming1 m_h_timing_1;
-  UVIVBlankTimingRegister m_vblank_timing_odd;
-  UVIVBlankTimingRegister m_vblank_timing_even;
-  UVIBurstBlankingRegister m_burst_blanking_odd;
-  UVIBurstBlankingRegister m_burst_blanking_even;
-  UVIFBInfoRegister m_xfb_info_top;
-  UVIFBInfoRegister m_xfb_info_bottom;
-  UVIFBInfoRegister m_xfb_3d_info_top;  // Start making your stereoscopic demos! :p
-  UVIFBInfoRegister m_xfb_3d_info_bottom;
-  UVIInterruptRegister m_interrupt_register[4] = {};
-  UVILatchRegister m_latch_register[2] = {};
-  PictureConfigurationRegister m_picture_configuration;
-  UVIHorizontalScaling m_horizontal_scaling;
-  SVIFilterCoefTables m_filter_coef_tables;
-  u32 m_unknown_aa_register = 0;  // ??? 0x00FF0000
-  u16 m_clock = 0;                // 0: 27MHz, 1: 54MHz
-  UVIDTVStatus m_dtv_status;
-  UVIHorizontalStepping m_fb_width;  // Only correct when scaling is enabled?
-  UVIBorderBlankRegister m_border_hblank;
-  // 0xcc002076 - 0xcc00207f is full of 0x00FF: unknown
-  // 0xcc002080 - 0xcc002100 even more unknown
-
-  double m_target_refresh_rate = 0;
-  u32 m_target_refresh_rate_numerator = 0;
-  u32 m_target_refresh_rate_denominator = 1;
-
-  u64 m_ticks_last_line_start = 0;  // number of ticks when the current full scanline started
-  u32 m_half_line_count = 0;        // number of halflines that have occurred for this full frame
-  u32 m_half_line_of_next_si_poll = 0;  // halfline when next SI poll results should be available
-
-  // When m_half_line_count's update is due; known from the first event after boot or a load,
-  // which the savestate leaves on the very next half-line. Not saved.
-  bool m_half_line_clock_known = false;
-  u64 m_next_half_line_ticks = 0;
-
-  // below indexes are 0-based
-  u32 m_even_field_first_hl = 0;  // index first halfline of the even field
-  u32 m_odd_field_first_hl = 0;   // index first halfline of the odd field
-  u32 m_even_field_last_hl = 0;   // index last halfline of the even field
-  u32 m_odd_field_last_hl = 0;    // index last halfline of the odd field
-
-  float m_config_vi_oc_factor = 1.0f;
-  // read per field and per SI poll: kept here so those never look config up
-  bool m_config_early_xfb_output = false;
-  bool m_config_force_progressive = false;
-  bool m_config_background_input = false;
-  bool m_config_lock_cursor = false;
-
-  Config::ConfigChangedCallbackID m_config_changed_callback_id;
-  Core::System& m_system;
-};
 }  // namespace VideoInterface
+
+/* The video interface: its registers, the half-line count it times fields and interrupts by,
+ * and the refresh rate. A plain struct and functions on it, as everything here is to be; the
+ * register unions above stay for now. */
+typedef struct video_interface
+{
+  Core::System* system;
+
+  /* Registers listed in order: */
+  VideoInterface::UVIVerticalTimingRegister vertical_timing_register;
+  VideoInterface::UVIDisplayControlRegister display_control_register;
+  VideoInterface::UVIHorizontalTiming0 h_timing_0;
+  VideoInterface::UVIHorizontalTiming1 h_timing_1;
+  VideoInterface::UVIVBlankTimingRegister vblank_timing_odd;
+  VideoInterface::UVIVBlankTimingRegister vblank_timing_even;
+  VideoInterface::UVIBurstBlankingRegister burst_blanking_odd;
+  VideoInterface::UVIBurstBlankingRegister burst_blanking_even;
+  VideoInterface::UVIFBInfoRegister xfb_info_top;
+  VideoInterface::UVIFBInfoRegister xfb_info_bottom;
+  VideoInterface::UVIFBInfoRegister xfb_3d_info_top;  /* Start making your stereoscopic demos! :p */
+  VideoInterface::UVIFBInfoRegister xfb_3d_info_bottom;
+  VideoInterface::UVIInterruptRegister interrupt_register[4];
+  VideoInterface::UVILatchRegister latch_register[2];
+  VideoInterface::PictureConfigurationRegister picture_configuration;
+  VideoInterface::UVIHorizontalScaling horizontal_scaling;
+  VideoInterface::SVIFilterCoefTables filter_coef_tables;
+  u32 unknown_aa_register;  /* ??? 0x00FF0000 */
+  u16 clock;                /* 0: 27MHz, 1: 54MHz */
+  VideoInterface::UVIDTVStatus dtv_status;
+  VideoInterface::UVIHorizontalStepping fb_width;  /* Only correct when scaling is enabled? */
+  VideoInterface::UVIBorderBlankRegister border_hblank;
+  /* 0xcc002076 - 0xcc00207f is full of 0x00FF: unknown */
+  /* 0xcc002080 - 0xcc002100 even more unknown */
+
+  double target_refresh_rate;
+  u32 target_refresh_rate_numerator;
+  u32 target_refresh_rate_denominator;
+
+  u64 ticks_last_line_start;  /* number of ticks when the current full scanline started */
+  u32 half_line_count;        /* number of halflines that have occurred for this full frame */
+  u32 half_line_of_next_si_poll;  /* halfline when next SI poll results should be available */
+
+  /* When half_line_count's update is due; known from the first event after boot or a load,
+   * which the savestate leaves on the very next half-line. Not saved. */
+  bool half_line_clock_known;
+  u64 next_half_line_ticks;
+
+  /* below indexes are 0-based */
+  u32 even_field_first_hl;  /* index first halfline of the even field */
+  u32 odd_field_first_hl;   /* index first halfline of the odd field */
+  u32 even_field_last_hl;   /* index last halfline of the even field */
+  u32 odd_field_last_hl;    /* index last halfline of the odd field */
+
+  float config_vi_oc_factor;
+  /* read per field and per SI poll: kept here so those never look config up */
+  bool config_early_xfb_output;
+  bool config_force_progressive;
+  bool config_background_input;
+  bool config_lock_cursor;
+
+  Config::ConfigChangedCallbackID config_changed_callback_id;
+} video_interface_t;
+
+/* Made with the system; gone with it */
+void vi_construct(video_interface_t* vi, Core::System* system);
+void vi_destroy(video_interface_t* vi);
+
+/* For BS2 HLE */
+void vi_preset(video_interface_t* vi, bool _bNTSC);
+
+void vi_init(video_interface_t* vi);
+void vi_do_state(video_interface_t* vi, PointerWrap& p);
+
+void vi_register_mmio(video_interface_t* vi, MMIO::Mapping* mmio, u32 base);
+
+/* The visible XFB's address */
+u32 vi_xfb_address_top(const video_interface_t* vi);
+u32 vi_xfb_address_bottom(const video_interface_t* vi);
+
+/* Update and draw framebuffer */
+void vi_update(video_interface_t* vi, u64 ticks);
+
+/* The VI event fires only on a half-line where something happens: a field's first or last line,
+ * a field boundary, an SI poll, an interrupt's line. vi_on_event runs every half-line up to the
+ * event's time, the ones between with no work, and schedules the next one with work. vi_sync
+ * brings the half-line count up to now for whatever reads or changes it, short of a half-line
+ * with work, which stays its event's; vi_reschedule moves the event after a write that changes
+ * where the next one with work is. vi_prepare_for_state leaves the event on the very next
+ * half-line, as one per half-line had it, before a savestate is taken. */
+void vi_on_event(video_interface_t* vi, u64 event_ticks);
+void vi_sync(video_interface_t* vi);
+void vi_reschedule(video_interface_t* vi);
+void vi_prepare_for_state(video_interface_t* vi);
+
+/* Whether to raise a VI interrupt */
+void vi_update_interrupts(video_interface_t* vi);
+
+/* Changes values pertaining to video mode */
+void vi_update_parameters(video_interface_t* vi);
+
+double vi_target_refresh_rate(const video_interface_t* vi);
+u32 vi_target_refresh_rate_numerator(const video_interface_t* vi);
+u32 vi_target_refresh_rate_denominator(const video_interface_t* vi);
+
+u32 vi_ticks_per_sample(const video_interface_t* vi);
+u32 vi_ticks_per_half_line(const video_interface_t* vi);
+u32 vi_ticks_per_field(const video_interface_t* vi);
+
+/* Not adjusted by the VBI clock override */
+u32 vi_nominal_ticks_per_half_line(const video_interface_t* vi);
+
+/* The aspect ratio of VI's active area (rarely matching pure 4:3), for standard aspect ratios
+ * only: multiply it by 4/3 for widescreen */
+float vi_aspect_ratio(const video_interface_t* vi);
+
+/* A fake VI mode for a fifolog */
+void vi_fake_update(video_interface_t* vi, u32 xfb_address, u32 fb_width, u32 fb_stride,
+                    u32 fb_height);
+
