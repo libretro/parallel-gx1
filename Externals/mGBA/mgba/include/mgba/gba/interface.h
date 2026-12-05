@@ -79,7 +79,7 @@ struct GBASIO;
 struct GBAVideoRenderer;
 struct VFile;
 
-extern MGBA_EXPORT const int GBA_LUX_LEVELS[10];
+extern const int GBA_LUX_LEVELS[10];
 
 enum {
 	mPERIPH_GBA_LUMINANCE = 0x1000,
@@ -150,17 +150,17 @@ void GBACartEReaderQueueCard(struct GBA* gba, const void* data, size_t size);
 
 struct EReaderScan;
 #if defined(USE_PNG) && defined(ENABLE_VFS)
-MGBA_EXPORT struct EReaderScan* EReaderScanLoadImagePNG(const char* filename);
+struct EReaderScan* EReaderScanLoadImagePNG(const char* filename);
 #endif
-MGBA_EXPORT struct EReaderScan* EReaderScanLoadImage(const void* pixels, unsigned width, unsigned height, unsigned stride);
-MGBA_EXPORT struct EReaderScan* EReaderScanLoadImageA(const void* pixels, unsigned width, unsigned height, unsigned stride);
-MGBA_EXPORT struct EReaderScan* EReaderScanLoadImage8(const void* pixels, unsigned width, unsigned height, unsigned stride);
-MGBA_EXPORT void EReaderScanDestroy(struct EReaderScan*);
+struct EReaderScan* EReaderScanLoadImage(const void* pixels, unsigned width, unsigned height, unsigned stride);
+struct EReaderScan* EReaderScanLoadImageA(const void* pixels, unsigned width, unsigned height, unsigned stride);
+struct EReaderScan* EReaderScanLoadImage8(const void* pixels, unsigned width, unsigned height, unsigned stride);
+void EReaderScanDestroy(struct EReaderScan*);
 
-MGBA_EXPORT bool EReaderScanCard(struct EReaderScan*);
-MGBA_EXPORT void EReaderScanOutputBitmap(const struct EReaderScan*, void* output, size_t stride);
+bool EReaderScanCard(struct EReaderScan*);
+void EReaderScanOutputBitmap(const struct EReaderScan*, void* output, size_t stride);
 #ifdef ENABLE_VFS
-MGBA_EXPORT bool EReaderScanSaveRaw(const struct EReaderScan*, const char* filename, bool strict);
+bool EReaderScanSaveRaw(const struct EReaderScan*, const char* filename, bool strict);
 #endif
 
 CXX_GUARD_END

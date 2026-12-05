@@ -34,7 +34,7 @@ static void _startHblank(struct mTiming*, void* context, uint32_t cyclesLate);
 static void _startHdraw(struct mTiming*, void* context, uint32_t cyclesLate);
 static unsigned _calculateStallMask(struct GBA* gba, unsigned dispcnt);
 
-MGBA_EXPORT const int GBAVideoObjSizes[16][2] = {
+const int GBAVideoObjSizes[16][2] = {
 	{ 8, 8 },
 	{ 16, 16 },
 	{ 32, 32 },

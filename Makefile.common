@@ -63,13 +63,13 @@ MGBA_VERSION_STATUS := $(shell \
 	mkdir -p $(dir $(MGBA_VERSION_C)); \
 	printf '%s\n' \
 		'$(HASH)include <mgba/core/version.h>' \
-		'MGBA_EXPORT const char* const gitCommit = "$(MGBA_COMMIT)";' \
-		'MGBA_EXPORT const char* const gitCommitShort = "$(MGBA_SHORT)";' \
-		'MGBA_EXPORT const char* const gitBranch = "(unknown)";' \
-		'MGBA_EXPORT const int gitRevision = $(MGBA_REV);' \
-		'MGBA_EXPORT const char* const binaryName = "mgba";' \
-		'MGBA_EXPORT const char* const projectName = "mGBA";' \
-		'MGBA_EXPORT const char* const projectVersion = "0.11.0";' > $(MGBA_VERSION_C).tmp; \
+		'const char* const gitCommit = "$(MGBA_COMMIT)";' \
+		'const char* const gitCommitShort = "$(MGBA_SHORT)";' \
+		'const char* const gitBranch = "(unknown)";' \
+		'const int gitRevision = $(MGBA_REV);' \
+		'const char* const binaryName = "mgba";' \
+		'const char* const projectName = "mGBA";' \
+		'const char* const projectVersion = "0.11.0";' > $(MGBA_VERSION_C).tmp; \
 	cmp -s $(MGBA_VERSION_C).tmp $(MGBA_VERSION_C) || mv -f $(MGBA_VERSION_C).tmp $(MGBA_VERSION_C); \
 	rm -f $(MGBA_VERSION_C).tmp)
 

@@ -11,7 +11,7 @@
 
 mLOG_DEFINE_CATEGORY(GB_IO, "GB I/O", "gb.io");
 
-MGBA_EXPORT const char* const GBIORegisterNames[] = {
+const char* const GBIORegisterNames[] = {
 	[GB_REG_JOYP] = "JOYP",
 	[GB_REG_SB] = "SB",
 	[GB_REG_SC] = "SC",

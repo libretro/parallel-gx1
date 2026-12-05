@@ -7,7 +7,7 @@
 
 #include <mgba/gba/interface.h>
 
-MGBA_EXPORT const struct mInputPlatformInfo GBAInputInfo = {
+const struct mInputPlatformInfo GBAInputInfo = {
 	.platformName = "gba",
 	.keyId = (const char*[]) {
 		"A",

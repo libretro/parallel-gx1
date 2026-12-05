@@ -12,7 +12,7 @@ CXX_GUARD_START
 
 #include <mgba/core/input.h>
 
-extern MGBA_EXPORT const struct mInputPlatformInfo GBInputInfo;
+extern const struct mInputPlatformInfo GBInputInfo;
 
 enum GBKey {
 	GB_KEY_A = 0,

@@ -13,8 +13,8 @@ CXX_GUARD_START
 #include <mgba/core/core.h>
 #include <mgba/internal/gb/gb.h>
 
-extern MGBA_EXPORT const uint32_t GBSavestateMagic;
-extern MGBA_EXPORT const uint32_t GBSavestateVersion;
+extern const uint32_t GBSavestateMagic;
+extern const uint32_t GBSavestateVersion;
 
 mLOG_DECLARE_CATEGORY(GB_STATE);
 

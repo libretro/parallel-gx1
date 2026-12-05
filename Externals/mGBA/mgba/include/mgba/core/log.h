@@ -81,7 +81,7 @@ void mLogExplicit(struct mLogger*, int category, enum mLogLevel level, const cha
 		_mLOG_CAT_ ## CATEGORY = mLogGenerateCategory(NAME, ID); \
 	}
 
-MGBA_EXPORT mLOG_DECLARE_CATEGORY(STATUS)
+mLOG_DECLARE_CATEGORY(STATUS)
 
 CXX_GUARD_END
 

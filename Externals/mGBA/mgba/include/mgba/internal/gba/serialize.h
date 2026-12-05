@@ -14,8 +14,8 @@ CXX_GUARD_START
 #include <mgba/internal/gba/gba.h>
 #include <mgba/internal/gb/serialize.h>
 
-extern MGBA_EXPORT const uint32_t GBASavestateMagic;
-extern MGBA_EXPORT const uint32_t GBASavestateVersion;
+extern const uint32_t GBASavestateMagic;
+extern const uint32_t GBASavestateVersion;
 
 mLOG_DECLARE_CATEGORY(GBA_STATE);
 

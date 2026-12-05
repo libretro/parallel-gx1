@@ -14,8 +14,8 @@
 
 #include <fcntl.h>
 
-MGBA_EXPORT const uint32_t GBASavestateMagic = 0x01000000;
-MGBA_EXPORT const uint32_t GBASavestateVersion = 0x00000009;
+const uint32_t GBASavestateMagic = 0x01000000;
+const uint32_t GBASavestateVersion = 0x00000009;
 
 mLOG_DEFINE_CATEGORY(GBA_STATE, "GBA Savestate", "gba.serialize");
 

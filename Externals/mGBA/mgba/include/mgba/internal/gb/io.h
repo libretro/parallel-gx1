@@ -109,7 +109,7 @@ enum GBIORegisters {
 	GB_REG_MAX = 0x100
 };
 
-extern MGBA_EXPORT const char* const GBIORegisterNames[];
+extern const char* const GBIORegisterNames[];
 
 struct GB;
 void GBIOInit(struct GB* gb);

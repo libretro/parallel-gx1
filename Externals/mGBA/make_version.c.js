@@ -119,13 +119,13 @@ if (!branch)
 
 var out_contents =
     "#include <mgba/core/version.h>\n" +
-    "MGBA_EXPORT const char* const gitCommit = \"" + commit + "\";\n" +
-    "MGBA_EXPORT const char* const gitCommitShort = \"" + commit_short + "\";\n" +
-    "MGBA_EXPORT const char* const gitBranch = \"" + branch + "\";\n" +
-    "MGBA_EXPORT const int gitRevision = " + rev + ";\n" +
-    "MGBA_EXPORT const char* const binaryName = \"" + binary_name + "\";\n" +
-    "MGBA_EXPORT const char* const projectName = \"" + project_name + "\";\n" +
-    "MGBA_EXPORT const char* const projectVersion = \"" + version_string + "\";\n";
+    "const char* const gitCommit = \"" + commit + "\";\n" +
+    "const char* const gitCommitShort = \"" + commit_short + "\";\n" +
+    "const char* const gitBranch = \"" + branch + "\";\n" +
+    "const int gitRevision = " + rev + ";\n" +
+    "const char* const binaryName = \"" + binary_name + "\";\n" +
+    "const char* const projectName = \"" + project_name + "\";\n" +
+    "const char* const projectVersion = \"" + version_string + "\";\n";
 
 // check if file needs updating
 if (out_contents == GetFileContents(outfile))
