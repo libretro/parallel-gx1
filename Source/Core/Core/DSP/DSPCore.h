@@ -465,7 +465,7 @@ private:
   // Accelerator / DMA / other hardware registers. Not GPRs.
   u16 m_ifx_regs[256] = {};
 
-  Accelerator m_accelerator{nullptr, AcceleratorKind::LLE};
+  dsp_accelerator_t m_accelerator{};
   retro_atomic_int_t m_mailbox[2]{}; /* u32 values */
   DSPCore& m_dsp_core;
   Analyzer m_analyzer;

@@ -115,7 +115,7 @@ bool SDSP::Initialize(const DSPInitOptions& opts)
 {
   m_step_counter = 0;
   /* the ARAM, through the DSP manager */
-  m_accelerator.Init(&Core::System::GetInstance().GetDSP(), AcceleratorKind::LLE, this);
+  dsp_accel_init(&m_accelerator, &Core::System::GetInstance().GetDSP(), DSP_ACCEL_LLE, this);
 
   irom = static_cast<u16*>(Common::AllocateMemoryPages(DSP_IROM_BYTE_SIZE));
   iram = static_cast<u16*>(Common::AllocateMemoryPages(DSP_IRAM_BYTE_SIZE));
@@ -384,7 +384,7 @@ void SDSP::DoState(PointerWrap& p)
 
   p.Do(m_step_counter);
   p.DoArray(m_ifx_regs);
-  m_accelerator.DoState(p);
+  dsp_accel_do_state(&m_accelerator, p);
   p.Do(m_mailbox[0]);
   p.Do(m_mailbox[1]);
   Common::UnWriteProtectMemory(iram, DSP_IRAM_BYTE_SIZE, false);

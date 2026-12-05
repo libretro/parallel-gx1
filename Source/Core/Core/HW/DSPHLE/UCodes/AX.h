@@ -104,7 +104,7 @@ protected:
 
   u16 m_compressor_pos = 0;
 
-  Accelerator m_accelerator{nullptr, AcceleratorKind::AXGC};
+  dsp_accelerator_t m_accelerator{};
 
   // Constructs without any GC-specific state, so it can be used by the deriving AXWii.
   AXUCode(DSPHLE* dsphle, u32 crc, bool dummy);

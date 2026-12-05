@@ -29,7 +29,7 @@ AXWiiUCode::AXWiiUCode(DSPHLE* dsphle, u32 crc)
   m_old_axwii = crc == 0xfa450138 || crc == 0x7699af32;
   m_new_filter = crc == 0x347112ba || crc == 0x4cc52064;
 
-  m_accelerator.Init(&dsphle->GetSystem().GetDSP(), AcceleratorKind::AXWii);
+  dsp_accel_init(&m_accelerator, &dsphle->GetSystem().GetDSP(), DSP_ACCEL_AXWII, NULL);
 }
 
 void AXWiiUCode::Initialize()

@@ -3,114 +3,100 @@
 
 #include "Core/DSP/DSPAccelerator.h"
 
-#include <algorithm>
-
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
 #include "Common/Logging/Log.h"
 #include "Core/DSP/DSPCore.h"
 #include "Core/HW/DSP.h"
 
-namespace DSP
+void dsp_accel_init(dsp_accelerator_t* acc, dsp_interface_t* aram, u8 kind, DSP::SDSP* dsp)
 {
-void Accelerator::Init(dsp_interface_t* aram, AcceleratorKind kind, SDSP* dsp)
-{
-  pb = nullptr;
-  m_aram = aram;
-  m_dsp = dsp;
-  m_start_address = 0;
-  m_end_address = 0;
-  m_current_address = 0;
-  m_sample_format.hex = 0;
-  m_gain = 0;
-  m_yn1 = 0;
-  m_yn2 = 0;
-  m_pred_scale = 0;
-  m_input = 0;
-  m_reads_stopped = false;
-  m_kind = kind;
+  acc->pb = NULL;
+  acc->aram = aram;
+  acc->dsp = dsp;
+  acc->start_address = 0;
+  acc->end_address = 0;
+  acc->current_address = 0;
+  acc->sample_format = 0;
+  acc->gain = 0;
+  acc->yn1 = 0;
+  acc->yn2 = 0;
+  acc->pred_scale = 0;
+  acc->input = 0;
+  acc->reads_stopped = false;
+  acc->kind = kind;
 }
 
-u8 Accelerator::ReadMemory(u32 address)
+static void dsp_accel_on_raw_read_end_exception(dsp_accelerator_t* acc)
 {
-  return dspi_read_aram(m_aram, address);
+  if (acc->kind == DSP_ACCEL_LLE)
+    acc->dsp->SetException(DSP::ExceptionType::AcceleratorRawReadOverflow);
 }
 
-void Accelerator::WriteMemory(u32 address, u8 value)
+static void dsp_accel_on_raw_write_end_exception(dsp_accelerator_t* acc)
 {
-  dspi_write_aram(m_aram, value, address);
+  if (acc->kind == DSP_ACCEL_LLE)
+    acc->dsp->SetException(DSP::ExceptionType::AcceleratorRawWriteOverflow);
 }
 
-void Accelerator::OnRawReadEndException()
+static void dsp_accel_on_sample_read_end_exception(dsp_accelerator_t* acc)
 {
-  if (m_kind == AcceleratorKind::LLE)
-    m_dsp->SetException(ExceptionType::AcceleratorRawReadOverflow);
-}
-
-void Accelerator::OnRawWriteEndException()
-{
-  if (m_kind == AcceleratorKind::LLE)
-    m_dsp->SetException(ExceptionType::AcceleratorRawWriteOverflow);
-}
-
-void Accelerator::OnSampleReadEndException()
-{
-  switch (m_kind)
+  switch (acc->kind)
   {
-  case AcceleratorKind::LLE:
-    m_dsp->SetException(ExceptionType::AcceleratorSampleReadOverflow);
+  case DSP_ACCEL_LLE:
+    acc->dsp->SetException(DSP::ExceptionType::AcceleratorSampleReadOverflow);
     break;
-  case AcceleratorKind::AESnd:
-    // exception5 - this updates internal state
-    SetYn1(GetYn1());
-    SetYn2(GetYn2());
-    SetPredScale(GetPredScale());
+  case DSP_ACCEL_AESND:
+    /* exception5 - this updates internal state */
+    dsp_accel_set_yn2(acc, acc->yn2);
+    dsp_accel_set_pred_scale(acc, acc->pred_scale);
     break;
-  case AcceleratorKind::AXGC:
-    HLE::AXGCSampleReadEnd(this);
+  case DSP_ACCEL_AXGC:
+    dsp_hle_axgc_sample_read_end(acc);
     break;
-  case AcceleratorKind::AXWii:
-    HLE::AXWiiSampleReadEnd(this);
+  case DSP_ACCEL_AXWII:
+    dsp_hle_axwii_sample_read_end(acc);
     break;
   }
 }
 
-u16 Accelerator::GetCurrentSample()
+static u16 dsp_accel_get_current_sample(dsp_accelerator_t* acc)
 {
+  const u32 ca = acc->current_address;
   u16 val = 0;
-  // The lower two bits of the sample format indicate the access size
-  switch (m_sample_format.size)
+  /* The lower two bits of the sample format indicate the access size */
+  switch (DSP_ACCEL_FORMAT_SIZE(acc->sample_format))
   {
-  case FormatSize::Size4Bit:
-    val = ReadMemory(m_current_address >> 1);
-    if (m_current_address & 1)
+  case DSP_ACCEL_SIZE_4BIT:
+    val = dspi_read_aram(acc->aram, ca >> 1);
+    if (ca & 1)
       val &= 0xf;
     else
       val >>= 4;
     break;
-  case FormatSize::Size8Bit:
-    val = ReadMemory(m_current_address);
+  case DSP_ACCEL_SIZE_8BIT:
+    val = dspi_read_aram(acc->aram, ca);
     break;
-  case FormatSize::Size16Bit:
-    val = (ReadMemory(m_current_address * 2) << 8) | ReadMemory(m_current_address * 2 + 1);
+  case DSP_ACCEL_SIZE_16BIT:
+    val = (u16)((dspi_read_aram(acc->aram, ca * 2) << 8) | dspi_read_aram(acc->aram, ca * 2 + 1));
     break;
-  default:  // produces garbage, but affects the current address
-    ERROR_LOG(DSPLLE, "GetCurrentSample() - bad format %#x", (unsigned)m_sample_format.hex);
+  default: /* produces garbage, but affects the current address */
+    ERROR_LOG(DSPLLE, "GetCurrentSample() - bad format %#x", (unsigned)acc->sample_format);
     break;
   }
   return val;
 }
 
-u16 Accelerator::ReadRaw()
+u16 dsp_accel_read_raw(dsp_accelerator_t* acc)
 {
-  u16 val = GetCurrentSample();
-  if (m_sample_format.size != FormatSize::SizeInvalid)
+  u16 val = dsp_accel_get_current_sample(acc);
+  if (DSP_ACCEL_FORMAT_SIZE(acc->sample_format) != DSP_ACCEL_SIZE_INVALID)
   {
-    m_current_address++;
+    acc->current_address++;
   }
   else
   {
-    m_current_address = (m_current_address & ~3) | ((m_current_address + 1) & 3);
+    acc->current_address = (acc->current_address & ~3) | ((acc->current_address + 1) & 3);
   }
 
   // There are edge cases that are currently not handled here in u4 and u8 mode
@@ -141,18 +127,18 @@ u16 Accelerator::ReadRaw()
   // The cleanest way to emulate the normal non-edge behavior is to only reset things if we just
   // read the end address. If the current address is larger than the end address (and not in the
   // edge range), it ignores the end address
-  if (m_current_address - 1 == m_end_address)
+  if (acc->current_address - 1 == acc->end_address)
   {
     // Set address back to start address (confirmed on hardware)
-    m_current_address = m_start_address;
-    OnRawReadEndException();
+    acc->current_address = acc->start_address;
+    dsp_accel_on_raw_read_end_exception(acc);
   }
 
-  SetCurrentAddress(m_current_address);
+  dsp_accel_set_current_address(acc, acc->current_address);
   return val;
 }
 
-void Accelerator::WriteRaw(u16 value)
+void dsp_accel_write_raw(dsp_accelerator_t* acc, u16 value)
 {
   // Zelda ucode writes a bunch of zeros to ARAM through d3 during
   // initialization.  Don't know if it ever does it later, too.
@@ -160,125 +146,125 @@ void Accelerator::WriteRaw(u16 value)
   // Zelda TP Wii writes non-stop to 0x10000000-0x1000001f (non-zero values too)
 
   // Writes only seem to be accepted when the upper most bit of the address is set
-  if (m_current_address & 0x80000000)
+  if (acc->current_address & 0x80000000)
   {
     // The format doesn't matter for raw writes; all writes are u16 and the address is treated as if
     // we are in a 16-bit format
-    WriteMemory(m_current_address * 2, value >> 8);
-    WriteMemory(m_current_address * 2 + 1, value & 0xFF);
-    m_current_address++;
-    OnRawWriteEndException();
+    dspi_write_aram(acc->aram, (u8)(value >> 8), acc->current_address * 2);
+    dspi_write_aram(acc->aram, (u8)(value & 0xFF), acc->current_address * 2 + 1);
+    acc->current_address++;
+    dsp_accel_on_raw_write_end_exception(acc);
   }
   else
   {
     ERROR_LOG(DSPLLE, "WriteRaw() - tried to write to address %#x without high bit set",
-              m_current_address);
+              acc->current_address);
   }
 }
 
-u16 Accelerator::ReadSample(const s16* coefs)
+u16 dsp_accel_read_sample(dsp_accelerator_t* acc, const s16* coefs)
 {
-  if (m_reads_stopped)
+  if (acc->reads_stopped)
     return 0x0000;
 
-  if (m_sample_format.unk != 0)
+  if (DSP_ACCEL_FORMAT_UNKNOWN(acc->sample_format) != 0)
   {
     WARN_LOG(DSPLLE, "ReadSample() format %#x has unknown upper bits set",
-             (unsigned)m_sample_format.hex);
+             (unsigned)acc->sample_format);
   }
 
   u16 val = 0;
   u8 step_size = 0;
   s16 raw_sample;
-  if (m_sample_format.decode == FormatDecode::MMIOPCMNoInc ||
-      m_sample_format.decode == FormatDecode::MMIOPCMInc)
+  if (DSP_ACCEL_FORMAT_DECODE(acc->sample_format) == DSP_ACCEL_DECODE_MMIO_PCM_NO_INC ||
+      DSP_ACCEL_FORMAT_DECODE(acc->sample_format) == DSP_ACCEL_DECODE_MMIO_PCM_INC)
   {
     // The addresses can be complete nonsense in either of these modes
-    raw_sample = m_input;
+    raw_sample = acc->input;
   }
   else
   {
-    raw_sample = GetCurrentSample();
+    raw_sample = dsp_accel_get_current_sample(acc);
   }
 
-  int coef_idx = (m_pred_scale >> 4) & 0x7;
+  int coef_idx = (acc->pred_scale >> 4) & 0x7;
 
   s32 coef1 = coefs[coef_idx * 2 + 0];
   s32 coef2 = coefs[coef_idx * 2 + 1];
 
-  switch (m_sample_format.decode)
+  switch (DSP_ACCEL_FORMAT_DECODE(acc->sample_format))
   {
-  case FormatDecode::ADPCM:  // ADPCM audio
+  case DSP_ACCEL_DECODE_ADPCM:  // ADPCM audio
   {
     // ADPCM really only supports 4-bit decoding, but for larger values on hardware, it just ignores
     // the upper 12 bits
     raw_sample &= 0xF;
-    int scale = 1 << (m_pred_scale & 0xF);
+    int scale = 1 << (acc->pred_scale & 0xF);
 
     if (raw_sample >= 8)
       raw_sample -= 16;
 
-    s32 val32 = (scale * raw_sample) + ((0x400 + coef1 * m_yn1 + coef2 * m_yn2) >> 11);
-    val = MathUtil::SaturatingCast<s16>(val32);
+    s32 val32 = (scale * raw_sample) + ((0x400 + coef1 * acc->yn1 + coef2 * acc->yn2) >> 11);
+    val = (u16)(val32 > 32767 ? 32767 : val32 < -32768 ? -32768 : val32);
     step_size = 2;
 
-    m_yn2 = m_yn1;
-    m_yn1 = val;
-    m_current_address += 1;
+    acc->yn2 = acc->yn1;
+    acc->yn1 = val;
+    acc->current_address += 1;
 
     // These two cases are handled in a special way, separate from normal overflow handling:
     // the ACCOV exception does not fire at all, the predscale register is not updated,
     // and if the end address is 16-byte aligned, the DSP loops to start_address + 1
     // instead of start_address.
     // TODO: This probably needs to be adjusted when using 8 or 16-bit accesses.
-    if ((m_end_address & 0xf) == 0x0 && m_current_address == m_end_address)
+    if ((acc->end_address & 0xf) == 0x0 && acc->current_address == acc->end_address)
     {
-      m_current_address = m_start_address + 1;
+      acc->current_address = acc->start_address + 1;
     }
-    else if ((m_end_address & 0xf) == 0x1 && m_current_address == m_end_address - 1)
+    else if ((acc->end_address & 0xf) == 0x1 && acc->current_address == acc->end_address - 1)
     {
-      m_current_address = m_start_address;
+      acc->current_address = acc->start_address;
     }
     // If any of these special cases were hit, the DSP does not update the predscale register.
-    else if ((m_current_address & 15) == 0)
+    else if ((acc->current_address & 15) == 0)
     {
-      m_pred_scale = ReadMemory((m_current_address & ~15) >> 1);
-      m_current_address += 2;
+      acc->pred_scale = dspi_read_aram(acc->aram, (acc->current_address & ~15) >> 1);
+      acc->current_address += 2;
       step_size += 2;
     }
     break;
   }
-  case FormatDecode::MMIOPCMNoInc:
-  case FormatDecode::PCM:  // 16-bit PCM audio
-  case FormatDecode::MMIOPCMInc:
+  case DSP_ACCEL_DECODE_MMIO_PCM_NO_INC:
+  case DSP_ACCEL_DECODE_PCM:  // 16-bit PCM audio
+  case DSP_ACCEL_DECODE_MMIO_PCM_INC:
   {
     // Gain seems to only apply for PCM decoding
     u8 gain_shift = 0;
-    switch (m_sample_format.gain_scale)
+    switch (DSP_ACCEL_FORMAT_GAIN_SCALE(acc->sample_format))
     {
-    case FormatGainScale::GainScale2048:
+    case DSP_ACCEL_GAIN_SCALE_2048:
       gain_shift = 11;  // x / 2048 = x >> 11
       break;
-    case FormatGainScale::GainScale1:
+    case DSP_ACCEL_GAIN_SCALE_1:
       gain_shift = 0;  // x / 1 = x >> 0
       break;
-    case FormatGainScale::GainScale65536:
+    case DSP_ACCEL_GAIN_SCALE_65536:
       gain_shift = 16;  // x / 65536 = x >> 16
       break;
     default:
       ERROR_LOG(DSPLLE, "ReadSample() invalid gain mode in format %#x",
-                (unsigned)m_sample_format.hex);
+                (unsigned)acc->sample_format);
       break;
     }
-    s32 val32 = ((static_cast<s32>(m_gain) * raw_sample) >> gain_shift) +
-                (((coef1 * m_yn1) >> gain_shift) + ((coef2 * m_yn2) >> gain_shift));
-    val = static_cast<s16>(val32);
-    m_yn2 = m_yn1;
-    m_yn1 = val;
+    s32 val32 = (((s32)acc->gain * raw_sample) >> gain_shift) +
+                (((coef1 * acc->yn1) >> gain_shift) + ((coef2 * acc->yn2) >> gain_shift));
+    val = (u16)(s16)val32;
+    acc->yn2 = acc->yn1;
+    acc->yn1 = val;
     step_size = 2;
-    if (m_sample_format.decode != FormatDecode::MMIOPCMNoInc)
+    if (DSP_ACCEL_FORMAT_DECODE(acc->sample_format) != DSP_ACCEL_DECODE_MMIO_PCM_NO_INC)
     {
-      m_current_address += 1;
+      acc->current_address += 1;
     }
     break;
   }
@@ -287,77 +273,26 @@ u16 Accelerator::ReadSample(const s16* coefs)
   // Check for loop.
   // YN1 and YN2 need to be initialized with their "loop" values,
   // which is usually done upon this exception.
-  if (m_current_address == (m_end_address + step_size - 1))
+  if (acc->current_address == (acc->end_address + step_size - 1))
   {
     // Set address back to start address.
-    m_current_address = m_start_address;
-    m_reads_stopped = true;
-    OnSampleReadEndException();
+    acc->current_address = acc->start_address;
+    acc->reads_stopped = true;
+    dsp_accel_on_sample_read_end_exception(acc);
   }
 
-  SetCurrentAddress(m_current_address);
+  dsp_accel_set_current_address(acc, acc->current_address);
   return val;
 }
 
-void Accelerator::DoState(PointerWrap& p)
+void dsp_accel_do_state(dsp_accelerator_t* acc, PointerWrap& p)
 {
-  p.Do(m_start_address);
-  p.Do(m_end_address);
-  p.Do(m_current_address);
-  p.Do(m_sample_format);
-  p.Do(m_yn1);
-  p.Do(m_yn2);
-  p.Do(m_pred_scale);
-  p.Do(m_reads_stopped);
+  p.Do(acc->start_address);
+  p.Do(acc->end_address);
+  p.Do(acc->current_address);
+  p.Do(acc->sample_format);
+  p.Do(acc->yn1);
+  p.Do(acc->yn2);
+  p.Do(acc->pred_scale);
+  p.Do(acc->reads_stopped);
 }
-
-constexpr u32 START_END_ADDRESS_MASK = 0x3fffffff;
-constexpr u32 CURRENT_ADDRESS_MASK = 0xbfffffff;
-
-void Accelerator::SetStartAddress(u32 address)
-{
-  m_start_address = address & START_END_ADDRESS_MASK;
-}
-
-void Accelerator::SetEndAddress(u32 address)
-{
-  m_end_address = address & START_END_ADDRESS_MASK;
-}
-
-void Accelerator::SetCurrentAddress(u32 address)
-{
-  m_current_address = address & CURRENT_ADDRESS_MASK;
-}
-
-void Accelerator::SetSampleFormat(u16 format)
-{
-  m_sample_format.hex = format;
-}
-
-void Accelerator::SetGain(s16 gain)
-{
-  m_gain = gain;
-}
-
-void Accelerator::SetYn1(s16 yn1)
-{
-  m_yn1 = yn1;
-}
-
-void Accelerator::SetYn2(s16 yn2)
-{
-  m_yn2 = yn2;
-  m_reads_stopped = false;
-}
-
-void Accelerator::SetPredScale(u16 pred_scale)
-{
-  m_pred_scale = pred_scale & 0x7f;
-}
-
-void Accelerator::SetInput(u16 input)
-{
-  m_input = input;
-}
-
-}  // namespace DSP

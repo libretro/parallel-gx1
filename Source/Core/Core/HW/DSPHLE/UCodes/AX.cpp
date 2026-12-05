@@ -32,7 +32,7 @@ AXUCode::AXUCode(DSPHLE* dsphle, u32 crc) : AXUCode(dsphle, crc, false)
 {
   INFO_LOG(DSPHLE, "Instantiating AXUCode: crc=%08x", crc);
 
-  m_accelerator.Init(&dsphle->GetSystem().GetDSP(), AcceleratorKind::AXGC);
+  dsp_accel_init(&m_accelerator, &dsphle->GetSystem().GetDSP(), DSP_ACCEL_AXGC, NULL);
 }
 
 AXUCode::~AXUCode() = default;
@@ -855,7 +855,7 @@ void AXUCode::DoAXState(PointerWrap& p)
 
   p.Do(m_compressor_pos);
 
-  m_accelerator.DoState(p);
+  dsp_accel_do_state(&m_accelerator, p);
 }
 
 void AXUCode::DoState(PointerWrap& p)

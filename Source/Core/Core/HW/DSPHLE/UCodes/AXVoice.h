@@ -122,23 +122,22 @@ union AXBuffers
 };
 
 // An accelerator's sample read end for the voice it reads: loops it, or stops it.
-static void SampleReadEnd(Accelerator* accelerator)
+static void SampleReadEnd(dsp_accelerator_t* accelerator)
 {
   PB_TYPE* const acc_pb = static_cast<PB_TYPE*>(accelerator->pb);
   if (acc_pb->audio_addr.looping)
   {
     // Set the ADPCM info to continue processing at loop_addr.
-    accelerator->SetPredScale(acc_pb->adpcm_loop_info.pred_scale);
+    dsp_accel_set_pred_scale(accelerator, acc_pb->adpcm_loop_info.pred_scale);
     if (acc_pb->is_stream != 1)
     {
-      accelerator->SetYn1(acc_pb->adpcm_loop_info.yn1);
-      accelerator->SetYn2(acc_pb->adpcm_loop_info.yn2);
+      accelerator->yn1 = acc_pb->adpcm_loop_info.yn1;
+      dsp_accel_set_yn2(accelerator, acc_pb->adpcm_loop_info.yn2);
     }
     else
     {
-      // Refresh YN1 and YN2. This indirectly causes the accelerator to resume reads.
-      accelerator->SetYn1(accelerator->GetYn1());
-      accelerator->SetYn2(accelerator->GetYn2());
+      // Refresh YN2. This indirectly causes the accelerator to resume reads.
+      dsp_accel_set_yn2(accelerator, accelerator->yn2);
 #ifdef AX_GC
         // If we're streaming, increment the loop counter.
         acc_pb->loop_counter++;
@@ -153,25 +152,25 @@ static void SampleReadEnd(Accelerator* accelerator)
 }
 
 // Sets up the simulated accelerator.
-void AcceleratorSetup(Accelerator* accelerator, PB_TYPE* pb)
+void AcceleratorSetup(dsp_accelerator_t* accelerator, PB_TYPE* pb)
 {
   accelerator->pb = pb;
-  accelerator->SetStartAddress(HILO_TO_32(pb->audio_addr.loop_addr));
-  accelerator->SetEndAddress(HILO_TO_32(pb->audio_addr.end_addr));
-  accelerator->SetCurrentAddress(HILO_TO_32(pb->audio_addr.cur_addr));
-  accelerator->SetSampleFormat(pb->audio_addr.sample_format);
-  accelerator->SetYn1(pb->adpcm.yn1);
-  accelerator->SetYn2(pb->adpcm.yn2);
-  accelerator->SetGain(pb->adpcm.gain);
-  accelerator->SetPredScale(pb->adpcm.pred_scale);
+  dsp_accel_set_start_address(accelerator, HILO_TO_32(pb->audio_addr.loop_addr));
+  dsp_accel_set_end_address(accelerator, HILO_TO_32(pb->audio_addr.end_addr));
+  dsp_accel_set_current_address(accelerator, HILO_TO_32(pb->audio_addr.cur_addr));
+  accelerator->sample_format = pb->audio_addr.sample_format;
+  accelerator->yn1 = pb->adpcm.yn1;
+  dsp_accel_set_yn2(accelerator, pb->adpcm.yn2);
+  accelerator->gain = pb->adpcm.gain;
+  dsp_accel_set_pred_scale(accelerator, pb->adpcm.pred_scale);
 }
 
 // Reads a sample from the accelerator. Also handles looping and
 // disabling streams that reached the end (this is done by an exception raised
 // by the accelerator on real hardware).
-u16 AcceleratorGetSample(Accelerator* accelerator)
+u16 AcceleratorGetSample(dsp_accelerator_t* accelerator)
 {
-  return accelerator->ReadSample(static_cast<PB_TYPE*>(accelerator->pb)->adpcm.coefs);
+  return dsp_accel_read_sample(accelerator, static_cast<PB_TYPE*>(accelerator->pb)->adpcm.coefs);
 }
 
 // Reads samples from the input callback, resamples them to <count> samples at
@@ -197,8 +196,8 @@ u16 AcceleratorGetSample(Accelerator* accelerator)
 //
 // The input is read from the accelerator when one is given, else from <input>, in order: a
 // branch each call site's constant resolves, not a call through a callable per sample.
-static inline u32 ResampleAudio(Accelerator* accelerator, const s16* input, s16* output, u32 count,
-                                s16* last_samples, u32 curr_pos, u32 ratio, int srctype,
+static inline u32 ResampleAudio(dsp_accelerator_t* accelerator, const s16* input, s16* output,
+                                u32 count, s16* last_samples, u32 curr_pos, u32 ratio, int srctype,
                                 const s16* coeffs)
 {
 #define RESAMPLE_INPUT(n) (accelerator ? (s16)AcceleratorGetSample(accelerator) : input[n])
@@ -314,7 +313,7 @@ static inline u32 ResampleAudio(Accelerator* accelerator, const s16* input, s16*
 
 // Read <count> input samples from ARAM, decoding and converting rate
 // if required.
-void GetInputSamples(Accelerator* accelerator, PB_TYPE& pb, s16* samples, u16 count,
+void GetInputSamples(dsp_accelerator_t* accelerator, PB_TYPE& pb, s16* samples, u16 count,
                      const s16* coeffs)
 {
   AcceleratorSetup(accelerator, &pb);
@@ -326,11 +325,11 @@ void GetInputSamples(Accelerator* accelerator, PB_TYPE& pb, s16* samples, u16 co
   pb.src.cur_addr_frac = (curr_pos & 0xFFFF);
 
   // Update current position, YN1, YN2 and pred scale in the PB.
-  pb.audio_addr.cur_addr_hi = static_cast<u16>(accelerator->GetCurrentAddress() >> 16);
-  pb.audio_addr.cur_addr_lo = static_cast<u16>(accelerator->GetCurrentAddress());
-  pb.adpcm.yn1 = accelerator->GetYn1();
-  pb.adpcm.yn2 = accelerator->GetYn2();
-  pb.adpcm.pred_scale = accelerator->GetPredScale();
+  pb.audio_addr.cur_addr_hi = static_cast<u16>(accelerator->current_address >> 16);
+  pb.audio_addr.cur_addr_lo = static_cast<u16>(accelerator->current_address);
+  pb.adpcm.yn1 = accelerator->yn1;
+  pb.adpcm.yn2 = accelerator->yn2;
+  pb.adpcm.pred_scale = accelerator->pred_scale;
 }
 
 s16 ClampS16(s64 sample)
@@ -402,7 +401,7 @@ static void BiquadFilter(s16* samples, u32 count, PBBiquadFilter& f)
 
 // Process 1ms of audio (for AX GC) or 3ms of audio (for AX Wii) from a PB and
 // mix it to the output buffers.
-void ProcessVoice(Accelerator* accelerator, PB_TYPE& pb, const AXBuffers& buffers, u16 count,
+void ProcessVoice(dsp_accelerator_t* accelerator, PB_TYPE& pb, const AXBuffers& buffers, u16 count,
                   AXMixControl mctrl, const s16* coeffs, bool new_filter)
 {
   // If the voice is not running, nothing to do.
@@ -588,12 +587,13 @@ void ProcessVoice(Accelerator* accelerator, PB_TYPE& pb, const AXBuffers& buffer
 }  // namespace
 }  // inline namespace AXGC/AXWii
 
+}  // namespace DSP::HLE
+
 #ifdef AX_GC
-void AXGCSampleReadEnd(Accelerator* accelerator)
+void dsp_hle_axgc_sample_read_end(dsp_accelerator_t* acc)
 #else
-void AXWiiSampleReadEnd(Accelerator* accelerator)
+void dsp_hle_axwii_sample_read_end(dsp_accelerator_t* acc)
 #endif
 {
-  SampleReadEnd(accelerator);
+  DSP::HLE::SampleReadEnd(acc);
 }
-}  // namespace DSP::HLE

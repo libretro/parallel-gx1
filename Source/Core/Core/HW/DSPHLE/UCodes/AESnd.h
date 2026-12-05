@@ -103,7 +103,7 @@ private:
 
   s16 m_output_buffer[NUM_OUTPUT_SAMPLES * 2]{};
 
-  Accelerator m_accelerator;
+  dsp_accelerator_t m_accelerator{};
 
   bool m_has_shown_unsupported_sample_format_warning = false;
 };

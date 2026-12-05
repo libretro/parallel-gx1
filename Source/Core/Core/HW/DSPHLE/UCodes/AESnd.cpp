@@ -81,10 +81,9 @@ bool AESndUCode::UseNewFlagMasks() const
          m_crc == HASH_2022_PAD || m_crc == HASH_2023;
 }
 
-AESndUCode::AESndUCode(DSPHLE* dsphle, u32 crc)
-    : UCodeInterface(dsphle, crc),
-      m_accelerator(&dsphle->GetSystem().GetDSP(), AcceleratorKind::AESnd)
+AESndUCode::AESndUCode(DSPHLE* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
 {
+  dsp_accel_init(&m_accelerator, &dsphle->GetSystem().GetDSP(), DSP_ACCEL_AESND, NULL);
 }
 
 void AESndUCode::Initialize()
@@ -243,14 +242,14 @@ static const s16 ACCELERATOR_COEFS[16] = {};  // all zeros
 void AESndUCode::SetUpAccelerator(u16 format, u16 gain)
 {
   // setup_accl
-  m_accelerator.SetSampleFormat(format);
-  m_accelerator.SetGain(gain);
-  m_accelerator.SetStartAddress(m_parameter_block.buf_start);
-  m_accelerator.SetEndAddress(m_parameter_block.buf_end);
-  m_accelerator.SetCurrentAddress(m_parameter_block.buf_curr);
-  m_accelerator.SetYn1(m_parameter_block.yn1);
-  m_accelerator.SetYn2(m_parameter_block.yn2);
-  m_accelerator.SetPredScale(m_parameter_block.pds);
+  m_accelerator.sample_format = format;
+  m_accelerator.gain = gain;
+  dsp_accel_set_start_address(&m_accelerator, m_parameter_block.buf_start);
+  dsp_accel_set_end_address(&m_accelerator, m_parameter_block.buf_end);
+  dsp_accel_set_current_address(&m_accelerator, m_parameter_block.buf_curr);
+  m_accelerator.yn1 = m_parameter_block.yn1;
+  dsp_accel_set_yn2(&m_accelerator, m_parameter_block.yn2);
+  dsp_accel_set_pred_scale(&m_accelerator, m_parameter_block.pds);
   // All of the coefficients (COEF_A1_0 at ffa0 - COEF_A2_7 at ffaf) are set to 0
 }
 
@@ -345,7 +344,7 @@ void AESndUCode::DoMixing()
           while (counter_h >= 1)
           {
             counter_h--;
-            new_r = m_accelerator.ReadSample(ACCELERATOR_COEFS);
+            new_r = dsp_accel_read_sample(&m_accelerator, ACCELERATOR_COEFS);
             new_l = new_r;
           }
           break;
@@ -356,8 +355,8 @@ void AESndUCode::DoMixing()
           while (counter_h >= 1)
           {
             counter_h--;
-            new_r = m_accelerator.ReadSample(ACCELERATOR_COEFS);
-            new_l = m_accelerator.ReadSample(ACCELERATOR_COEFS);
+            new_r = dsp_accel_read_sample(&m_accelerator, ACCELERATOR_COEFS);
+            new_l = dsp_accel_read_sample(&m_accelerator, ACCELERATOR_COEFS);
           }
           break;  // falls through to mix_samples normally
 
@@ -367,7 +366,7 @@ void AESndUCode::DoMixing()
           while (counter_h >= 1)
           {
             counter_h--;
-            new_r = m_accelerator.ReadSample(ACCELERATOR_COEFS);
+            new_r = dsp_accel_read_sample(&m_accelerator, ACCELERATOR_COEFS);
             new_l = new_r;
           }
           new_r ^= 0x8000;
@@ -380,8 +379,8 @@ void AESndUCode::DoMixing()
           while (counter_h >= 1)
           {
             counter_h--;
-            new_r = m_accelerator.ReadSample(ACCELERATOR_COEFS);
-            new_l = m_accelerator.ReadSample(ACCELERATOR_COEFS);
+            new_r = dsp_accel_read_sample(&m_accelerator, ACCELERATOR_COEFS);
+            new_l = dsp_accel_read_sample(&m_accelerator, ACCELERATOR_COEFS);
           }
           new_r ^= 0x8000;
           new_l ^= 0x8000;
@@ -406,10 +405,10 @@ void AESndUCode::DoMixing()
       // no_mix - we don't need to do anything as we modify m_parameter_block.left/right in place
     }
     // mixer_end - back to set16 mode
-    m_parameter_block.pds = m_accelerator.GetPredScale();
-    m_parameter_block.yn2 = m_accelerator.GetYn2();
-    m_parameter_block.yn1 = m_accelerator.GetYn1();
-    m_parameter_block.buf_curr = m_accelerator.GetCurrentAddress();
+    m_parameter_block.pds = m_accelerator.pred_scale;
+    m_parameter_block.yn2 = m_accelerator.yn2;
+    m_parameter_block.yn1 = m_accelerator.yn1;
+    m_parameter_block.buf_curr = m_accelerator.current_address;
   }
   // finish_voice
   m_parameter_block.flags |= VOICE_FINISHED;
@@ -424,6 +423,6 @@ void AESndUCode::DoState(PointerWrap& p)
   p.Do(m_parameter_block_addr);
   p.Do(m_parameter_block);
   p.Do(m_output_buffer);
-  m_accelerator.DoState(p);
+  dsp_accel_do_state(&m_accelerator, p);
 }
 }  // namespace DSP::HLE
