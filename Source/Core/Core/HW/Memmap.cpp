@@ -48,7 +48,6 @@ static mem_host_page_type_t mem_host_page_type_for(u32 page_size)
   return page_size > PowerPC::HW_PAGE_SIZE ? MEM_HOST_PAGES_LARGE : MEM_HOST_PAGES_SMALL;
 }
 
-/* The arena is constructed with the struct; everything else starts here */
 void mem_construct(memory_manager_t* mem, Core::System* system)
 {
   mem->fastmem_arena = NULL;
@@ -74,7 +73,8 @@ void mem_construct(memory_manager_t* mem, Core::System* system)
   mem->is_fastmem_arena_initialized = false;
   mem->is_initialized = false;
   mem->mmio_mapping = NULL;
-  mem->page_size = static_cast<u32>(mem->arena.GetPageSize());
+  mem_arena_construct(&mem->arena);
+  mem->page_size = static_cast<u32>(mem_arena_page_size(&mem->arena));
   mem->guest_pages_per_host_page = mem->page_size / PowerPC::HW_PAGE_SIZE;
   mem->host_page_type = mem_host_page_type_for(mem->page_size);
   memset(mem->physical_regions, 0, sizeof(mem->physical_regions));
@@ -109,6 +109,7 @@ void mem_destroy(memory_manager_t* mem)
   mem_free_page_tables(mem);
   delete mem->mmio_mapping;
   mem->mmio_mapping = NULL;
+  mem_arena_destroy(&mem->arena);
 }
 
 static void mem_free_page_tables(memory_manager_t* mem)
@@ -133,8 +134,8 @@ static void mem_unmap_dbat_views(memory_manager_t* mem)
 {
   u32 i;
   for (i = 0; i < mem->dbat_view_count; i++)
-    mem->arena.UnmapFromMemoryRegion(mem->dbat_views[i].mapped_pointer,
-                                     mem->dbat_views[i].mapped_size);
+    mem_arena_unmap_from_memory_region(&mem->arena, mem->dbat_views[i].mapped_pointer,
+                                       mem->dbat_views[i].mapped_size);
   mem->dbat_view_count = 0;
 }
 
@@ -248,7 +249,7 @@ void mem_init(memory_manager_t* mem)
     region.active = true;
     mem_size += region.size;
   }
-  mem->arena.GrabSHMSegment(mem_size, "dolphin-emu");
+  mem_arena_grab_shm_segment(&mem->arena, mem_size, "dolphin-emu");
 
   memset(mem->physical_page_mappings, 0, sizeof(mem->physical_page_mappings));
 
@@ -258,7 +259,7 @@ void mem_init(memory_manager_t* mem)
     if (!region.active)
       continue;
 
-    *region.out_pointer = (u8*)mem->arena.CreateView(region.shm_position, region.size);
+    *region.out_pointer = (u8*)mem_arena_create_view(&mem->arena, region.shm_position, region.size);
 
     if (!*region.out_pointer)
     {
@@ -326,7 +327,7 @@ bool mem_init_fastmem_arena(memory_manager_t* mem)
   constexpr size_t guard_size = 0x8000'0000;
   constexpr size_t memory_size = ppc_view_size * 2 + guard_size * 3;
 
-  mem->fastmem_arena = mem->arena.ReserveMemoryRegion(memory_size);
+  mem->fastmem_arena = mem_arena_reserve_memory_region(&mem->arena, memory_size);
   if (!mem->fastmem_arena)
   {
     PanicAlert("Memory::InitFastmemArena(): Failed finding a memory base.");
@@ -342,7 +343,8 @@ bool mem_init_fastmem_arena(memory_manager_t* mem)
       continue;
 
     void* base = mem->physical_base + region.physical_address;
-    void* view = mem->arena.MapInMemoryRegion(region.shm_position, region.size, base, true);
+    void* view =
+        mem_arena_map_in_memory_region(&mem->arena, region.shm_position, region.size, base, true);
 
     if (base != view)
     {
@@ -425,7 +427,8 @@ void mem_update_dbat_mappings(memory_manager_t* mem, const PowerPC::BatTable& db
             u32 position = physical_region.shm_position + intersection_start - mapping_address;
             u8* base = mem->logical_base + mapped_logical_address;
 
-            void* mapped_pointer = mem->arena.MapInMemoryRegion(position, mapped_size, base, true);
+            void* mapped_pointer =
+                mem_arena_map_in_memory_region(&mem->arena, position, mapped_size, base, true);
             if (!mapped_pointer)
             {
               PanicAlert("Memory::UpdateDBATMappings(): Failed to map memory region at 0x%08X "
@@ -437,7 +440,7 @@ void mem_update_dbat_mappings(memory_manager_t* mem, const PowerPC::BatTable& db
             {
               // the view stays unmapped: accesses through it take the slow path
               ERROR_LOG(MEMMAP, "Too many DBAT views; 0x%08X not mapped.", logical_address);
-              mem->arena.UnmapFromMemoryRegion(mapped_pointer, mapped_size);
+              mem_arena_unmap_from_memory_region(&mem->arena, mapped_pointer, mapped_size);
               continue;
             }
             mem->dbat_views[mem->dbat_view_count++] =
@@ -561,7 +564,7 @@ static void mem_add_host_page_table_mapping(memory_manager_t* mem, u32 logical_a
       // Update the protection of an existing mapping.
       if (view->mapped_pointer == base && view->mapped_size == mapped_size)
       {
-        if (!mem->arena.ChangeMappingProtection(base, mapped_size, writeable))
+        if (!mem_arena_change_mapping_protection(&mem->arena, base, mapped_size, writeable))
         {
           PanicAlert("Memory::AddPageTableMapping(): Failed to change protection for memory "
                      "region at 0x%08X (size 0x%08X, logical fastmem region at 0x%08X).",
@@ -577,7 +580,7 @@ static void mem_add_host_page_table_mapping(memory_manager_t* mem, u32 logical_a
     {
       // Create a new mapping.
       void* const mapped_pointer =
-          mem->arena.MapInMemoryRegion(position, mapped_size, base, writeable);
+          mem_arena_map_in_memory_region(&mem->arena, position, mapped_size, base, writeable);
       if (!mapped_pointer)
       {
         PanicAlert("Memory::AddPageTableMapping(): Failed to map memory region at 0x%08X "
@@ -632,7 +635,7 @@ static void mem_remove_host_page_table_mapping(memory_manager_t* mem, u32 logica
   mem_logical_view_t* const view = mem_get_page_table_view(mem, logical_address, false);
   if (!view || !view->mapped_pointer)
     return;
-  mem->arena.UnmapFromMemoryRegion(view->mapped_pointer, view->mapped_size);
+  mem_arena_unmap_from_memory_region(&mem->arena, view->mapped_pointer, view->mapped_size);
   view->mapped_pointer = NULL;
   view->mapped_size = 0;
   view->writeable = false;
@@ -665,7 +668,8 @@ void mem_remove_all_page_table_mappings(memory_manager_t* mem)
       {
         if (!block[j].mapped_pointer)
           continue;
-        mem->arena.UnmapFromMemoryRegion(block[j].mapped_pointer, block[j].mapped_size);
+        mem_arena_unmap_from_memory_region(&mem->arena, block[j].mapped_pointer,
+                                           block[j].mapped_size);
         block[j].mapped_pointer = NULL;
         block[j].mapped_size = 0;
         block[j].writeable = false;
@@ -744,10 +748,10 @@ void mem_shutdown(memory_manager_t* mem)
     if (!region.active)
       continue;
 
-    mem->arena.ReleaseView(*region.out_pointer, region.size);
+    mem_arena_release_view(&mem->arena, *region.out_pointer, region.size);
     *region.out_pointer = NULL;
   }
-  mem->arena.ReleaseSHMSegment();
+  mem_arena_release_shm_segment(&mem->arena);
   delete mem->mmio_mapping;
   mem->mmio_mapping = NULL;
   INFO_LOG(MEMMAP, "Memory system shut down.");
@@ -764,13 +768,13 @@ void mem_shutdown_fastmem_arena(memory_manager_t* mem)
       continue;
 
     u8* base = mem->physical_base + region.physical_address;
-    mem->arena.UnmapFromMemoryRegion(base, region.size);
+    mem_arena_unmap_from_memory_region(&mem->arena, base, region.size);
   }
 
   mem_unmap_dbat_views(mem);
   mem_remove_all_page_table_mappings(mem);
 
-  mem->arena.ReleaseMemoryRegion();
+  mem_arena_release_memory_region(&mem->arena);
 
   mem_free_page_tables(mem);
 

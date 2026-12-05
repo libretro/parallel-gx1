@@ -62,111 +62,6 @@ static int AshmemCreateFileMapping(const char* name, size_t size)
   return fd;
 }
 
-MemArena::MemArena() = default;
-MemArena::~MemArena() = default;
-
-void MemArena::GrabSHMSegment(size_t size, std::string_view base_name)
-{
-  char name[256];
-  snprintf(name, sizeof(name), "%.*s.%d", static_cast<int>(base_name.size()), base_name.data(),
-           static_cast<int>(getpid()));
-  m_shm_fd = AshmemCreateFileMapping(name, size);
-  if (m_shm_fd < 0)
-    NOTICE_LOG(MEMMAP, "Ashmem allocation failed");
-}
-
-void MemArena::ReleaseSHMSegment()
-{
-  close(m_shm_fd);
-}
-
-void* MemArena::CreateView(s64 offset, size_t size)
-{
-  void* retval = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, m_shm_fd, offset);
-  if (retval == MAP_FAILED)
-  {
-    NOTICE_LOG(MEMMAP, "mmap failed");
-    return nullptr;
-  }
-  else
-  {
-    return retval;
-  }
-}
-
-void MemArena::ReleaseView(void* view, size_t size)
-{
-  munmap(view, size);
-}
-
-u8* MemArena::ReserveMemoryRegion(size_t memory_size)
-{
-  // Android 4.3 changed how mmap works.
-  // if we map it private and then munmap it, we can't use the base returned.
-  // This may be due to changes in them to support a full SELinux implementation.
-  const int flags = MAP_ANON | MAP_SHARED;
-  void* base = mmap(nullptr, memory_size, PROT_NONE, flags, -1, 0);
-  if (base == MAP_FAILED)
-  {
-    PanicAlert("Failed to map enough memory space: %s", LastStrerrorString().c_str());
-    return nullptr;
-  }
-  m_reserved_region = base;
-  m_reserved_region_size = memory_size;
-  return static_cast<u8*>(base);
-}
-
-void MemArena::ReleaseMemoryRegion()
-{
-  if (m_reserved_region)
-  {
-    munmap(m_reserved_region, m_reserved_region_size);
-    m_reserved_region = nullptr;
-  }
-}
-
-void* MemArena::MapInMemoryRegion(s64 offset, size_t size, void* base, bool writeable)
-{
-  int prot = PROT_READ;
-  if (writeable)
-    prot |= PROT_WRITE;
-
-  void* retval = mmap(base, size, prot, MAP_SHARED | MAP_FIXED, m_shm_fd, offset);
-  if (retval == MAP_FAILED)
-  {
-    NOTICE_LOG(MEMMAP, "mmap failed");
-    return nullptr;
-  }
-  else
-  {
-    return retval;
-  }
-}
-
-bool MemArena::ChangeMappingProtection(void* view, size_t size, bool writeable)
-{
-  int prot = PROT_READ;
-  if (writeable)
-    prot |= PROT_WRITE;
-
-  int retval = mprotect(view, size, prot);
-  if (retval != 0)
-    NOTICE_LOG(MEMMAP, "mprotect failed");
-  return retval == 0;
-}
-
-void MemArena::UnmapFromMemoryRegion(void* view, size_t size)
-{
-  void* retval = mmap(view, size, PROT_NONE, MAP_SHARED | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-  if (retval == MAP_FAILED)
-    NOTICE_LOG(MEMMAP, "mmap failed");
-}
-
-size_t MemArena::GetPageSize() const
-{
-  return sysconf(_SC_PAGESIZE);
-}
-
 LazyMemoryRegion::LazyMemoryRegion() = default;
 
 LazyMemoryRegion::~LazyMemoryRegion()
@@ -214,3 +109,120 @@ void LazyMemoryRegion::Release()
 }
 
 }  // namespace Common
+
+using namespace Common;
+
+void mem_arena_construct(mem_arena_t* arena)
+{
+  arena->shm_fd = 0;
+  arena->reserved_region = NULL;
+  arena->reserved_region_size = 0;
+}
+
+void mem_arena_destroy(mem_arena_t* arena)
+{
+  (void)arena;
+}
+
+void mem_arena_grab_shm_segment(mem_arena_t* arena, size_t size, const char* base_name)
+{
+  char name[256];
+  snprintf(name, sizeof(name), "%s.%d", base_name, static_cast<int>(getpid()));
+  arena->shm_fd = AshmemCreateFileMapping(name, size);
+  if (arena->shm_fd < 0)
+    NOTICE_LOG(MEMMAP, "Ashmem allocation failed");
+}
+
+void mem_arena_release_shm_segment(mem_arena_t* arena)
+{
+  close(arena->shm_fd);
+}
+
+void* mem_arena_create_view(mem_arena_t* arena, s64 offset, size_t size)
+{
+  void* retval = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, arena->shm_fd, offset);
+  if (retval == MAP_FAILED)
+  {
+    NOTICE_LOG(MEMMAP, "mmap failed");
+    return nullptr;
+  }
+  else
+  {
+    return retval;
+  }
+}
+
+void mem_arena_release_view(mem_arena_t* arena, void* view, size_t size)
+{
+  munmap(view, size);
+}
+
+u8* mem_arena_reserve_memory_region(mem_arena_t* arena, size_t memory_size)
+{
+  // Android 4.3 changed how mmap works.
+  // if we map it private and then munmap it, we can't use the base returned.
+  // This may be due to changes in them to support a full SELinux implementation.
+  const int flags = MAP_ANON | MAP_SHARED;
+  void* base = mmap(nullptr, memory_size, PROT_NONE, flags, -1, 0);
+  if (base == MAP_FAILED)
+  {
+    PanicAlert("Failed to map enough memory space: %s", LastStrerrorString().c_str());
+    return nullptr;
+  }
+  arena->reserved_region = base;
+  arena->reserved_region_size = memory_size;
+  return static_cast<u8*>(base);
+}
+
+void mem_arena_release_memory_region(mem_arena_t* arena)
+{
+  if (arena->reserved_region)
+  {
+    munmap(arena->reserved_region, arena->reserved_region_size);
+    arena->reserved_region = nullptr;
+  }
+}
+
+void* mem_arena_map_in_memory_region(mem_arena_t* arena, s64 offset, size_t size, void* base,
+                                     bool writeable)
+{
+  int prot = PROT_READ;
+  if (writeable)
+    prot |= PROT_WRITE;
+
+  void* retval = mmap(base, size, prot, MAP_SHARED | MAP_FIXED, arena->shm_fd, offset);
+  if (retval == MAP_FAILED)
+  {
+    NOTICE_LOG(MEMMAP, "mmap failed");
+    return nullptr;
+  }
+  else
+  {
+    return retval;
+  }
+}
+
+bool mem_arena_change_mapping_protection(mem_arena_t* arena, void* view, size_t size,
+                                         bool writeable)
+{
+  int prot = PROT_READ;
+  if (writeable)
+    prot |= PROT_WRITE;
+
+  int retval = mprotect(view, size, prot);
+  if (retval != 0)
+    NOTICE_LOG(MEMMAP, "mprotect failed");
+  return retval == 0;
+}
+
+void mem_arena_unmap_from_memory_region(mem_arena_t* arena, void* view, size_t size)
+{
+  void* retval = mmap(view, size, PROT_NONE, MAP_SHARED | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+  if (retval == MAP_FAILED)
+    NOTICE_LOG(MEMMAP, "mmap failed");
+}
+
+size_t mem_arena_page_size(const mem_arena_t* arena)
+{
+  return sysconf(_SC_PAGESIZE);
+}

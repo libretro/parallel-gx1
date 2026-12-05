@@ -127,7 +127,7 @@ typedef struct memory_manager
   /* made at Init, deleted at Shutdown */
   MMIO::Mapping* mmio_mapping;
 
-  Common::MemArena arena;
+  mem_arena_t arena;
 
   u32 page_size;
   u32 guest_pages_per_host_page;
