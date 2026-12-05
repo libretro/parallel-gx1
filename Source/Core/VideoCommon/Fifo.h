@@ -157,6 +157,10 @@ static inline void fifo_signal_burst(fifo_manager_t* fifo)
  * wedge_us not 0, nothing at all comes for that long; the field's remaining work is then the
  * next call's. One of FIFO_GPU_LOOP_*. */
 int fifo_run_gpu_loop(fifo_manager_t* fifo, s64 wedge_us);
+/* The frontend's thread, before it lets the CPU thread run a field: the run that is to take it
+ * is due from here, so that the CPU thread's syncs wait for it, not find it caught up because it
+ * has not started yet */
+void fifo_arm_gpu_loop(fifo_manager_t* fifo);
 /* Any thread: the loop returns soon, its field not ended; kept until a run takes it */
 void fifo_interrupt_gpu_loop(fifo_manager_t* fifo);
 /* Any thread, the video thread included */

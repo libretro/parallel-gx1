@@ -47,7 +47,7 @@ void gpu_loop_free(gpu_loop_t *loop);
  * itself. */
 void gpu_loop_arm(gpu_loop_t *loop);
 
-/* Runs step until gpu_loop_end, parking while there is nothing to do.
+/* Runs step until gpu_loop_end, once at least, parking while there is nothing to do.
  * wedge_us not 0: a park that long with no signal ends the run too, and
  * gpu_loop_timed_out says so after; a guard, never a pace. */
 void gpu_loop_run(gpu_loop_t *loop, void (*step)(void *user), void *user,

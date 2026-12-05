@@ -60,7 +60,8 @@ void gpu_loop_run(gpu_loop_t *loop, void (*step)(void *user), void *user,
    loop->timed_out = 0;
    retro_atomic_store_release_int(&loop->in_run, 1);
 
-   while (!retro_atomic_load_acquire_int(&loop->end))
+   /* a step at least: a run armed ahead of it may be asked to end before it starts */
+   do
    {
       int key;
 
@@ -88,7 +89,7 @@ void gpu_loop_run(gpu_loop_t *loop, void (*step)(void *user), void *user,
          loop->timed_out = 1;
          break;
       }
-   }
+   } while (!retro_atomic_load_acquire_int(&loop->end));
 
    /* not armed: caught up for everyone, until the next run is due */
    retro_atomic_store_release_int(&loop->in_run, 0);

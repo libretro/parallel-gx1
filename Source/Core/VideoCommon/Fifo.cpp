@@ -535,6 +535,11 @@ static void fifo_gpu_loop_step(void* user)
   }
 }
 
+void fifo_arm_gpu_loop(fifo_manager_t* fifo)
+{
+  gpu_loop_arm(&fifo->gpu_loop);
+}
+
 int fifo_run_gpu_loop(fifo_manager_t* fifo, s64 wedge_us)
 {
   fifo->gpu_loop_interrupted = false;

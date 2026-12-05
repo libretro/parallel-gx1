@@ -696,6 +696,8 @@ void retro_run(void)
     {
       /* the GPU thread runs the field, and EndFrame hands it over */
       Libretro::Video::GpuThreadEnsure();
+      if (Libretro::Video::GpuThreadRunning())
+        fifo_arm_gpu_loop(&system.GetFifo());
       Core::RunField(system);
       Libretro::Video::GpuThreadWaitField(Libretro::Video::FIELD_WEDGE_US,
                                           Libretro::Audio::PushFieldsEarly);
@@ -704,6 +706,7 @@ void retro_run(void)
     {
       Libretro::Video::D3D11Lock();
       VideoCommon::g_frontend_takes_frames = true;
+      fifo_arm_gpu_loop(&system.GetFifo());
       Core::RunField(system);
       while (fifo_run_gpu_loop(&system.GetFifo(), Libretro::Video::FIELD_WEDGE_US) ==
              FIFO_GPU_LOOP_INTERRUPTED)
