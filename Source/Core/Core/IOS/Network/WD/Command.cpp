@@ -246,7 +246,7 @@ IPCReply NetWDCommandDevice::SetLinkState(const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  const u32 state = memory.Read_U32(vector->address);
+  const u32 state = mem_read_u32(&memory, vector->address);
   INFO_LOG(IOS_NET, "WD_SetLinkState called (state=%u, mode=%u)", state,
            static_cast<unsigned>(m_mode));
 
@@ -300,7 +300,7 @@ IPCReply NetWDCommandDevice::Disassociate(const IOCtlVRequest& request)
   auto& memory = system.GetMemory();
 
   Common::MACAddress mac;
-  memory.CopyFromEmu(mac.bytes, vector->address, sizeof(mac.bytes));
+  mem_copy_from_emu(&memory, mac.bytes, vector->address, sizeof(mac.bytes));
 
   INFO_LOG(IOS_NET, "WD_Disassociate: MAC %s", Common::MacAddressToString(mac).c_str());
 
@@ -332,7 +332,7 @@ IPCReply NetWDCommandDevice::GetInfo(const IOCtlVRequest& request) const
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.CopyToEmu(vector->address, &m_info, sizeof(m_info));
+  mem_copy_to_emu(&memory, vector->address, &m_info, sizeof(m_info));
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -359,7 +359,7 @@ IPCReply NetWDCommandDevice::IOCtlV(const IOCtlVRequest& request)
 
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    u16* results = (u16*)memory.GetPointerForRange(request.io_vectors.at(0).address,
+    u16* results = (u16*)mem_get_pointer_for_range(&memory, request.io_vectors.at(0).address,
                                                    sizeof(u16) + sizeof(BSSInfo));
     // a buffer for the results that is not in the emulated software's memory
     if (!results)

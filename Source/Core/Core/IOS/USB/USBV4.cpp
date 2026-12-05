@@ -53,7 +53,7 @@ V4CtrlMessage::V4CtrlMessage(EmulationKernel& ios, const IOCtlRequest& ioctl)
   auto& memory = system.GetMemory();
 
   HIDRequest hid_request;
-  memory.CopyFromEmu(&hid_request, ioctl.buffer_in, sizeof(hid_request));
+  mem_copy_from_emu(&memory, &hid_request, ioctl.buffer_in, sizeof(hid_request));
   request_type = hid_request.control.bmRequestType;
   request = hid_request.control.bmRequest;
   value = Common::swap16(hid_request.control.wValue);
@@ -72,7 +72,7 @@ V4GetUSStringMessage::V4GetUSStringMessage(EmulationKernel& ios, const IOCtlRequ
   auto& memory = system.GetMemory();
 
   HIDRequest hid_request;
-  memory.CopyFromEmu(&hid_request, ioctl.buffer_in, sizeof(hid_request));
+  mem_copy_from_emu(&memory, &hid_request, ioctl.buffer_in, sizeof(hid_request));
   request_type = 0x80;
   request = REQUEST_GET_DESCRIPTOR;
   value = (0x03 << 8) | hid_request.string.bIndex;
@@ -86,9 +86,9 @@ void V4GetUSStringMessage::OnTransferComplete(s32 return_value) const
   auto& system = m_ios.GetSystem();
   auto& memory = system.GetMemory();
 
-  std::string message = memory.GetString(data_address);
+  std::string message = mem_get_string(&memory, data_address, 0);
   std::ranges::replace_if(message, std::not_fn(Common::IsPrintableCharacter), '?');
-  memory.CopyToEmu(data_address, message.c_str(), message.size());
+  mem_copy_to_emu(&memory, data_address, message.c_str(), message.size());
   TransferCommand::OnTransferComplete(return_value);
 }
 
@@ -99,7 +99,7 @@ V4IntrMessage::V4IntrMessage(EmulationKernel& ios, const IOCtlRequest& ioctl)
   auto& memory = system.GetMemory();
 
   HIDRequest hid_request;
-  memory.CopyFromEmu(&hid_request, ioctl.buffer_in, sizeof(hid_request));
+  mem_copy_from_emu(&memory, &hid_request, ioctl.buffer_in, sizeof(hid_request));
   length = Common::swap32(hid_request.interrupt.length);
   endpoint = static_cast<u8>(Common::swap32(hid_request.interrupt.endpoint));
   data_address = Common::swap32(hid_request.data_addr);

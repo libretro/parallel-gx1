@@ -222,8 +222,8 @@ IPCReply USB_KBD::IOCtl(const IOCtlRequest& request)
   {
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    memory.CopyToEmu(request.buffer_out, usb_kbd_messages_front(&m_message_queue)->bytes,
-                     sizeof(MessageData));
+    mem_copy_to_emu(&memory, request.buffer_out, usb_kbd_messages_front(&m_message_queue)->bytes,
+                    sizeof(MessageData));
     usb_kbd_messages_pop_front(&m_message_queue);
   }
   return IPCReply(IPC_SUCCESS);

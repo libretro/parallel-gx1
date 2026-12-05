@@ -148,8 +148,8 @@ static Installation InstallCodeHandlerLocked()
 
   // Install the code handler
   {
-    u8* const dest = Core::System::GetInstance().GetMemory().GetPointerForRange(
-        INSTALLER_BASE_ADDRESS, GECKO_CODE_HANDLER_SIZE);
+    u8* const dest = mem_get_pointer_for_range(&Core::System::GetInstance().GetMemory(),
+                                               INSTALLER_BASE_ADDRESS, GECKO_CODE_HANDLER_SIZE);
     if (!dest)
       return Installation::Failed;
     memcpy(dest, gecko_code_handler, GECKO_CODE_HANDLER_SIZE);

@@ -47,7 +47,7 @@ IPCReply NetKDTimeDevice::IOCtl(const IOCtlRequest& request)
   case IOCTL_NW24_GET_UNIVERSAL_TIME:
   {
     const u64 adjusted_utc = GetAdjustedUTC();
-    memory.Write_U64(adjusted_utc, request.buffer_out + 4);
+    mem_write_u64(&memory, adjusted_utc, request.buffer_out + 4);
     INFO_LOG(IOS_WC24, "IOCTL_NW24_GET_UNIVERSAL_TIME = %d, time = %" PRIu64, result,
              (u64)adjusted_utc);
   }
@@ -55,17 +55,17 @@ IPCReply NetKDTimeDevice::IOCtl(const IOCtlRequest& request)
 
   case IOCTL_NW24_SET_UNIVERSAL_TIME:
   {
-    const u64 adjusted_utc = memory.Read_U64(request.buffer_in);
+    const u64 adjusted_utc = mem_read_u64(&memory, request.buffer_in);
     SetAdjustedUTC(adjusted_utc);
-    update_misc = memory.Read_U32(request.buffer_in + 8);
+    update_misc = mem_read_u32(&memory, request.buffer_in + 8);
     INFO_LOG(IOS_WC24, "IOCTL_NW24_SET_UNIVERSAL_TIME (%" PRIu64 ", %u) = %d", (u64)adjusted_utc,
              update_misc, result);
   }
   break;
 
   case IOCTL_NW24_SET_RTC_COUNTER:
-    rtc = memory.Read_U32(request.buffer_in);
-    update_misc = memory.Read_U32(request.buffer_in + 4);
+    rtc = mem_read_u32(&memory, request.buffer_in);
+    update_misc = mem_read_u32(&memory, request.buffer_in + 4);
     INFO_LOG(IOS_WC24, "IOCTL_NW24_SET_RTC_COUNTER (%" PRIu64 ", %u) = %d", (u64)rtc, update_misc,
              result);
     break;
@@ -73,7 +73,7 @@ IPCReply NetKDTimeDevice::IOCtl(const IOCtlRequest& request)
   case IOCTL_NW24_GET_TIME_DIFF:
   {
     const u64 time_diff = GetAdjustedUTC() - rtc;
-    memory.Write_U64(time_diff, request.buffer_out + 4);
+    mem_write_u64(&memory, time_diff, request.buffer_out + 4);
     INFO_LOG(IOS_WC24, "IOCTL_NW24_GET_TIME_DIFF = %d, time_diff = %" PRIu64, result,
              (u64)time_diff);
   }
@@ -90,7 +90,7 @@ IPCReply NetKDTimeDevice::IOCtl(const IOCtlRequest& request)
   }
 
   // write return values
-  memory.Write_U32(common_result, request.buffer_out);
+  mem_write_u32(&memory, common_result, request.buffer_out);
   return IPCReply(result);
 }
 

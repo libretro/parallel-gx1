@@ -352,7 +352,7 @@ static u32 fifo_read_data(fifo_manager_t* fifo, u32 read_ptr, u32 blocks)
 {
   const size_t size = (size_t)blocks * GATHER_PIPE_SIZE;
   const cp_fifo_t& cp_fifo = fifo->cp->fifo;
-  Memory::MemoryManager& memory = fifo->system->GetMemory();
+  memory_manager_t& memory = fifo->system->GetMemory();
   u8* write_ptr = fifo_write_ptr(fifo);
   if (size > (size_t)(fifo->video_buffer + FIFO_VIDEO_BUFFER_SIZE - write_ptr))
   {
@@ -376,7 +376,7 @@ static u32 fifo_read_data(fifo_manager_t* fifo, u32 read_ptr, u32 blocks)
       run = (end - read_ptr) / GATHER_PIPE_SIZE + 1;
     else if (read_ptr > end)
       run = 1;
-    memory.CopyFromEmu(write_ptr, read_ptr, (size_t)run * GATHER_PIPE_SIZE);
+    mem_copy_from_emu(&memory, write_ptr, read_ptr, (size_t)run * GATHER_PIPE_SIZE);
     write_ptr += (size_t)run * GATHER_PIPE_SIZE;
     read_ptr += (run - 1) * GATHER_PIPE_SIZE;
     if (read_ptr == end)
@@ -419,7 +419,7 @@ static void fifo_read_data_on_cpu(fifo_manager_t* fifo, u32 read_ptr)
       }
     }
   }
-  fifo->system->GetMemory().CopyFromEmu(write_ptr, read_ptr, GATHER_PIPE_SIZE);
+  mem_copy_from_emu(&fifo->system->GetMemory(), write_ptr, read_ptr, GATHER_PIPE_SIZE);
   fifo->video_buffer_pp_read_ptr = opcode_decoder_preprocess_fifo(
       fifo->video_buffer_pp_read_ptr, write_ptr + GATHER_PIPE_SIZE);
   /* the GPU loop polls it */

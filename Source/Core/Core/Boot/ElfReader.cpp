@@ -211,12 +211,12 @@ bool ElfReader::LoadIntoMemory(Core::System& system, bool only_in_mem1) const
       u32 srcSize = p->p_filesz;
       u32 dstSize = p->p_memsz;
 
-      if (only_in_mem1 && writeAddr >= memory.GetRamSizeReal())
+      if (only_in_mem1 && writeAddr >= memory.ram_size_real)
         continue;
 
-      memory.CopyToEmu(writeAddr, src, srcSize);
+      mem_copy_to_emu(&memory, writeAddr, src, srcSize);
       if (srcSize < dstSize)
-        memory.Memset(writeAddr + srcSize, 0, dstSize - srcSize);  // zero out bss
+        mem_memset(&memory, writeAddr + srcSize, 0, dstSize - srcSize);  // zero out bss
 
       INFO_LOG(BOOT, "Loadable Segment Copied to %08x, size %08x", writeAddr, p->p_memsz);
     }

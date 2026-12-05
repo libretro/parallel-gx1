@@ -2388,7 +2388,7 @@ RcTcacheEntry TextureCacheBase::GetXFBTexture(u32 address, u32 width, u32 height
 
   auto& system = Core::System::GetInstance();
   auto& memory = system.GetMemory();
-  const u8* src_data = memory.GetPointerForRange(address, total_size);
+  const u8* src_data = mem_get_pointer_for_range(&memory, address, total_size);
   if (!src_data)
   {
     ERROR_LOG(VIDEO, "Trying to load XFB texture from invalid address %#010x", address);
@@ -2848,7 +2848,7 @@ void TextureCacheBase::CopyRenderTargetToTexture(
 
   auto& system = Core::System::GetInstance();
   auto& memory = system.GetMemory();
-  u8* dst = memory.GetPointerForRange(dstAddr, covered_range);
+  u8* dst = mem_get_pointer_for_range(&memory, dstAddr, covered_range);
   if (dst == nullptr)
   {
     ERROR_LOG(VIDEO, "Trying to copy from EFB to invalid address %#010x", dstAddr);
@@ -3128,7 +3128,7 @@ void TextureCacheBase::FlushEFBCopy(TCacheEntry* entry)
   // Copy from texture -> guest memory.
   auto& system = Core::System::GetInstance();
   auto& memory = system.GetMemory();
-  u8* const dst = memory.GetPointerForRange(entry->addr, covered_range);
+  u8* const dst = mem_get_pointer_for_range(&memory, entry->addr, covered_range);
   WriteEFBCopyToRAM(dst, entry->pending_efb_copy_width, entry->pending_efb_copy_height,
                     entry->memory_stride, entry->pending_efb_copy);
   entry->pending_efb_copy = nullptr;
@@ -3858,7 +3858,7 @@ static u64 HashEntryMemory(const TCacheEntry& entry, u64 (*hash64)(const u8*, u3
   // FIXME: textures from tmem won't get the correct hash.
   auto& system = Core::System::GetInstance();
   auto& memory = system.GetMemory();
-  u8* ptr = memory.GetPointerForRange(entry.addr, entry.size_in_bytes);
+  u8* ptr = mem_get_pointer_for_range(&memory, entry.addr, entry.size_in_bytes);
   if (entry.memory_stride == bytes_per_row)
   {
     return hash64(ptr, entry.size_in_bytes, hash_sample_size);

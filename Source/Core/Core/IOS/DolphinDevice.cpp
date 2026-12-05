@@ -46,8 +46,8 @@ IPCReply GetVersion(Core::System& system, const IOCtlVRequest& request)
   const auto length = std::min(size_t(request.io_vectors[0].size), Common::GetScmDescStr().size());
 
   auto& memory = system.GetMemory();
-  memory.Memset(request.io_vectors[0].address, 0, request.io_vectors[0].size);
-  memory.CopyToEmu(request.io_vectors[0].address, Common::GetScmDescStr().data(), length);
+  mem_memset(&memory, request.io_vectors[0].address, 0, request.io_vectors[0].size);
+  mem_copy_to_emu(&memory, request.io_vectors[0].address, Common::GetScmDescStr().data(), length);
 
   return IPCReply(IPC_SUCCESS);
 }
@@ -68,7 +68,7 @@ IPCReply GetCPUSpeed(Core::System& system, const IOCtlVRequest& request)
   const u32 core_clock = u32(float(st_ticks_per_second(&system.GetSystemTimers())) * oc);
 
   auto& memory = system.GetMemory();
-  memory.Write_U32(core_clock, request.io_vectors[0].address);
+  mem_write_u32(&memory, core_clock, request.io_vectors[0].address);
 
   return IPCReply(IPC_SUCCESS);
 }
@@ -88,7 +88,7 @@ IPCReply GetSpeedLimit(Core::System& system, const IOCtlVRequest& request)
 
   // The frontend paces the core, which always runs at full speed.
   auto& memory = system.GetMemory();
-  memory.Write_U32(100, request.io_vectors[0].address);
+  mem_write_u32(&memory, 100, request.io_vectors[0].address);
 
   return IPCReply(IPC_SUCCESS);
 }
@@ -138,8 +138,8 @@ IPCReply GetRealProductCode(Core::System& system, const IOCtlVRequest& request)
     return IPCReply(IPC_ENOENT);
 
   auto& memory = system.GetMemory();
-  memory.Memset(request.io_vectors[0].address, 0, request.io_vectors[0].size);
-  memory.CopyToEmu(request.io_vectors[0].address, code, length);
+  mem_memset(&memory, request.io_vectors[0].address, 0, request.io_vectors[0].size);
+  mem_copy_to_emu(&memory, request.io_vectors[0].address, code, length);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -165,7 +165,7 @@ IPCReply DolphinDevice::GetElapsedTime(const IOCtlVRequest& request) const
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.Write_U32(milliseconds, request.io_vectors[0].address);
+  mem_write_u32(&memory, milliseconds, request.io_vectors[0].address);
 
   return IPCReply(IPC_SUCCESS);
 }
@@ -187,7 +187,7 @@ IPCReply DolphinDevice::GetSystemTime(const IOCtlVRequest& request) const
 
   // Write Unix timestamp in milliseconds to memory address
   const u64 milliseconds = Common::Timer::WallClockUs() / 1000;
-  memory.Write_U64(milliseconds, request.io_vectors[0].address);
+  mem_write_u64(&memory, milliseconds, request.io_vectors[0].address);
   return IPCReply(IPC_SUCCESS);
 }
 

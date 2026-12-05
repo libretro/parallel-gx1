@@ -47,10 +47,9 @@ struct System::Impl
   explicit Impl(System& system)
       : m_audio_interface(system), m_core_timing(system), m_command_processor{system},
         m_cpu(system), m_dsp(system), m_dvd_interface(system), m_dvd_thread(system),
-        m_expansion_interface(system), m_fifo(system, &m_command_processor.cp),
-        m_gp_fifo(system), m_wii_ipc(system),
-        m_memory(system), m_pixel_engine{system}, m_power_pc(system),
-        m_mmu(system, m_memory, m_power_pc), m_processor_interface(system),
+        m_expansion_interface(system), m_fifo(system, &m_command_processor.cp), m_gp_fifo(system),
+        m_wii_ipc(system), m_memory(system), m_pixel_engine{system}, m_power_pc(system),
+        m_mmu(system, m_memory.mem, m_power_pc), m_processor_interface(system),
         m_serial_interface(system), m_system_timers(system), m_video_interface(system),
         m_interpreter(system, m_power_pc.GetPPCState(), m_mmu, m_power_pc.GetSymbolDB()),
         m_jit_interface(system), m_fifo_player(system)
@@ -143,7 +142,14 @@ struct System::Impl
     wii_ipc_t ipc;
     explicit OwnedWiiIPC(System& system) { wii_ipc_construct(&ipc, &system); }
   } m_wii_ipc;
-  Memory::MemoryManager m_memory;
+  struct OwnedMemory
+  {
+    memory_manager_t mem;
+    explicit OwnedMemory(System& system) { mem_construct(&mem, &system); }
+    ~OwnedMemory() { mem_destroy(&mem); }
+    OwnedMemory(const OwnedMemory&) = delete;
+    OwnedMemory& operator=(const OwnedMemory&) = delete;
+  } m_memory;
   memory_interface_t m_memory_interface{};
   struct OwnedPixelEngine
   {
@@ -309,9 +315,9 @@ wii_ipc_t& System::GetWiiIPC() const
   return m_impl->m_wii_ipc.ipc;
 }
 
-Memory::MemoryManager& System::GetMemory() const
+memory_manager_t& System::GetMemory() const
 {
-  return m_impl->m_memory;
+  return m_impl->m_memory.mem;
 }
 
 memory_interface_t& System::GetMemoryInterface() const

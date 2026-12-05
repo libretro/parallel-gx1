@@ -454,7 +454,7 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
     // the disc is the one the read started on: a change materializes lent reads first
     const u8* data = m_disc->View(request.dvd_offset, request.length, request.partition);
     if (request.copy_to_ram)
-      m_system.GetMemory().CopyToEmu(request.output_address, data, request.length);
+      mem_copy_to_emu(&m_system.GetMemory(), request.output_address, data, request.length);
     m_system.GetDVDInterface().FinishExecutingCommand(
         request.reply_type, DVD::DIInterruptType::TCINT, cycles_late, data, request.length);
     return;
@@ -508,7 +508,7 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
     if (request.copy_to_ram)
     {
       auto& memory = m_system.GetMemory();
-      memory.CopyToEmu(request.output_address, data, request.length);
+      mem_copy_to_emu(&memory, request.output_address, data, request.length);
     }
 
     interrupt = DVD::DIInterruptType::TCINT;

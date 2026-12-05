@@ -324,8 +324,8 @@ static std::string_view GetSafeString(u32 offset, u32 max_length)
   return {reinterpret_cast<char*>(str_ptr), length};
 }
 
-static bool SafeCopyToEmu(Memory::MemoryManager& memory, u32 address, const u8* source,
-                          u64 source_size, u32 offset, u32 length)
+static bool SafeCopyToEmu(memory_manager_t& memory, u32 address, const u8* source, u64 source_size,
+                          u32 offset, u32 length)
 {
   if (offset > source_size || length > source_size - offset)
   {
@@ -335,7 +335,7 @@ static bool SafeCopyToEmu(Memory::MemoryManager& memory, u32 address, const u8* 
   }
 
   size_t span_size;
-  memory.GetPointerAndSize(address, &span_size);
+  mem_get_pointer_and_size(&memory, address, &span_size);
   if (length > span_size)
   {
     ERROR_LOG(AMMEDIABOARD,
@@ -344,11 +344,11 @@ static bool SafeCopyToEmu(Memory::MemoryManager& memory, u32 address, const u8* 
     return false;
   }
 
-  memory.CopyToEmu(address, source + offset, length);
+  mem_copy_to_emu(&memory, address, source + offset, length);
   return true;
 }
 
-static bool SafeCopyFromEmu(Memory::MemoryManager& memory, u8* destination, u32 address,
+static bool SafeCopyFromEmu(memory_manager_t& memory, u8* destination, u32 address,
                             u64 destination_size, u32 offset, u32 length)
 {
   if (offset > destination_size || length > destination_size - offset)
@@ -360,7 +360,7 @@ static bool SafeCopyFromEmu(Memory::MemoryManager& memory, u8* destination, u32 
   }
 
   size_t span_size;
-  memory.GetPointerAndSize(address, &span_size);
+  mem_get_pointer_and_size(&memory, address, &span_size);
   if (length > span_size)
   {
     ERROR_LOG(AMMEDIABOARD,
@@ -369,7 +369,7 @@ static bool SafeCopyFromEmu(Memory::MemoryManager& memory, u8* destination, u32 
     return false;
   }
 
-  memory.CopyFromEmu(destination + offset, address, length);
+  mem_copy_from_emu(&memory, destination + offset, address, length);
   return true;
 }
 
@@ -415,9 +415,9 @@ static inline void PrintMBBuffer(u32 address, u32 length)
 
   for (u32 i = 0; i < length; i += 0x10)
   {
-    DEBUG_LOG(AMMEDIABOARD, "GC-AM: %08x %08x %08x %08x", memory.Read_U32(address + i),
-              memory.Read_U32(address + i + 4), memory.Read_U32(address + i + 8),
-              memory.Read_U32(address + i + 12));
+    DEBUG_LOG(AMMEDIABOARD, "GC-AM: %08x %08x %08x %08x", mem_read_u32(&memory, address + i),
+              mem_read_u32(&memory, address + i + 4), mem_read_u32(&memory, address + i + 8),
+              mem_read_u32(&memory, address + i + 12));
   }
 }
 
@@ -1401,11 +1401,11 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
     s_game_modified_ip_address = parse_result.first.ip_address;
 }
 
-static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32 seek_pos,
-                          u32 address, std::size_t length)
+static void FileWriteData(memory_manager_t& memory, File::IOFile* file, u32 seek_pos, u32 address,
+                          std::size_t length)
 {
   size_t span_size;
-  u8* const span_data = memory.GetPointerAndSize(address, &span_size);
+  u8* const span_data = mem_get_pointer_and_size(&memory, address, &span_size);
   if (length <= span_size)
   {
     file->Seek(seek_pos, File::SeekOrigin::Begin);
@@ -1420,11 +1420,11 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
   }
 }
 
-static void FileReadData(Memory::MemoryManager& memory, File::IOFile* file, u32 seek_pos,
-                         u32 address, std::size_t length)
+static void FileReadData(memory_manager_t& memory, File::IOFile* file, u32 seek_pos, u32 address,
+                         std::size_t length)
 {
   size_t span_size;
-  u8* const span_data = memory.GetPointerAndSize(address, &span_size);
+  u8* const span_data = mem_get_pointer_and_size(&memory, address, &span_size);
   if (length <= span_size)
   {
     file->Seek(seek_pos, File::SeekOrigin::Begin);
@@ -1459,12 +1459,12 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
 
   if (s_gcam_key_a == 0)
   {
-    if (memory.Read_U32(0))
+    if (mem_read_u32(&memory, 0))
     {
       HLE::Patch(system, 0x813048B8, "OSReport");
       HLE::Patch(system, 0x8130095C, "OSReport");  // Apploader
 
-      InitKeys(memory.Read_U32(0), memory.Read_U32(4), memory.Read_U32(8));
+      InitKeys(mem_read_u32(&memory, 0), mem_read_u32(&memory, 4), mem_read_u32(&memory, 8));
     }
   }
 
@@ -1478,10 +1478,10 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
   if (offset == 0x0002440)
   {
     // Set by OSResetSystem
-    if (memory.Read_U32(0x811FFF00) == 1)
+    if (mem_read_u32(&memory, 0x811FFF00) == 1)
     {
       // Don't map firmware while in SegaBoot
-      if (memory.Read_U32(0x8006BF70) != 0x0A536567)
+      if (mem_read_u32(&memory, 0x8006BF70) != 0x0A536567)
       {
         s_firmware_map = true;
       }
@@ -1517,35 +1517,35 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
       switch (offset)
       {
       case MediaBoardStatus1:
-        memory.Write_U16(1, address);
+        mem_write_u16(&memory, 1, address);
         break;
       case MediaBoardStatus2:
-        memory.Memset(address, 0, length);
+        mem_memset(&memory, address, 0, length);
         break;
       case MediaBoardStatus3:
-        memory.Memset(address, 0xFF, length);
+        mem_memset(&memory, address, 0xFF, length);
         // DIMM size (512MB)
-        memory.Write_U32_Swap(0x20000000, address);
+        mem_write_u32_swap(&memory, 0x20000000, address);
         // GCAM signature
-        memory.Write_U32(0x4743414D, address + 4);
+        mem_write_u32(&memory, 0x4743414D, address + 4);
         break;
       case 0x80000100:
-        memory.Write_U32_Swap(0x001F1F1F, address);
+        mem_write_u32_swap(&memory, 0x001F1F1F, address);
         break;
       case FirmwareStatus1:
-        memory.Write_U32_Swap(0x01FA, address);
+        mem_write_u32_swap(&memory, 0x01FA, address);
         break;
       case FirmwareStatus2:
-        memory.Write_U32_Swap(1, address);
+        mem_write_u32_swap(&memory, 1, address);
         break;
       case 0x80000160:
-        memory.Write_U32(0x00001E00, address);
+        mem_write_u32(&memory, 0x00001E00, address);
         break;
       case 0x80000180:
-        memory.Write_U32(0, address);
+        mem_write_u32(&memory, 0, address);
         break;
       case 0x800001A0:
-        memory.Write_U32(0xFFFFFFFF, address);
+        mem_write_u32(&memory, 0xFFFFFFFF, address);
         break;
       default:
         PrintMBBuffer(address, length);
@@ -1623,7 +1623,7 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
 
         DEBUG_LOG(AMMEDIABOARD, "GC-AM: NetConfig Read (intercepted) offset=%08x config[0]=%u",
                   offset, (unsigned)config[0]);
-        memory.CopyToEmu(address, config, sizeof(config));
+        mem_copy_to_emu(&memory, address, config, sizeof(config));
         return 0;
       }
     }
@@ -1632,15 +1632,15 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
     if (offset == DIMMCommandVersion2 && length == 0x20)
     {
       DEBUG_LOG(AMMEDIABOARD, "GC-AM: Read Execute1 response (saved)");
-      memory.CopyToEmu(address, reinterpret_cast<const u8*>(s_exec1_last_response),
-                       sizeof(s_exec1_last_response));
+      mem_copy_to_emu(&memory, address, reinterpret_cast<const u8*>(s_exec1_last_response),
+                      sizeof(s_exec1_last_response));
       return 0;
     }
     if (offset == DIMMCommandVersion2_2 && length == 0x20)
     {
       DEBUG_LOG(AMMEDIABOARD, "GC-AM: Read Execute2 response (saved)");
-      memory.CopyToEmu(address, reinterpret_cast<const u8*>(s_exec2_last_response),
-                       sizeof(s_exec2_last_response));
+      mem_copy_to_emu(&memory, address, reinterpret_cast<const u8*>(s_exec2_last_response),
+                      sizeof(s_exec2_last_response));
       return 0;
     }
 
@@ -1701,8 +1701,8 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
 
         if (string_ptr != 0)
         {
-          memory.Write_U32_Swap(TEST_OK_WORD0, string_ptr);
-          memory.Write_U32_Swap(TEST_OK_WORD1, string_ptr + 4);
+          mem_write_u32_swap(&memory, TEST_OK_WORD0, string_ptr);
+          mem_write_u32_swap(&memory, TEST_OK_WORD1, string_ptr + 4);
         }
 
         // Phase 1: Echo test_type back. The 0x80 flag is set below in the generic path.
@@ -1890,7 +1890,7 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
       // Save Execute2 response before it gets clobbered by subsequent operations
       memcpy(s_exec2_last_response, s_media_buffer_32, sizeof(s_exec2_last_response));
 
-      memory.Memset(address, 0, length);
+      mem_memset(&memory, address, 0, length);
 
       ExpansionInterface::GenerateInterrupt(0x10);
       return 0;
@@ -1918,7 +1918,7 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
 
     {
       size_t span_size;
-      u8* const span_data = memory.GetPointerAndSize(address, &span_size);
+      u8* const span_data = mem_get_pointer_and_size(&memory, address, &span_size);
       if (span_size < length)
       {
         ERROR_LOG(AMMEDIABOARD, "GC-AM: Invalid DIMM Disc read from: offset=%u, length=%u", offset,
@@ -2013,7 +2013,7 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
 
     if (offset == DIMMCommandExecute1 && length == 0x20)
     {
-      if (memory.Read_U8(address) == 1)
+      if (mem_read_u8(&memory, address) == 1)
       {
         const AMMBCommand ammb_command = Common::BitCastPtr<AMMBCommand>(s_media_buffer + 0x22);
 
@@ -2074,8 +2074,8 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
 
           if (string_ptr != 0)
           {
-            memory.Write_U32_Swap(TEST_OK_WORD0, string_ptr);
-            memory.Write_U32_Swap(TEST_OK_WORD1, string_ptr + 4);
+            mem_write_u32_swap(&memory, TEST_OK_WORD0, string_ptr);
+            mem_write_u32_swap(&memory, TEST_OK_WORD1, string_ptr + 4);
           }
 
           // Phase 1: Echo test_type back. The 0x80 flag is set below.
@@ -2125,10 +2125,10 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
       // Persist network config to trinetcfg.bin for SET IP ADDRESS.
       // The DMA Write (0x80 bytes) arrives before the corresponding command (0x0204),
       // so we detect it here by size and non-zero status byte.
-      if (length == 0x80 && memory.Read_U8(address) != 0 && s_netcfg.IsOpen())
+      if (length == 0x80 && mem_read_u8(&memory, address) != 0 && s_netcfg.IsOpen())
       {
         DEBUG_LOG(AMMEDIABOARD, "GC-AM: NetConfig persist to trinetcfg.bin (status=%u)",
-                  (unsigned)memory.Read_U8(address));
+                  (unsigned)mem_read_u8(&memory, address));
         FileWriteData(memory, &s_netcfg, 0, address, length);
       }
 
@@ -2220,8 +2220,8 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
         DEBUG_LOG(AMMEDIABOARD, "GC-AM:               (%08x)", s_media_buffer_32[12]);
 
         // On real systems it shows the status about the DIMM/GD-ROM here
-        memory.Write_U32_Swap(TEST_OK_WORD0, s_media_buffer_32[12]);
-        memory.Write_U32_Swap(TEST_OK_WORD1, s_media_buffer_32[12] + 4);
+        mem_write_u32_swap(&memory, TEST_OK_WORD0, s_media_buffer_32[12]);
+        mem_write_u32_swap(&memory, TEST_OK_WORD1, s_media_buffer_32[12] + 4);
 
         s_media_buffer_32[1] = s_media_buffer_32[9];
         break;

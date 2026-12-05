@@ -76,7 +76,7 @@ void PrintCallstack(Common::Log::LogType type, Common::Log::LogLevel level)
 void PrintDataBuffer(const Core::System& system, Common::Log::LogType type, u32 address, u32 size,
                      std::string_view title)
 {
-  const u8* data = system.GetMemory().GetPointerForRange(address, size);
+  const u8* data = mem_get_pointer_for_range(&system.GetMemory(), address, size);
 
   GENERIC_LOG(type, Common::Log::LogLevel::LDEBUG, "%.*s", static_cast<int>(title.size()),
               title.data());

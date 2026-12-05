@@ -160,7 +160,8 @@ void AESndUCode::HandleMail(u32 mail)
       DEBUG_LOG(DSPHLE, "AESndUCode - MAIL_SEND_SAMPLES");
       // send_samples
       auto& memory = m_dsphle->GetSystem().GetMemory();
-      memory.CopyToEmuSwapped(m_parameter_block.out_buf, m_output_buffer, sizeof(m_output_buffer));
+      mem_copy_to_emu_swapped16(&memory, m_parameter_block.out_buf, m_output_buffer,
+                                sizeof(m_output_buffer));
       m_mail_handler.PushMail(DSP_SYNC, true);
       break;
     }
@@ -200,41 +201,41 @@ void AESndUCode::HandleMail(u32 mail)
 void AESndUCode::DMAInParameterBlock()
 {
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  m_parameter_block.out_buf = memory.Read_U32(m_parameter_block_addr + 0);
-  m_parameter_block.buf_start = memory.Read_U32(m_parameter_block_addr + 4);
-  m_parameter_block.buf_end = memory.Read_U32(m_parameter_block_addr + 8);
-  m_parameter_block.buf_curr = memory.Read_U32(m_parameter_block_addr + 12);
-  m_parameter_block.yn1 = memory.Read_U16(m_parameter_block_addr + 16);
-  m_parameter_block.yn2 = memory.Read_U16(m_parameter_block_addr + 18);
-  m_parameter_block.pds = memory.Read_U16(m_parameter_block_addr + 20);
-  m_parameter_block.freq = memory.Read_U32(m_parameter_block_addr + 22);
-  m_parameter_block.counter = memory.Read_U16(m_parameter_block_addr + 26);
-  m_parameter_block.left = memory.Read_U16(m_parameter_block_addr + 28);
-  m_parameter_block.right = memory.Read_U16(m_parameter_block_addr + 30);
-  m_parameter_block.volume_l = memory.Read_U16(m_parameter_block_addr + 32);
-  m_parameter_block.volume_r = memory.Read_U16(m_parameter_block_addr + 34);
-  m_parameter_block.delay = memory.Read_U32(m_parameter_block_addr + 36);
-  m_parameter_block.flags = memory.Read_U32(m_parameter_block_addr + 40);
+  m_parameter_block.out_buf = mem_read_u32(&memory, m_parameter_block_addr + 0);
+  m_parameter_block.buf_start = mem_read_u32(&memory, m_parameter_block_addr + 4);
+  m_parameter_block.buf_end = mem_read_u32(&memory, m_parameter_block_addr + 8);
+  m_parameter_block.buf_curr = mem_read_u32(&memory, m_parameter_block_addr + 12);
+  m_parameter_block.yn1 = mem_read_u16(&memory, m_parameter_block_addr + 16);
+  m_parameter_block.yn2 = mem_read_u16(&memory, m_parameter_block_addr + 18);
+  m_parameter_block.pds = mem_read_u16(&memory, m_parameter_block_addr + 20);
+  m_parameter_block.freq = mem_read_u32(&memory, m_parameter_block_addr + 22);
+  m_parameter_block.counter = mem_read_u16(&memory, m_parameter_block_addr + 26);
+  m_parameter_block.left = mem_read_u16(&memory, m_parameter_block_addr + 28);
+  m_parameter_block.right = mem_read_u16(&memory, m_parameter_block_addr + 30);
+  m_parameter_block.volume_l = mem_read_u16(&memory, m_parameter_block_addr + 32);
+  m_parameter_block.volume_r = mem_read_u16(&memory, m_parameter_block_addr + 34);
+  m_parameter_block.delay = mem_read_u32(&memory, m_parameter_block_addr + 36);
+  m_parameter_block.flags = mem_read_u32(&memory, m_parameter_block_addr + 40);
 }
 
 void AESndUCode::DMAOutParameterBlock()
 {
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  memory.Write_U32(m_parameter_block.out_buf, m_parameter_block_addr + 0);
-  memory.Write_U32(m_parameter_block.buf_start, m_parameter_block_addr + 4);
-  memory.Write_U32(m_parameter_block.buf_end, m_parameter_block_addr + 8);
-  memory.Write_U32(m_parameter_block.buf_curr, m_parameter_block_addr + 12);
-  memory.Write_U16(m_parameter_block.yn1, m_parameter_block_addr + 16);
-  memory.Write_U16(m_parameter_block.yn2, m_parameter_block_addr + 18);
-  memory.Write_U16(m_parameter_block.pds, m_parameter_block_addr + 20);
-  memory.Write_U32(m_parameter_block.freq, m_parameter_block_addr + 22);
-  memory.Write_U16(m_parameter_block.counter, m_parameter_block_addr + 26);
-  memory.Write_U16(m_parameter_block.left, m_parameter_block_addr + 28);
-  memory.Write_U16(m_parameter_block.right, m_parameter_block_addr + 30);
-  memory.Write_U16(m_parameter_block.volume_l, m_parameter_block_addr + 32);
-  memory.Write_U16(m_parameter_block.volume_r, m_parameter_block_addr + 34);
-  memory.Write_U32(m_parameter_block.delay, m_parameter_block_addr + 36);
-  memory.Write_U32(m_parameter_block.flags, m_parameter_block_addr + 40);
+  mem_write_u32(&memory, m_parameter_block.out_buf, m_parameter_block_addr + 0);
+  mem_write_u32(&memory, m_parameter_block.buf_start, m_parameter_block_addr + 4);
+  mem_write_u32(&memory, m_parameter_block.buf_end, m_parameter_block_addr + 8);
+  mem_write_u32(&memory, m_parameter_block.buf_curr, m_parameter_block_addr + 12);
+  mem_write_u16(&memory, m_parameter_block.yn1, m_parameter_block_addr + 16);
+  mem_write_u16(&memory, m_parameter_block.yn2, m_parameter_block_addr + 18);
+  mem_write_u16(&memory, m_parameter_block.pds, m_parameter_block_addr + 20);
+  mem_write_u32(&memory, m_parameter_block.freq, m_parameter_block_addr + 22);
+  mem_write_u16(&memory, m_parameter_block.counter, m_parameter_block_addr + 26);
+  mem_write_u16(&memory, m_parameter_block.left, m_parameter_block_addr + 28);
+  mem_write_u16(&memory, m_parameter_block.right, m_parameter_block_addr + 30);
+  mem_write_u16(&memory, m_parameter_block.volume_l, m_parameter_block_addr + 32);
+  mem_write_u16(&memory, m_parameter_block.volume_r, m_parameter_block_addr + 34);
+  mem_write_u32(&memory, m_parameter_block.delay, m_parameter_block_addr + 36);
+  mem_write_u32(&memory, m_parameter_block.flags, m_parameter_block_addr + 40);
 }
 
 static const s16 ACCELERATOR_COEFS[16] = {};  // all zeros

@@ -130,13 +130,11 @@ void JitInterface::UpdateMembase()
 #endif
   if (ppc_state.msr.DR)
   {
-    ppc_state.mem_ptr =
-        fastmem_arena ? memory.GetLogicalBase() : memory.GetLogicalPageMappingsBase();
+    ppc_state.mem_ptr = fastmem_arena ? memory.logical_base : memory.logical_page_mappings_base;
   }
   else
   {
-    ppc_state.mem_ptr =
-        fastmem_arena ? memory.GetPhysicalBase() : memory.GetPhysicalPageMappingsBase();
+    ppc_state.mem_ptr = fastmem_arena ? memory.physical_base : memory.physical_page_mappings_base;
   }
 }
 

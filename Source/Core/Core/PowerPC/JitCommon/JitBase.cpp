@@ -184,7 +184,7 @@ bool JitBase::WantsPageTableMappings() const
 void JitBase::InitFastmemArena()
 {
   auto& memory = m_system.GetMemory();
-  jo.fastmem_arena = Config::Get(Config::MAIN_FASTMEM_ARENA) && memory.InitFastmemArena();
+  jo.fastmem_arena = Config::Get(Config::MAIN_FASTMEM_ARENA) && mem_init_fastmem_arena(&memory);
 }
 
 void JitBase::InitBLROptimization()

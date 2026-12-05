@@ -132,7 +132,7 @@ void CEXIModem::DMAWrite(u32 addr, u32 size)
   else
   {
     auto& memory = m_system.GetMemory();
-    const u8* const data = memory.GetPointerForRange(addr, size);
+    const u8* const data = mem_get_pointer_for_range(&memory, addr, size);
     // a buffer that is not in emulated memory is not sent
     if (data)
       HandleWriteModemTransfer(data, size);
@@ -205,7 +205,7 @@ void CEXIModem::DMARead(u32 addr, u32 size)
   else
   {
     auto& memory = m_system.GetMemory();
-    u8* const data = memory.GetPointerForRange(addr, size);
+    u8* const data = mem_get_pointer_for_range(&memory, addr, size);
     // a buffer that is not in emulated memory is not read into
     if (data)
       HandleReadModemTransfer(data, size);

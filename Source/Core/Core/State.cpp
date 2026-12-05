@@ -38,17 +38,17 @@ void DoState(Core::System& system, PointerWrap& p)
 
   // Check to make sure the emulated memory sizes are the same as the savestate
   auto& memory = system.GetMemory();
-  u32 state_mem1_size = memory.GetRamSizeReal();
-  u32 state_mem2_size = memory.GetExRamSizeReal();
+  u32 state_mem1_size = memory.ram_size_real;
+  u32 state_mem2_size = memory.exram_size_real;
   p.Do(state_mem1_size);
   p.Do(state_mem2_size);
-  if (state_mem1_size != memory.GetRamSizeReal() || state_mem2_size != memory.GetExRamSizeReal())
+  if (state_mem1_size != memory.ram_size_real || state_mem2_size != memory.exram_size_real)
   {
     Core::DisplayMessage("Memory size mismatch!\n"
                          "Current | MEM1 %08X (%3uMB)    MEM2 %08X (%3uMB)\n"
                          "State   | MEM1 %08X (%3uMB)    MEM2 %08X (%3uMB)",
-                         memory.GetRamSizeReal(), memory.GetRamSizeReal() / 0x100000U,
-                         memory.GetExRamSizeReal(), memory.GetExRamSizeReal() / 0x100000U,
+                         memory.ram_size_real, memory.ram_size_real / 0x100000U,
+                         memory.exram_size_real, memory.exram_size_real / 0x100000U,
                          state_mem1_size, state_mem1_size / 0x100000U, state_mem2_size,
                          state_mem2_size / 0x100000U);
     p.SetMeasureMode();

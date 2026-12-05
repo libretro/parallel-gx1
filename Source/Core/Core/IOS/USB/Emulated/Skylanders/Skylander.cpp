@@ -795,7 +795,7 @@ int SkylanderUSB::HandleTransfer(CtrlMessage* cmd)
     // Skylander Portal Requests
     auto& system = cmd->GetEmulationKernel().GetSystem();
     auto& memory = system.GetMemory();
-    u8* buf = memory.GetPointerForRange(cmd->data_address, cmd->length);
+    u8* buf = mem_get_pointer_for_range(&memory, cmd->data_address, cmd->length);
     if (cmd->length == 0 || buf == nullptr)
     {
       ERROR_LOG(IOS_USB, "Skylander command invalid");
@@ -1082,7 +1082,7 @@ int SkylanderUSB::HandleTransfer(IntrMessage* cmd)
 
   auto& system = cmd->GetEmulationKernel().GetSystem();
   auto& memory = system.GetMemory();
-  u8* buf = memory.GetPointerForRange(cmd->data_address, cmd->length);
+  u8* buf = mem_get_pointer_for_range(&memory, cmd->data_address, cmd->length);
   if (cmd->length == 0 || buf == nullptr)
   {
     ERROR_LOG(IOS_USB, "Skylander command invalid");

@@ -136,7 +136,7 @@ protected:
     auto& system = m_dsphle->GetSystem();
     auto& memory = system.GetMemory();
     u16 init_array[3 * BufCount];
-    memory.CopyFromEmuSwapped(init_array, init_addr, sizeof(init_array));
+    mem_copy_from_emu_swapped16(&memory, init_array, init_addr, sizeof(init_array));
     for (size_t i = 0; i < BufCount; ++i)
     {
       const BufferDesc& buf = buffers[i];
@@ -170,8 +170,8 @@ protected:
   void DoAXState(PointerWrap& p);
 
 private:
-  void ReadPB(Memory::MemoryManager& memory, u32 addr, AXPB& pb);
-  void WritePB(Memory::MemoryManager& memory, u32 addr, const AXPB& pb);
+  void ReadPB(memory_manager_t& memory, u32 addr, AXPB& pb);
+  void WritePB(memory_manager_t& memory, u32 addr, const AXPB& pb);
 
   enum CmdType
   {

@@ -23,7 +23,7 @@ IPCReply ESDevice::GetStoredContentsCount(const ES::TMDReader& tmd, const IOCtlV
   const u16 num_contents = m_core.GetStoredContentsCount(tmd);
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.Write_U32(num_contents, request.io_vectors[0].address);
+  mem_write_u32(&memory, num_contents, request.io_vectors[0].address);
 
   INFO_LOG(IOS_ES, "GetStoredContentsCount (%#x):  %u content(s) for %016" PRIx64, request.request,
            (unsigned)num_contents, (u64)tmd.GetTitleId());
@@ -40,19 +40,20 @@ IPCReply ESDevice::GetStoredContents(const ES::TMDReader& tmd, const IOCtlVReque
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
   if (request.in_vectors[1].size != sizeof(u32) ||
-      request.io_vectors[0].size != memory.Read_U32(request.in_vectors[1].address) * sizeof(u32))
+      request.io_vectors[0].size !=
+          mem_read_u32(&memory, request.in_vectors[1].address) * sizeof(u32))
   {
     return IPCReply(ES_EINVAL);
   }
 
-  const u32 max_content_count = memory.Read_U32(request.in_vectors[1].address);
+  const u32 max_content_count = mem_read_u32(&memory, request.in_vectors[1].address);
   u32 count = 0;
   for (u16 i = 0; i < tmd.GetNumContents() && count < max_content_count; ++i)
   {
     ES::Content content;
     if (!tmd.GetContent(i, &content) || !m_core.IsContentStored(tmd, content))
       continue;
-    memory.Write_U32(content.id, request.io_vectors[0].address + count * sizeof(u32));
+    mem_write_u32(&memory, content.id, request.io_vectors[0].address + count * sizeof(u32));
     ++count;
   }
 
@@ -66,7 +67,7 @@ IPCReply ESDevice::GetStoredContentsCount(const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
   const ES::TMDReader tmd = m_core.FindInstalledTMD(title_id);
   if (!tmd.IsValid())
     return IPCReply(FS_ENOENT);
@@ -80,7 +81,7 @@ IPCReply ESDevice::GetStoredContents(const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
   const ES::TMDReader tmd = m_core.FindInstalledTMD(title_id);
   if (!tmd.IsValid())
     return IPCReply(FS_ENOENT);
@@ -98,7 +99,7 @@ IPCReply ESDevice::GetTMDStoredContentsCount(const IOCtlVRequest& request)
   ES::TMDReader tmd;
   u8* const bytes = tmd.ResizeBytes(request.in_vectors[0].size);
   if (bytes)
-    memory.CopyFromEmu(bytes, request.in_vectors[0].address, request.in_vectors[0].size);
+    mem_copy_from_emu(&memory, bytes, request.in_vectors[0].address, request.in_vectors[0].size);
   return GetStoredContentsCount(tmd, request);
 }
 
@@ -113,7 +114,8 @@ IPCReply ESDevice::GetTMDStoredContents(const IOCtlVRequest& request)
   ES::TMDReader tmd;
   u8* const tmd_bytes = tmd.ResizeBytes(request.in_vectors[0].size);
   if (tmd_bytes)
-    memory.CopyFromEmu(tmd_bytes, request.in_vectors[0].address, request.in_vectors[0].size);
+    mem_copy_from_emu(&memory, tmd_bytes, request.in_vectors[0].address,
+                      request.in_vectors[0].size);
   if (!tmd.IsValid())
     return IPCReply(ES_EINVAL);
 
@@ -140,7 +142,7 @@ IPCReply ESDevice::GetTitleCount(size_t title_count, const IOCtlVRequest& reques
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.Write_U32(static_cast<u32>(title_count), request.io_vectors[0].address);
+  mem_write_u32(&memory, static_cast<u32>(title_count), request.io_vectors[0].address);
 
   return IPCReply(IPC_SUCCESS);
 }
@@ -150,7 +152,7 @@ namespace
 // Writes title IDs to the guest's list until it is full
 struct TitleListWriter
 {
-  Memory::MemoryManager* memory;
+  memory_manager_t* memory;
   u32 address;
   u32 max_count;
   u32 count;
@@ -161,7 +163,7 @@ bool WriteTitle(u64 title_id, void* context)
   TitleListWriter* const writer = static_cast<TitleListWriter*>(context);
   if (writer->count >= writer->max_count)
     return false;
-  writer->memory->Write_U64(title_id, writer->address + writer->count * sizeof(u64));
+  mem_write_u64(writer->memory, title_id, writer->address + writer->count * sizeof(u64));
   INFO_LOG(IOS_ES, "     title %016" PRIx64, (u64)title_id);
   writer->count++;
   return true;
@@ -170,7 +172,7 @@ bool WriteTitle(u64 title_id, void* context)
 // Writes 20 byte hashes to the guest's list until it is full
 struct HashListWriter
 {
-  Memory::MemoryManager* memory;
+  memory_manager_t* memory;
   u32 address;
   u32 max_count;
   u32 count;
@@ -181,7 +183,7 @@ bool WriteHash(const u8* sha1, void* context)
   HashListWriter* const writer = static_cast<HashListWriter*>(context);
   if (writer->count >= writer->max_count)
     return false;
-  writer->memory->CopyToEmu(writer->address + writer->count * 20, sha1, 20);
+  mem_copy_to_emu(writer->memory, writer->address + writer->count * 20, sha1, 20);
   writer->count++;
   return true;
 }
@@ -201,7 +203,7 @@ IPCReply ESDevice::GetTitles(const IOCtlVRequest& request)
 
   auto& memory = GetSystem().GetMemory();
   TitleListWriter writer = {&memory, request.io_vectors[0].address,
-                            memory.Read_U32(request.in_vectors[0].address), 0};
+                            mem_read_u32(&memory, request.in_vectors[0].address), 0};
   if (writer.max_count)
     m_core.ForEachInstalledTitle(WriteTitle, &writer);
   return IPCReply(IPC_SUCCESS);
@@ -214,7 +216,7 @@ IPCReply ESDevice::GetStoredTMDSize(const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
   const ES::TMDReader tmd = m_core.FindInstalledTMD(title_id);
   if (!tmd.IsValid())
     return IPCReply(FS_ENOENT);
@@ -222,7 +224,7 @@ IPCReply ESDevice::GetStoredTMDSize(const IOCtlVRequest& request)
   size_t raw_tmd_size;
   tmd.GetBytes(&raw_tmd_size);
   const u32 tmd_size = static_cast<u32>(raw_tmd_size);
-  memory.Write_U32(tmd_size, request.io_vectors[0].address);
+  mem_write_u32(&memory, tmd_size, request.io_vectors[0].address);
 
   INFO_LOG(IOS_ES, "GetStoredTMDSize: %u bytes  for %016" PRIx64, tmd_size, (u64)title_id);
 
@@ -236,20 +238,20 @@ IPCReply ESDevice::GetStoredTMD(const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
   const ES::TMDReader tmd = m_core.FindInstalledTMD(title_id);
   if (!tmd.IsValid())
     return IPCReply(FS_ENOENT);
 
   // TODO: actually use this param in when writing to the outbuffer :/
-  const u32 MaxCount = memory.Read_U32(request.in_vectors[1].address);
+  const u32 MaxCount = mem_read_u32(&memory, request.in_vectors[1].address);
 
   size_t raw_tmd_size;
   const u8* const raw_tmd = tmd.GetBytes(&raw_tmd_size);
   if (raw_tmd_size != request.io_vectors[0].size)
     return IPCReply(ES_EINVAL);
 
-  memory.CopyToEmu(request.io_vectors[0].address, raw_tmd, raw_tmd_size);
+  mem_copy_to_emu(&memory, request.io_vectors[0].address, raw_tmd, raw_tmd_size);
 
   INFO_LOG(IOS_ES, "GetStoredTMD: title %016" PRIx64 " (buffer size: %u)", (u64)title_id, MaxCount);
   return IPCReply(IPC_SUCCESS);
@@ -269,7 +271,7 @@ IPCReply ESDevice::GetOwnedTitles(const IOCtlVRequest& request)
 
   auto& memory = GetSystem().GetMemory();
   TitleListWriter writer = {&memory, request.io_vectors[0].address,
-                            memory.Read_U32(request.in_vectors[0].address), 0};
+                            mem_read_u32(&memory, request.in_vectors[0].address), 0};
   if (writer.max_count)
     m_core.ForEachTitleWithTicket(WriteTitle, &writer);
   return IPCReply(IPC_SUCCESS);
@@ -285,7 +287,7 @@ IPCReply ESDevice::GetBoot2Version(const IOCtlVRequest& request)
   // as of 26/02/2012, this was latest bootmii version
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.Write_U32(4, request.io_vectors[0].address);
+  mem_write_u32(&memory, 4, request.io_vectors[0].address);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -297,7 +299,7 @@ IPCReply ESDevice::GetSharedContentsCount(const IOCtlVRequest& request) const
   const u32 count = m_core.GetSharedContentsCount();
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.Write_U32(count, request.io_vectors[0].address);
+  mem_write_u32(&memory, count, request.io_vectors[0].address);
 
   INFO_LOG(IOS_ES, "GetSharedContentsCount: %u contents", count);
   return IPCReply(IPC_SUCCESS);
@@ -310,7 +312,7 @@ IPCReply ESDevice::GetSharedContents(const IOCtlVRequest& request) const
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  const u32 max_count = memory.Read_U32(request.in_vectors[0].address);
+  const u32 max_count = mem_read_u32(&memory, request.in_vectors[0].address);
   if (request.io_vectors[0].size != 20 * max_count)
     return IPCReply(ES_EINVAL);
 

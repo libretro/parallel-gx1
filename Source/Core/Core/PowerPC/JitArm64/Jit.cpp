@@ -131,10 +131,10 @@ bool JitArm64::HandleFault(uintptr_t access_address, SContext* ctx)
   if (!success && IsInSpaceOrChildSpace(reinterpret_cast<u8*>(ctx->CTX_PC)))
   {
     auto& memory = m_system.GetMemory();
-    if (memory.IsAddressInFastmemArea(reinterpret_cast<u8*>(access_address)))
+    if (mem_is_address_in_fastmem_area(&memory, reinterpret_cast<u8*>(access_address)))
     {
       const uintptr_t memory_base = reinterpret_cast<uintptr_t>(
-          m_ppc_state.msr.DR ? memory.GetLogicalBase() : memory.GetPhysicalBase());
+          m_ppc_state.msr.DR ? memory.logical_base : memory.physical_base);
 
       if (access_address < memory_base || access_address >= memory_base + 0x1'0000'0000)
       {
@@ -145,8 +145,8 @@ bool JitArm64::HandleFault(uintptr_t access_address, SContext* ctx)
                   static_cast<u64>(ctx->CTX_PC), static_cast<u64>(access_address),
                   static_cast<u64>(memory_base), static_cast<unsigned>(m_ppc_state.msr.DR.Value()),
                   static_cast<const void*>(m_ppc_state.mem_ptr),
-                  static_cast<const void*>(memory.GetPhysicalBase()),
-                  static_cast<const void*>(memory.GetLogicalBase()));
+                  static_cast<const void*>(memory.physical_base),
+                  static_cast<const void*>(memory.logical_base));
       }
       // a page the game's page table maps, not mapped on the host yet: mapped now, the access
       // runs again and stays fast
@@ -252,7 +252,7 @@ void JitArm64::ResetFreeMemoryRanges(size_t routines_near_size, size_t routines_
 void JitArm64::Shutdown()
 {
   auto& memory = m_system.GetMemory();
-  memory.ShutdownFastmemArena();
+  mem_shutdown_fastmem_arena(&memory);
   FreeCodeSpace();
   blocks.Shutdown();
 }
@@ -432,10 +432,9 @@ void JitArm64::MSRUpdated(u32 msr)
 {
   // Update mem_ptr
   auto& memory = m_system.GetMemory();
-  MOVP2R(MEM_REG,
-         UReg_MSR(msr).DR ?
-             (jo.fastmem ? memory.GetLogicalBase() : memory.GetLogicalPageMappingsBase()) :
-             (jo.fastmem ? memory.GetPhysicalBase() : memory.GetPhysicalPageMappingsBase()));
+  MOVP2R(MEM_REG, UReg_MSR(msr).DR ?
+                      (jo.fastmem ? memory.logical_base : memory.logical_page_mappings_base) :
+                      (jo.fastmem ? memory.physical_base : memory.physical_page_mappings_base));
   STR(IndexType::Unsigned, MEM_REG, PPC_REG, PPCSTATE_OFF(mem_ptr));
 
   // Update feature_flags
@@ -479,8 +478,8 @@ void JitArm64::MSRUpdated(ARM64Reg msr)
 
   // Update mem_ptr
   auto& memory = m_system.GetMemory();
-  MOVP2R(MEM_REG, jo.fastmem ? memory.GetLogicalBase() : memory.GetLogicalPageMappingsBase());
-  MOVP2R(XA, jo.fastmem ? memory.GetPhysicalBase() : memory.GetPhysicalPageMappingsBase());
+  MOVP2R(MEM_REG, jo.fastmem ? memory.logical_base : memory.logical_page_mappings_base);
+  MOVP2R(XA, jo.fastmem ? memory.physical_base : memory.physical_page_mappings_base);
   TST(msr, LogicalImm(1ULL << UReg_MSR{}.DR.StartBit(), GPRSize::B32));
   CSEL(MEM_REG, MEM_REG, XA, CCFlags::CC_NEQ);
   STR(IndexType::Unsigned, MEM_REG, PPC_REG, PPCSTATE_OFF(mem_ptr));

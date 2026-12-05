@@ -132,7 +132,7 @@ void CEXIBaseboard::DMAWrite(u32 addr, u32 size)
   const auto& system = Core::System::GetInstance();
   const auto& memory = system.GetMemory();
   size_t span_size;
-  u8* const span_data = memory.GetPointerAndSize(addr, &span_size);
+  u8* const span_data = mem_get_pointer_and_size(&memory, addr, &span_size);
 
   if (span_size < size)
   {
@@ -152,7 +152,7 @@ void CEXIBaseboard::DMARead(u32 addr, u32 size)
   const auto& system = Core::System::GetInstance();
   const auto& memory = system.GetMemory();
   size_t span_size;
-  u8* const span_data = memory.GetPointerAndSize(addr, &span_size);
+  u8* const span_data = mem_get_pointer_and_size(&memory, addr, &span_size);
 
   if (span_size < size)
   {

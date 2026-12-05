@@ -60,15 +60,15 @@ void gp_fifo_reset_gather_pipe(gp_fifo_t* gp)
 void gp_fifo_update_gather_pipe(gp_fifo_t* gp)
 {
   Core::System* const system = gp->system;
-  Memory::MemoryManager& memory = system->GetMemory();
+  memory_manager_t& memory = system->GetMemory();
   processor_interface_t& processor_interface = system->GetProcessorInterface();
   size_t pipe_count = gp_fifo_count(gp);
   size_t processed;
 
   for (processed = 0; pipe_count >= GATHER_PIPE_SIZE; processed += GATHER_PIPE_SIZE)
   {
-    memory.CopyToEmu(processor_interface.fifo_cpu_write_pointer, gp->gather_pipe + processed,
-                     GATHER_PIPE_SIZE);
+    mem_copy_to_emu(&memory, processor_interface.fifo_cpu_write_pointer,
+                    gp->gather_pipe + processed, GATHER_PIPE_SIZE);
     pipe_count -= GATHER_PIPE_SIZE;
 
     /* the CPU's write pointer moves on */

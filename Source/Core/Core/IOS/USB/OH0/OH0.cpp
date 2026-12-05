@@ -127,8 +127,9 @@ IPCReply OH0::CancelInsertionHook(const IOCtlRequest& request)
   auto& memory = system.GetMemory();
 
   // IOS assigns random IDs, but ours are simply the VID + PID (see RegisterInsertionHookWithID)
-  TriggerInsertionHook({memory.Read_U16(request.buffer_in), memory.Read_U16(request.buffer_in + 2)},
-                       USB_ECANCELED);
+  TriggerInsertionHook(
+      {mem_read_u16(&memory, request.buffer_in), mem_read_u16(&memory, request.buffer_in + 2)},
+      USB_ECANCELED);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -140,11 +141,11 @@ IPCReply OH0::GetDeviceList(const IOCtlVRequest& request) const
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u8 max_entries_count = memory.Read_U8(request.in_vectors[0].address);
+  const u8 max_entries_count = mem_read_u8(&memory, request.in_vectors[0].address);
   if (request.io_vectors[1].size != max_entries_count * sizeof(DeviceEntry))
     return IPCReply(IPC_EINVAL);
 
-  const u8 interface_class = memory.Read_U8(request.in_vectors[1].address);
+  const u8 interface_class = mem_read_u8(&memory, request.in_vectors[1].address);
   u8 entries_count = 0;
   for (u32 i = 0; i < m_devices.count; i++)
   {
@@ -158,9 +159,9 @@ IPCReply OH0::GetDeviceList(const IOCtlVRequest& request) const
     entry.unknown = 0;
     entry.vid = Common::swap16(device->GetVid());
     entry.pid = Common::swap16(device->GetPid());
-    memory.CopyToEmu(request.io_vectors[1].address + 8 * entries_count++, &entry, 8);
+    mem_copy_to_emu(&memory, request.io_vectors[1].address + 8 * entries_count++, &entry, 8);
   }
-  memory.Write_U8(entries_count, request.io_vectors[0].address);
+  mem_write_u8(&memory, entries_count, request.io_vectors[0].address);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -173,7 +174,7 @@ IPCReply OH0::GetRhDesca(const IOCtlRequest& request) const
   auto& memory = system.GetMemory();
 
   // Based on a hardware test, this ioctl seems to return a constant value
-  memory.Write_U32(0x02000302, request.buffer_out);
+  mem_write_u32(&memory, 0x02000302, request.buffer_out);
   request.Dump(system, GetDeviceName(), Common::Log::LogType::IOS_USB,
                Common::Log::LogLevel::LWARNING);
   return IPCReply(IPC_SUCCESS);
@@ -230,8 +231,8 @@ IPCReply OH0::RegisterInsertionHook(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u16 vid = memory.Read_U16(request.in_vectors[0].address);
-  const u16 pid = memory.Read_U16(request.in_vectors[1].address);
+  const u16 vid = mem_read_u16(&memory, request.in_vectors[0].address);
+  const u16 pid = mem_read_u16(&memory, request.in_vectors[1].address);
   if (HasDeviceWithVidPid(vid, pid))
     return IPCReply(IPC_SUCCESS);
   // TODO: figure out whether IOS allows more than one hook.
@@ -247,15 +248,15 @@ IPCReply OH0::RegisterInsertionHookWithID(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u16 vid = memory.Read_U16(request.in_vectors[0].address);
-  const u16 pid = memory.Read_U16(request.in_vectors[1].address);
-  const bool trigger_only_for_new_device = memory.Read_U8(request.in_vectors[2].address) == 1;
+  const u16 vid = mem_read_u16(&memory, request.in_vectors[0].address);
+  const u16 pid = mem_read_u16(&memory, request.in_vectors[1].address);
+  const bool trigger_only_for_new_device = mem_read_u8(&memory, request.in_vectors[2].address) == 1;
   if (!trigger_only_for_new_device && HasDeviceWithVidPid(vid, pid))
     return IPCReply(IPC_SUCCESS);
   // TODO: figure out whether IOS allows more than one hook.
   SetInsertionHook({vid, pid}, request.address, false);
   // The output vector is overwritten with an ID to use with ioctl 31 for cancelling the hook.
-  memory.Write_U32(vid << 16 | pid, request.io_vectors[0].address);
+  mem_write_u32(&memory, vid << 16 | pid, request.io_vectors[0].address);
   return IPCReply::None();
 }
 
@@ -479,21 +480,22 @@ s32 OH0::SubmitTransfer(USB::Device& device, const IOCtlVRequest& ioctlv)
   {
   case USB::IOCTLV_USBV0_CTRLMSG:
     if (!ioctlv.HasNumberOfValidVectors(6, 1) ||
-        Common::swap16(memory.Read_U16(ioctlv.in_vectors[4].address)) != ioctlv.io_vectors[0].size)
+        Common::swap16(mem_read_u16(&memory, ioctlv.in_vectors[4].address)) !=
+            ioctlv.io_vectors[0].size)
       return IPC_EINVAL;
     return device.SubmitTransfer(new USB::V0CtrlMessage(GetEmulationKernel(), ioctlv));
 
   case USB::IOCTLV_USBV0_BLKMSG:
   case USB::IOCTLV_USBV0_LBLKMSG:
     if (!ioctlv.HasNumberOfValidVectors(2, 1) ||
-        memory.Read_U16(ioctlv.in_vectors[1].address) != ioctlv.io_vectors[0].size)
+        mem_read_u16(&memory, ioctlv.in_vectors[1].address) != ioctlv.io_vectors[0].size)
       return IPC_EINVAL;
     return device.SubmitTransfer(new USB::V0BulkMessage(
         GetEmulationKernel(), ioctlv, ioctlv.request == USB::IOCTLV_USBV0_LBLKMSG));
 
   case USB::IOCTLV_USBV0_INTRMSG:
     if (!ioctlv.HasNumberOfValidVectors(2, 1) ||
-        memory.Read_U16(ioctlv.in_vectors[1].address) != ioctlv.io_vectors[0].size)
+        mem_read_u16(&memory, ioctlv.in_vectors[1].address) != ioctlv.io_vectors[0].size)
       return IPC_EINVAL;
     return device.SubmitTransfer(new USB::V0IntrMessage(GetEmulationKernel(), ioctlv));
 

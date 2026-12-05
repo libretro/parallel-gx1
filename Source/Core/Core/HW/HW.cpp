@@ -42,7 +42,7 @@ void Init(Core::System& system, const Sram* override_sram)
   // Needs to be initialized before Memory
   exi_init(&system.GetExpansionInterface(), override_sram);
   hsp_init(&system.GetHSP());
-  system.GetMemory().Init();
+  mem_init(&system.GetMemory());
   mi_init(&system.GetMemoryInterface());
   dspi_init(&system.GetDSP(), Config::Get(Config::MAIN_DSP_HLE));
   system.GetDVDInterface().Init();
@@ -56,7 +56,7 @@ void Init(Core::System& system, const Sram* override_sram)
     IOS::HLE::Init(system);  // Depends on Memory
   }
 
-  system.GetMemory().InitMMIO(system);
+  mem_init_mmio(&system.GetMemory(), system);
 }
 
 void Shutdown(Core::System& system)
@@ -69,7 +69,7 @@ void Shutdown(Core::System& system)
   system.GetDVDInterface().Shutdown();
   dspi_shutdown(&system.GetDSP());
   mi_init(&system.GetMemoryInterface());
-  system.GetMemory().Shutdown();
+  mem_shutdown(&system.GetMemory());
   hsp_shutdown(&system.GetHSP());
   exi_shutdown(&system.GetExpansionInterface());
   si_shutdown(&system.GetSerialInterface());
@@ -79,7 +79,7 @@ void Shutdown(Core::System& system)
 
 void DoState(Core::System& system, PointerWrap& p)
 {
-  system.GetMemory().DoState(p);
+  mem_do_state(&system.GetMemory(), p);
   p.DoMarker("Memory");
   mi_do_state(&system.GetMemoryInterface(), p);
   p.DoMarker("MemoryInterface");

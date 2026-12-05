@@ -422,7 +422,7 @@ bool CBoot::DVDRead(Core::System& system, const DiscIO::VolumeDisc& disc, u64 dv
     return false;
 
   auto& memory = system.GetMemory();
-  memory.CopyToEmu(output_address, buffer.data(), length);
+  mem_copy_to_emu(&memory, output_address, buffer.data(), length);
   return true;
 }
 
@@ -433,7 +433,7 @@ bool CBoot::DVDReadDiscID(Core::System& system, const DiscIO::VolumeDisc& disc, 
     return false;
 
   auto& memory = system.GetMemory();
-  memory.CopyToEmu(output_address, buffer, ARRAY_SIZE(buffer));
+  mem_copy_to_emu(&memory, output_address, buffer, ARRAY_SIZE(buffer));
 
   // Transition out of the DiscIdNotRead state (which the drive should be in at this point,
   // on the assumption that this is only used for the first read)
@@ -530,9 +530,10 @@ bool CBoot::Load_BS2(Core::System& system, const char* boot_rom_filename)
   // to work around this.
   auto& memory = system.GetMemory();
   if (data_size > 0x100)
-    memory.CopyToEmu(0x01200000, data + 0x100, std::min<size_t>(data_size - 0x100, 0x700));
+    mem_copy_to_emu(&memory, 0x01200000, data + 0x100, std::min<size_t>(data_size - 0x100, 0x700));
   if (data_size > 0x820)
-    memory.CopyToEmu(0x01300000, data + 0x820, std::min<size_t>(data_size - 0x820, 0x1AFE00));
+    mem_copy_to_emu(&memory, 0x01300000, data + 0x820,
+                    std::min<size_t>(data_size - 0x820, 0x1AFE00));
   std::free(data);
 
   auto& ppc_state = system.GetPPCState();
@@ -583,7 +584,7 @@ static void CopyDefaultExceptionHandlers(Core::System& system)
   auto& memory = system.GetMemory();
   constexpr u32 RFI_INSTRUCTION = 0x4C000064;
   for (const u32 address : EXCEPTION_HANDLER_ADDRESSES)
-    memory.Write_U32(RFI_INSTRUCTION, address);
+    mem_write_u32(&memory, RFI_INSTRUCTION, address);
 }
 
 // Third boot step after BootManager and Core. See Call schedule in BootManager.cpp
@@ -654,8 +655,8 @@ bool CBoot::BootUp(Core::System& system, BootParameters* boot)
         // Older versions of OSInit read it to check IOS compatibility.
         constexpr u32 ADDR_IOS_VERSION = 0x3140;
         constexpr u32 ADDR_APPLOADER_VERSION = 0x3188;
-        const u32 ios_version = system.GetMemory().Read_U32(ADDR_IOS_VERSION);
-        system.GetMemory().Write_U32(ios_version, ADDR_APPLOADER_VERSION);
+        const u32 ios_version = mem_read_u32(&system.GetMemory(), ADDR_IOS_VERSION);
+        mem_write_u32(&system.GetMemory(), ios_version, ADDR_APPLOADER_VERSION);
       }
       else
       {

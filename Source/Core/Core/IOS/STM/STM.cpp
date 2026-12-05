@@ -41,7 +41,7 @@ IPCReply STMImmediateDevice::IOCtl(const IOCtlRequest& request)
       break;
     }
     const IOCtlRequest hook(system, s_event_hook_address);
-    memory.Write_U32(0, hook.buffer_out);
+    mem_write_u32(&memory, 0, hook.buffer_out);
     GetEmulationKernel().EnqueueIPCReply(hook, IPC_SUCCESS);
     s_event_hook_address = 0;
     break;
@@ -55,7 +55,7 @@ IPCReply STMImmediateDevice::IOCtl(const IOCtlRequest& request)
   case IOCTL_STM_VIDIMMING:  // (Input: 20 bytes, Output: 20 bytes)
     INFO_LOG(IOS_STM, "%s - IOCtl:", GetDeviceName());
     INFO_LOG(IOS_STM, "    IOCTL_STM_VIDIMMING");
-    // memory.Write_U32(1, buffer_out);
+    // mem_write_u32(&memory, 1, buffer_out);
     // return_value = 1;
     break;
 
@@ -122,7 +122,7 @@ void STMEventHookDevice::TriggerEvent(const u32 event) const
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
   const IOCtlRequest hook(system, s_event_hook_address);
-  memory.Write_U32(event, hook.buffer_out);
+  mem_write_u32(&memory, event, hook.buffer_out);
   GetEmulationKernel().EnqueueIPCReply(hook, IPC_SUCCESS);
   s_event_hook_address = 0;
 }

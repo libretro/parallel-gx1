@@ -7,10 +7,7 @@
 
 #include "Common/CommonTypes.h"
 
-namespace Memory
-{
-class MemoryManager;
-}
+typedef struct memory_manager memory_manager_t;
 class PointerWrap;
 
 namespace DSP::HLE

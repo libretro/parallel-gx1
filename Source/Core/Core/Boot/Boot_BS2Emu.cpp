@@ -222,7 +222,8 @@ bool CBoot::RunApploader(Core::System& system, bool is_wii, const DiscIO::Volume
     AMMediaboard::InitDIMM(volume);
 
     // Triforce disc register obfuscation
-    AMMediaboard::InitKeys(memory.Read_U32(0), memory.Read_U32(4), memory.Read_U32(8));
+    AMMediaboard::InitKeys(mem_read_u32(&memory, 0), mem_read_u32(&memory, 4),
+                           mem_read_u32(&memory, 8));
     AMMediaboard::FirmwareMap(false);
   }
 
@@ -237,7 +238,7 @@ void CBoot::SetupGCMemory(Core::System& system)
   PowerPC::MMU::HostWrite<u32>(0x0D15EA5E, 0x80000020);
 
   // Physical Memory Size (24MB on retail)
-  PowerPC::MMU::HostWrite<u32>(memory.GetRamSizeReal(), 0x80000028);
+  PowerPC::MMU::HostWrite<u32>(memory.ram_size_real, 0x80000028);
 
   // Console type - DevKit  (retail ID == 0x00000003) see YAGCD 4.2.1.1.2
   // TODO: determine why some games fail when using a retail ID.
@@ -296,10 +297,10 @@ bool CBoot::EmulatedBS2_GC(Core::System& system, const DiscIO::VolumeDisc& volum
   DVDReadDiscID(system, volume, 0x00000000);
 
   auto& memory = system.GetMemory();
-  bool streaming = memory.Read_U8(0x80000008);
+  bool streaming = mem_read_u8(&memory, 0x80000008);
   if (streaming)
   {
-    u8 streaming_size = memory.Read_U8(0x80000009);
+    u8 streaming_size = mem_read_u8(&memory, 0x80000009);
     // If the streaming buffer size is 0, then BS2 uses a default size of 10 instead.
     // No known game uses a size other than the default.
     if (streaming_size == 0)
@@ -480,7 +481,7 @@ bool CBoot::SetupWiiMemory(Core::System& system, IOS::HLE::IOSC::ConsoleType con
   auto& memory = system.GetMemory();
 
   // Write the 256 byte setting.txt to memory.
-  memory.CopyToEmu(0x3800, settings_writer.buffer, sizeof(settings_writer.buffer));
+  mem_copy_to_emu(&memory, 0x3800, settings_writer.buffer, sizeof(settings_writer.buffer));
 
   INFO_LOG(BOOT, "Setup Wii Memory...");
 
@@ -494,28 +495,29 @@ bool CBoot::SetupWiiMemory(Core::System& system, IOS::HLE::IOSC::ConsoleType con
   0x80000060  Copyright code
   */
 
-  memory.Write_U32(0x0D15EA5E, 0x00000020);               // Another magic word
-  memory.Write_U32(0x00000001, 0x00000024);               // Unknown
-  memory.Write_U32(memory.GetRamSizeReal(), 0x00000028);  // MEM1 size 24MB
+  mem_write_u32(&memory, 0x0D15EA5E, 0x00000020);            // Another magic word
+  mem_write_u32(&memory, 0x00000001, 0x00000024);            // Unknown
+  mem_write_u32(&memory, memory.ram_size_real, 0x00000028);  // MEM1 size 24MB
   const Core::ConsoleType board_model = console_type == IOS::HLE::IOSC::ConsoleType::RVT ?
                                             Core::ConsoleType::NDEV2_1 :
                                             Core::ConsoleType::RVL_Retail3;
-  memory.Write_U32(static_cast<u32>(board_model), 0x0000002c);  // Board Model
-  memory.Write_U32(0x00000000, 0x00000030);                     // Init
-  memory.Write_U32(0x817FEC60, 0x00000034);                     // Init
+  mem_write_u32(&memory, static_cast<u32>(board_model), 0x0000002c);  // Board Model
+  mem_write_u32(&memory, 0x00000000, 0x00000030);                     // Init
+  mem_write_u32(&memory, 0x817FEC60, 0x00000034);                     // Init
   // 38, 3C should get start, size of FST through apploader
-  memory.Write_U32(0x8008f7b8, 0x000000e4);               // Thread Init
-  memory.Write_U32(memory.GetRamSizeReal(), 0x000000f0);  // "Simulated memory size" (debug mode?)
-  memory.Write_U32(0x8179b500, 0x000000f4);               // __start
-  memory.Write_U32(0x0e7be2c0, 0x000000f8);               // Bus speed
-  memory.Write_U32(0x2B73A840, 0x000000fc);               // CPU speed
-  memory.Write_U16(0x0000, 0x000030e6);                   // Console type
-  memory.Write_U32(0x00000000, 0x000030c0);               // EXI
-  memory.Write_U32(0x00000000, 0x000030c4);               // EXI
-  memory.Write_U32(0x00000000, 0x000030dc);               // Time
-  memory.Write_U32(0xffffffff, 0x000030d8);               // Unknown, set by any official NAND title
-  memory.Write_U16(0x8201, 0x000030e6);                   // Dev console / debug capable
-  memory.Write_U32(0x00000000, 0x000030f0);               // Apploader
+  mem_write_u32(&memory, 0x8008f7b8, 0x000000e4);  // Thread Init
+  mem_write_u32(&memory, memory.ram_size_real,
+                0x000000f0);                       // "Simulated memory size" (debug mode?)
+  mem_write_u32(&memory, 0x8179b500, 0x000000f4);  // __start
+  mem_write_u32(&memory, 0x0e7be2c0, 0x000000f8);  // Bus speed
+  mem_write_u32(&memory, 0x2B73A840, 0x000000fc);  // CPU speed
+  mem_write_u16(&memory, 0x0000, 0x000030e6);      // Console type
+  mem_write_u32(&memory, 0x00000000, 0x000030c0);  // EXI
+  mem_write_u32(&memory, 0x00000000, 0x000030c4);  // EXI
+  mem_write_u32(&memory, 0x00000000, 0x000030dc);  // Time
+  mem_write_u32(&memory, 0xffffffff, 0x000030d8);  // Unknown, set by any official NAND title
+  mem_write_u16(&memory, 0x8201, 0x000030e6);      // Dev console / debug capable
+  mem_write_u32(&memory, 0x00000000, 0x000030f0);  // Apploader
 
   // During the boot process, 0x315c is first set to 0xdeadbeef by IOS
   // in the boot_ppc syscall. The value is then partly overwritten by SDK titles.
@@ -524,19 +526,19 @@ bool CBoot::SetupWiiMemory(Core::System& system, IOS::HLE::IOSC::ConsoleType con
   //
   // 0x0113 appears to mean v1.13, which is the latest version.
   // It is fine to always use the latest value as apploaders work with all versions.
-  memory.Write_U16(0x0113, 0x0000315e);
+  mem_write_u16(&memory, 0x0113, 0x0000315e);
 
-  memory.Write_U8(0x80, 0x0000315c);         // OSInit
-  memory.Write_U16(0x0000, 0x000030e0);      // PADInit
-  memory.Write_U32(0x80000000, 0x00003184);  // GameID Address
+  mem_write_u8(&memory, 0x80, 0x0000315c);         // OSInit
+  mem_write_u16(&memory, 0x0000, 0x000030e0);      // PADInit
+  mem_write_u32(&memory, 0x80000000, 0x00003184);  // GameID Address
 
   // Fake the VI Init of the IPL
-  memory.Write_U32(DiscIO::IsNTSC(SConfig::GetInstance().m_region) ? 0 : 1, 0x000000CC);
+  mem_write_u32(&memory, DiscIO::IsNTSC(SConfig::GetInstance().m_region) ? 0 : 1, 0x000000CC);
 
   // Clear exception handler. Why? Don't we begin with only zeros?
   for (int i = 0x3000; i <= 0x3038; i += 4)
   {
-    memory.Write_U32(0x00000000, i);
+    mem_write_u32(&memory, 0x00000000, i);
   }
 
   return true;
@@ -595,8 +597,8 @@ bool CBoot::EmulatedBS2_Wii(Core::System& system, const DiscIO::VolumeDisc& volu
   // When launching the disc game, it copies the partition type and offset to 0x3194
   // and 0x3198 respectively.
   const DiscIO::Partition data_partition = volume.GetGamePartition();
-  memory.Write_U32(0, 0x3194);
-  memory.Write_U32(static_cast<u32>(data_partition.offset >> 2), 0x3198);
+  mem_write_u32(&memory, 0, 0x3194);
+  mem_write_u32(&memory, static_cast<u32>(data_partition.offset >> 2), 0x3198);
 
   const s32 ios_override = Config::Get(Config::MAIN_OVERRIDE_BOOT_IOS);
   const u64 ios = ios_override >= 0 ? Titles::IOS(static_cast<u32>(ios_override)) : tmd.GetIOSId();
@@ -624,9 +626,9 @@ bool CBoot::EmulatedBS2_Wii(Core::System& system, const DiscIO::VolumeDisc& volu
   SetupHID(ppc_state, /*is_wii*/ true);
   SetupBAT(system, /*is_wii*/ true);
 
-  memory.Write_U32(0x4c000064, 0x00000300);  // Write default DSI Handler:   rfi
-  memory.Write_U32(0x4c000064, 0x00000800);  // Write default FPU Handler:   rfi
-  memory.Write_U32(0x4c000064, 0x00000C00);  // Write default Syscall Handler: rfi
+  mem_write_u32(&memory, 0x4c000064, 0x00000300);  // Write default DSI Handler:   rfi
+  mem_write_u32(&memory, 0x4c000064, 0x00000800);  // Write default FPU Handler:   rfi
+  mem_write_u32(&memory, 0x4c000064, 0x00000C00);  // Write default Syscall Handler: rfi
 
   ppc_state.gpr[1] = 0x816ffff0;  // StackPointer
 

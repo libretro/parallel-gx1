@@ -372,7 +372,7 @@ int LibusbDevice::SubmitTransfer(CtrlMessage* cmd)
 
   auto& system = cmd->GetEmulationKernel().GetSystem();
   auto& memory = system.GetMemory();
-  memory.CopyFromEmu(buffer + LIBUSB_CONTROL_SETUP_SIZE, cmd->data_address, cmd->length);
+  mem_copy_from_emu(&memory, buffer + LIBUSB_CONTROL_SETUP_SIZE, cmd->data_address, cmd->length);
 
   // If the game is telling a Rock Band 3 device what player LEDs to turn on, take the opportunity
   // to also tell the device to enable instrument inputs if necessary

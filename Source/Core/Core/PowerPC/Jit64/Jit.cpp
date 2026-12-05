@@ -140,11 +140,11 @@ bool Jit64::HandleFault(uintptr_t access_address, SContext* ctx)
   auto& memory = m_system.GetMemory();
   bool missing = false;
 
-  if (memory.IsAddressInFastmemArea(reinterpret_cast<u8*>(access_address)))
+  if (mem_is_address_in_fastmem_area(&memory, reinterpret_cast<u8*>(access_address)))
   {
     auto& ppc_state = m_system.GetPPCState();
-    const uintptr_t memory_base = reinterpret_cast<uintptr_t>(
-        ppc_state.msr.DR ? memory.GetLogicalBase() : memory.GetPhysicalBase());
+    const uintptr_t memory_base =
+        reinterpret_cast<uintptr_t>(ppc_state.msr.DR ? memory.logical_base : memory.physical_base);
 
     if (access_address < memory_base || access_address >= memory_base + 0x1'0000'0000)
     {
@@ -422,7 +422,7 @@ void Jit64::Shutdown()
   FreeCodeSpace();
 
   auto& memory = m_system.GetMemory();
-  memory.ShutdownFastmemArena();
+  mem_shutdown_fastmem_arena(&memory);
 
   blocks.Shutdown();
   m_far_code.Shutdown();
@@ -570,13 +570,12 @@ void Jit64::MSRUpdated(const OpArg& msr, X64Reg scratch_reg)
   auto& memory = m_system.GetMemory();
   if (msr.IsImm())
   {
-    MOV(64, R(RMEM),
-        ImmPtr(UReg_MSR(msr.Imm32()).DR ? memory.GetLogicalBase() : memory.GetPhysicalBase()));
+    MOV(64, R(RMEM), ImmPtr(UReg_MSR(msr.Imm32()).DR ? memory.logical_base : memory.physical_base));
   }
   else
   {
-    MOV(64, R(RMEM), ImmPtr(memory.GetLogicalBase()));
-    MOV(64, R(scratch_reg), ImmPtr(memory.GetPhysicalBase()));
+    MOV(64, R(RMEM), ImmPtr(memory.logical_base));
+    MOV(64, R(scratch_reg), ImmPtr(memory.physical_base));
     TEST(32, msr, Imm32(dr_bit));
     CMOVcc(64, RMEM, R(scratch_reg), CC_Z);
   }

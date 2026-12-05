@@ -441,9 +441,9 @@ void retro_run(void)
       struct retro_memory_descriptor descs[2] = {};
       unsigned num_descs = 0;
 
-      descs[num_descs].ptr = memory.GetRAM();
+      descs[num_descs].ptr = memory.ram;
       descs[num_descs].start = 0x80000000;
-      descs[num_descs].len = memory.GetRamSizeReal();
+      descs[num_descs].len = memory.ram_size_real;
       descs[num_descs].flags = RETRO_MEMDESC_BIGENDIAN | RETRO_MEMORY_SYSTEM_RAM;
       descs[num_descs].addrspace = "MEM1";
 
@@ -451,9 +451,9 @@ void retro_run(void)
 
       if (system.IsWii())
       {
-        descs[num_descs].ptr = memory.GetEXRAM();
+        descs[num_descs].ptr = memory.exram;
         descs[num_descs].start = 0x90000000;
-        descs[num_descs].len = memory.GetExRamSizeReal();
+        descs[num_descs].len = memory.exram_size_real;
         descs[num_descs].flags = RETRO_MEMDESC_BIGENDIAN | RETRO_MEMORY_SYSTEM_RAM;
         descs[num_descs].addrspace = "MEM2";
         num_descs++;
@@ -874,7 +874,7 @@ size_t retro_get_memory_size(unsigned id)
     return gbp_hle_memory_size(id);
   auto& memory = Core::System::GetInstance().GetMemory();
   if (id == RETRO_MEMORY_SYSTEM_RAM)
-    return memory.GetRamSizeReal();
+    return memory.ram_size_real;
   return 0;
 }
 
@@ -884,7 +884,7 @@ void* retro_get_memory_data(unsigned id)
     return gbp_hle_memory_data(id);
   auto& memory = Core::System::GetInstance().GetMemory();
   if (id == RETRO_MEMORY_SYSTEM_RAM)
-    return memory.GetRAM();
+    return memory.ram;
   return NULL;
 }
 

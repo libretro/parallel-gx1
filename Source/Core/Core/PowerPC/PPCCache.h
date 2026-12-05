@@ -7,10 +7,7 @@
 #include "Common/Config/Config.h"
 
 class JitInterface;
-namespace Memory
-{
-class MemoryManager;
-}
+typedef struct memory_manager memory_manager_t;
 class PointerWrap;
 namespace PowerPC
 {
@@ -55,24 +52,24 @@ struct Cache
   Cache(const Cache&) = delete;
   Cache& operator=(const Cache&) = delete;
 
-  void Store(Memory::MemoryManager& memory, u32 addr);
-  void Invalidate(Memory::MemoryManager& memory, u32 addr);
-  void Flush(Memory::MemoryManager& memory, u32 addr);
-  void Touch(Memory::MemoryManager& memory, u32 addr, bool store);
+  void Store(memory_manager_t& memory, u32 addr);
+  void Invalidate(memory_manager_t& memory, u32 addr);
+  void Flush(memory_manager_t& memory, u32 addr);
+  void Touch(memory_manager_t& memory, u32 addr, bool store);
 
-  void FlushAll(Memory::MemoryManager& memory);
+  void FlushAll(memory_manager_t& memory);
 
   // The way addr's block is in, loaded first if it is not; its set is (addr >> 5) & 0x7f
-  u32 GetCache(Memory::MemoryManager& memory, u32 addr, bool locked);
+  u32 GetCache(memory_manager_t& memory, u32 addr, bool locked);
 
-  void Read(Memory::MemoryManager& memory, u32 addr, void* buffer, u32 len, bool locked);
-  void Write(Memory::MemoryManager& memory, u32 addr, const void* buffer, u32 len, bool locked);
+  void Read(memory_manager_t& memory, u32 addr, void* buffer, u32 len, bool locked);
+  void Write(memory_manager_t& memory, u32 addr, const void* buffer, u32 len, bool locked);
 
-  void Init(Memory::MemoryManager& memory);
+  void Init(memory_manager_t& memory);
   void Reset();
-  void ClearLookups(Memory::MemoryManager& memory);
+  void ClearLookups(memory_manager_t& memory);
 
-  void DoState(Memory::MemoryManager& memory, PointerWrap& p);
+  void DoState(memory_manager_t& memory, PointerWrap& p);
 };
 
 struct InstructionCache : public Cache
@@ -84,12 +81,12 @@ struct InstructionCache : public Cache
 
   InstructionCache() = default;
   ~InstructionCache();
-  u32 ReadInstruction(Memory::MemoryManager& memory, PowerPC::PowerPCState& ppc_state, u32 addr);
+  u32 ReadInstruction(memory_manager_t& memory, PowerPC::PowerPCState& ppc_state, u32 addr);
   // What ReadInstruction would give, with the cache left as it is
-  u32 PeekInstruction(Memory::MemoryManager& memory, const PowerPC::PowerPCState& ppc_state,
+  u32 PeekInstruction(memory_manager_t& memory, const PowerPC::PowerPCState& ppc_state,
                       u32 addr) const;
-  void Invalidate(Memory::MemoryManager& memory, JitInterface& jit_interface, u32 addr);
-  void Init(Memory::MemoryManager& memory);
+  void Invalidate(memory_manager_t& memory, JitInterface& jit_interface, u32 addr);
+  void Init(memory_manager_t& memory);
   void Reset(JitInterface& jit_interface);
   void RefreshConfig();
 };

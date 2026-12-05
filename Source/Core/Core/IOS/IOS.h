@@ -20,10 +20,7 @@ namespace Core
 {
 class System;
 }
-namespace Memory
-{
-class MemoryManager;
-}
+typedef struct memory_manager memory_manager_t;
 
 namespace IOS::HLE
 {
@@ -119,9 +116,9 @@ enum class HangPPC : bool
   Yes = true,
 };
 
-void RAMOverrideForIOSMemoryValues(Memory::MemoryManager& memory, MemorySetupType setup_type);
+void RAMOverrideForIOSMemoryValues(memory_manager_t& memory, MemorySetupType setup_type);
 
-void WriteReturnValue(Memory::MemoryManager& memory, s32 value, u32 address);
+void WriteReturnValue(memory_manager_t& memory, s32 value, u32 address);
 
 // HLE for the IOS kernel: IPC, device management, syscalls, and Dolphin-specific, IOS-wide calls.
 class Kernel

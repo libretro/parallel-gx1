@@ -16,11 +16,11 @@ V0CtrlMessage::V0CtrlMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
 {
   auto& system = ios.GetSystem();
   auto& memory = system.GetMemory();
-  request_type = memory.Read_U8(ioctlv.in_vectors[0].address);
-  request = memory.Read_U8(ioctlv.in_vectors[1].address);
-  value = Common::swap16(memory.Read_U16(ioctlv.in_vectors[2].address));
-  index = Common::swap16(memory.Read_U16(ioctlv.in_vectors[3].address));
-  length = Common::swap16(memory.Read_U16(ioctlv.in_vectors[4].address));
+  request_type = mem_read_u8(&memory, ioctlv.in_vectors[0].address);
+  request = mem_read_u8(&memory, ioctlv.in_vectors[1].address);
+  value = Common::swap16(mem_read_u16(&memory, ioctlv.in_vectors[2].address));
+  index = Common::swap16(mem_read_u16(&memory, ioctlv.in_vectors[3].address));
+  length = Common::swap16(mem_read_u16(&memory, ioctlv.in_vectors[4].address));
 }
 
 V0BulkMessage::V0BulkMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv, bool long_length)
@@ -28,11 +28,11 @@ V0BulkMessage::V0BulkMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv, 
 {
   auto& system = ios.GetSystem();
   auto& memory = system.GetMemory();
-  endpoint = memory.Read_U8(ioctlv.in_vectors[0].address);
+  endpoint = mem_read_u8(&memory, ioctlv.in_vectors[0].address);
   if (long_length)
-    length = memory.Read_U32(ioctlv.in_vectors[1].address);
+    length = mem_read_u32(&memory, ioctlv.in_vectors[1].address);
   else
-    length = memory.Read_U16(ioctlv.in_vectors[1].address);
+    length = mem_read_u16(&memory, ioctlv.in_vectors[1].address);
 }
 
 V0IntrMessage::V0IntrMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
@@ -40,8 +40,8 @@ V0IntrMessage::V0IntrMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
 {
   auto& system = ios.GetSystem();
   auto& memory = system.GetMemory();
-  endpoint = memory.Read_U8(ioctlv.in_vectors[0].address);
-  length = memory.Read_U16(ioctlv.in_vectors[1].address);
+  endpoint = mem_read_u8(&memory, ioctlv.in_vectors[0].address);
+  length = mem_read_u16(&memory, ioctlv.in_vectors[1].address);
 }
 
 V0IsoMessage::V0IsoMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
@@ -49,11 +49,12 @@ V0IsoMessage::V0IsoMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
 {
   auto& system = ios.GetSystem();
   auto& memory = system.GetMemory();
-  endpoint = memory.Read_U8(ioctlv.in_vectors[0].address);
-  length = memory.Read_U16(ioctlv.in_vectors[1].address);
-  num_packets = memory.Read_U8(ioctlv.in_vectors[2].address);
+  endpoint = mem_read_u8(&memory, ioctlv.in_vectors[0].address);
+  length = mem_read_u16(&memory, ioctlv.in_vectors[1].address);
+  num_packets = mem_read_u8(&memory, ioctlv.in_vectors[2].address);
   packet_sizes_addr = ioctlv.io_vectors[0].address;
   for (size_t i = 0; i < num_packets; ++i)
-    packet_sizes[i] = (memory.Read_U16(static_cast<u32>(packet_sizes_addr + i * sizeof(u16))));
+    packet_sizes[i] =
+        (mem_read_u16(&memory, static_cast<u32>(packet_sizes_addr + i * sizeof(u16))));
 }
 }  // namespace IOS::HLE::USB

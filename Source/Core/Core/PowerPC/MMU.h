@@ -18,10 +18,7 @@ namespace Core
 {
 class System;
 }  // namespace Core
-namespace Memory
-{
-class MemoryManager;
-}
+typedef struct memory_manager memory_manager_t;
 
 namespace PowerPC
 {
@@ -81,7 +78,7 @@ enum class XCheckTLBFlag
 class MMU
 {
 public:
-  MMU(Core::System& system, Memory::MemoryManager& memory, PowerPC::PowerPCManager& power_pc);
+  MMU(Core::System& system, memory_manager_t& memory, PowerPC::PowerPCManager& power_pc);
   MMU(const MMU& other) = delete;
   MMU(MMU&& other) = delete;
   MMU& operator=(const MMU& other) = delete;
@@ -267,7 +264,7 @@ private:
   bool IsPhysicalRAMAddress(u32 address) const;
 
   Core::System& m_system;
-  Memory::MemoryManager& m_memory;
+  memory_manager_t& m_memory;
   PowerPC::PowerPCManager& m_power_pc;
   PowerPC::PowerPCState& m_ppc_state;
 

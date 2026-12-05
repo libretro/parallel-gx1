@@ -214,12 +214,12 @@ IPCReply ESDevice::GetTitleDirectory(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
   const auto path = StringFromFormat("/title/%08x/%08x/data", static_cast<u32>(title_id >> 32),
                                      static_cast<u32>(title_id));
 
   const auto path_dst = request.io_vectors[0].address;
-  memory.CopyToEmu(path_dst, path.data(), path.size());
+  mem_copy_to_emu(&memory, path_dst, path.data(), path.size());
 
   INFO_LOG(IOS_ES, "IOCTL_ES_GETTITLEDIR: %s", path.c_str());
   return IPCReply(IPC_SUCCESS);
@@ -246,7 +246,7 @@ IPCReply ESDevice::GetTitleId(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  memory.Write_U64(title_id, request.io_vectors[0].address);
+  mem_write_u64(&memory, title_id, request.io_vectors[0].address);
   INFO_LOG(IOS_ES, "IOCTL_ES_GETTITLEID: %08x/%08x", static_cast<u32>(title_id >> 32),
            static_cast<u32>(title_id));
   return IPCReply(IPC_SUCCESS);
@@ -299,7 +299,7 @@ IPCReply ESDevice::SetUID(u32 uid, const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
 
   auto& kernel = GetEmulationKernel();
   ES::UIDSys uid_sys{kernel.GetFSCore()};
@@ -785,7 +785,7 @@ IPCReply ESDevice::GetConsumption(const IOCtlVRequest& request)
   // This is at least what crediar's ES module does
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.Write_U32(0, request.io_vectors[1].address);
+  mem_write_u32(&memory, 0, request.io_vectors[1].address);
   INFO_LOG(IOS_ES, "IOCTL_ES_GETCONSUMPTION");
   return IPCReply(IPC_SUCCESS);
 }
@@ -798,12 +798,12 @@ IPCReply ESDevice::Launch(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
-  const u32 view = memory.Read_U32(request.in_vectors[1].address);
-  const u64 ticketid = memory.Read_U64(request.in_vectors[1].address + 4);
-  const u32 devicetype = memory.Read_U32(request.in_vectors[1].address + 12);
-  const u64 titleid = memory.Read_U64(request.in_vectors[1].address + 16);
-  const u16 access = memory.Read_U16(request.in_vectors[1].address + 24);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
+  const u32 view = mem_read_u32(&memory, request.in_vectors[1].address);
+  const u64 ticketid = mem_read_u64(&memory, request.in_vectors[1].address + 4);
+  const u32 devicetype = mem_read_u32(&memory, request.in_vectors[1].address + 12);
+  const u64 titleid = mem_read_u64(&memory, request.in_vectors[1].address + 16);
+  const u16 access = mem_read_u16(&memory, request.in_vectors[1].address + 24);
 
   INFO_LOG(IOS_ES, "IOCTL_ES_LAUNCH %016" PRIx64 " %08x %016" PRIx64 " %08x %016" PRIx64 " %04x",
            (u64)title_id, view, (u64)ticketid, devicetype, (u64)titleid, (unsigned)access);
@@ -1041,7 +1041,8 @@ IPCReply ESDevice::SetUpStreamKey(const Context& context, const IOCtlVRequest& r
   ES::TMDReader tmd;
   u8* const tmd_bytes = tmd.ResizeBytes(request.in_vectors[1].size);
   if (tmd_bytes)
-    memory.CopyFromEmu(tmd_bytes, request.in_vectors[1].address, request.in_vectors[1].size);
+    mem_copy_from_emu(&memory, tmd_bytes, request.in_vectors[1].address,
+                      request.in_vectors[1].size);
 
   if (!tmd.IsValid())
     return IPCReply(ES_EINVAL);
@@ -1049,9 +1050,10 @@ IPCReply ESDevice::SetUpStreamKey(const Context& context, const IOCtlVRequest& r
   // what the software is given back when no key is set up: 0, not the stack's last contents
   u32 handle = 0;
   const ReturnCode ret = m_core.SetUpStreamKey(
-      context.uid, memory.GetPointerForRange(request.in_vectors[0].address, sizeof(ES::TicketView)),
+      context.uid,
+      mem_get_pointer_for_range(&memory, request.in_vectors[0].address, sizeof(ES::TicketView)),
       tmd, &handle);
-  memory.Write_U32(handle, request.io_vectors[0].address);
+  mem_write_u32(&memory, handle, request.io_vectors[0].address);
   return IPCReply(ret);
 }
 
@@ -1062,7 +1064,7 @@ IPCReply ESDevice::DeleteStreamKey(const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  const u32 handle = memory.Read_U32(request.in_vectors[0].address);
+  const u32 handle = mem_read_u32(&memory, request.in_vectors[0].address);
   return IPCReply(GetEmulationKernel().GetIOSC().DeleteObject(handle, PID_ES));
 }
 

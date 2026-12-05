@@ -262,7 +262,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
   auto& system = cmd->GetEmulationKernel().GetSystem();
   auto& memory = system.GetMemory();
   auto& infinity_base = system.GetInfinityBase();
-  u8* buf = memory.GetPointerForRange(cmd->data_address, cmd->length);
+  u8* buf = mem_get_pointer_for_range(&memory, cmd->data_address, cmd->length);
   if (cmd->length != 32 || buf == nullptr)
   {
     ERROR_LOG(IOS_USB, "Infinity Base command invalid");

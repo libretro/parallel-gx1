@@ -42,11 +42,8 @@ namespace IOS::HLE::USB
 class SkylanderPortal;
 class InfinityBase;
 }  // namespace IOS::HLE::USB
-namespace Memory
-{
-class MemoryManager;
-}
 typedef struct memory_interface memory_interface_t;
+typedef struct memory_manager memory_manager_t;
 typedef struct pixel_engine pixel_engine_t;
 namespace PowerPC
 {
@@ -121,7 +118,7 @@ public:
   IOS::HLE::USB::SkylanderPortal& GetSkylanderPortal() const;
   IOS::HLE::USB::InfinityBase& GetInfinityBase() const;
   wii_ipc_t& GetWiiIPC() const;
-  Memory::MemoryManager& GetMemory() const;
+  memory_manager_t& GetMemory() const;
   memory_interface_t& GetMemoryInterface() const;
   PowerPC::MMU& GetMMU() const;
   pixel_engine_t& GetPixelEngine() const;

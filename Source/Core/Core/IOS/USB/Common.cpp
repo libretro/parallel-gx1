@@ -37,7 +37,7 @@ u8* TransferCommand::MakeBuffer(const size_t size) const
   u8* const buffer = static_cast<u8*>(std::malloc(size ? size : 1));
   auto& system = m_ios.GetSystem();
   auto& memory = system.GetMemory();
-  memory.CopyFromEmu(buffer, data_address, size);
+  mem_copy_from_emu(&memory, buffer, data_address, size);
   return buffer;
 }
 
@@ -46,7 +46,7 @@ void TransferCommand::FillBuffer(const u8* src, const size_t size) const
   ASSERT_MSG(IOS_USB, size == 0 || data_address != 0, "Invalid data_address");
   auto& system = m_ios.GetSystem();
   auto& memory = system.GetMemory();
-  memory.CopyToEmu(data_address, src, size);
+  mem_copy_to_emu(&memory, data_address, src, size);
 }
 
 void TransferCommand::OnTransferComplete(s32 return_value) const
@@ -69,9 +69,10 @@ void IsoMessage::SetPacketReturnValue(const size_t packet_num, const u16 return_
 }
 
 inline void IsoMessage::SetPacketReturnValue(const size_t packet_num, const u16 return_value,
-                                             Memory::MemoryManager& memory) const
+                                             memory_manager_t& memory) const
 {
-  memory.Write_U16(return_value, static_cast<u32>(packet_sizes_addr + packet_num * sizeof(u16)));
+  mem_write_u16(&memory, return_value,
+                static_cast<u32>(packet_sizes_addr + packet_num * sizeof(u16)));
 }
 
 u16 IsoMessage::SetPacketsReturnValueFromSize(u16 data_size) const

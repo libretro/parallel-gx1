@@ -26,14 +26,14 @@ void DMAToDSP(u16* dst, u32 addr, u32 size)
 {
   auto& system = Core::System::GetInstance();
   auto& memory = system.GetMemory();
-  memory.CopyFromEmuSwapped(dst, addr, size);
+  mem_copy_from_emu_swapped16(&memory, dst, addr, size);
 }
 
 void DMAFromDSP(const u16* src, u32 addr, u32 size)
 {
   auto& system = Core::System::GetInstance();
   auto& memory = system.GetMemory();
-  memory.CopyToEmuSwapped(addr, src, size);
+  mem_copy_to_emu_swapped16(&memory, addr, src, size);
 }
 
 bool OnThread()
@@ -51,7 +51,7 @@ void CodeLoaded(DSPCore& dsp, u32 addr, size_t size)
 {
   auto& system = Core::System::GetInstance();
   auto& memory = system.GetMemory();
-  const u8* const code = memory.GetPointerForRange(addr, size);
+  const u8* const code = mem_get_pointer_for_range(&memory, addr, size);
   // code that is not in emulated memory is not hashed: the last code's hash stays
   if (!code)
   {

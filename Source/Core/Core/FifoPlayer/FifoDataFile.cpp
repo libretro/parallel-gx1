@@ -189,14 +189,14 @@ FifoDataFile* FifoDataFile::Load(const char* filename, bool flagsOnly)
   // prior conditional.
   auto& system = Core::System::GetInstance();
   auto& memory = system.GetMemory();
-  if (header.mem1_size != memory.GetRamSizeReal() || header.mem2_size != memory.GetExRamSizeReal())
+  if (header.mem1_size != memory.ram_size_real || header.mem2_size != memory.exram_size_real)
   {
     CriticalAlert("Emulated memory size mismatch!\n"
                   "Current: MEM1 %08X (%u MiB), MEM2 %08X (%u MiB)\n"
                   "DFF: MEM1 %08X (%u MiB), MEM2 %08X (%u MiB)",
-                  memory.GetRamSizeReal(), memory.GetRamSizeReal() / 0x100000,
-                  memory.GetExRamSizeReal(), memory.GetExRamSizeReal() / 0x100000, header.mem1_size,
-                  header.mem1_size / 0x100000, header.mem2_size, header.mem2_size / 0x100000);
+                  memory.ram_size_real, memory.ram_size_real / 0x100000, memory.exram_size_real,
+                  memory.exram_size_real / 0x100000, header.mem1_size, header.mem1_size / 0x100000,
+                  header.mem2_size, header.mem2_size / 0x100000);
     {
       delete dataFile;
       return nullptr;

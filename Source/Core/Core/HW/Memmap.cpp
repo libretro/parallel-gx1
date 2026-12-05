@@ -40,168 +40,225 @@
 #include "VideoCommon/CommandProcessor.h"
 #include "VideoCommon/PixelEngine.h"
 
-namespace Memory
+static mem_host_page_type_t mem_host_page_type_for(u32 page_size)
 {
-MemoryManager::MemoryManager(Core::System& system)
-    : m_page_size(static_cast<u32>(m_arena.GetPageSize())),
-      m_guest_pages_per_host_page(m_page_size / PowerPC::HW_PAGE_SIZE),
-      m_host_page_type(GetHostPageTypeForPageSize(m_page_size)), m_system(system)
-{
+  if (!std::has_single_bit(page_size))
+    return MEM_HOST_PAGES_UNSUPPORTED;
+
+  return page_size > PowerPC::HW_PAGE_SIZE ? MEM_HOST_PAGES_LARGE : MEM_HOST_PAGES_SMALL;
 }
 
-MemoryManager::~MemoryManager()
+/* The arena is constructed with the struct; everything else starts here */
+void mem_construct(memory_manager_t* mem, Core::System* system)
 {
-  FreePageTables();
-  delete m_mmio_mapping;
+  mem->fastmem_arena = NULL;
+  mem->fastmem_arena_size = 0;
+  mem->physical_base = NULL;
+  mem->logical_base = NULL;
+  mem->physical_page_mappings_base = NULL;
+  mem->logical_page_mappings_base = NULL;
+  mem->ram = NULL;
+  mem->exram = NULL;
+  mem->l1_cache = NULL;
+  mem->fake_vmem = NULL;
+  mem->ram_size_real = 0;
+  mem->ram_size = 0;
+  mem->ram_mask = 0;
+  mem->fakevmem_size = 0;
+  mem->fakevmem_mask = 0;
+  mem->l1_cache_size = 0;
+  mem->l1_cache_mask = 0;
+  mem->exram_size_real = 0;
+  mem->exram_size = 0;
+  mem->exram_mask = 0;
+  mem->is_fastmem_arena_initialized = false;
+  mem->is_initialized = false;
+  mem->mmio_mapping = NULL;
+  mem->page_size = static_cast<u32>(mem->arena.GetPageSize());
+  mem->guest_pages_per_host_page = mem->page_size / PowerPC::HW_PAGE_SIZE;
+  mem->host_page_type = mem_host_page_type_for(mem->page_size);
+  memset(mem->physical_regions, 0, sizeof(mem->physical_regions));
+  memset(mem->dbat_views, 0, sizeof(mem->dbat_views));
+  mem->dbat_view_count = 0;
+  memset(mem->page_table_views, 0, sizeof(mem->page_table_views));
+  mem->page_table_view_pool = NULL;
+  memset(mem->page_table_view_counts, 0, sizeof(mem->page_table_view_counts));
+  memset(mem->physical_page_mappings, 0, sizeof(mem->physical_page_mappings));
+  memset(mem->logical_page_mappings, 0, sizeof(mem->logical_page_mappings));
+  memset(mem->large_readable_pages, 0, sizeof(mem->large_readable_pages));
+  memset(mem->large_writeable_pages, 0, sizeof(mem->large_writeable_pages));
+  mem->system = system;
 }
 
-void MemoryManager::FreePageTables()
+static void mem_free_page_tables(memory_manager_t* mem);
+static void mem_try_add_large_page_mapping(memory_manager_t* mem, u32 logical_address,
+                                           u32 translated_address, bool writeable);
+static void mem_add_host_page_table_mapping(memory_manager_t* mem, u32 logical_address,
+                                            u32 translated_address, bool writeable,
+                                            u32 logical_size);
+static void mem_remove_large_page_mapping(memory_manager_t* mem, u32 logical_address);
+static void mem_remove_host_page_table_mapping(memory_manager_t* mem, u32 logical_address);
+static bool mem_try_add_large_page_mapping_to(memory_manager_t* mem, u32 logical_address,
+                                              u32 translated_address, u32** table);
+static bool mem_can_map_guest_pages_as_one(const memory_manager_t* mem, const u32* entries);
+static void mem_remove_large_page_mapping_from(memory_manager_t* mem, u32 logical_address,
+                                               u32** table);
+
+void mem_destroy(memory_manager_t* mem)
+{
+  mem_free_page_tables(mem);
+  delete mem->mmio_mapping;
+  mem->mmio_mapping = NULL;
+}
+
+static void mem_free_page_tables(memory_manager_t* mem)
 {
   u32 i;
-  for (i = 0; i < PAGE_BLOCKS; i++)
+  for (i = 0; i < MEM_PAGE_BLOCKS; i++)
   {
-    if (!m_page_table_view_pool)
-      std::free(m_page_table_views[i]);
-    m_page_table_views[i] = nullptr;
-    m_page_table_view_counts[i] = 0;
-    std::free(m_large_readable_pages[i]);
-    m_large_readable_pages[i] = nullptr;
-    std::free(m_large_writeable_pages[i]);
-    m_large_writeable_pages[i] = nullptr;
+    if (!mem->page_table_view_pool)
+      std::free(mem->page_table_views[i]);
+    mem->page_table_views[i] = NULL;
+    mem->page_table_view_counts[i] = 0;
+    std::free(mem->large_readable_pages[i]);
+    mem->large_readable_pages[i] = NULL;
+    std::free(mem->large_writeable_pages[i]);
+    mem->large_writeable_pages[i] = NULL;
   }
-  std::free(m_page_table_view_pool);
-  m_page_table_view_pool = nullptr;
+  std::free(mem->page_table_view_pool);
+  mem->page_table_view_pool = NULL;
 }
 
-void MemoryManager::UnmapDBATViews()
+static void mem_unmap_dbat_views(memory_manager_t* mem)
 {
   u32 i;
-  for (i = 0; i < m_dbat_view_count; i++)
-    m_arena.UnmapFromMemoryRegion(m_dbat_views[i].mapped_pointer, m_dbat_views[i].mapped_size);
-  m_dbat_view_count = 0;
+  for (i = 0; i < mem->dbat_view_count; i++)
+    mem->arena.UnmapFromMemoryRegion(mem->dbat_views[i].mapped_pointer,
+                                     mem->dbat_views[i].mapped_size);
+  mem->dbat_view_count = 0;
 }
 
 // The view of the page at logical_address; with create, its block allocated if need be.
-LogicalMemoryView* MemoryManager::GetPageTableView(u32 logical_address, bool create)
+static mem_logical_view_t* mem_get_page_table_view(memory_manager_t* mem, u32 logical_address,
+                                                   bool create)
 {
   const u32 page = logical_address >> 12;
-  LogicalMemoryView* block = m_page_table_views[page >> PAGE_BLOCK_SHIFT];
+  mem_logical_view_t* block = mem->page_table_views[page >> MEM_PAGE_BLOCK_SHIFT];
   if (!block)
   {
     if (!create)
-      return nullptr;
-    block = static_cast<LogicalMemoryView*>(
-        std::calloc(PAGE_BLOCK_SIZE, sizeof(LogicalMemoryView)));
+      return NULL;
+    block = static_cast<mem_logical_view_t*>(
+        std::calloc(MEM_PAGE_BLOCK_SIZE, sizeof(mem_logical_view_t)));
     if (!block)
-      return nullptr;
-    m_page_table_views[page >> PAGE_BLOCK_SHIFT] = block;
+      return NULL;
+    mem->page_table_views[page >> MEM_PAGE_BLOCK_SHIFT] = block;
   }
-  return &block[page & (PAGE_BLOCK_SIZE - 1)];
+  return &block[page & (MEM_PAGE_BLOCK_SIZE - 1)];
 }
 
-MemoryManager::HostPageType MemoryManager::GetHostPageTypeForPageSize(u32 page_size)
+void mem_init_mmio(memory_manager_t* mem, Core::System& system)
 {
-  if (!std::has_single_bit(page_size))
-    return HostPageType::Unsupported;
+  delete mem->mmio_mapping;
+  mem->mmio_mapping = new MMIO::Mapping();
 
-  return page_size > PowerPC::HW_PAGE_SIZE ? HostPageType::LargePages : HostPageType::SmallPages;
-}
-
-void MemoryManager::InitMMIO(Core::System& system)
-{
-  delete m_mmio_mapping;
-  m_mmio_mapping = new MMIO::Mapping();
-
-  cp_register_mmio(&system.GetCommandProcessor(), m_mmio_mapping, 0x0C000000);
-  pe_register_mmio(&system.GetPixelEngine(), m_mmio_mapping, 0x0C001000);
-  vi_register_mmio(&system.GetVideoInterface(), m_mmio_mapping, 0x0C002000);
-  pi_register_mmio(&system.GetProcessorInterface(), m_mmio_mapping, 0x0C003000);
-  mi_register_mmio(&system.GetMemoryInterface(), m_mmio_mapping, 0x0C004000);
-  dspi_register_mmio(&system.GetDSP(), m_mmio_mapping, 0x0C005000);
-  system.GetDVDInterface().RegisterMMIO(m_mmio_mapping, 0x0C006000, false);
-  si_register_mmio(&system.GetSerialInterface(), m_mmio_mapping, 0x0C006400);
-  exi_register_mmio(&system.GetExpansionInterface(), m_mmio_mapping, 0x0C006800);
-  ai_register_mmio(&system.GetAudioInterface(), m_mmio_mapping, 0x0C006C00);
+  cp_register_mmio(&system.GetCommandProcessor(), mem->mmio_mapping, 0x0C000000);
+  pe_register_mmio(&system.GetPixelEngine(), mem->mmio_mapping, 0x0C001000);
+  vi_register_mmio(&system.GetVideoInterface(), mem->mmio_mapping, 0x0C002000);
+  pi_register_mmio(&system.GetProcessorInterface(), mem->mmio_mapping, 0x0C003000);
+  mi_register_mmio(&system.GetMemoryInterface(), mem->mmio_mapping, 0x0C004000);
+  dspi_register_mmio(&system.GetDSP(), mem->mmio_mapping, 0x0C005000);
+  system.GetDVDInterface().RegisterMMIO(mem->mmio_mapping, 0x0C006000, false);
+  si_register_mmio(&system.GetSerialInterface(), mem->mmio_mapping, 0x0C006400);
+  exi_register_mmio(&system.GetExpansionInterface(), mem->mmio_mapping, 0x0C006800);
+  ai_register_mmio(&system.GetAudioInterface(), mem->mmio_mapping, 0x0C006C00);
   if (system.IsWii())
   {
-    wii_ipc_register_mmio(&system.GetWiiIPC(), m_mmio_mapping, 0x0D000000);
-    system.GetDVDInterface().RegisterMMIO(m_mmio_mapping, 0x0D006000, true);
-    si_register_mmio(&system.GetSerialInterface(), m_mmio_mapping, 0x0D006400);
-    exi_register_mmio(&system.GetExpansionInterface(), m_mmio_mapping, 0x0D006800);
-    ai_register_mmio(&system.GetAudioInterface(), m_mmio_mapping, 0x0D006C00);
+    wii_ipc_register_mmio(&system.GetWiiIPC(), mem->mmio_mapping, 0x0D000000);
+    system.GetDVDInterface().RegisterMMIO(mem->mmio_mapping, 0x0D006000, true);
+    si_register_mmio(&system.GetSerialInterface(), mem->mmio_mapping, 0x0D006400);
+    exi_register_mmio(&system.GetExpansionInterface(), mem->mmio_mapping, 0x0D006800);
+    ai_register_mmio(&system.GetAudioInterface(), mem->mmio_mapping, 0x0D006C00);
   }
 }
 
-void MemoryManager::Init()
+static u32 mem_mem1_size(const memory_manager_t* mem)
 {
-  const auto get_mem1_size = [this] {
-    if (Config::Get(Config::MAIN_RAM_OVERRIDE_ENABLE))
-      return Config::Get(Config::MAIN_MEM1_SIZE);
-    // The simulated memory size in the game's header was originally used to ask the Apploader to
-    // simulate a smaller memory size than that in development systems. That is, it could make the
-    // 48 MiB devkit act like a 24 MiB retail console during testing, or any other config.
-    //
-    // Dolphin is reusing this as a signal to automatically adjust the emulated memory size. The
-    // upper bound is clamped to 64 MiB (maximum supported by Flipper's memory controller),
-    // reflecting Apploader behaviour of clamping the simulated size to physical memory size. It is
-    // never desired to emulate less than a retail console, so the lower bound is clapped to 24 MiB.
-    const u32 size = m_system.GetSimulatedMemorySize();
-    return size < MEM1_SIZE_RETAIL ? MEM1_SIZE_RETAIL : size > MEM1_SIZE_MAX ? MEM1_SIZE_MAX : size;
-  };
-  const auto get_mem2_size = [] {
-    if (Config::Get(Config::MAIN_RAM_OVERRIDE_ENABLE))
-      return Config::Get(Config::MAIN_MEM2_SIZE);
-    return Memory::MEM2_SIZE_RETAIL;
-  };
-  m_ram_size_real = get_mem1_size();
-  m_ram_size = MathUtil::NextPowerOf2(GetRamSizeReal());
-  m_ram_mask = GetRamSize() - 1;
-  m_fakevmem_size = 0x02000000;
-  m_fakevmem_mask = GetFakeVMemSize() - 1;
-  m_l1_cache_size = 0x00040000;
-  m_l1_cache_mask = GetL1CacheSize() - 1;
-  m_exram_size_real = get_mem2_size();
-  m_exram_size = MathUtil::NextPowerOf2(GetExRamSizeReal());
-  m_exram_mask = GetExRamSize() - 1;
+  u32 size;
+  if (Config::Get(Config::MAIN_RAM_OVERRIDE_ENABLE))
+    return Config::Get(Config::MAIN_MEM1_SIZE);
+  // The simulated memory size in the game's header was originally used to ask the Apploader to
+  // simulate a smaller memory size than that in development systems. That is, it could make the
+  // 48 MiB devkit act like a 24 MiB retail console during testing, or any other config.
+  //
+  // Dolphin is reusing this as a signal to automatically adjust the emulated memory size. The
+  // upper bound is clamped to 64 MiB (maximum supported by Flipper's memory controller),
+  // reflecting Apploader behaviour of clamping the simulated size to physical memory size. It is
+  // never desired to emulate less than a retail console, so the lower bound is clapped to 24 MiB.
+  size = mem->system->GetSimulatedMemorySize();
+  if (size < Memory::MEM1_SIZE_RETAIL)
+    return Memory::MEM1_SIZE_RETAIL;
+  return size > Memory::MEM1_SIZE_MAX ? Memory::MEM1_SIZE_MAX : size;
+}
 
-  m_physical_regions[0] = PhysicalMemoryRegion{
-      &m_ram, 0x00000000, GetRamSize(), PhysicalMemoryRegion::ALWAYS, 0, false};
-  m_physical_regions[1] = PhysicalMemoryRegion{
-      &m_l1_cache, 0xE0000000, GetL1CacheSize(), PhysicalMemoryRegion::ALWAYS, 0, false};
-  m_physical_regions[2] = PhysicalMemoryRegion{
-      &m_fake_vmem, 0x7E000000, GetFakeVMemSize(), PhysicalMemoryRegion::FAKE_VMEM, 0, false};
-  m_physical_regions[3] = PhysicalMemoryRegion{
-      &m_exram, 0x10000000, GetExRamSize(), PhysicalMemoryRegion::WII_ONLY, 0, false};
+static u32 mem_mem2_size(void)
+{
+  if (Config::Get(Config::MAIN_RAM_OVERRIDE_ENABLE))
+    return Config::Get(Config::MAIN_MEM2_SIZE);
+  return Memory::MEM2_SIZE_RETAIL;
+}
 
-  const bool wii = m_system.IsWii();
-  const bool mmu = m_system.IsMMUMode();
+void mem_init(memory_manager_t* mem)
+{
+  mem->ram_size_real = mem_mem1_size(mem);
+  mem->ram_size = MathUtil::NextPowerOf2(mem->ram_size_real);
+  mem->ram_mask = mem->ram_size - 1;
+  mem->fakevmem_size = 0x02000000;
+  mem->fakevmem_mask = mem->fakevmem_size - 1;
+  mem->l1_cache_size = 0x00040000;
+  mem->l1_cache_mask = mem->l1_cache_size - 1;
+  mem->exram_size_real = mem_mem2_size();
+  mem->exram_size = MathUtil::NextPowerOf2(mem->exram_size_real);
+  mem->exram_mask = mem->exram_size - 1;
+
+  mem->physical_regions[0] =
+      mem_physical_region_t{&mem->ram, 0x00000000, mem->ram_size, MEM_REGION_ALWAYS, 0, false};
+  mem->physical_regions[1] = mem_physical_region_t{
+      &mem->l1_cache, 0xE0000000, mem->l1_cache_size, MEM_REGION_ALWAYS, 0, false};
+  mem->physical_regions[2] = mem_physical_region_t{
+      &mem->fake_vmem, 0x7E000000, mem->fakevmem_size, MEM_REGION_FAKE_VMEM, 0, false};
+  mem->physical_regions[3] = mem_physical_region_t{&mem->exram,         0x10000000, mem->exram_size,
+                                                   MEM_REGION_WII_ONLY, 0,          false};
+
+  const bool wii = mem->system->IsWii();
+  const bool mmu = mem->system->IsMMUMode();
 
   // If MMU is turned off in GameCube mode, turn on fake VMEM hack.
   const bool fake_vmem = !wii && !mmu;
 
   u32 mem_size = 0;
-  for (PhysicalMemoryRegion& region : m_physical_regions)
+  for (mem_physical_region_t& region : mem->physical_regions)
   {
-    if (!wii && (region.flags & PhysicalMemoryRegion::WII_ONLY))
+    if (!wii && (region.flags & MEM_REGION_WII_ONLY))
       continue;
-    if (!fake_vmem && (region.flags & PhysicalMemoryRegion::FAKE_VMEM))
+    if (!fake_vmem && (region.flags & MEM_REGION_FAKE_VMEM))
       continue;
 
     region.shm_position = mem_size;
     region.active = true;
     mem_size += region.size;
   }
-  m_arena.GrabSHMSegment(mem_size, "dolphin-emu");
+  mem->arena.GrabSHMSegment(mem_size, "dolphin-emu");
 
-  memset(m_physical_page_mappings, 0, sizeof(m_physical_page_mappings));
+  memset(mem->physical_page_mappings, 0, sizeof(mem->physical_page_mappings));
 
   // Create an anonymous view of the physical memory
-  for (const PhysicalMemoryRegion& region : m_physical_regions)
+  for (const mem_physical_region_t& region : mem->physical_regions)
   {
     if (!region.active)
       continue;
 
-    *region.out_pointer = (u8*)m_arena.CreateView(region.shm_position, region.size);
+    *region.out_pointer = (u8*)mem->arena.CreateView(region.shm_position, region.size);
 
     if (!*region.out_pointer)
     {
@@ -214,32 +271,32 @@ void MemoryManager::Init()
     for (u32 i = 0; i < region.size; i += PowerPC::BAT_PAGE_SIZE)
     {
       const size_t index = (i + region.physical_address) >> PowerPC::BAT_INDEX_SHIFT;
-      m_physical_page_mappings[index] = *region.out_pointer + i;
+      mem->physical_page_mappings[index] = *region.out_pointer + i;
     }
   }
 
-  m_physical_page_mappings_base = reinterpret_cast<u8*>(m_physical_page_mappings);
-  m_logical_page_mappings_base = reinterpret_cast<u8*>(m_logical_page_mappings);
+  mem->physical_page_mappings_base = reinterpret_cast<u8*>(mem->physical_page_mappings);
+  mem->logical_page_mappings_base = reinterpret_cast<u8*>(mem->logical_page_mappings);
   /* every view is of a segment the system just made, which it fills with zeroes: the memory is
    * not written here, so no page is touched before the game touches it */
 
-  INFO_LOG(MEMMAP, "Memory system initialized. RAM at %p", static_cast<const void*>(m_ram));
-  m_is_initialized = true;
+  INFO_LOG(MEMMAP, "Memory system initialized. RAM at %p", static_cast<const void*>(mem->ram));
+  mem->is_initialized = true;
 }
 
-bool MemoryManager::IsAddressInFastmemArea(const u8* address) const
+bool mem_is_address_in_fastmem_area(const memory_manager_t* mem, const u8* address)
 {
-  return address >= m_fastmem_arena && address < m_fastmem_arena + m_fastmem_arena_size;
+  return address >= mem->fastmem_arena && address < mem->fastmem_arena + mem->fastmem_arena_size;
 }
 
-bool MemoryManager::InitFastmemArena()
+bool mem_init_fastmem_arena(memory_manager_t* mem)
 {
   // Here we set up memory mappings for fastmem. The basic idea of fastmem is that we reserve 4 GiB
   // of virtual memory and lay out the addresses within that 4 GiB range just like the memory map of
   // the emulated system. This lets the JIT emulate PPC load/store instructions by translating a PPC
   // address to a host address as follows and then using a regular load/store instruction:
   //
-  // RMEM = ppcState.msr.DR ? m_logical_base : m_physical_base
+  // RMEM = ppcState.msr.DR ? mem->logical_base : mem->physical_base
   // host_address = RMEM + u32(ppc_address_base + ppc_address_offset)
   //
   // If the resulting host address is backed by real memory, the memory access will simply work.
@@ -256,8 +313,8 @@ bool MemoryManager::InitFastmemArena()
   // on each side of each 4 GiB range.
   //
   // We need two 4 GiB ranges, one for PPC addresses with address translation disabled
-  // (m_physical_base) and one for PPC addresses with address translation enabled (m_logical_base),
-  // so our memory map ends up looking like this:
+  // (mem->physical_base) and one for PPC addresses with address translation enabled
+  // (mem->logical_base), so our memory map ends up looking like this:
   //
   // 2 GiB guard
   // 4 GiB view for disabled address translation
@@ -269,23 +326,23 @@ bool MemoryManager::InitFastmemArena()
   constexpr size_t guard_size = 0x8000'0000;
   constexpr size_t memory_size = ppc_view_size * 2 + guard_size * 3;
 
-  m_fastmem_arena = m_arena.ReserveMemoryRegion(memory_size);
-  if (!m_fastmem_arena)
+  mem->fastmem_arena = mem->arena.ReserveMemoryRegion(memory_size);
+  if (!mem->fastmem_arena)
   {
     PanicAlert("Memory::InitFastmemArena(): Failed finding a memory base.");
     return false;
   }
 
-  m_physical_base = m_fastmem_arena + guard_size;
-  m_logical_base = m_fastmem_arena + ppc_view_size + guard_size * 2;
+  mem->physical_base = mem->fastmem_arena + guard_size;
+  mem->logical_base = mem->fastmem_arena + ppc_view_size + guard_size * 2;
 
-  for (const PhysicalMemoryRegion& region : m_physical_regions)
+  for (const mem_physical_region_t& region : mem->physical_regions)
   {
     if (!region.active)
       continue;
 
-    void* base = m_physical_base + region.physical_address;
-    void* view = m_arena.MapInMemoryRegion(region.shm_position, region.size, base, true);
+    void* base = mem->physical_base + region.physical_address;
+    void* view = mem->arena.MapInMemoryRegion(region.shm_position, region.size, base, true);
 
     if (base != view)
     {
@@ -297,27 +354,28 @@ bool MemoryManager::InitFastmemArena()
   }
 
   /* every logical page's view, before the game maps any: blocks allocated in play otherwise */
-  m_page_table_view_pool = static_cast<LogicalMemoryView*>(
-      std::calloc(static_cast<size_t>(PAGE_BLOCKS) * PAGE_BLOCK_SIZE, sizeof(LogicalMemoryView)));
-  if (m_page_table_view_pool)
+  mem->page_table_view_pool = static_cast<mem_logical_view_t*>(std::calloc(
+      static_cast<size_t>(MEM_PAGE_BLOCKS) * MEM_PAGE_BLOCK_SIZE, sizeof(mem_logical_view_t)));
+  if (mem->page_table_view_pool)
   {
     u32 i;
-    for (i = 0; i < PAGE_BLOCKS; i++)
-      m_page_table_views[i] = m_page_table_view_pool + static_cast<size_t>(i) * PAGE_BLOCK_SIZE;
+    for (i = 0; i < MEM_PAGE_BLOCKS; i++)
+      mem->page_table_views[i] =
+          mem->page_table_view_pool + static_cast<size_t>(i) * MEM_PAGE_BLOCK_SIZE;
   }
 
-  m_is_fastmem_arena_initialized = true;
-  m_fastmem_arena_size = memory_size;
+  mem->is_fastmem_arena_initialized = true;
+  mem->fastmem_arena_size = memory_size;
   return true;
 }
 
-void MemoryManager::UpdateDBATMappings(const PowerPC::BatTable& dbat_table)
+void mem_update_dbat_mappings(memory_manager_t* mem, const PowerPC::BatTable& dbat_table)
 {
-  UnmapDBATViews();
+  mem_unmap_dbat_views(mem);
 
-  RemoveAllPageTableMappings();
+  mem_remove_all_page_table_mappings(mem);
 
-  memset(m_logical_page_mappings, 0, sizeof(m_logical_page_mappings));
+  memset(mem->logical_page_mappings, 0, sizeof(mem->logical_page_mappings));
 
   for (u32 i = 0; i < PowerPC::BAT_PAGE_COUNT; ++i)
   {
@@ -344,7 +402,7 @@ void MemoryManager::UpdateDBATMappings(const PowerPC::BatTable& dbat_table)
       }
 #endif
 
-      for (const auto& physical_region : m_physical_regions)
+      for (const auto& physical_region : mem->physical_regions)
       {
         if (!physical_region.active)
           continue;
@@ -362,12 +420,12 @@ void MemoryManager::UpdateDBATMappings(const PowerPC::BatTable& dbat_table)
           u32 mapped_logical_address = logical_address + intersection_start - translated_address;
           u32 mapped_size = intersection_end - intersection_start;
 
-          if (m_is_fastmem_arena_initialized)
+          if (mem->is_fastmem_arena_initialized)
           {
             u32 position = physical_region.shm_position + intersection_start - mapping_address;
-            u8* base = m_logical_base + mapped_logical_address;
+            u8* base = mem->logical_base + mapped_logical_address;
 
-            void* mapped_pointer = m_arena.MapInMemoryRegion(position, mapped_size, base, true);
+            void* mapped_pointer = mem->arena.MapInMemoryRegion(position, mapped_size, base, true);
             if (!mapped_pointer)
             {
               PanicAlert("Memory::UpdateDBATMappings(): Failed to map memory region at 0x%08X "
@@ -375,91 +433,94 @@ void MemoryManager::UpdateDBATMappings(const PowerPC::BatTable& dbat_table)
                          intersection_start, mapped_size, logical_address);
               continue;
             }
-            if (m_dbat_view_count == MAX_DBAT_VIEWS)
+            if (mem->dbat_view_count == MEM_MAX_DBAT_VIEWS)
             {
               // the view stays unmapped: accesses through it take the slow path
               ERROR_LOG(MEMMAP, "Too many DBAT views; 0x%08X not mapped.", logical_address);
-              m_arena.UnmapFromMemoryRegion(mapped_pointer, mapped_size);
+              mem->arena.UnmapFromMemoryRegion(mapped_pointer, mapped_size);
               continue;
             }
-            m_dbat_views[m_dbat_view_count++] = LogicalMemoryView{mapped_pointer, mapped_size};
+            mem->dbat_views[mem->dbat_view_count++] =
+                mem_logical_view_t{mapped_pointer, mapped_size};
           }
 
           u32 bat_index = mapped_logical_address / PowerPC::BAT_PAGE_SIZE;
           u8* target_address = *physical_region.out_pointer + intersection_start - mapping_address;
           for (u32 j = 0; j < mapped_size / PowerPC::BAT_PAGE_SIZE; ++j)
-            m_logical_page_mappings[bat_index + j] = target_address + j * PowerPC::BAT_PAGE_SIZE;
+            mem->logical_page_mappings[bat_index + j] = target_address + j * PowerPC::BAT_PAGE_SIZE;
         }
       }
     }
   }
 }
 
-void MemoryManager::AddPageTableMapping(u32 logical_address, u32 translated_address, bool writeable)
+void mem_add_page_table_mapping(memory_manager_t* mem, u32 logical_address, u32 translated_address,
+                                bool writeable)
 {
-  if (!m_is_fastmem_arena_initialized)
+  if (!mem->is_fastmem_arena_initialized)
     return;
 
-  switch (m_host_page_type)
+  switch (mem->host_page_type)
   {
-  case HostPageType::SmallPages:
-    return AddHostPageTableMapping(logical_address, translated_address, writeable,
-                                   PowerPC::HW_PAGE_SIZE);
-  case HostPageType::LargePages:
-    return TryAddLargePageTableMapping(logical_address, translated_address, writeable);
+  case MEM_HOST_PAGES_SMALL:
+    return mem_add_host_page_table_mapping(mem, logical_address, translated_address, writeable,
+                                           PowerPC::HW_PAGE_SIZE);
+  case MEM_HOST_PAGES_LARGE:
+    return mem_try_add_large_page_mapping(mem, logical_address, translated_address, writeable);
   default:
     return;
   }
 }
 
-void MemoryManager::TryAddLargePageTableMapping(u32 logical_address, u32 translated_address,
-                                                bool writeable)
+static void mem_try_add_large_page_mapping(memory_manager_t* mem, u32 logical_address,
+                                           u32 translated_address, bool writeable)
 {
-  const bool add_readable =
-      TryAddLargePageTableMapping(logical_address, translated_address, m_large_readable_pages);
+  const bool add_readable = mem_try_add_large_page_mapping_to(
+      mem, logical_address, translated_address, mem->large_readable_pages);
 
   const bool add_writeable =
-      writeable &&
-      TryAddLargePageTableMapping(logical_address, translated_address, m_large_writeable_pages);
+      writeable && mem_try_add_large_page_mapping_to(mem, logical_address, translated_address,
+                                                     mem->large_writeable_pages);
 
   if (add_readable || add_writeable)
   {
-    AddHostPageTableMapping(logical_address & ~(m_page_size - 1),
-                            translated_address & ~(m_page_size - 1), add_writeable, m_page_size);
+    mem_add_host_page_table_mapping(mem, logical_address & ~(mem->page_size - 1),
+                                    translated_address & ~(mem->page_size - 1), add_writeable,
+                                    mem->page_size);
   }
 }
 
-bool MemoryManager::TryAddLargePageTableMapping(u32 logical_address, u32 translated_address,
-                                                u32** table)
+static bool mem_try_add_large_page_mapping_to(memory_manager_t* mem, u32 logical_address,
+                                              u32 translated_address, u32** table)
 {
   // the host page's guest pages are consecutive in one block, as a host page is a power of two
   // guest pages, no more than a block
-  const u32 host_page_guest_index = (logical_address & ~(m_page_size - 1)) >> 12;
-  u32* block = table[host_page_guest_index >> PAGE_BLOCK_SHIFT];
+  const u32 host_page_guest_index = (logical_address & ~(mem->page_size - 1)) >> 12;
+  u32* block = table[host_page_guest_index >> MEM_PAGE_BLOCK_SHIFT];
   if (!block)
   {
     u32 i;
-    block = static_cast<u32*>(std::malloc(PAGE_BLOCK_SIZE * sizeof(u32)));
+    block = static_cast<u32*>(std::malloc(MEM_PAGE_BLOCK_SIZE * sizeof(u32)));
     if (!block)
       return false;
-    for (i = 0; i < PAGE_BLOCK_SIZE; i++)
-      block[i] = INVALID_MAPPING;
-    table[host_page_guest_index >> PAGE_BLOCK_SHIFT] = block;
+    for (i = 0; i < MEM_PAGE_BLOCK_SIZE; i++)
+      block[i] = MEM_INVALID_MAPPING;
+    table[host_page_guest_index >> MEM_PAGE_BLOCK_SHIFT] = block;
   }
 
-  u32* const entries = block + (host_page_guest_index & (PAGE_BLOCK_SIZE - 1));
-  entries[(logical_address & (m_page_size - 1)) / PowerPC::HW_PAGE_SIZE] = translated_address;
+  u32* const entries = block + (host_page_guest_index & (MEM_PAGE_BLOCK_SIZE - 1));
+  entries[(logical_address & (mem->page_size - 1)) / PowerPC::HW_PAGE_SIZE] = translated_address;
 
-  return CanCreateHostMappingForGuestPages(entries);
+  return mem_can_map_guest_pages_as_one(mem, entries);
 }
 
-bool MemoryManager::CanCreateHostMappingForGuestPages(const u32* entries) const
+static bool mem_can_map_guest_pages_as_one(const memory_manager_t* mem, const u32* entries)
 {
   const u32 translated_address = entries[0];
-  if ((translated_address & (m_page_size - 1)) != 0)
+  if ((translated_address & (mem->page_size - 1)) != 0)
     return false;
 
-  for (size_t i = 1; i < m_guest_pages_per_host_page; ++i)
+  for (size_t i = 1; i < mem->guest_pages_per_host_page; ++i)
   {
     if (entries[i] != translated_address + i * PowerPC::HW_PAGE_SIZE)
       return false;
@@ -468,10 +529,11 @@ bool MemoryManager::CanCreateHostMappingForGuestPages(const u32* entries) const
   return true;
 }
 
-void MemoryManager::AddHostPageTableMapping(u32 logical_address, u32 translated_address,
-                                            bool writeable, u32 logical_size)
+static void mem_add_host_page_table_mapping(memory_manager_t* mem, u32 logical_address,
+                                            u32 translated_address, bool writeable,
+                                            u32 logical_size)
 {
-  for (const auto& physical_region : m_physical_regions)
+  for (const auto& physical_region : mem->physical_regions)
   {
     if (!physical_region.active)
       continue;
@@ -488,10 +550,10 @@ void MemoryManager::AddHostPageTableMapping(u32 logical_address, u32 translated_
 
     // Found an overlapping region; map it.
     const u32 position = physical_region.shm_position + intersection_start - mapping_address;
-    u8* const base = m_logical_base + logical_address + intersection_start - translated_address;
+    u8* const base = mem->logical_base + logical_address + intersection_start - translated_address;
     const u32 mapped_size = intersection_end - intersection_start;
 
-    LogicalMemoryView* const view = GetPageTableView(logical_address, true);
+    mem_logical_view_t* const view = mem_get_page_table_view(mem, logical_address, true);
     if (!view)
       continue;
     if (view->mapped_pointer)
@@ -499,7 +561,7 @@ void MemoryManager::AddHostPageTableMapping(u32 logical_address, u32 translated_
       // Update the protection of an existing mapping.
       if (view->mapped_pointer == base && view->mapped_size == mapped_size)
       {
-        if (!m_arena.ChangeMappingProtection(base, mapped_size, writeable))
+        if (!mem->arena.ChangeMappingProtection(base, mapped_size, writeable))
         {
           PanicAlert("Memory::AddPageTableMapping(): Failed to change protection for memory "
                      "region at 0x%08X (size 0x%08X, logical fastmem region at 0x%08X).",
@@ -515,7 +577,7 @@ void MemoryManager::AddHostPageTableMapping(u32 logical_address, u32 translated_
     {
       // Create a new mapping.
       void* const mapped_pointer =
-          m_arena.MapInMemoryRegion(position, mapped_size, base, writeable);
+          mem->arena.MapInMemoryRegion(position, mapped_size, base, writeable);
       if (!mapped_pointer)
       {
         PanicAlert("Memory::AddPageTableMapping(): Failed to map memory region at 0x%08X "
@@ -523,113 +585,115 @@ void MemoryManager::AddHostPageTableMapping(u32 logical_address, u32 translated_
                    intersection_start, mapped_size, logical_address);
         continue;
       }
-      *view = LogicalMemoryView{mapped_pointer, mapped_size, writeable};
-      m_page_table_view_counts[(logical_address >> 12) >> PAGE_BLOCK_SHIFT]++;
+      *view = mem_logical_view_t{mapped_pointer, mapped_size, writeable};
+      mem->page_table_view_counts[(logical_address >> 12) >> MEM_PAGE_BLOCK_SHIFT]++;
     }
   }
 }
 
-void MemoryManager::RemovePageTableMappings(const u32* logical_addresses, size_t count)
+void mem_remove_page_table_mappings(memory_manager_t* mem, const u32* logical_addresses,
+                                    size_t count)
 {
   size_t i;
-  switch (m_host_page_type)
+  switch (mem->host_page_type)
   {
-  case HostPageType::SmallPages:
+  case MEM_HOST_PAGES_SMALL:
     for (i = 0; i < count; i++)
-      RemoveHostPageTableMapping(logical_addresses[i]);
+      mem_remove_host_page_table_mapping(mem, logical_addresses[i]);
     return;
-  case HostPageType::LargePages:
+  case MEM_HOST_PAGES_LARGE:
     for (i = 0; i < count; i++)
-      RemoveLargePageTableMapping(logical_addresses[i]);
+      mem_remove_large_page_mapping(mem, logical_addresses[i]);
     return;
   default:
     return;
   }
 }
 
-void MemoryManager::RemoveLargePageTableMapping(u32 logical_address)
+static void mem_remove_large_page_mapping(memory_manager_t* mem, u32 logical_address)
 {
-  RemoveLargePageTableMapping(logical_address, m_large_readable_pages);
-  RemoveLargePageTableMapping(logical_address, m_large_writeable_pages);
+  mem_remove_large_page_mapping_from(mem, logical_address, mem->large_readable_pages);
+  mem_remove_large_page_mapping_from(mem, logical_address, mem->large_writeable_pages);
 
-  RemoveHostPageTableMapping(logical_address & ~(m_page_size - 1));
+  mem_remove_host_page_table_mapping(mem, logical_address & ~(mem->page_size - 1));
 }
 
-void MemoryManager::RemoveLargePageTableMapping(u32 logical_address, u32** table)
+static void mem_remove_large_page_mapping_from(memory_manager_t* mem, u32 logical_address,
+                                               u32** table)
 {
   const u32 page = logical_address >> 12;
-  u32* const block = table[page >> PAGE_BLOCK_SHIFT];
+  u32* const block = table[page >> MEM_PAGE_BLOCK_SHIFT];
   if (block)
-    block[page & (PAGE_BLOCK_SIZE - 1)] = INVALID_MAPPING;
+    block[page & (MEM_PAGE_BLOCK_SIZE - 1)] = MEM_INVALID_MAPPING;
 }
 
-void MemoryManager::RemoveHostPageTableMapping(u32 logical_address)
+static void mem_remove_host_page_table_mapping(memory_manager_t* mem, u32 logical_address)
 {
-  LogicalMemoryView* const view = GetPageTableView(logical_address, false);
+  mem_logical_view_t* const view = mem_get_page_table_view(mem, logical_address, false);
   if (!view || !view->mapped_pointer)
     return;
-  m_arena.UnmapFromMemoryRegion(view->mapped_pointer, view->mapped_size);
-  view->mapped_pointer = nullptr;
+  mem->arena.UnmapFromMemoryRegion(view->mapped_pointer, view->mapped_size);
+  view->mapped_pointer = NULL;
   view->mapped_size = 0;
   view->writeable = false;
-  m_page_table_view_counts[(logical_address >> 12) >> PAGE_BLOCK_SHIFT]--;
+  mem->page_table_view_counts[(logical_address >> 12) >> MEM_PAGE_BLOCK_SHIFT]--;
 }
 
 /* Whether the host page with the logical address has a mapping from the page table, and if it
  * can be written to */
-bool MemoryManager::IsPageTableMapped(u32 logical_address, bool* writeable)
+bool mem_is_page_table_mapped(memory_manager_t* mem, u32 logical_address, bool* writeable)
 {
-  const LogicalMemoryView* const view =
-      m_is_fastmem_arena_initialized ?
-          GetPageTableView(logical_address & ~(m_page_size - 1), false) :
-          nullptr;
+  const mem_logical_view_t* const view =
+      mem->is_fastmem_arena_initialized ?
+          mem_get_page_table_view(mem, logical_address & ~(mem->page_size - 1), false) :
+          NULL;
   if (!view || !view->mapped_pointer)
     return false;
   *writeable = view->writeable;
   return true;
 }
 
-void MemoryManager::RemoveAllPageTableMappings()
+void mem_remove_all_page_table_mappings(memory_manager_t* mem)
 {
   u32 i, j;
-  for (i = 0; i < PAGE_BLOCKS; i++)
+  for (i = 0; i < MEM_PAGE_BLOCKS; i++)
   {
-    LogicalMemoryView* const block = m_page_table_views[i];
-    if (block && m_page_table_view_counts[i])
+    mem_logical_view_t* const block = mem->page_table_views[i];
+    if (block && mem->page_table_view_counts[i])
     {
-      for (j = 0; j < PAGE_BLOCK_SIZE; j++)
+      for (j = 0; j < MEM_PAGE_BLOCK_SIZE; j++)
       {
         if (!block[j].mapped_pointer)
           continue;
-        m_arena.UnmapFromMemoryRegion(block[j].mapped_pointer, block[j].mapped_size);
-        block[j].mapped_pointer = nullptr;
+        mem->arena.UnmapFromMemoryRegion(block[j].mapped_pointer, block[j].mapped_size);
+        block[j].mapped_pointer = NULL;
         block[j].mapped_size = 0;
         block[j].writeable = false;
       }
-      m_page_table_view_counts[i] = 0;
+      mem->page_table_view_counts[i] = 0;
     }
     // the blocks are kept, emptied
-    if (m_large_readable_pages[i])
+    if (mem->large_readable_pages[i])
     {
-      for (j = 0; j < PAGE_BLOCK_SIZE; j++)
-        m_large_readable_pages[i][j] = INVALID_MAPPING;
+      for (j = 0; j < MEM_PAGE_BLOCK_SIZE; j++)
+        mem->large_readable_pages[i][j] = MEM_INVALID_MAPPING;
     }
-    if (m_large_writeable_pages[i])
+    if (mem->large_writeable_pages[i])
     {
-      for (j = 0; j < PAGE_BLOCK_SIZE; j++)
-        m_large_writeable_pages[i][j] = INVALID_MAPPING;
+      for (j = 0; j < MEM_PAGE_BLOCK_SIZE; j++)
+        mem->large_writeable_pages[i][j] = MEM_INVALID_MAPPING;
     }
   }
 }
 
-void MemoryManager::DoState(PointerWrap& p)
+void mem_do_state(memory_manager_t* mem, PointerWrap& p)
 {
-  const u32 current_ram_size = GetRamSize();
-  const u32 current_l1_cache_size = GetL1CacheSize();
-  const bool current_have_fake_vmem = !!m_fake_vmem;
-  const u32 current_fake_vmem_size = current_have_fake_vmem ? GetFakeVMemSize() : 0;
-  const bool current_have_exram = !!m_exram;
-  const u32 current_exram_size = current_have_exram ? GetExRamSize() : 0;
+  const u32 current_ram_size = mem->ram_size;
+  const u32 current_l1_cache_size = mem->l1_cache_size;
+  const bool current_have_fake_vmem = !!mem->fake_vmem;
+  const u32 current_fake_vmem_size = current_have_fake_vmem ? mem->fakevmem_size : 0;
+  const bool current_have_exram = !!mem->exram;
+  const u32 current_exram_size = current_have_exram ? mem->exram_size : 0;
 
   u32 state_ram_size = current_ram_size;
   u32 state_l1_cache_size = current_l1_cache_size;
@@ -659,75 +723,75 @@ void MemoryManager::DoState(PointerWrap& p)
     return;
   }
 
-  p.DoArray(m_ram, current_ram_size);
-  p.DoArray(m_l1_cache, current_l1_cache_size);
+  p.DoArray(mem->ram, current_ram_size);
+  p.DoArray(mem->l1_cache, current_l1_cache_size);
   p.DoMarker("Memory RAM");
   if (current_have_fake_vmem)
-    p.DoArray(m_fake_vmem, current_fake_vmem_size);
+    p.DoArray(mem->fake_vmem, current_fake_vmem_size);
   p.DoMarker("Memory FakeVMEM");
   if (current_have_exram)
-    p.DoArray(m_exram, current_exram_size);
+    p.DoArray(mem->exram, current_exram_size);
   p.DoMarker("Memory EXRAM");
 }
 
-void MemoryManager::Shutdown()
+void mem_shutdown(memory_manager_t* mem)
 {
-  ShutdownFastmemArena();
+  mem_shutdown_fastmem_arena(mem);
 
-  m_is_initialized = false;
-  for (const PhysicalMemoryRegion& region : m_physical_regions)
+  mem->is_initialized = false;
+  for (const mem_physical_region_t& region : mem->physical_regions)
   {
     if (!region.active)
       continue;
 
-    m_arena.ReleaseView(*region.out_pointer, region.size);
-    *region.out_pointer = nullptr;
+    mem->arena.ReleaseView(*region.out_pointer, region.size);
+    *region.out_pointer = NULL;
   }
-  m_arena.ReleaseSHMSegment();
-  delete m_mmio_mapping;
-  m_mmio_mapping = nullptr;
+  mem->arena.ReleaseSHMSegment();
+  delete mem->mmio_mapping;
+  mem->mmio_mapping = NULL;
   INFO_LOG(MEMMAP, "Memory system shut down.");
 }
 
-void MemoryManager::ShutdownFastmemArena()
+void mem_shutdown_fastmem_arena(memory_manager_t* mem)
 {
-  if (!m_is_fastmem_arena_initialized)
+  if (!mem->is_fastmem_arena_initialized)
     return;
 
-  for (const PhysicalMemoryRegion& region : m_physical_regions)
+  for (const mem_physical_region_t& region : mem->physical_regions)
   {
     if (!region.active)
       continue;
 
-    u8* base = m_physical_base + region.physical_address;
-    m_arena.UnmapFromMemoryRegion(base, region.size);
+    u8* base = mem->physical_base + region.physical_address;
+    mem->arena.UnmapFromMemoryRegion(base, region.size);
   }
 
-  UnmapDBATViews();
-  RemoveAllPageTableMappings();
+  mem_unmap_dbat_views(mem);
+  mem_remove_all_page_table_mappings(mem);
 
-  m_arena.ReleaseMemoryRegion();
+  mem->arena.ReleaseMemoryRegion();
 
-  FreePageTables();
+  mem_free_page_tables(mem);
 
-  m_fastmem_arena = nullptr;
-  m_fastmem_arena_size = 0;
-  m_physical_base = nullptr;
-  m_logical_base = nullptr;
+  mem->fastmem_arena = NULL;
+  mem->fastmem_arena_size = 0;
+  mem->physical_base = NULL;
+  mem->logical_base = NULL;
 
-  m_is_fastmem_arena_initialized = false;
+  mem->is_fastmem_arena_initialized = false;
 }
 
-u8* MemoryManager::GetPointerForRange(u32 address, size_t size) const
+u8* mem_get_pointer_for_range(const memory_manager_t* mem, u32 address, size_t size)
 {
   size_t available;
-  u8* const pointer = GetPointerAndSize(address, &available);
+  u8* const pointer = mem_get_pointer_and_size(mem, address, &available);
 
-  if (pointer == nullptr)
+  if (pointer == NULL)
   {
     // The address isn't in a valid memory region.
     // A panic alert has already been raised by GetPointer, so let's not raise another one.
-    return nullptr;
+    return NULL;
   }
 
   if (available < size)
@@ -735,18 +799,18 @@ u8* MemoryManager::GetPointerForRange(u32 address, size_t size) const
     // The start address is in a valid region, but the end address is beyond the end of that region.
     PanicAlert("Oversized range in GetPointerForRange. %" PRIx64 " bytes at %#010x", (u64)size,
                address);
-    return nullptr;
+    return NULL;
   }
 
   return pointer;
 }
 
-void MemoryManager::CopyFromEmu(void* data, u32 address, size_t size) const
+void mem_copy_from_emu(const memory_manager_t* mem, void* data, u32 address, size_t size)
 {
   if (size == 0)
     return;
 
-  void* pointer = GetPointerForRange(address, size);
+  void* pointer = mem_get_pointer_for_range(mem, address, size);
   if (!pointer)
   {
     PanicAlert("Invalid range in CopyFromEmu. %" PRIx64 " bytes from %#010x", (u64)size, address);
@@ -755,12 +819,12 @@ void MemoryManager::CopyFromEmu(void* data, u32 address, size_t size) const
   memcpy(data, pointer, size);
 }
 
-void MemoryManager::CopyToEmu(u32 address, const void* data, size_t size)
+void mem_copy_to_emu(memory_manager_t* mem, u32 address, const void* data, size_t size)
 {
   if (size == 0)
     return;
 
-  void* pointer = GetPointerForRange(address, size);
+  void* pointer = mem_get_pointer_for_range(mem, address, size);
   if (!pointer)
   {
     PanicAlert("Invalid range in CopyToEmu. %" PRIx64 " bytes to %#010x", (u64)size, address);
@@ -769,12 +833,12 @@ void MemoryManager::CopyToEmu(u32 address, const void* data, size_t size)
   memcpy(pointer, data, size);
 }
 
-void MemoryManager::Memset(u32 address, u8 value, size_t size)
+void mem_memset(memory_manager_t* mem, u32 address, u8 value, size_t size)
 {
   if (size == 0)
     return;
 
-  void* pointer = GetPointerForRange(address, size);
+  void* pointer = mem_get_pointer_for_range(mem, address, size);
   if (!pointer)
   {
     PanicAlert("Invalid range in Memset. %" PRIx64 " bytes at %#010x", (u64)size, address);
@@ -783,7 +847,7 @@ void MemoryManager::Memset(u32 address, u8 value, size_t size)
   memset(pointer, value, size);
 }
 
-std::string MemoryManager::GetString(u32 em_address, size_t size)
+std::string mem_get_string(const memory_manager_t* mem, u32 em_address, size_t size)
 {
   std::string result;
 
@@ -791,7 +855,7 @@ std::string MemoryManager::GetString(u32 em_address, size_t size)
   {
     while (true)
     {
-      const u8 value = Read_U8(em_address);
+      const u8 value = mem_read_u8(mem, em_address);
       if (value == 0)
         break;
 
@@ -803,111 +867,153 @@ std::string MemoryManager::GetString(u32 em_address, size_t size)
   else  // Fixed size string, potentially null terminated or null padded.
   {
     result.resize(size);
-    CopyFromEmu(result.data(), em_address, size);
+    mem_copy_from_emu(mem, result.data(), em_address, size);
     size_t length = strnlen(result.data(), size);
     result.resize(length);
     return result;
   }
 }
 
-void MemoryManager::CopyStringFromEmu(char* out, u32 em_address, size_t size)
+void mem_copy_string_from_emu(const memory_manager_t* mem, char* out, u32 em_address, size_t size)
 {
-  CopyFromEmu(out, em_address, size);
+  mem_copy_from_emu(mem, out, em_address, size);
   out[strnlen(out, size)] = '\0';
 }
 
-u8* MemoryManager::GetPointerAndSize(u32 address, size_t* size) const
+u8* mem_get_pointer_and_size(const memory_manager_t* mem, u32 address, size_t* size)
 {
   // TODO: Should we be masking off more bits here?  Can all devices access
   // EXRAM?
   address &= 0x3FFFFFFF;
-  if (address < GetRamSizeReal())
+  if (address < mem->ram_size_real)
   {
-    *size = GetRamSizeReal() - address;
-    return m_ram + address;
+    *size = mem->ram_size_real - address;
+    return mem->ram + address;
   }
 
-  if (m_exram)
+  if (mem->exram)
   {
-    if ((address >> 28) == 0x1 && (address & 0x0fffffff) < GetExRamSizeReal())
+    if ((address >> 28) == 0x1 && (address & 0x0fffffff) < mem->exram_size_real)
     {
-      *size = GetExRamSizeReal() - (address & GetExRamMask());
-      return m_exram + (address & GetExRamMask());
+      *size = mem->exram_size_real - (address & mem->exram_mask);
+      return mem->exram + (address & mem->exram_mask);
     }
   }
 
-  auto& ppc_state = m_system.GetPPCState();
+  auto& ppc_state = mem->system->GetPPCState();
   PanicAlert("Unknown Pointer %#010x PC %#010x LR %#010x", address, ppc_state.pc, LR(ppc_state));
   *size = 0;
-  return nullptr;
+  return NULL;
 }
 
-u8 MemoryManager::Read_U8(u32 address) const
+u8 mem_read_u8(const memory_manager_t* mem, u32 address)
 {
   u8 value = 0;
-  CopyFromEmu(&value, address, sizeof(value));
+  mem_copy_from_emu(mem, &value, address, sizeof(value));
   return value;
 }
 
-u16 MemoryManager::Read_U16(u32 address) const
+u16 mem_read_u16(const memory_manager_t* mem, u32 address)
 {
   u16 value = 0;
-  CopyFromEmu(&value, address, sizeof(value));
+  mem_copy_from_emu(mem, &value, address, sizeof(value));
   return Common::swap16(value);
 }
 
-u32 MemoryManager::Read_U32(u32 address) const
+u32 mem_read_u32(const memory_manager_t* mem, u32 address)
 {
   u32 value = 0;
-  CopyFromEmu(&value, address, sizeof(value));
+  mem_copy_from_emu(mem, &value, address, sizeof(value));
   return Common::swap32(value);
 }
 
-u64 MemoryManager::Read_U64(u32 address) const
+u64 mem_read_u64(const memory_manager_t* mem, u32 address)
 {
   u64 value = 0;
-  CopyFromEmu(&value, address, sizeof(value));
+  mem_copy_from_emu(mem, &value, address, sizeof(value));
   return Common::swap64(value);
 }
 
-u32 MemoryManager::Read_U32_Swap(u32 address) const
+u32 mem_read_u32_swap(const memory_manager_t* mem, u32 address)
 {
   u32 value = 0;
-  CopyFromEmu(&value, address, sizeof(value));
+  mem_copy_from_emu(mem, &value, address, sizeof(value));
   return value;
 }
 
-void MemoryManager::Write_U8(u8 value, u32 address)
+void mem_write_u8(memory_manager_t* mem, u8 value, u32 address)
 {
-  CopyToEmu(address, &value, sizeof(value));
+  mem_copy_to_emu(mem, address, &value, sizeof(value));
 }
 
-void MemoryManager::Write_U16(u16 value, u32 address)
+void mem_write_u16(memory_manager_t* mem, u16 value, u32 address)
 {
   u16 swapped_value = Common::swap16(value);
-  CopyToEmu(address, &swapped_value, sizeof(swapped_value));
+  mem_copy_to_emu(mem, address, &swapped_value, sizeof(swapped_value));
 }
 
-void MemoryManager::Write_U32(u32 value, u32 address)
+void mem_write_u32(memory_manager_t* mem, u32 value, u32 address)
 {
   u32 swapped_value = Common::swap32(value);
-  CopyToEmu(address, &swapped_value, sizeof(swapped_value));
+  mem_copy_to_emu(mem, address, &swapped_value, sizeof(swapped_value));
 }
 
-void MemoryManager::Write_U64(u64 value, u32 address)
+void mem_write_u64(memory_manager_t* mem, u64 value, u32 address)
 {
   u64 swapped_value = Common::swap64(value);
-  CopyToEmu(address, &swapped_value, sizeof(swapped_value));
+  mem_copy_to_emu(mem, address, &swapped_value, sizeof(swapped_value));
 }
 
-void MemoryManager::Write_U32_Swap(u32 value, u32 address)
+void mem_write_u32_swap(memory_manager_t* mem, u32 value, u32 address)
 {
-  CopyToEmu(address, &value, sizeof(value));
+  mem_copy_to_emu(mem, address, &value, sizeof(value));
 }
 
-void MemoryManager::Write_U64_Swap(u64 value, u32 address)
+void mem_write_u64_swap(memory_manager_t* mem, u64 value, u32 address)
 {
-  CopyToEmu(address, &value, sizeof(value));
+  mem_copy_to_emu(mem, address, &value, sizeof(value));
 }
 
-}  // namespace Memory
+void mem_copy_from_emu_swapped16(const memory_manager_t* mem, void* data, u32 address, size_t size)
+{
+  const u16* const src = (const u16*)mem_get_pointer_for_range(mem, address, size);
+  u16* const dst = (u16*)data;
+  size_t i;
+  if (!src)
+    return;
+  for (i = 0; i < size / sizeof(u16); i++)
+    dst[i] = Common::FromBigEndian(src[i]);
+}
+
+void mem_copy_from_emu_swapped32(const memory_manager_t* mem, void* data, u32 address, size_t size)
+{
+  const u32* const src = (const u32*)mem_get_pointer_for_range(mem, address, size);
+  u32* const dst = (u32*)data;
+  size_t i;
+  if (!src)
+    return;
+  for (i = 0; i < size / sizeof(u32); i++)
+    dst[i] = Common::FromBigEndian(src[i]);
+}
+
+void mem_copy_to_emu_swapped16(memory_manager_t* mem, u32 address, const void* data, size_t size)
+{
+  u16* const dst = (u16*)mem_get_pointer_for_range(mem, address, size);
+  const u16* const src = (const u16*)data;
+  size_t i;
+  if (!dst)
+    return;
+  for (i = 0; i < size / sizeof(u16); i++)
+    dst[i] = Common::FromBigEndian(src[i]);
+}
+
+void mem_copy_to_emu_swapped32(memory_manager_t* mem, u32 address, const void* data, size_t size)
+{
+  u32* const dst = (u32*)mem_get_pointer_for_range(mem, address, size);
+  const u32* const src = (const u32*)data;
+  size_t i;
+  if (!dst)
+    return;
+  for (i = 0; i < size / sizeof(u32); i++)
+    dst[i] = Common::FromBigEndian(src[i]);
+}

@@ -445,7 +445,8 @@ IPCReply FSDevice::Read(const ReadWriteRequest& request)
   return MakeIPCReply([&](Ticks t) {
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    return m_core.ReadForIPC(request.fd, memory.GetPointerForRange(request.buffer, request.size),
+    return m_core.ReadForIPC(request.fd,
+                             mem_get_pointer_for_range(&memory, request.buffer, request.size),
                              request.size, request.buffer, t);
   });
 }
@@ -490,7 +491,8 @@ IPCReply FSDevice::Write(const ReadWriteRequest& request)
   return MakeIPCReply([&](Ticks t) {
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    return m_core.WriteForIPC(request.fd, memory.GetPointerForRange(request.buffer, request.size),
+    return m_core.WriteForIPC(request.fd,
+                              mem_get_pointer_for_range(&memory, request.buffer, request.size),
                               request.size, request.buffer, t);
   });
 }
@@ -583,12 +585,12 @@ struct ISFSFileStats
 #pragma pack(pop)
 
 // Whether the request holds the parameters, copied into out
-static bool GetParams(Memory::MemoryManager& memory, const IOCtlRequest& request, ISFSParams* out)
+static bool GetParams(memory_manager_t& memory, const IOCtlRequest& request, ISFSParams* out)
 {
   if (request.buffer_in_size < sizeof(*out))
     return false;
 
-  memory.CopyFromEmu(out, request.buffer_in, sizeof(*out));
+  mem_copy_from_emu(&memory, out, request.buffer_in, sizeof(*out));
   return true;
 }
 
@@ -675,7 +677,7 @@ IPCReply FSDevice::GetStats(const Handle& handle, const IOCtlRequest& request)
   out.reserved_clusters = stats.reserved_clusters;
   out.free_inodes = stats.free_inodes;
   out.used_inodes = stats.used_inodes;
-  memory.CopyToEmu(request.buffer_out, &out, sizeof(out));
+  mem_copy_to_emu(&memory, request.buffer_out, &out, sizeof(out));
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -707,24 +709,24 @@ IPCReply FSDevice::ReadDirectory(const Handle& handle, const IOCtlVRequest& requ
   {
     if (request.in_vectors[1].size != 4 || request.io_vectors[1].size != 4)
       return GetFSReply(ConvertResult(ResultCode::Invalid));
-    max_count = memory.Read_U32(request.in_vectors[1].address);
+    max_count = mem_read_u32(&memory, request.in_vectors[1].address);
     file_count_address = request.io_vectors[1].address;
     file_list_address = request.io_vectors[0].address;
     if (request.io_vectors[0].size != 13 * max_count)
       return GetFSReply(ConvertResult(ResultCode::Invalid));
-    memory.Write_U32(max_count, file_count_address);
+    mem_write_u32(&memory, max_count, file_count_address);
   }
   else
   {
     if (request.io_vectors[0].size != 4)
       return GetFSReply(ConvertResult(ResultCode::Invalid));
-    max_count = memory.Read_U32(request.io_vectors[0].address);
+    max_count = mem_read_u32(&memory, request.io_vectors[0].address);
     file_count_address = request.io_vectors[0].address;
     file_list_address = 0;
   }
 
   char directory[65];
-  memory.CopyStringFromEmu(directory, request.in_vectors[0].address, 64);
+  mem_copy_string_from_emu(&memory, directory, request.in_vectors[0].address, 64);
   DirectoryList list;
   const ResultCode result = m_ios.GetFS()->ReadDirectory(handle.uid, handle.gid, directory, &list);
   LogResult(result, "ReadDirectory(%s)", directory);
@@ -733,7 +735,7 @@ IPCReply FSDevice::ReadDirectory(const Handle& handle, const IOCtlVRequest& requ
 
   if (!file_list_address)
   {
-    memory.Write_U32(list.count, file_count_address);
+    mem_write_u32(&memory, list.count, file_count_address);
     FreeDirectoryList(&list);
     return GetFSReply(IPC_SUCCESS);
   }
@@ -741,13 +743,13 @@ IPCReply FSDevice::ReadDirectory(const Handle& handle, const IOCtlVRequest& requ
   for (u32 i = 0; i < list.count && i < max_count; ++i)
   {
     const u32 length = static_cast<u32>(std::strlen(list.names[i]));
-    memory.Memset(file_list_address, 0, 13);
-    memory.CopyToEmu(file_list_address, list.names[i], length);
-    memory.Write_U8(0, file_list_address + 12);
+    mem_memset(&memory, file_list_address, 0, 13);
+    mem_copy_to_emu(&memory, file_list_address, list.names[i], length);
+    mem_write_u8(&memory, 0, file_list_address + 12);
     file_list_address += length + 1;
   }
   // Write the actual number of entries in the buffer.
-  memory.Write_U32(std::min(max_count, list.count), file_count_address);
+  mem_write_u32(&memory, std::min(max_count, list.count), file_count_address);
   FreeDirectoryList(&list);
   return GetFSReply(IPC_SUCCESS);
 }
@@ -773,7 +775,7 @@ IPCReply FSDevice::GetAttribute(const Handle& handle, const IOCtlRequest& reques
   auto& memory = system.GetMemory();
 
   char path[65];
-  memory.CopyStringFromEmu(path, request.buffer_in, 64);
+  mem_copy_string_from_emu(&memory, path, request.buffer_in, 64);
   const auto ticks = EstimateFileLookupTicks(path, FileLookupMode::Split);
   Metadata metadata;
   const ResultCode result = m_ios.GetFS()->GetMetadata(handle.uid, handle.gid, path, &metadata);
@@ -789,7 +791,7 @@ IPCReply FSDevice::GetAttribute(const Handle& handle, const IOCtlRequest& reques
   out.gid = metadata.gid;
   out.attribute = metadata.attribute;
   out.modes = metadata.modes;
-  memory.CopyToEmu(request.buffer_out, &out, sizeof(out));
+  mem_copy_to_emu(&memory, request.buffer_out, &out, sizeof(out));
   return GetFSReply(IPC_SUCCESS, ticks);
 }
 
@@ -812,7 +814,7 @@ IPCReply FSDevice::DeleteFile(const Handle& handle, const IOCtlRequest& request)
   auto& memory = system.GetMemory();
 
   char path[65];
-  memory.CopyStringFromEmu(path, request.buffer_in, 64);
+  mem_copy_string_from_emu(&memory, path, request.buffer_in, 64);
   return MakeIPCReply([&](Ticks ticks) {
     return ConvertResult(m_core.DeleteFile(handle.uid, handle.gid, path, ticks));
   });
@@ -838,9 +840,9 @@ IPCReply FSDevice::RenameFile(const Handle& handle, const IOCtlRequest& request)
   auto& memory = system.GetMemory();
 
   char old_path[65];
-  memory.CopyStringFromEmu(old_path, request.buffer_in, 64);
+  mem_copy_string_from_emu(&memory, old_path, request.buffer_in, 64);
   char new_path[65];
-  memory.CopyStringFromEmu(new_path, request.buffer_in + 64, 64);
+  mem_copy_string_from_emu(&memory, new_path, request.buffer_in + 64, 64);
   return MakeIPCReply([&](Ticks ticks) {
     return ConvertResult(m_core.RenameFile(handle.uid, handle.gid, old_path, new_path, ticks));
   });
@@ -897,7 +899,7 @@ IPCReply FSDevice::GetFileStats(const Handle& handle, const IOCtlRequest& reques
     ISFSFileStats out;
     out.size = status.size;
     out.seek_position = status.offset;
-    memory.CopyToEmu(request.buffer_out, &out, sizeof(out));
+    mem_copy_to_emu(&memory, request.buffer_out, &out, sizeof(out));
     return IPC_SUCCESS;
   });
 }
@@ -926,15 +928,15 @@ IPCReply FSDevice::GetUsage(const Handle& handle, const IOCtlVRequest& request)
   auto& memory = system.GetMemory();
 
   char directory[65];
-  memory.CopyStringFromEmu(directory, request.in_vectors[0].address, 64);
+  mem_copy_string_from_emu(&memory, directory, request.in_vectors[0].address, 64);
   DirectoryStats stats;
   const ResultCode result = m_ios.GetFS()->GetDirectoryStats(directory, &stats);
   LogResult(result, "GetDirectoryStats(%s)", directory);
   if (result != ResultCode::Success)
     return GetFSReply(ConvertResult(result));
 
-  memory.Write_U32(stats.used_clusters, request.io_vectors[0].address);
-  memory.Write_U32(stats.used_inodes, request.io_vectors[1].address);
+  mem_write_u32(&memory, stats.used_clusters, request.io_vectors[0].address);
+  mem_write_u32(&memory, stats.used_inodes, request.io_vectors[1].address);
   return GetFSReply(IPC_SUCCESS);
 }
 

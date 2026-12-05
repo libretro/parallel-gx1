@@ -96,7 +96,7 @@ void UCodeInterface::PrepareBootUCode(u32 mail)
 
     auto& memory = m_dsphle->GetSystem().GetMemory();
     const u8* pointer =
-        memory.GetPointerForRange(m_next_ucode.iram_mram_addr, m_next_ucode.iram_size);
+        mem_get_pointer_for_range(&memory, m_next_ucode.iram_mram_addr, m_next_ucode.iram_size);
     // code that is not in emulated memory is not booted: the current microcode stays
     if (!pointer)
     {

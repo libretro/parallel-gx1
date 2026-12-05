@@ -6,10 +6,7 @@
 #include "Common/CommonTypes.h"
 #include "Core/HW/DSPHLE/UCodes/UCodes.h"
 
-namespace Memory
-{
-class MemoryManager;
-}
+typedef struct memory_manager memory_manager_t;
 
 namespace DSP::HLE
 {
@@ -18,7 +15,7 @@ class DSPHLE;
 // Computes two 32 bit integers to be returned to the game, based on the
 // provided crypto parameters at the provided MRAM address. The integers are
 // written back to RAM at the dest address provided in the crypto parameters.
-void ProcessGBACrypto(Memory::MemoryManager& memory, u32 address);
+void ProcessGBACrypto(memory_manager_t& memory, u32 address);
 
 class GBAUCode final : public UCodeInterface
 {

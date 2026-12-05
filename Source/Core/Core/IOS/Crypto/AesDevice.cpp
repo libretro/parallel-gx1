@@ -65,8 +65,8 @@ IPCReply AesDevice::IOCtlV(const IOCtlVRequest& request)
     u8* const input = Buffer(copy_size);
     if (!input)
       break;
-    memory.CopyFromEmu(input, request.in_vectors[0].address, copy_size);
-    memory.CopyToEmu(request.io_vectors[0].address, input, copy_size);
+    mem_copy_from_emu(&memory, input, request.in_vectors[0].address, copy_size);
+    mem_copy_to_emu(&memory, request.io_vectors[0].address, input, copy_size);
     return_code = ReturnCode::IPC_SUCCESS;
     break;
   }
@@ -92,9 +92,9 @@ IPCReply AesDevice::IOCtlV(const IOCtlVRequest& request)
     memset(output, 0, output_size);
     u8 key[0x10] = {0};
     u8 iv[0x10] = {0};
-    memory.CopyFromEmu(input, request.in_vectors[0].address, input_size);
-    memory.CopyFromEmu(key, request.in_vectors[1].address, ARRAY_SIZE(key));
-    memory.CopyFromEmu(iv, request.io_vectors[1].address, ARRAY_SIZE(iv));
+    mem_copy_from_emu(&memory, input, request.in_vectors[0].address, input_size);
+    mem_copy_from_emu(&memory, key, request.in_vectors[1].address, ARRAY_SIZE(key));
+    mem_copy_from_emu(&memory, iv, request.io_vectors[1].address, ARRAY_SIZE(iv));
 
     // whole blocks only: a ragged size leaves output and iv as they were
     struct aes_ctx context;
@@ -108,8 +108,8 @@ IPCReply AesDevice::IOCtlV(const IOCtlVRequest& request)
         aes_cbc_decrypt(&context, iv, input, output, size);
     }
 
-    memory.CopyToEmu(request.io_vectors[0].address, output, output_size);
-    memory.CopyToEmu(request.io_vectors[1].address, iv, ARRAY_SIZE(iv));
+    mem_copy_to_emu(&memory, request.io_vectors[0].address, output, output_size);
+    mem_copy_to_emu(&memory, request.io_vectors[1].address, iv, ARRAY_SIZE(iv));
     return_code = ReturnCode::IPC_SUCCESS;
     break;
   }

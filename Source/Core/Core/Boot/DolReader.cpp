@@ -137,10 +137,10 @@ bool DolReader::LoadIntoMemory(Core::System& system, bool only_in_mem1) const
   for (int i = 0; i < m_num_sections; i++)
   {
     const LoadableSection& section = m_sections[i];
-    if (only_in_mem1 && section.m_address + section.m_size >= memory.GetRamSizeReal())
+    if (only_in_mem1 && section.m_address + section.m_size >= memory.ram_size_real)
       continue;
 
-    memory.CopyToEmu(section.m_address, section.m_data, section.m_size);
+    mem_copy_to_emu(&memory, section.m_address, section.m_data, section.m_size);
   }
 
   return true;
@@ -224,13 +224,13 @@ bool DolReader::LoadAncastIntoMemory(Core::System& system) const
 
   // The body is decrypted straight into emulated memory, behind its header.
   u8* const body =
-      memory.GetPointerForRange(section_address + sizeof(EspressoAncastHeader), body_size);
+      mem_get_pointer_for_range(&memory, section_address + sizeof(EspressoAncastHeader), body_size);
   if (!body || body_size % AES_BLOCK_SIZE)
     return false;
   u8 iv[AES_BLOCK_SIZE];
   std::memcpy(iv, vwii_ancast_iv, AES_BLOCK_SIZE);
   aes_cbc_decrypt(&ctx, iv, section.m_data + sizeof(EspressoAncastHeader), body, body_size);
-  memory.CopyToEmu(section_address, &header, sizeof(EspressoAncastHeader));
+  mem_copy_to_emu(&memory, section_address, &header, sizeof(EspressoAncastHeader));
 
   return true;
 }

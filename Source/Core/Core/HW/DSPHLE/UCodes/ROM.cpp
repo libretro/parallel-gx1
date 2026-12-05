@@ -95,7 +95,7 @@ void ROMUCode::BootUCode()
 {
   auto& memory = m_dsphle->GetSystem().GetMemory();
   const u8* pointer =
-      memory.GetPointerForRange(m_current_ucode.m_ram_address, m_current_ucode.m_length);
+      mem_get_pointer_for_range(&memory, m_current_ucode.m_ram_address, m_current_ucode.m_length);
   // code that is not in emulated memory is not booted: the ROM microcode stays
   if (!pointer)
   {

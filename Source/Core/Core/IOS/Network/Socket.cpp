@@ -317,15 +317,15 @@ void WiiSocket::Update(bool read, bool write, bool except)
       {
       case IOCTL_SO_FCNTL:
       {
-        u32 cmd = memory.Read_U32(ioctl.buffer_in + 4);
-        u32 arg = memory.Read_U32(ioctl.buffer_in + 8);
+        u32 cmd = mem_read_u32(&memory, ioctl.buffer_in + 4);
+        u32 arg = mem_read_u32(&memory, ioctl.buffer_in + 8);
         ReturnValue = FCntl(cmd, arg);
         break;
       }
       case IOCTL_SO_BIND:
       {
         WiiSockAddrIn addr;
-        memory.CopyFromEmu(&addr, ioctl.buffer_in + 8, sizeof(WiiSockAddrIn));
+        mem_copy_from_emu(&memory, &addr, ioctl.buffer_in + 8, sizeof(WiiSockAddrIn));
         sockaddr_in local_name = WiiSockMan::ToNativeAddrIn(addr);
 
         int ret = bind(fd, (sockaddr*)&local_name, sizeof(local_name));
@@ -339,7 +339,7 @@ void WiiSocket::Update(bool read, bool write, bool except)
       case IOCTL_SO_CONNECT:
       {
         WiiSockAddrIn addr;
-        memory.CopyFromEmu(&addr, ioctl.buffer_in + 8, sizeof(WiiSockAddrIn));
+        mem_copy_from_emu(&memory, &addr, ioctl.buffer_in + 8, sizeof(WiiSockAddrIn));
         sockaddr_in local_name = WiiSockMan::ToNativeAddrIn(addr);
 
         const int ret = connect(fd, (sockaddr*)&local_name, sizeof(local_name));
@@ -357,14 +357,14 @@ void WiiSocket::Update(bool read, bool write, bool except)
         if (ioctl.buffer_out_size > 0)
         {
           WiiSockAddrIn addr;
-          memory.CopyFromEmu(&addr, ioctl.buffer_out, sizeof(WiiSockAddrIn));
+          mem_copy_from_emu(&memory, &addr, ioctl.buffer_out, sizeof(WiiSockAddrIn));
           sockaddr_in local_name = WiiSockMan::ToNativeAddrIn(addr);
 
           socklen_t addrlen = sizeof(sockaddr_in);
           ret = static_cast<s32>(accept(fd, (sockaddr*)&local_name, &addrlen));
 
           WiiSockAddrIn new_addr = WiiSockMan::ToWiiAddrIn(local_name, addrlen);
-          memory.CopyToEmu(ioctl.buffer_out, &new_addr, sizeof(WiiSockAddrIn));
+          mem_copy_to_emu(&memory, ioctl.buffer_out, &new_addr, sizeof(WiiSockAddrIn));
         }
         else
         {
@@ -438,7 +438,7 @@ void WiiSocket::Update(bool read, bool write, bool except)
 
       if (it->is_ssl)
       {
-        int sslID = memory.Read_U32(BufferOut) - 1;
+        int sslID = mem_read_u32(&memory, BufferOut) - 1;
         if (IsSSLIDValid(sslID))
         {
           switch (it->ssl_type)
@@ -479,7 +479,7 @@ void WiiSocket::Update(bool read, bool write, bool except)
           case IOCTLV_NET_SSL_WRITE:
           {
             WII_SSL* ssl = &NetSSLDevice::_SSL[sslID];
-            const u8* const data = memory.GetPointerForRange(BufferOut2, BufferOutSize2);
+            const u8* const data = mem_get_pointer_for_range(&memory, BufferOut2, BufferOutSize2);
             const s32 ret = data ? WiiSSLWrite(ssl, data, BufferOutSize2) : SSL_ERR_FAILED;
             if (ret > 0)
               Core::NetworkLogger()->LogSSLWrite(data, ret, ssl->hostfd);
@@ -491,7 +491,7 @@ void WiiSocket::Update(bool read, bool write, bool except)
           case IOCTLV_NET_SSL_READ:
           {
             WII_SSL* ssl = &NetSSLDevice::_SSL[sslID];
-            u8* const data = memory.GetPointerForRange(BufferIn2, BufferInSize2);
+            u8* const data = mem_get_pointer_for_range(&memory, BufferIn2, BufferInSize2);
             const s32 ret = data ? WiiSSLRead(ssl, data, BufferInSize2) : SSL_ERR_FAILED;
             if (ret > 0)
               Core::NetworkLogger()->LogSSLRead(data, ret, ssl->hostfd);
@@ -525,11 +525,12 @@ void WiiSocket::Update(bool read, bool write, bool except)
             break;
           }
 
-          u32 flags = memory.Read_U32(BufferIn2 + 0x04);
-          u32 has_destaddr = memory.Read_U32(BufferIn2 + 0x08);
+          u32 flags = mem_read_u32(&memory, BufferIn2 + 0x04);
+          u32 has_destaddr = mem_read_u32(&memory, BufferIn2 + 0x08);
 
           // Not a string, Windows requires a const char* for sendto
-          const char* data = (const char*)memory.GetPointerForRange(BufferIn, BufferInSize);
+          const char* data =
+              (const char*)mem_get_pointer_for_range(&memory, BufferIn, BufferInSize);
           if (!data && BufferInSize != 0)
           {
             // what a send from a bad buffer fails with: nothing is read from it
@@ -554,7 +555,7 @@ void WiiSocket::Update(bool read, bool write, bool except)
           if (has_destaddr)
           {
             WiiSockAddrIn addr;
-            memory.CopyFromEmu(&addr, BufferIn2 + 0x0C, sizeof(WiiSockAddrIn));
+            mem_copy_from_emu(&memory, &addr, BufferIn2 + 0x0C, sizeof(WiiSockAddrIn));
             local_name = WiiSockMan::ToNativeAddrIn(addr);
           }
 
@@ -589,10 +590,11 @@ void WiiSocket::Update(bool read, bool write, bool except)
             break;
           }
 
-          u32 flags = memory.Read_U32(BufferIn + 0x04);
+          u32 flags = mem_read_u32(&memory, BufferIn + 0x04);
           int data_len = BufferOutSize;
           // Not a string, Windows requires a char* for recvfrom
-          char* data = reinterpret_cast<char*>(memory.GetPointerForRange(BufferOut, BufferOutSize));
+          char* data =
+              reinterpret_cast<char*>(mem_get_pointer_for_range(&memory, BufferOut, BufferOutSize));
 
           sockaddr_in local_name;
           memset(&local_name, 0, sizeof(sockaddr_in));
@@ -600,7 +602,7 @@ void WiiSocket::Update(bool read, bool write, bool except)
           if (BufferOutSize2 != 0)
           {
             WiiSockAddrIn addr;
-            memory.CopyFromEmu(&addr, BufferOut2, sizeof(WiiSockAddrIn));
+            mem_copy_from_emu(&memory, &addr, BufferOut2, sizeof(WiiSockAddrIn));
             local_name = WiiSockMan::ToNativeAddrIn(addr);
           }
 
@@ -638,7 +640,7 @@ void WiiSocket::Update(bool read, bool write, bool except)
           if (BufferOutSize2 != 0)
           {
             WiiSockAddrIn new_addr = WiiSockMan::ToWiiAddrIn(local_name, addrlen);
-            memory.CopyToEmu(BufferOut2, &new_addr, sizeof(WiiSockAddrIn));
+            mem_copy_to_emu(&memory, BufferOut2, &new_addr, sizeof(WiiSockAddrIn));
           }
           break;
         }
@@ -1056,7 +1058,7 @@ void WiiSockMan::UpdatePollCommands()
       u32 n_valid = 0;
       for (u32 i = 0; i < pfd_count; ++i)
       {
-        if (GetHostSocket(memory.Read_U32(pcmd.buffer_out + 0xc * i)) >= 0)
+        if (GetHostSocket(mem_read_u32(&memory, pcmd.buffer_out + 0xc * i)) >= 0)
         {
           valid_index[n_valid] = i;
           valid[n_valid] = pfds[i];
@@ -1087,9 +1089,9 @@ void WiiSockMan::UpdatePollCommands()
       const int revents = ConvertEvents(pfds[i].revents, ConvertDirection::NativeToWii);
 
       // No need to change fd or events as they are input only.
-      // memory.Write_U32(ufds[i].fd, request.buffer_out + 0xc*i); //fd
-      // memory.Write_U32(events, request.buffer_out + 0xc*i + 4); //events
-      memory.Write_U32(revents, pcmd.buffer_out + 0xc * i + 8);  // revents
+      // mem_write_u32(&memory, ufds[i].fd, request.buffer_out + 0xc*i); //fd
+      // mem_write_u32(&memory, events, request.buffer_out + 0xc*i + 4); //events
+      mem_write_u32(&memory, revents, pcmd.buffer_out + 0xc * i + 8);  // revents
       DEBUG_LOG(IOS_NET, "IOCTL_SO_POLL socket %u wevents %08X events %08X revents %08X", i,
                 (unsigned)revents, (int)pfds[i].events, (int)pfds[i].revents);
     }

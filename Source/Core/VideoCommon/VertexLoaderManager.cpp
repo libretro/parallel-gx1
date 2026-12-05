@@ -166,16 +166,16 @@ void UpdateVertexArrayPointers()
   // We also only update the array base if the vertex description states we are going to use it.
   if (IsIndexed(g_main_cp_state.vtx_desc.low.Position))
   {
-    u8* const base_pointer =
-        memory.GetPointerForRange(g_main_cp_state.array_bases[CPArray::Position], sizeof(u32));
+    u8* const base_pointer = mem_get_pointer_for_range(
+        &memory, g_main_cp_state.array_bases[CPArray::Position], sizeof(u32));
     if (base_pointer != nullptr)
       cached_arraybases[CPArray::Position] = base_pointer;
   }
 
   if (IsIndexed(g_main_cp_state.vtx_desc.low.Normal))
   {
-    u8* const base_pointer =
-        memory.GetPointerForRange(g_main_cp_state.array_bases[CPArray::Normal], sizeof(u32));
+    u8* const base_pointer = mem_get_pointer_for_range(
+        &memory, g_main_cp_state.array_bases[CPArray::Normal], sizeof(u32));
     if (base_pointer != nullptr)
       cached_arraybases[CPArray::Normal] = base_pointer;
   }
@@ -184,8 +184,8 @@ void UpdateVertexArrayPointers()
   {
     if (IsIndexed(g_main_cp_state.vtx_desc.low.Color[i]))
     {
-      u8* const base_pointer =
-          memory.GetPointerForRange(g_main_cp_state.array_bases[CPArray::Color0 + i], sizeof(u32));
+      u8* const base_pointer = mem_get_pointer_for_range(
+          &memory, g_main_cp_state.array_bases[CPArray::Color0 + i], sizeof(u32));
       if (base_pointer != nullptr)
         cached_arraybases[CPArray::Color0 + i] = base_pointer;
     }
@@ -195,8 +195,8 @@ void UpdateVertexArrayPointers()
   {
     if (IsIndexed(g_main_cp_state.vtx_desc.high.TexCoord[i]))
     {
-      u8* const base_pointer = memory.GetPointerForRange(
-          g_main_cp_state.array_bases[CPArray::TexCoord0 + i], sizeof(u32));
+      u8* const base_pointer = mem_get_pointer_for_range(
+          &memory, g_main_cp_state.array_bases[CPArray::TexCoord0 + i], sizeof(u32));
       if (base_pointer != nullptr)
         cached_arraybases[CPArray::TexCoord0 + i] = base_pointer;
     }

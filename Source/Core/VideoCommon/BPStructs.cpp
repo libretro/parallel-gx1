@@ -418,7 +418,7 @@ static void BPWritten(pixel_shader_manager_t& pixel_shader_manager, xf_state_t* 
     static_assert(MAX_LOADABLE_TMEM_ADDR + MAX_TMEM_LINE_COUNT < TMEM_SIZE);
 
     auto& memory = system.GetMemory();
-    memory.CopyFromEmu(s_tex_mem + tmem_addr, addr, tmem_transfer_count);
+    mem_copy_from_emu(&memory, s_tex_mem + tmem_addr, addr, tmem_transfer_count);
 
     TMEM::InvalidateAll();
 
@@ -616,7 +616,7 @@ static void BPWritten(pixel_shader_manager_t& pixel_shader_manager, xf_state_t* 
 
           auto& system = Core::System::GetInstance();
           auto& memory = system.GetMemory();
-          memory.CopyFromEmu(s_tex_mem + tmem_addr_even, src_addr, bytes_read);
+          mem_copy_from_emu(&memory, s_tex_mem + tmem_addr_even, src_addr, bytes_read);
         }
       }
       else  // RGBA8 tiles (and CI14, but that might just be stupid libogc!)
@@ -636,9 +636,10 @@ static void BPWritten(pixel_shader_manager_t& pixel_shader_manager, xf_state_t* 
             break;
           }
 
-          memory.CopyFromEmu(s_tex_mem + tmem_addr_even, src_addr + bytes_read, TMEM_LINE_SIZE);
-          memory.CopyFromEmu(s_tex_mem + tmem_addr_odd, src_addr + bytes_read + TMEM_LINE_SIZE,
-                             TMEM_LINE_SIZE);
+          mem_copy_from_emu(&memory, s_tex_mem + tmem_addr_even, src_addr + bytes_read,
+                            TMEM_LINE_SIZE);
+          mem_copy_from_emu(&memory, s_tex_mem + tmem_addr_odd,
+                            src_addr + bytes_read + TMEM_LINE_SIZE, TMEM_LINE_SIZE);
           tmem_addr_even += TMEM_LINE_SIZE;
           tmem_addr_odd += TMEM_LINE_SIZE;
           bytes_read += TMEM_LINE_SIZE * 2;

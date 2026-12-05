@@ -99,7 +99,7 @@ s32 USB_HIDv5::SubmitTransfer(USBV5Device& device, USB::Device& host_device,
     // If it's non-zero, HID submits the request to the interrupt OUT endpoint.
     // Otherwise, the request is submitted to the IN endpoint.
     AdditionalDeviceData* data = &m_additional_device_data[&device - m_usbv5_devices];
-    if (memory.Read_U32(ioctlv.in_vectors[0].address + 8) != 0)
+    if (mem_read_u32(&memory, ioctlv.in_vectors[0].address + 8) != 0)
       message->endpoint = data->interrupt_out_endpoint;
     else
       message->endpoint = data->interrupt_in_endpoint;
@@ -116,7 +116,7 @@ IPCReply USB_HIDv5::CancelEndpoint(USBV5Device& device, const IOCtlRequest& requ
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u8 value = memory.Read_U8(request.buffer_in + 8);
+  const u8 value = mem_read_u8(&memory, request.buffer_in + 8);
   u8 endpoint = 0;
   switch (value)
   {
@@ -147,22 +147,22 @@ IPCReply USB_HIDv5::GetDeviceInfo(USBV5Device& device, const IOCtlRequest& reque
   auto& memory = system.GetMemory();
 
   USB::Device* const host_device = GetDeviceById(device.host_id);
-  const u8 alt_setting = memory.Read_U8(request.buffer_in + 8);
+  const u8 alt_setting = mem_read_u8(&memory, request.buffer_in + 8);
 
-  memory.Memset(request.buffer_out, 0, request.buffer_out_size);
-  memory.Write_U32(memory.Read_U32(request.buffer_in), request.buffer_out);
-  memory.Write_U32(1, request.buffer_out + 4);
+  mem_memset(&memory, request.buffer_out, 0, request.buffer_out_size);
+  mem_write_u32(&memory, mem_read_u32(&memory, request.buffer_in), request.buffer_out);
+  mem_write_u32(&memory, 1, request.buffer_out + 4);
 
   USB::DeviceDescriptor device_descriptor = host_device->GetDeviceDescriptor();
   device_descriptor.Swap();
-  memory.CopyToEmu(request.buffer_out + 36, &device_descriptor, sizeof(device_descriptor));
+  mem_copy_to_emu(&memory, request.buffer_out + 36, &device_descriptor, sizeof(device_descriptor));
 
   // Just like VEN, HIDv5 only cares about the first configuration.
   USB::ConfigDescriptor config_descriptor;
   if (host_device->GetConfigurations(&config_descriptor, 1) == 0)
     return IPCReply(IPC_EINVAL);
   config_descriptor.Swap();
-  memory.CopyToEmu(request.buffer_out + 56, &config_descriptor, sizeof(config_descriptor));
+  mem_copy_to_emu(&memory, request.buffer_out + 56, &config_descriptor, sizeof(config_descriptor));
 
   USB::InterfaceDescriptor interfaces[USB::MAX_INTERFACES];
   const size_t interface_count = host_device->GetInterfaces(0, interfaces, USB::MAX_INTERFACES);
@@ -179,7 +179,7 @@ IPCReply USB_HIDv5::GetDeviceInfo(USBV5Device& device, const IOCtlRequest& reque
   if (!it)
     return IPCReply(IPC_EINVAL);
   it->Swap();
-  memory.CopyToEmu(request.buffer_out + 68, it, sizeof(*it));
+  mem_copy_to_emu(&memory, request.buffer_out + 68, it, sizeof(*it));
 
   USB::EndpointDescriptor endpoints[USB::MAX_ENDPOINTS];
   const size_t endpoint_count = host_device->GetEndpoints(
@@ -201,7 +201,7 @@ IPCReply USB_HIDv5::GetDeviceInfo(USBV5Device& device, const IOCtlRequest& reque
 
       const u32 offset = is_in_endpoint ? 80 : 88;
       endpoint.Swap();
-      memory.CopyToEmu(request.buffer_out + offset, &endpoint, sizeof(endpoint));
+      mem_copy_to_emu(&memory, request.buffer_out + offset, &endpoint, sizeof(endpoint));
     }
   }
 

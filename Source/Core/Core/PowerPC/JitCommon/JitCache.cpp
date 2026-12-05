@@ -1239,12 +1239,12 @@ bool JitBaseBlockCache::HashCode(const JitBlock& block, u32 first_page, u32 seco
       if (!MapCodeAddress(block, from, first_page, second_page, &mapped, &key))
         return false;
       address = mapped & 0x3FFFFFFF;
-      if (address < memory.GetRamSizeReal() && size <= memory.GetRamSizeReal() - address)
-        code = memory.GetRAM() + address;
-      else if (memory.GetEXRAM() && (address >> 28) == 0x1 &&
-               (address & 0x0fffffff) < memory.GetExRamSizeReal() &&
-               size <= memory.GetExRamSizeReal() - (address & 0x0fffffff))
-        code = memory.GetEXRAM() + (address & memory.GetExRamMask());
+      if (address < memory.ram_size_real && size <= memory.ram_size_real - address)
+        code = memory.ram + address;
+      else if (memory.exram && (address >> 28) == 0x1 &&
+               (address & 0x0fffffff) < memory.exram_size_real &&
+               size <= memory.exram_size_real - (address & 0x0fffffff))
+        code = memory.exram + (address & memory.exram_mask);
       else
         return false;
       hash = (hash ^ key) * 0xFF51AFD7ED558CCDull;

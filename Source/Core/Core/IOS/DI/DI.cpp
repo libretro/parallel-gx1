@@ -88,7 +88,7 @@ IPCReply DIDevice::IOCtl(const IOCtlRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  const u8 command = memory.Read_U8(request.buffer_in);
+  const u8 command = mem_read_u8(&memory, request.buffer_in);
   if (request.request != command)
   {
     WARN_LOG(IOS_DI,
@@ -144,7 +144,7 @@ DIDevice::DIResult DIDevice::WriteIfFits(const IOCtlRequest& request, u32 value)
   {
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    memory.Write_U32(value, request.buffer_out);
+    mem_write_u32(&memory, value, request.buffer_out);
     return DIResult::Success;
   }
 }
@@ -170,7 +170,7 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  auto* mmio = memory.GetMMIOMapping();
+  auto* mmio = memory.mmio_mapping;
 
   // DVDInterface's ExecuteCommand handles most of the work for most of these.
   // The IOCtl callback is used to generate a reply afterwards.
@@ -189,7 +189,7 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
     return StartDMATransfer(0x20, request);
     // TODO: Include an additional read that happens on Wii discs, or at least
     // emulate its side effect of disabling DTK configuration
-    // if (memory.Read_U32(request.buffer_out + 24) == 0x5d1c9ea3) { // Wii Magic
+    // if (mem_read_u32(&memory, request.buffer_out + 24) == 0x5d1c9ea3) { // Wii Magic
     //   if (!m_has_read_encryption_info) {
     //     // Read 0x44 (=> 0x60) bytes starting from offset 8 or byte 0x20;
     //     // byte 0x60 is disable hashing and byte 0x61 is disable encryption
@@ -197,8 +197,8 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
     // }
   case DIIoctl::DVDLowRead:
   {
-    const u32 length = memory.Read_U32(request.buffer_in + 4);
-    const u32 position = memory.Read_U32(request.buffer_in + 8);
+    const u32 length = mem_read_u32(&memory, request.buffer_in + 4);
+    const u32 position = mem_read_u32(&memory, request.buffer_in + 8);
     INFO_LOG(IOS_DI, "DVDLowRead: offset %#010x (byte %#011" PRIx64 "), length %#x", position,
              (u64)(static_cast<u64>(position) << 2), length);
     if (m_current_partition == DiscIO::PARTITION_NONE)
@@ -239,7 +239,7 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
     return DIResult::BadArgument;
   case DIIoctl::DVDLowReadDvdPhysical:
   {
-    const u8 position = memory.Read_U8(request.buffer_in + 7);
+    const u8 position = mem_read_u8(&memory, request.buffer_in + 7);
     INFO_LOG(IOS_DI, "DVDLowReadDvdPhysical: position %#04x", (unsigned)position);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0, 0xAD000000 | (position << 8));
     mmio->Write<u32>(system, ADDRESS_DICMDBUF1, 0);
@@ -248,7 +248,7 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   }
   case DIIoctl::DVDLowReadDvdCopyright:
   {
-    const u8 position = memory.Read_U8(request.buffer_in + 7);
+    const u8 position = mem_read_u8(&memory, request.buffer_in + 7);
     INFO_LOG(IOS_DI, "DVDLowReadDvdCopyright: position %#04x", (unsigned)position);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0, 0xAD010000 | (position << 8));
     mmio->Write<u32>(system, ADDRESS_DICMDBUF1, 0);
@@ -257,7 +257,7 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   }
   case DIIoctl::DVDLowReadDvdDiscKey:
   {
-    const u8 position = memory.Read_U8(request.buffer_in + 7);
+    const u8 position = mem_read_u8(&memory, request.buffer_in + 7);
     INFO_LOG(IOS_DI, "DVDLowReadDvdDiscKey: position %#04x", (unsigned)position);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0, 0xAD020000 | (position << 8));
     mmio->Write<u32>(system, ADDRESS_DICMDBUF1, 0);
@@ -298,7 +298,7 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
     return DIResult::Success;
   case DIIoctl::DVDLowReset:
   {
-    const bool spinup = memory.Read_U32(request.buffer_in + 4);
+    const bool spinup = mem_read_u32(&memory, request.buffer_in + 4);
 
     // The GPIO *disables* spinning up the drive.  Normally handled via syscall 0x4e.
     const u32 old_gpio = mmio->Read<u32>(system, ADDRESS_HW_GPIO_OUT);
@@ -338,8 +338,8 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
     return DIResult::Success;
   case DIIoctl::DVDLowUnencryptedRead:
   {
-    const u32 length = memory.Read_U32(request.buffer_in + 4);
-    const u32 position = memory.Read_U32(request.buffer_in + 8);
+    const u32 length = mem_read_u32(&memory, request.buffer_in + 4);
+    const u32 position = mem_read_u32(&memory, request.buffer_in + 8);
     const u32 end = position + (length >> 2);  // a 32-bit offset
     INFO_LOG(IOS_DI, "DVDLowUnencryptedRead: offset %#010x (byte %#011" PRIx64 "), length %#x",
              position, (u64)(static_cast<u64>(position) << 2), length);
@@ -410,8 +410,8 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   }
   case DIIoctl::DVDLowReportKey:
   {
-    const u8 param1 = memory.Read_U8(request.buffer_in + 7);
-    const u32 param2 = memory.Read_U32(request.buffer_in + 8);
+    const u8 param1 = mem_read_u8(&memory, request.buffer_in + 7);
+    const u32 param2 = mem_read_u32(&memory, request.buffer_in + 8);
     INFO_LOG(IOS_DI, "DVDLowReportKey: param1 %#04x, param2 %#08x", (unsigned)param1, param2);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0, 0xA4000000 | (param1 << 16));
     mmio->Write<u32>(system, ADDRESS_DICMDBUF1, param2 & 0xFFFFFF);
@@ -420,7 +420,7 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   }
   case DIIoctl::DVDLowSeek:
   {
-    const u32 position = memory.Read_U32(request.buffer_in + 4);  // 32-bit offset
+    const u32 position = mem_read_u32(&memory, request.buffer_in + 4);  // 32-bit offset
     INFO_LOG(IOS_DI, "DVDLowSeek: position %#010x, translated to %#010x", position,
              position);  // TODO: do partition translation!
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0, 0xAB000000);
@@ -429,10 +429,10 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   }
   case DIIoctl::DVDLowReadDvd:
   {
-    const u8 flag1 = memory.Read_U8(request.buffer_in + 7);
-    const u8 flag2 = memory.Read_U8(request.buffer_in + 11);
-    const u32 length = memory.Read_U32(request.buffer_in + 12);
-    const u32 position = memory.Read_U32(request.buffer_in + 16);
+    const u8 flag1 = mem_read_u8(&memory, request.buffer_in + 7);
+    const u8 flag2 = mem_read_u8(&memory, request.buffer_in + 11);
+    const u32 length = mem_read_u32(&memory, request.buffer_in + 12);
+    const u32 position = mem_read_u32(&memory, request.buffer_in + 16);
     INFO_LOG(IOS_DI, "DVDLowReadDvd(%u, %u): position %#08x, length %#08x", (unsigned)flag1,
              (unsigned)flag2, position, length);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0,
@@ -443,9 +443,9 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   }
   case DIIoctl::DVDLowReadDvdConfig:
   {
-    const u8 flag1 = memory.Read_U8(request.buffer_in + 7);
-    const u8 param2 = memory.Read_U8(request.buffer_in + 11);
-    const u32 position = memory.Read_U32(request.buffer_in + 12);
+    const u8 flag1 = mem_read_u8(&memory, request.buffer_in + 7);
+    const u8 param2 = mem_read_u8(&memory, request.buffer_in + 11);
+    const u32 position = mem_read_u32(&memory, request.buffer_in + 12);
     INFO_LOG(IOS_DI, "DVDLowReadDvdConfig(%u, %u): position %#08x", (unsigned)flag1,
              (unsigned)param2, position);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0, 0xD1000000 | ((flag1 & 1) << 16) | param2);
@@ -459,8 +459,8 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
     return StartImmediateTransfer(request);
   case DIIoctl::DVDLowOffset:
   {
-    const u8 flag = memory.Read_U8(request.buffer_in + 7);
-    const u32 offset = memory.Read_U32(request.buffer_in + 8);
+    const u8 flag = mem_read_u8(&memory, request.buffer_in + 7);
+    const u32 offset = mem_read_u32(&memory, request.buffer_in + 8);
     INFO_LOG(IOS_DI, "DVDLowOffset(%u): offset %#010x", (unsigned)flag, offset);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0, 0xD9000000 | ((flag & 1) << 16));
     mmio->Write<u32>(system, ADDRESS_DICMDBUF1, offset);
@@ -480,15 +480,15 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
     return StartImmediateTransfer(request);
   case DIIoctl::DVDLowSetMaximumRotation:
   {
-    const u8 speed = memory.Read_U8(request.buffer_in + 7);
+    const u8 speed = mem_read_u8(&memory, request.buffer_in + 7);
     INFO_LOG(IOS_DI, "DVDLowSetMaximumRotation: speed %u", (unsigned)speed);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0, 0xDD000000 | ((speed & 3) << 16));
     return StartImmediateTransfer(request, false);
   }
   case DIIoctl::DVDLowSerMeasControl:
   {
-    const u8 flag1 = memory.Read_U8(request.buffer_in + 7);
-    const u8 flag2 = memory.Read_U8(request.buffer_in + 11);
+    const u8 flag1 = mem_read_u8(&memory, request.buffer_in + 7);
+    const u8 flag2 = mem_read_u8(&memory, request.buffer_in + 11);
     INFO_LOG(IOS_DI, "DVDLowSerMeasControl(%u, %u)", (unsigned)flag1, (unsigned)flag2);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0,
                      0xDF000000 | ((flag1 & 1) << 17) | ((flag2 & 1) << 16));
@@ -500,9 +500,9 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
     return StartImmediateTransfer(request);
   case DIIoctl::DVDLowAudioStream:
   {
-    const u8 mode = memory.Read_U8(request.buffer_in + 7);
-    const u32 length = memory.Read_U32(request.buffer_in + 8);
-    const u32 position = memory.Read_U32(request.buffer_in + 12);
+    const u8 mode = mem_read_u8(&memory, request.buffer_in + 7);
+    const u32 length = mem_read_u32(&memory, request.buffer_in + 8);
+    const u32 position = mem_read_u32(&memory, request.buffer_in + 12);
     INFO_LOG(IOS_DI, "DVDLowAudioStream(%u): offset %#010x (byte %#011" PRIx64 "), length %#x",
              (unsigned)mode, position, (u64)(static_cast<u64>(position) << 2), length);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0, 0xE1000000 | ((mode & 3) << 16));
@@ -512,7 +512,7 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   }
   case DIIoctl::DVDLowRequestAudioStatus:
   {
-    const u8 mode = memory.Read_U8(request.buffer_in + 7);
+    const u8 mode = mem_read_u8(&memory, request.buffer_in + 7);
     INFO_LOG(IOS_DI, "DVDLowRequestAudioStatus(%u)", (unsigned)mode);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0, 0xE2000000 | ((mode & 3) << 16));
     mmio->Write<u32>(system, ADDRESS_DICMDBUF1, 0);
@@ -522,8 +522,8 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   }
   case DIIoctl::DVDLowStopMotor:
   {
-    const u8 eject = memory.Read_U8(request.buffer_in + 7);
-    const u8 kill = memory.Read_U8(request.buffer_in + 11);
+    const u8 eject = mem_read_u8(&memory, request.buffer_in + 7);
+    const u8 kill = mem_read_u8(&memory, request.buffer_in + 11);
     INFO_LOG(IOS_DI, "DVDLowStopMotor(%u, %u)", (unsigned)eject, (unsigned)kill);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0,
                      0xE3000000 | ((eject & 1) << 17) | ((kill & 1) << 20));
@@ -532,8 +532,8 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   }
   case DIIoctl::DVDLowAudioBufferConfig:
   {
-    const u8 enable = memory.Read_U8(request.buffer_in + 7);
-    const u8 buffer_size = memory.Read_U8(request.buffer_in + 11);
+    const u8 enable = mem_read_u8(&memory, request.buffer_in + 7);
+    const u8 buffer_size = mem_read_u8(&memory, request.buffer_in + 11);
     INFO_LOG(IOS_DI, "DVDLowAudioBufferConfig: %s, buffer size %u", enable ? "enabled" : "disabled",
              (unsigned)buffer_size);
     mmio->Write<u32>(system, ADDRESS_DICMDBUF0,
@@ -575,7 +575,7 @@ DIDevice::DIResult DIDevice::StartDMATransfer(u32 command_length, const IOCtlReq
   }
 
   auto& system = GetSystem();
-  auto* mmio = system.GetMemory().GetMMIOMapping();
+  auto* mmio = system.GetMemory().mmio_mapping;
   mmio->Write<u32>(system, ADDRESS_DIMAR, request.buffer_out);
   m_last_length = command_length;
   mmio->Write<u32>(system, ADDRESS_DILENGTH, command_length);
@@ -658,11 +658,11 @@ void DIDevice::FinishDICommand(DIResult result)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  auto* mmio = memory.GetMMIOMapping();
+  auto* mmio = memory.mmio_mapping;
 
   IOCtlRequest request{system, m_executing_command.m_request_address};
   if (m_executing_command.m_copy_diimmbuf)
-    memory.Write_U32(mmio->Read<u32>(system, ADDRESS_DIIMMBUF), request.buffer_out);
+    mem_write_u32(&memory, mmio->Read<u32>(system, ADDRESS_DIIMMBUF), request.buffer_out);
 
   GetEmulationKernel().EnqueueIPCReply(request, static_cast<s32>(result));
 
@@ -693,7 +693,7 @@ IPCReply DIDevice::IOCtlV(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u8 command = memory.Read_U8(request.in_vectors[0].address);
+  const u8 command = mem_read_u8(&memory, request.in_vectors[0].address);
   if (request.request != command)
   {
     WARN_LOG(IOS_DI,
@@ -725,7 +725,7 @@ IPCReply DIDevice::IOCtlV(const IOCtlVRequest& request)
     }
 
     const u64 partition_offset =
-        static_cast<u64>(memory.Read_U32(request.in_vectors[0].address + 4)) << 2;
+        static_cast<u64>(mem_read_u32(&memory, request.in_vectors[0].address + 4)) << 2;
     ChangePartition(DiscIO::Partition(partition_offset));
 
     INFO_LOG(IOS_DI, "DVDLowOpenPartition: partition_offset %#011" PRIx64, (u64)partition_offset);
@@ -735,11 +735,11 @@ IPCReply DIDevice::IOCtlV(const IOCtlVRequest& request)
     const ES::TMDReader tmd = dvd_thread.GetTMD(m_current_partition);
     size_t raw_tmd_size;
     const u8* const raw_tmd = tmd.GetBytes(&raw_tmd_size);
-    memory.CopyToEmu(request.io_vectors[0].address, raw_tmd, raw_tmd_size);
+    mem_copy_to_emu(&memory, request.io_vectors[0].address, raw_tmd, raw_tmd_size);
 
     ReturnCode es_result = GetEmulationKernel().GetESDevice()->DIVerify(
         tmd, dvd_thread.GetTicket(m_current_partition));
-    memory.Write_U32(es_result, request.io_vectors[1].address);
+    mem_write_u32(&memory, es_result, request.io_vectors[1].address);
 
     return_value = DIResult::Success;
     break;

@@ -4,7 +4,6 @@
 #pragma once
 
 #include <string>
-#include <vector>
 
 #include "Common/CommonTypes.h"
 #include "Common/MathUtil.h"
@@ -34,281 +33,218 @@ constexpr u32 MEM2_SIZE_RETAIL = 0x04000000U;
 constexpr u32 MEM2_SIZE_NDEV = 0x08000000U;
 constexpr u32 MEM2_SIZE_MAX = 0x08000000U;
 
-struct PhysicalMemoryRegion
+}  // namespace Memory
+
+/* A region of the emulated machine's physical memory, and the view of it backing it */
+typedef struct mem_physical_region
 {
   u8** out_pointer;
   u32 physical_address;
   u32 size;
-  enum : u32
-  {
-    ALWAYS = 0,
-    FAKE_VMEM = 1,
-    WII_ONLY = 2,
-  } flags;
+  u32 flags; /* MEM_REGION_* */
   u32 shm_position;
   bool active;
-};
+} mem_physical_region_t;
 
-struct LogicalMemoryView
+#define MEM_REGION_ALWAYS 0
+#define MEM_REGION_FAKE_VMEM 1
+#define MEM_REGION_WII_ONLY 2
+
+typedef struct mem_logical_view
 {
   void* mapped_pointer;
   u32 mapped_size;
   bool writeable;
-};
+} mem_logical_view_t;
 
-class MemoryManager
+typedef enum mem_host_page_type
 {
-public:
-  explicit MemoryManager(Core::System& system);
-  MemoryManager(const MemoryManager& other) = delete;
-  MemoryManager(MemoryManager&& other) = delete;
-  MemoryManager& operator=(const MemoryManager& other) = delete;
-  MemoryManager& operator=(MemoryManager&& other) = delete;
-  ~MemoryManager();
+  /* 4K or smaller */
+  MEM_HOST_PAGES_SMALL,
+  /* 8K or larger */
+  MEM_HOST_PAGES_LARGE,
+  /* the APIs needed are not there, or the page size is not a power of 2 */
+  MEM_HOST_PAGES_UNSUPPORTED
+} mem_host_page_type_t;
 
-  u32 GetRamSizeReal() const { return m_ram_size_real; }
-  u32 GetRamSize() const { return m_ram_size; }
-  u32 GetRamMask() const { return m_ram_mask; }
-  u32 GetFakeVMemSize() const { return m_fakevmem_size; }
-  u32 GetFakeVMemMask() const { return m_fakevmem_mask; }
-  u32 GetL1CacheSize() const { return m_l1_cache_size; }
-  u32 GetL1CacheMask() const { return m_l1_cache_mask; }
-  u32 GetExRamSizeReal() const { return m_exram_size_real; }
-  u32 GetExRamSize() const { return m_exram_size; }
-  u32 GetExRamMask() const { return m_exram_mask; }
+/* Views mapped for the DBATs: a handful of runs, one per BAT range and region */
+#define MEM_MAX_DBAT_VIEWS 256
 
-  bool IsAddressInFastmemArea(const u8* address) const;
-  u8* GetPhysicalBase() const { return m_physical_base; }
-  u8* GetLogicalBase() const { return m_logical_base; }
-  u8* GetPhysicalPageMappingsBase() const { return m_physical_page_mappings_base; }
-  u8* GetLogicalPageMappingsBase() const { return m_logical_page_mappings_base; }
+/* Per logical guest page (4 KiB), in a two-level table: a block covers MEM_PAGE_BLOCK_SIZE
+ * pages. The blocks are one allocation made with the fastmem arena, taking memory as their pages
+ * are used, and kept until shutdown. */
+#define MEM_PAGE_BLOCK_SHIFT 10
+#define MEM_PAGE_BLOCK_SIZE (1u << MEM_PAGE_BLOCK_SHIFT)
+#define MEM_PAGE_BLOCKS (1u << (32 - 12 - MEM_PAGE_BLOCK_SHIFT))
 
-  u32 GetHostPageSize() const { return m_page_size; }
+/* A guest page with no translation, in the large page tables */
+#define MEM_INVALID_MAPPING 0xFFFFFFFFu
 
-  // FIXME: these should not return their address, but AddressSpace wants that
-  u8*& GetRAM() { return m_ram; }
-  u8*& GetEXRAM() { return m_exram; }
-  u8* GetL1Cache() { return m_l1_cache; }
-  u8*& GetFakeVMEM() { return m_fake_vmem; }
+/* The emulated machine's memory and its maps in host memory. A plain struct and functions on
+ * it, as everything here is to be. */
+typedef struct memory_manager
+{
+  /* Base is a pointer to the base of the memory map. Yes, some MMU tricks are used to set up a
+   * full GC or Wii memory map in process memory. In 64-bit, this might point to "high memory"
+   * (above the 32-bit limit), so be sure to load it into a 64-bit register. */
+  u8* fastmem_arena;
+  size_t fastmem_arena_size;
+  u8* physical_base;
+  u8* logical_base;
 
-  MMIO::Mapping* GetMMIOMapping() const { return m_mmio_mapping; }
+  /* This page table is used for a "soft MMU" implementation when setting up the full memory map
+   * in process memory isn't possible. */
+  u8* physical_page_mappings_base;
+  u8* logical_page_mappings_base;
 
-  // Init and Shutdown
-  bool IsInitialized() const { return m_is_initialized; }
-  void InitMMIO(Core::System& system);
-  void Init();
-  void Shutdown();
-  bool InitFastmemArena();
-  void ShutdownFastmemArena();
-  void DoState(PointerWrap& p);
+  /* The actual memory used for backing the memory map. */
+  u8* ram;
+  u8* exram;
+  u8* l1_cache;
+  u8* fake_vmem;
 
-  void UpdateDBATMappings(const PowerPC::BatTable& dbat_table);
-  void AddPageTableMapping(u32 logical_address, u32 translated_address, bool writeable);
-  void RemovePageTableMappings(const u32* logical_addresses, size_t count);
-  bool IsPageTableMapped(u32 logical_address, bool* writeable);
-  void RemoveAllPageTableMappings();
+  /* ram_size is the amount allocated by the emulator, whereas ram_size_real is what will be
+   * reported in lowmem, and thus used by emulated software. Note: Writing to lowmem is done by
+   * IPL. If using retail IPL, it will always be set to 24MB. */
+  u32 ram_size_real;
+  u32 ram_size;
+  u32 ram_mask;
+  u32 fakevmem_size;
+  u32 fakevmem_mask;
+  u32 l1_cache_size;
+  u32 l1_cache_mask;
+  /* exram_size is the amount allocated by the emulator, whereas exram_size_real is what gets
+   * used by emulated software. If using retail IOS, it will always be set to 64MB. */
+  u32 exram_size_real;
+  u32 exram_size;
+  u32 exram_mask;
 
-  // Routines to access physically addressed memory, designed for use by
-  // emulated hardware outside the CPU. Use "Device_" prefix.
-  std::string GetString(u32 em_address, size_t size = 0);
-  // A fixed size string, potentially null terminated or null padded, into out of size + 1 chars
-  void CopyStringFromEmu(char* out, u32 em_address, size_t size);
+  bool is_fastmem_arena_initialized;
 
-  // If the specified guest address is within a valid memory region, returns the host address
-  // corresponding to it, lent, and stores how many bytes follow it in that region. Otherwise
-  // returns nullptr and stores 0.
-  u8* GetPointerAndSize(u32 address, size_t* size) const;
+  /* Init() to Shutdown() */
+  bool is_initialized;
 
-  // If the specified range is within a single valid memory region, returns a pointer to the start
-  // of the corresponding range in host memory. Otherwise, returns nullptr.
-  u8* GetPointerForRange(u32 address, size_t size) const;
-  void CopyFromEmu(void* data, u32 address, size_t size) const;
-  void CopyToEmu(u32 address, const void* data, size_t size);
-  void Memset(u32 address, u8 value, size_t size);
-  u8 Read_U8(u32 address) const;
-  u16 Read_U16(u32 address) const;
-  u32 Read_U32(u32 address) const;
-  u64 Read_U64(u32 address) const;
-  u32 Read_U32_Swap(u32 address) const;
-  void Write_U8(u8 var, u32 address);
-  void Write_U16(u16 var, u32 address);
-  void Write_U32(u32 var, u32 address);
-  void Write_U64(u64 var, u32 address);
-  void Write_U32_Swap(u32 var, u32 address);
-  void Write_U64_Swap(u64 var, u32 address);
+  /* made at Init, deleted at Shutdown */
+  MMIO::Mapping* mmio_mapping;
 
-  // Templated functions for byteswapped copies.
-  template <typename T>
-  void CopyFromEmuSwapped(T* data, u32 address, size_t size) const
-  {
-    const T* src = reinterpret_cast<T*>(GetPointerForRange(address, size));
+  Common::MemArena arena;
 
-    if (src == nullptr)
-      return;
+  u32 page_size;
+  u32 guest_pages_per_host_page;
+  mem_host_page_type_t host_page_type;
 
-    for (size_t i = 0; i < size / sizeof(T); i++)
-      data[i] = Common::FromBigEndian(src[i]);
-  }
+  /* Dolphin allocates memory to represent four regions:
+   * - 32MB RAM (actually 24MB on hardware), available on GameCube and Wii
+   * - 64MB "EXRAM", RAM only available on Wii
+   * - 32MB FakeVMem, allocated in GameCube mode when MMU support is turned off.
+   *   This is used to approximate the behavior of a common library which pages
+   *   memory to and from the DSP's dedicated RAM. The DSP's RAM (ARAM) isn't
+   *   directly addressable on GameCube.
+   * - 256KB Locked L1, to represent cache lines allocated out of the L1 data
+   *   cache in Locked L1 mode.  Dolphin does not emulate this hardware feature
+   *   accurately; it just pretends there is extra memory at 0xE0000000.
+   *
+   * The 4GB starting at physical_base represents access from the CPU
+   * with address translation turned off. (This is only used by the CPU;
+   * other devices, like the GPU, use other rules, approximated by
+   * mem_get_pointer_and_size.) This memory is laid out as follows:
+   * [0x00000000, 0x02000000) - 32MB RAM
+   * [0x02000000, 0x08000000) - Mirrors of 32MB RAM (not handled here)
+   * [0x08000000, 0x0C000000) - EFB "mapping" (not handled here)
+   * [0x0C000000, 0x0E000000) - MMIO etc. (not handled here)
+   * [0x10000000, 0x14000000) - 64MB RAM (Wii-only; slightly slower)
+   * [0x7E000000, 0x80000000) - FakeVMEM
+   * [0xE0000000, 0xE0040000) - 256KB locked L1
+   *
+   * The 4GB starting at logical_base represents access from the CPU
+   * with address translation turned on.  This mapping is computed based
+   * on the BAT registers.
+   *
+   * Each of these 4GB regions is surrounded by 2GB of empty space so overflows
+   * in address computation in the JIT don't access unrelated memory.
+   *
+   * The neighboring mirrors of RAM ([0x02000000, 0x08000000), etc.) exist because
+   * the bus masks off the bits in question for RAM accesses; using them is a
+   * terrible idea because the CPU cache won't handle them correctly, but a
+   * few buggy games (notably Rogue Squadron 2) use them by accident. They
+   * aren't backed by memory mappings because they are used very rarely.
+   *
+   * TODO: The actual size of RAM is 24MB; the other 8MB shouldn't be backed by actual memory.
+   * TODO: Do we want to handle the mirrors of the GC RAM? */
+  mem_physical_region_t physical_regions[4];
 
-  template <typename T>
-  void CopyToEmuSwapped(u32 address, const T* data, size_t size)
-  {
-    T* dest = reinterpret_cast<T*>(GetPointerForRange(address, size));
+  mem_logical_view_t dbat_views[MEM_MAX_DBAT_VIEWS];
+  u32 dbat_view_count;
 
-    if (dest == nullptr)
-      return;
+  /* the view mapped for a page table entry, mapped_pointer NULL when none */
+  mem_logical_view_t* page_table_views[MEM_PAGE_BLOCKS];
+  mem_logical_view_t* page_table_view_pool;
+  u32 page_table_view_counts[MEM_PAGE_BLOCKS];
 
-    for (size_t i = 0; i < size / sizeof(T); i++)
-      dest[i] = Common::FromBigEndian(data[i]);
-  }
+  void* physical_page_mappings[PowerPC::BAT_PAGE_COUNT];
+  void* logical_page_mappings[PowerPC::BAT_PAGE_COUNT];
 
-private:
-  enum class HostPageType
-  {
-    // 4K or smaller
-    SmallPages,
-    // 8K or larger
-    LargePages,
-    // Required APIs aren't available, or the page size isn't a power of 2
-    Unsupported,
-  };
+  /* If the host page size is larger than the guest page size, these two tables keep the
+   * translation of each guest page, MEM_INVALID_MAPPING when none, to tell which guest pages can
+   * be combined and mapped as one host page; same blocks as above, one u32 per guest page. */
+  u32* large_readable_pages[MEM_PAGE_BLOCKS];
+  u32* large_writeable_pages[MEM_PAGE_BLOCKS];
 
-  // Base is a pointer to the base of the memory map. Yes, some MMU tricks
-  // are used to set up a full GC or Wii memory map in process memory.
-  // In 64-bit, this might point to "high memory" (above the 32-bit limit),
-  // so be sure to load it into a 64-bit register.
-  u8* m_fastmem_arena = nullptr;
-  size_t m_fastmem_arena_size = 0;
-  u8* m_physical_base = nullptr;
-  u8* m_logical_base = nullptr;
+  Core::System* system;
+} memory_manager_t;
 
-  // This page table is used for a "soft MMU" implementation when
-  // setting up the full memory map in process memory isn't possible.
-  u8* m_physical_page_mappings_base = nullptr;
-  u8* m_logical_page_mappings_base = nullptr;
+void mem_construct(memory_manager_t* mem, Core::System* system);
+void mem_destroy(memory_manager_t* mem);
 
-  // The actual memory used for backing the memory map.
-  u8* m_ram = nullptr;
-  u8* m_exram = nullptr;
-  u8* m_l1_cache = nullptr;
-  u8* m_fake_vmem = nullptr;
+bool mem_is_address_in_fastmem_area(const memory_manager_t* mem, const u8* address);
 
-  // m_ram_size is the amount allocated by the emulator, whereas m_ram_size_real
-  // is what will be reported in lowmem, and thus used by emulated software.
-  // Note: Writing to lowmem is done by IPL. If using retail IPL, it will
-  // always be set to 24MB.
-  u32 m_ram_size_real = 0;
-  u32 m_ram_size = 0;
-  u32 m_ram_mask = 0;
-  u32 m_fakevmem_size = 0;
-  u32 m_fakevmem_mask = 0;
-  u32 m_l1_cache_size = 0;
-  u32 m_l1_cache_mask = 0;
-  // m_exram_size is the amount allocated by the emulator, whereas m_exram_size_real
-  // is what gets used by emulated software.  If using retail IOS, it will
-  // always be set to 64MB.
-  u32 m_exram_size_real = 0;
-  u32 m_exram_size = 0;
-  u32 m_exram_mask = 0;
+/* Init and Shutdown */
+void mem_init_mmio(memory_manager_t* mem, Core::System& system);
+void mem_init(memory_manager_t* mem);
+void mem_shutdown(memory_manager_t* mem);
+bool mem_init_fastmem_arena(memory_manager_t* mem);
+void mem_shutdown_fastmem_arena(memory_manager_t* mem);
+void mem_do_state(memory_manager_t* mem, PointerWrap& p);
 
-  bool m_is_fastmem_arena_initialized = false;
+void mem_update_dbat_mappings(memory_manager_t* mem, const PowerPC::BatTable& dbat_table);
+void mem_add_page_table_mapping(memory_manager_t* mem, u32 logical_address, u32 translated_address,
+                                bool writeable);
+void mem_remove_page_table_mappings(memory_manager_t* mem, const u32* logical_addresses,
+                                    size_t count);
+bool mem_is_page_table_mapped(memory_manager_t* mem, u32 logical_address, bool* writeable);
+void mem_remove_all_page_table_mappings(memory_manager_t* mem);
 
-  // STATE_TO_SAVE
-  // Save the Init(), Shutdown() state
-  bool m_is_initialized = false;
-  // END STATE_TO_SAVE
+/* Routines to access physically addressed memory, designed for use by emulated hardware outside
+ * the CPU. */
+std::string mem_get_string(const memory_manager_t* mem, u32 em_address, size_t size);
+/* A fixed size string, potentially null terminated or null padded, into out of size + 1 chars */
+void mem_copy_string_from_emu(const memory_manager_t* mem, char* out, u32 em_address, size_t size);
 
-  // MMIO mapping object.
-  // made at Init, deleted at Shutdown
-  MMIO::Mapping* m_mmio_mapping = nullptr;
+/* If the specified guest address is within a valid memory region, returns the host address
+ * corresponding to it, lent, and stores how many bytes follow it in that region. Otherwise
+ * returns NULL and stores 0. */
+u8* mem_get_pointer_and_size(const memory_manager_t* mem, u32 address, size_t* size);
 
-  // The MemArena class
-  Common::MemArena m_arena;
+/* If the specified range is within a single valid memory region, returns a pointer to the start
+ * of the corresponding range in host memory. Otherwise, returns NULL. */
+u8* mem_get_pointer_for_range(const memory_manager_t* mem, u32 address, size_t size);
+void mem_copy_from_emu(const memory_manager_t* mem, void* data, u32 address, size_t size);
+void mem_copy_to_emu(memory_manager_t* mem, u32 address, const void* data, size_t size);
+void mem_memset(memory_manager_t* mem, u32 address, u8 value, size_t size);
+u8 mem_read_u8(const memory_manager_t* mem, u32 address);
+u16 mem_read_u16(const memory_manager_t* mem, u32 address);
+u32 mem_read_u32(const memory_manager_t* mem, u32 address);
+u64 mem_read_u64(const memory_manager_t* mem, u32 address);
+u32 mem_read_u32_swap(const memory_manager_t* mem, u32 address);
+void mem_write_u8(memory_manager_t* mem, u8 var, u32 address);
+void mem_write_u16(memory_manager_t* mem, u16 var, u32 address);
+void mem_write_u32(memory_manager_t* mem, u32 var, u32 address);
+void mem_write_u64(memory_manager_t* mem, u64 var, u32 address);
+void mem_write_u32_swap(memory_manager_t* mem, u32 var, u32 address);
+void mem_write_u64_swap(memory_manager_t* mem, u64 var, u32 address);
 
-  const u32 m_page_size;
-  const u32 m_guest_pages_per_host_page;
-  const HostPageType m_host_page_type;
-
-  // Dolphin allocates memory to represent four regions:
-  // - 32MB RAM (actually 24MB on hardware), available on GameCube and Wii
-  // - 64MB "EXRAM", RAM only available on Wii
-  // - 32MB FakeVMem, allocated in GameCube mode when MMU support is turned off.
-  //   This is used to approximate the behavior of a common library which pages
-  //   memory to and from the DSP's dedicated RAM. The DSP's RAM (ARAM) isn't
-  //   directly addressable on GameCube.
-  // - 256KB Locked L1, to represent cache lines allocated out of the L1 data
-  //   cache in Locked L1 mode.  Dolphin does not emulate this hardware feature
-  //   accurately; it just pretends there is extra memory at 0xE0000000.
-  //
-  // The 4GB starting at m_physical_base represents access from the CPU
-  // with address translation turned off. (This is only used by the CPU;
-  // other devices, like the GPU, use other rules, approximated by
-  // Memory::GetPointer.) This memory is laid out as follows:
-  // [0x00000000, 0x02000000) - 32MB RAM
-  // [0x02000000, 0x08000000) - Mirrors of 32MB RAM (not handled here)
-  // [0x08000000, 0x0C000000) - EFB "mapping" (not handled here)
-  // [0x0C000000, 0x0E000000) - MMIO etc. (not handled here)
-  // [0x10000000, 0x14000000) - 64MB RAM (Wii-only; slightly slower)
-  // [0x7E000000, 0x80000000) - FakeVMEM
-  // [0xE0000000, 0xE0040000) - 256KB locked L1
-  //
-  // The 4GB starting at m_logical_base represents access from the CPU
-  // with address translation turned on.  This mapping is computed based
-  // on the BAT registers.
-  //
-  // Each of these 4GB regions is surrounded by 2GB of empty space so overflows
-  // in address computation in the JIT don't access unrelated memory.
-  //
-  // The neighboring mirrors of RAM ([0x02000000, 0x08000000), etc.) exist because
-  // the bus masks off the bits in question for RAM accesses; using them is a
-  // terrible idea because the CPU cache won't handle them correctly, but a
-  // few buggy games (notably Rogue Squadron 2) use them by accident. They
-  // aren't backed by memory mappings because they are used very rarely.
-  //
-  // TODO: The actual size of RAM is 24MB; the other 8MB shouldn't be backed by actual memory.
-  // TODO: Do we want to handle the mirrors of the GC RAM?
-  PhysicalMemoryRegion m_physical_regions[4] = {};
-
-  // Views mapped for the DBATs: a handful of runs, one per BAT range and region.
-  static constexpr u32 MAX_DBAT_VIEWS = 256;
-  LogicalMemoryView m_dbat_views[MAX_DBAT_VIEWS]{};
-  u32 m_dbat_view_count = 0;
-
-  // Per logical guest page (4 KiB), in a two-level table: a block covers PAGE_BLOCK_SIZE pages.
-  // The blocks are one allocation made with the fastmem arena, taking memory as their pages are
-  // used, and kept until shutdown.
-  static constexpr u32 PAGE_BLOCK_SHIFT = 10;
-  static constexpr u32 PAGE_BLOCK_SIZE = 1u << PAGE_BLOCK_SHIFT;
-  static constexpr u32 PAGE_BLOCKS = 1u << (32 - 12 - PAGE_BLOCK_SHIFT);
-  // the view mapped for a page table entry, mapped_pointer nullptr when none
-  LogicalMemoryView* m_page_table_views[PAGE_BLOCKS]{};
-  LogicalMemoryView* m_page_table_view_pool = nullptr;
-  u32 m_page_table_view_counts[PAGE_BLOCKS]{};
-
-  void* m_physical_page_mappings[PowerPC::BAT_PAGE_COUNT] = {};
-  void* m_logical_page_mappings[PowerPC::BAT_PAGE_COUNT] = {};
-
-  // If the host page size is larger than the guest page size, these two tables keep the
-  // translation of each guest page, INVALID_MAPPING when none, to tell which guest pages can be
-  // combined and mapped as one host page; same blocks as above, one u32 per guest page.
-  static constexpr u32 INVALID_MAPPING = 0xFFFFFFFF;
-  u32* m_large_readable_pages[PAGE_BLOCKS]{};
-  u32* m_large_writeable_pages[PAGE_BLOCKS]{};
-
-  Core::System& m_system;
-
-  static HostPageType GetHostPageTypeForPageSize(u32 page_size);
-
-  void TryAddLargePageTableMapping(u32 logical_address, u32 translated_address, bool writeable);
-  bool TryAddLargePageTableMapping(u32 logical_address, u32 translated_address, u32** table);
-  bool CanCreateHostMappingForGuestPages(const u32* entries) const;
-  void AddHostPageTableMapping(u32 logical_address, u32 translated_address, bool writeable,
-                               u32 logical_size);
-  void RemoveLargePageTableMapping(u32 logical_address);
-  void RemoveLargePageTableMapping(u32 logical_address, u32** table);
-  LogicalMemoryView* GetPageTableView(u32 logical_address, bool create);
-  void UnmapDBATViews();
-  void FreePageTables();
-  void RemoveHostPageTableMapping(u32 logical_address);
-};
-}  // namespace Memory
+/* Byteswapped copies of 16- and 32-bit words, size in bytes */
+void mem_copy_from_emu_swapped16(const memory_manager_t* mem, void* data, u32 address, size_t size);
+void mem_copy_from_emu_swapped32(const memory_manager_t* mem, void* data, u32 address, size_t size);
+void mem_copy_to_emu_swapped16(memory_manager_t* mem, u32 address, const void* data, size_t size);
+void mem_copy_to_emu_swapped32(memory_manager_t* mem, u32 address, const void* data, size_t size);

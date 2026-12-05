@@ -50,7 +50,7 @@ TextureInfo TextureInfo::FromStage(u32 stage)
   auto& system = Core::System::GetInstance();
   auto& memory = system.GetMemory();
   TexBytes data;
-  data.data = memory.GetPointerAndSize(address, &data.size);
+  data.data = mem_get_pointer_and_size(&memory, address, &data.size);
   const TexBytes none = {};
   return TextureInfo(stage, data, tlut_data, address, texture_format, tlut_format, width, height,
                      false, none, none, has_mipmaps, mip_count);

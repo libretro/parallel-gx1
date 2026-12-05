@@ -128,7 +128,7 @@ IPCReply SDIOSlot0Device::IOCtl(const IOCtlRequest& request)
 {
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.Memset(request.buffer_out, 0, request.buffer_out_size);
+  mem_memset(&memory, request.buffer_out, 0, request.buffer_out_size);
 
   switch (request.request)
   {
@@ -190,15 +190,15 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  req.command = memory.Read_U32(buffer_in + 0);
-  req.type = memory.Read_U32(buffer_in + 4);
-  req.resp = memory.Read_U32(buffer_in + 8);
-  req.arg = memory.Read_U32(buffer_in + 12);
-  req.blocks = memory.Read_U32(buffer_in + 16);
-  req.bsize = memory.Read_U32(buffer_in + 20);
-  req.addr = memory.Read_U32(buffer_in + 24);
-  req.isDMA = memory.Read_U32(buffer_in + 28);
-  req.pad0 = memory.Read_U32(buffer_in + 32);
+  req.command = mem_read_u32(&memory, buffer_in + 0);
+  req.type = mem_read_u32(&memory, buffer_in + 4);
+  req.resp = mem_read_u32(&memory, buffer_in + 8);
+  req.arg = mem_read_u32(&memory, buffer_in + 12);
+  req.blocks = mem_read_u32(&memory, buffer_in + 16);
+  req.bsize = mem_read_u32(&memory, buffer_in + 20);
+  req.addr = mem_read_u32(&memory, buffer_in + 24);
+  req.isDMA = mem_read_u32(&memory, buffer_in + 28);
+  req.pad0 = mem_read_u32(&memory, buffer_in + 32);
 
   // Note: req.addr is the virtual address of _rwBuffer
 
@@ -209,19 +209,19 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
   case GO_IDLE_STATE:
     INFO_LOG(IOS_SD, "GO_IDLE_STATE");
     // Response is R1 (idle state)
-    memory.Write_U32(0x00, buffer_out);
+    mem_write_u32(&memory, 0x00, buffer_out);
     break;
 
   case SEND_RELATIVE_ADDR:
     // Technically RCA should be generated when asked and at power on...w/e :p
-    memory.Write_U32(0x9f62, buffer_out);
+    mem_write_u32(&memory, 0x9f62, buffer_out);
     break;
 
   case SELECT_CARD:
     // This covers both select and deselect
     // Differentiate by checking if rca is set in req.arg
     // If it is, it's a select and return 0x700
-    memory.Write_U32((req.arg >> 16) ? 0x700 : 0x900, buffer_out);
+    mem_write_u32(&memory, (req.arg >> 16) ? 0x700 : 0x900, buffer_out);
     break;
 
   case SEND_IF_COND:
@@ -230,7 +230,7 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
     // voltage and the check pattern that were set in the command argument.
     // This command is used to differentiate between protocol v1 and v2.
     InitSDHC();
-    memory.Write_U32(req.arg, buffer_out);
+    mem_write_u32(&memory, req.arg, buffer_out);
     break;
 
   case SEND_CSD:
@@ -240,10 +240,10 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
       GetCSDv1(csd);
     else
       GetCSDv2(csd);
-    memory.Write_U32(csd[0], buffer_out + 12);
-    memory.Write_U32(csd[1], buffer_out + 8);
-    memory.Write_U32(csd[2], buffer_out + 4);
-    memory.Write_U32(csd[3], buffer_out + 0);
+    mem_write_u32(&memory, csd[0], buffer_out + 12);
+    mem_write_u32(&memory, csd[1], buffer_out + 8);
+    mem_write_u32(&memory, csd[2], buffer_out + 4);
+    mem_write_u32(&memory, csd[3], buffer_out + 0);
   }
   break;
 
@@ -251,33 +251,33 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
   case SEND_CID:
   {
     INFO_LOG(IOS_SD, "(ALL_)SEND_CID");
-    memory.Write_U32(0x00D0444F, buffer_out + 12);
-    memory.Write_U32(0x4C504849, buffer_out + 8);
-    memory.Write_U32(0x4E430403, buffer_out + 4);
-    memory.Write_U32(0xAC68006B, buffer_out + 0);
+    mem_write_u32(&memory, 0x00D0444F, buffer_out + 12);
+    mem_write_u32(&memory, 0x4C504849, buffer_out + 8);
+    mem_write_u32(&memory, 0x4E430403, buffer_out + 4);
+    mem_write_u32(&memory, 0xAC68006B, buffer_out + 0);
   }
   break;
 
   case SET_BLOCKLEN:
     m_block_length = req.arg;
-    memory.Write_U32(0x900, buffer_out);
+    mem_write_u32(&memory, 0x900, buffer_out);
     break;
 
   case APP_CMD_NEXT:
     // Next cmd is going to be ACMD_*
-    memory.Write_U32(0x920, buffer_out);
+    mem_write_u32(&memory, 0x920, buffer_out);
     break;
 
   case ACMD_SETBUSWIDTH:
     // 0 = 1bit, 2 = 4bit
     m_bus_width = (req.arg & 3);
-    memory.Write_U32(0x920, buffer_out);
+    mem_write_u32(&memory, 0x920, buffer_out);
     break;
 
   case ACMD_SENDOPCOND:
     // Sends host capacity support information (HCS) and asks the accessed card to send
     // its operating condition register (OCR) content
-    memory.Write_U32(GetOCRegister(), buffer_out);
+    mem_write_u32(&memory, GetOCRegister(), buffer_out);
     break;
 
   case READ_MULTIPLE_BLOCK:
@@ -294,7 +294,7 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
       ERROR_LOG(IOS_SD, "Seek failed");
 
     // the blocks are read into emulated memory, or not at all
-    u8* const dest = memory.GetPointerForRange(req.addr, size);
+    u8* const dest = mem_get_pointer_for_range(&memory, req.addr, size);
     if (dest && m_card.ReadBytes(dest, size))
     {
       DEBUG_LOG(IOS_SD, "Outbuffer size %u got %u", rw_buffer_size, size);
@@ -305,7 +305,7 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
       ret = RET_FAIL;
     }
   }
-    memory.Write_U32(0x900, buffer_out);
+    mem_write_u32(&memory, 0x900, buffer_out);
     break;
 
   case WRITE_MULTIPLE_BLOCK:
@@ -329,7 +329,7 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
         ERROR_LOG(IOS_SD, "Seek failed");
 
       // the blocks are written from emulated memory, or not at all
-      const u8* const src = memory.GetPointerForRange(req.addr, size);
+      const u8* const src = mem_get_pointer_for_range(&memory, req.addr, size);
       if (!src || !m_card.WriteBytes(src, size))
       {
         ERROR_LOG(IOS_SD, "Write Failed");
@@ -337,7 +337,7 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
       }
     }
   }
-    memory.Write_U32(0x900, buffer_out);
+    mem_write_u32(&memory, 0x900, buffer_out);
     break;
 
   case EVENT_REGISTER:  // async
@@ -375,8 +375,8 @@ IPCReply SDIOSlot0Device::WriteHCRegister(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 reg = memory.Read_U32(request.buffer_in);
-  const u32 val = memory.Read_U32(request.buffer_in + 16);
+  const u32 reg = mem_read_u32(&memory, request.buffer_in);
+  const u32 val = mem_read_u32(&memory, request.buffer_in + 16);
 
   INFO_LOG(IOS_SD, "IOCTL_WRITEHCR %#010x - %#010x", reg, val);
 
@@ -410,7 +410,7 @@ IPCReply SDIOSlot0Device::ReadHCRegister(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 reg = memory.Read_U32(request.buffer_in);
+  const u32 reg = mem_read_u32(&memory, request.buffer_in);
 
   if (reg >= ARRAY_SIZE(m_registers))
   {
@@ -422,7 +422,7 @@ IPCReply SDIOSlot0Device::ReadHCRegister(const IOCtlRequest& request)
   INFO_LOG(IOS_SD, "IOCTL_READHCR %#010x - %#010x", reg, val);
 
   // Just reading the register
-  memory.Write_U32(val, request.buffer_out);
+  mem_write_u32(&memory, val, request.buffer_out);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -434,7 +434,7 @@ IPCReply SDIOSlot0Device::ResetCard(const IOCtlRequest& request)
   auto& memory = system.GetMemory();
 
   // Returns 16bit RCA and 16bit 0s (meaning success)
-  memory.Write_U32(m_status, request.buffer_out);
+  mem_write_u32(&memory, m_status, request.buffer_out);
 
   return IPCReply(IPC_SUCCESS);
 }
@@ -448,7 +448,7 @@ IPCReply SDIOSlot0Device::SetClk(const IOCtlRequest& request)
 
   // libogc only sets it to 1 and makes sure the return isn't negative...
   // one half of the sdclk divisor: a power of two or zero.
-  const u32 clock = memory.Read_U32(request.buffer_in);
+  const u32 clock = mem_read_u32(&memory, request.buffer_in);
   if (clock != 1)
     INFO_LOG(IOS_SD, "Setting to %u, interesting", clock);
 
@@ -460,7 +460,7 @@ IPCReply SDIOSlot0Device::SendCommand(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  INFO_LOG(IOS_SD, "IOCTL_SENDCMD %x IPC:%08x", memory.Read_U32(request.buffer_in),
+  INFO_LOG(IOS_SD, "IOCTL_SENDCMD %x IPC:%08x", mem_read_u32(&memory, request.buffer_in),
            request.address);
 
   const s32 return_value = ExecuteCommand(request, request.buffer_in, request.buffer_in_size, 0, 0,
@@ -512,7 +512,7 @@ IPCReply SDIOSlot0Device::GetStatus(const IOCtlRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.Write_U32(status, request.buffer_out);
+  mem_write_u32(&memory, status, request.buffer_out);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -523,7 +523,7 @@ IPCReply SDIOSlot0Device::GetOCRegister(const IOCtlRequest& request)
 
   const u32 ocr = GetOCRegister();
   INFO_LOG(IOS_SD, "IOCTL_GETOCR. Replying with ocr %x", ocr);
-  memory.Write_U32(ocr, request.buffer_out);
+  mem_write_u32(&memory, ocr, request.buffer_out);
 
   return IPCReply(IPC_SUCCESS);
 }
@@ -533,8 +533,8 @@ IPCReply SDIOSlot0Device::SendCommand(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  DEBUG_LOG(IOS_SD, "IOCTLV_SENDCMD %#010x", memory.Read_U32(request.in_vectors[0].address));
-  memory.Memset(request.io_vectors[0].address, 0, request.io_vectors[0].size);
+  DEBUG_LOG(IOS_SD, "IOCTLV_SENDCMD %#010x", mem_read_u32(&memory, request.in_vectors[0].address));
+  mem_memset(&memory, request.io_vectors[0].address, 0, request.io_vectors[0].size);
 
   const s32 return_value =
       ExecuteCommand(request, request.in_vectors[0].address, request.in_vectors[0].size,

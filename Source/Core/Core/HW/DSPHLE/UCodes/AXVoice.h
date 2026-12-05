@@ -45,10 +45,11 @@ namespace
 // Useful macro to convert xxx_hi + xxx_lo to xxx for 32 bits.
 #define HILO_TO_32(name) ((u32(name##_hi) << 16) | name##_lo)
 
-void LoadPBUpdates(Memory::MemoryManager& memory, const PB_TYPE& pb, PBUpdate* updates)
+void LoadPBUpdates(memory_manager_t& memory, const PB_TYPE& pb, PBUpdate* updates)
 {
   u32 updates_addr = HILO_TO_32(pb.updates.data);
-  memory.CopyFromEmuSwapped((u16*)updates, updates_addr, PB_UPDATES_MAX * sizeof(PBUpdate));
+  mem_copy_from_emu_swapped16(&memory, (u16*)updates, updates_addr,
+                              PB_UPDATES_MAX * sizeof(PBUpdate));
 }
 
 // Apply updates to a PB.

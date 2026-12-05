@@ -21,22 +21,22 @@ namespace IOS::HLE
 Request::Request(Core::System& system, const u32 address_) : address(address_)
 {
   auto& memory = system.GetMemory();
-  command = static_cast<IPCCommandType>(memory.Read_U32(address));
-  fd = memory.Read_U32(address + 8);
+  command = static_cast<IPCCommandType>(mem_read_u32(&memory, address));
+  fd = mem_read_u32(&memory, address + 8);
 }
 
 OpenRequest::OpenRequest(Core::System& system, const u32 address_) : Request(system, address_)
 {
   auto& memory = system.GetMemory();
-  const u32 path_address = memory.Read_U32(address + 0xc);
+  const u32 path_address = mem_read_u32(&memory, address + 0xc);
   for (u32 i = 0; i < MAX_PATH_LENGTH; i++)
   {
-    const u8 c = memory.Read_U8(path_address + i);
+    const u8 c = mem_read_u8(&memory, path_address + i);
     if (c == 0)
       break;
     path[i] = static_cast<char>(c);
   }
-  flags = static_cast<OpenMode>(memory.Read_U32(address + 0x10));
+  flags = static_cast<OpenMode>(mem_read_u32(&memory, address + 0x10));
   const EmulationKernel* ios = system.GetIOS();
   if (ios)
   {
@@ -49,34 +49,34 @@ ReadWriteRequest::ReadWriteRequest(Core::System& system, const u32 address_)
     : Request(system, address_)
 {
   auto& memory = system.GetMemory();
-  buffer = memory.Read_U32(address + 0xc);
-  size = memory.Read_U32(address + 0x10);
+  buffer = mem_read_u32(&memory, address + 0xc);
+  size = mem_read_u32(&memory, address + 0x10);
 }
 
 SeekRequest::SeekRequest(Core::System& system, const u32 address_) : Request(system, address_)
 {
   auto& memory = system.GetMemory();
-  offset = memory.Read_U32(address + 0xc);
-  mode = static_cast<SeekMode>(memory.Read_U32(address + 0x10));
+  offset = mem_read_u32(&memory, address + 0xc);
+  mode = static_cast<SeekMode>(mem_read_u32(&memory, address + 0x10));
 }
 
 IOCtlRequest::IOCtlRequest(Core::System& system, const u32 address_) : Request(system, address_)
 {
   auto& memory = system.GetMemory();
-  request = memory.Read_U32(address + 0x0c);
-  buffer_in = memory.Read_U32(address + 0x10);
-  buffer_in_size = memory.Read_U32(address + 0x14);
-  buffer_out = memory.Read_U32(address + 0x18);
-  buffer_out_size = memory.Read_U32(address + 0x1c);
+  request = mem_read_u32(&memory, address + 0x0c);
+  buffer_in = mem_read_u32(&memory, address + 0x10);
+  buffer_in_size = mem_read_u32(&memory, address + 0x14);
+  buffer_out = mem_read_u32(&memory, address + 0x18);
+  buffer_out_size = mem_read_u32(&memory, address + 0x1c);
 }
 
 IOCtlVRequest::IOCtlVRequest(Core::System& system, const u32 address_) : Request(system, address_)
 {
   auto& memory = system.GetMemory();
-  request = memory.Read_U32(address + 0x0c);
-  const u32 in_number = memory.Read_U32(address + 0x10);
-  const u32 out_number = memory.Read_U32(address + 0x14);
-  const u32 vectors_base = memory.Read_U32(address + 0x18);  // address to vectors
+  request = mem_read_u32(&memory, address + 0x0c);
+  const u32 in_number = mem_read_u32(&memory, address + 0x10);
+  const u32 out_number = mem_read_u32(&memory, address + 0x14);
+  const u32 vectors_base = mem_read_u32(&memory, address + 0x18);  // address to vectors
 
   /* past the most a request keeps, the rest are not read: a count from the emulated software, which
    * no IOS call takes that many of */
@@ -91,15 +91,15 @@ IOCtlVRequest::IOCtlVRequest(Core::System& system, const u32 address_) : Request
   }
   for (i = 0; i < in_kept; i++)
   {
-    in_vectors.items[i].address = memory.Read_U32(vectors_base + i * 8);
-    in_vectors.items[i].size = memory.Read_U32(vectors_base + i * 8 + 4);
+    in_vectors.items[i].address = mem_read_u32(&memory, vectors_base + i * 8);
+    in_vectors.items[i].size = mem_read_u32(&memory, vectors_base + i * 8 + 4);
   }
   in_vectors.count = in_kept;
   for (i = 0; i < out_kept; i++)
   {
     const u32 offset = (in_number + i) * 8;
-    io_vectors.items[i].address = memory.Read_U32(vectors_base + offset);
-    io_vectors.items[i].size = memory.Read_U32(vectors_base + offset + 4);
+    io_vectors.items[i].address = mem_read_u32(&memory, vectors_base + offset);
+    io_vectors.items[i].size = mem_read_u32(&memory, vectors_base + offset + 4);
   }
   io_vectors.count = out_kept;
 }
@@ -152,12 +152,13 @@ void IOCtlRequest::DumpPrefixed(Core::System& system, const char* prefix, const 
 
   GENERIC_LOG(type, level, "===== %s%s (fd %u) - IOCtl %#x (in_size=%#x, out_size=%#x)", prefix,
               description, fd, request, buffer_in_size, buffer_out_size);
-  GENERIC_LOG(
-      type, level, "In buffer\n%s",
-      HexDump(memory.GetPointerForRange(buffer_in, buffer_in_size), buffer_in_size).c_str());
+  GENERIC_LOG(type, level, "In buffer\n%s",
+              HexDump(mem_get_pointer_for_range(&memory, buffer_in, buffer_in_size), buffer_in_size)
+                  .c_str());
   GENERIC_LOG(
       type, level, "Out buffer\n%s",
-      HexDump(memory.GetPointerForRange(buffer_out, buffer_out_size), buffer_out_size).c_str());
+      HexDump(mem_get_pointer_for_range(&memory, buffer_out, buffer_out_size), buffer_out_size)
+          .c_str());
 }
 
 void IOCtlRequest::DumpUnknown(Core::System& system, const char* description,
@@ -185,7 +186,8 @@ void IOCtlVRequest::DumpPrefixed(Core::System& system, const char* prefix, const
   {
     GENERIC_LOG(
         type, level, "in[%" PRIu64 "] (size=%#x):\n%s", (u64)(i++), vector.size,
-        HexDump(memory.GetPointerForRange(vector.address, vector.size), vector.size).c_str());
+        HexDump(mem_get_pointer_for_range(&memory, vector.address, vector.size), vector.size)
+            .c_str());
   }
 
   i = 0;

@@ -39,7 +39,7 @@ IPCReply ESDevice::GetDeviceId(const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.Write_U32(device_id, request.io_vectors[0].address);
+  mem_write_u32(&memory, device_id, request.io_vectors[0].address);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -50,11 +50,11 @@ IPCReply ESDevice::Encrypt(u32 uid, const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  u32 keyIndex = memory.Read_U32(request.in_vectors[0].address);
+  u32 keyIndex = mem_read_u32(&memory, request.in_vectors[0].address);
   u32 size = request.in_vectors[2].size;
-  u8* source = memory.GetPointerForRange(request.in_vectors[2].address, size);
-  u8* iv = memory.GetPointerForRange(request.io_vectors[0].address, 16);
-  u8* destination = memory.GetPointerForRange(request.io_vectors[1].address, size);
+  u8* source = mem_get_pointer_for_range(&memory, request.in_vectors[2].address, size);
+  u8* iv = mem_get_pointer_for_range(&memory, request.io_vectors[0].address, 16);
+  u8* destination = mem_get_pointer_for_range(&memory, request.io_vectors[1].address, size);
   // every buffer in emulated memory, or nothing is done
   if (!iv || ((!source || !destination) && size != 0))
     return IPCReply(ES_EINVAL);
@@ -73,11 +73,11 @@ IPCReply ESDevice::Decrypt(u32 uid, const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  u32 keyIndex = memory.Read_U32(request.in_vectors[0].address);
+  u32 keyIndex = mem_read_u32(&memory, request.in_vectors[0].address);
   u32 size = request.in_vectors[2].size;
-  u8* source = memory.GetPointerForRange(request.in_vectors[2].address, size);
-  u8* iv = memory.GetPointerForRange(request.io_vectors[0].address, 16);
-  u8* destination = memory.GetPointerForRange(request.io_vectors[1].address, size);
+  u8* source = mem_get_pointer_for_range(&memory, request.in_vectors[2].address, size);
+  u8* iv = mem_get_pointer_for_range(&memory, request.io_vectors[0].address, 16);
+  u8* destination = mem_get_pointer_for_range(&memory, request.io_vectors[1].address, size);
   // every buffer in emulated memory, or nothing is done
   if (!iv || ((!source || !destination) && size != 0))
     return IPCReply(ES_EINVAL);
@@ -112,7 +112,7 @@ IPCReply ESDevice::GetDeviceCertificate(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
   const IOS::CertECC cert = GetEmulationKernel().GetIOSC().GetDeviceCertificate();
-  memory.CopyToEmu(request.io_vectors[0].address, &cert, sizeof(cert));
+  mem_copy_to_emu(&memory, request.io_vectors[0].address, &cert, sizeof(cert));
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -124,10 +124,11 @@ IPCReply ESDevice::Sign(const IOCtlVRequest& request)
   INFO_LOG(IOS_ES, "IOCTL_ES_SIGN");
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  u8* ap_cert_out = memory.GetPointerForRange(request.io_vectors[1].address, sizeof(CertECC));
+  u8* ap_cert_out =
+      mem_get_pointer_for_range(&memory, request.io_vectors[1].address, sizeof(CertECC));
   u32 data_size = request.in_vectors[0].size;
-  u8* data = memory.GetPointerForRange(request.in_vectors[0].address, data_size);
-  u8* sig_out = memory.GetPointerForRange(request.io_vectors[0].address, 60);
+  u8* data = mem_get_pointer_for_range(&memory, request.in_vectors[0].address, data_size);
+  u8* sig_out = mem_get_pointer_for_range(&memory, request.io_vectors[0].address, 60);
 
   if (!m_core.m_title_context.active)
     return IPCReply(ES_EINVAL);
@@ -248,11 +249,11 @@ IPCReply ESDevice::VerifySign(const IOCtlVRequest& request)
 
   // all three read where they lie in guest memory
   const u8* const hash =
-      memory.GetPointerForRange(request.in_vectors[0].address, request.in_vectors[0].size);
+      mem_get_pointer_for_range(&memory, request.in_vectors[0].address, request.in_vectors[0].size);
   const u8* const ecc_signature =
-      memory.GetPointerForRange(request.in_vectors[1].address, request.in_vectors[1].size);
+      mem_get_pointer_for_range(&memory, request.in_vectors[1].address, request.in_vectors[1].size);
   const u8* const certs =
-      memory.GetPointerForRange(request.in_vectors[2].address, request.in_vectors[2].size);
+      mem_get_pointer_for_range(&memory, request.in_vectors[2].address, request.in_vectors[2].size);
   if ((!hash && request.in_vectors[0].size) || !ecc_signature ||
       (!certs && request.in_vectors[2].size))
   {

@@ -55,7 +55,7 @@ void IEXIDevice::DMAWriteDefault(u32 address, u32 size)
   auto& memory = m_system.GetMemory();
   while (size--)
   {
-    u8 byte = memory.Read_U8(address++);
+    u8 byte = mem_read_u8(&memory, address++);
     TransferByte(byte);
   }
 }
@@ -67,7 +67,7 @@ void IEXIDevice::DMAReadDefault(u32 address, u32 size)
   {
     u8 byte = 0;
     TransferByte(byte);
-    memory.Write_U8(byte, address++);
+    mem_write_u8(&memory, byte, address++);
   }
 }
 

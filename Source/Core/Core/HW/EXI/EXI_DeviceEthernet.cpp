@@ -237,7 +237,7 @@ void CEXIETHERNET::DMAWrite(u32 addr, u32 size)
       transfer.address == BBA_WRTXFIFOD)
   {
     auto& memory = m_system.GetMemory();
-    const u8* const data = memory.GetPointerForRange(addr, size);
+    const u8* const data = mem_get_pointer_for_range(&memory, addr, size);
     // a buffer that is not in emulated memory is not sent
     if (data)
       DirectFIFOWrite(data, size);
@@ -256,7 +256,7 @@ void CEXIETHERNET::DMARead(u32 addr, u32 size)
 {
   DEBUG_LOG(SP1, "DMA read: %08x %x", addr, size);
   auto& memory = m_system.GetMemory();
-  memory.CopyToEmu(addr, &mBbaMem[transfer.address], size);
+  mem_copy_to_emu(&memory, addr, &mBbaMem[transfer.address], size);
   transfer.address += size;
 }
 

@@ -419,7 +419,7 @@ void EmuCodeBlock::SafeLoadToRegImmediate(X64Reg reg_value, u32 address, int acc
   if (accessSize != 64 && mmioAddress)
   {
     auto& memory = m_jit.m_system.GetMemory();
-    MMIOLoadToReg(memory.GetMMIOMapping(), reg_value, registersInUse, mmioAddress, accessSize,
+    MMIOLoadToReg(memory.mmio_mapping, reg_value, registersInUse, mmioAddress, accessSize,
                   signExtend);
     return;
   }

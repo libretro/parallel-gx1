@@ -109,7 +109,7 @@ IPCReply USB_VEN::CancelEndpoint(USBV5Device& device, const IOCtlRequest& reques
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u8 endpoint = memory.Read_U8(request.buffer_in + 8);
+  const u8 endpoint = mem_read_u8(&memory, request.buffer_in + 8);
   // IPC_EINVAL (-4) is returned when no transfer was cancelled.
   if (GetDeviceById(device.host_id)->CancelTransfer(endpoint) < 0)
     return IPCReply(IPC_EINVAL);
@@ -125,22 +125,22 @@ IPCReply USB_VEN::GetDeviceInfo(USBV5Device& device, const IOCtlRequest& request
   auto& memory = system.GetMemory();
 
   USB::Device* const host_device = GetDeviceById(device.host_id);
-  const u8 alt_setting = memory.Read_U8(request.buffer_in + 8);
+  const u8 alt_setting = mem_read_u8(&memory, request.buffer_in + 8);
 
-  memory.Memset(request.buffer_out, 0, request.buffer_out_size);
-  memory.Write_U32(memory.Read_U32(request.buffer_in), request.buffer_out);
-  memory.Write_U32(1, request.buffer_out + 4);
+  mem_memset(&memory, request.buffer_out, 0, request.buffer_out_size);
+  mem_write_u32(&memory, mem_read_u32(&memory, request.buffer_in), request.buffer_out);
+  mem_write_u32(&memory, 1, request.buffer_out + 4);
 
   USB::DeviceDescriptor device_descriptor = host_device->GetDeviceDescriptor();
   device_descriptor.Swap();
-  memory.CopyToEmu(request.buffer_out + 20, &device_descriptor, sizeof(device_descriptor));
+  mem_copy_to_emu(&memory, request.buffer_out + 20, &device_descriptor, sizeof(device_descriptor));
 
   // VEN only cares about the first configuration.
   USB::ConfigDescriptor config_descriptor;
   if (host_device->GetConfigurations(&config_descriptor, 1) == 0)
     return IPCReply(IPC_EINVAL);
   config_descriptor.Swap();
-  memory.CopyToEmu(request.buffer_out + 40, &config_descriptor, sizeof(config_descriptor));
+  mem_copy_to_emu(&memory, request.buffer_out + 40, &config_descriptor, sizeof(config_descriptor));
 
   USB::InterfaceDescriptor interfaces[USB::MAX_INTERFACES];
   const size_t interface_count = host_device->GetInterfaces(0, interfaces, USB::MAX_INTERFACES);
@@ -157,7 +157,7 @@ IPCReply USB_VEN::GetDeviceInfo(USBV5Device& device, const IOCtlRequest& request
   if (!it)
     return IPCReply(IPC_EINVAL);
   it->Swap();
-  memory.CopyToEmu(request.buffer_out + 52, it, sizeof(*it));
+  mem_copy_to_emu(&memory, request.buffer_out + 52, it, sizeof(*it));
 
   USB::EndpointDescriptor endpoints[USB::MAX_ENDPOINTS];
   const size_t endpoint_count = host_device->GetEndpoints(
@@ -165,8 +165,8 @@ IPCReply USB_VEN::GetDeviceInfo(USBV5Device& device, const IOCtlRequest& request
   for (size_t i = 0; i < endpoint_count; ++i)
   {
     endpoints[i].Swap();
-    memory.CopyToEmu(request.buffer_out + 64 + 8 * static_cast<u8>(i), &endpoints[i],
-                     sizeof(endpoints[i]));
+    mem_copy_to_emu(&memory, request.buffer_out + 64 + 8 * static_cast<u8>(i), &endpoints[i],
+                    sizeof(endpoints[i]));
   }
 
   return IPCReply(IPC_SUCCESS);

@@ -26,10 +26,10 @@ V5CtrlMessage::V5CtrlMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
 {
   auto& system = ios.GetSystem();
   auto& memory = system.GetMemory();
-  request_type = memory.Read_U8(ioctlv.in_vectors[0].address + 8);
-  request = memory.Read_U8(ioctlv.in_vectors[0].address + 9);
-  value = memory.Read_U16(ioctlv.in_vectors[0].address + 10);
-  index = memory.Read_U16(ioctlv.in_vectors[0].address + 12);
+  request_type = mem_read_u8(&memory, ioctlv.in_vectors[0].address + 8);
+  request = mem_read_u8(&memory, ioctlv.in_vectors[0].address + 9);
+  value = mem_read_u16(&memory, ioctlv.in_vectors[0].address + 10);
+  index = mem_read_u16(&memory, ioctlv.in_vectors[0].address + 12);
   length = static_cast<u16>(ioctlv.GetVector(1)->size);
 }
 
@@ -39,7 +39,7 @@ V5BulkMessage::V5BulkMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
   auto& system = ios.GetSystem();
   auto& memory = system.GetMemory();
   length = ioctlv.GetVector(1)->size;
-  endpoint = memory.Read_U8(ioctlv.in_vectors[0].address + 18);
+  endpoint = mem_read_u8(&memory, ioctlv.in_vectors[0].address + 18);
 }
 
 V5IntrMessage::V5IntrMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
@@ -48,7 +48,7 @@ V5IntrMessage::V5IntrMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
   auto& system = ios.GetSystem();
   auto& memory = system.GetMemory();
   length = ioctlv.GetVector(1)->size;
-  endpoint = memory.Read_U8(ioctlv.in_vectors[0].address + 14);
+  endpoint = mem_read_u8(&memory, ioctlv.in_vectors[0].address + 14);
 }
 
 V5IsoMessage::V5IsoMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
@@ -56,13 +56,14 @@ V5IsoMessage::V5IsoMessage(EmulationKernel& ios, const IOCtlVRequest& ioctlv)
 {
   auto& system = ios.GetSystem();
   auto& memory = system.GetMemory();
-  num_packets = memory.Read_U8(ioctlv.in_vectors[0].address + 16);
-  endpoint = memory.Read_U8(ioctlv.in_vectors[0].address + 17);
+  num_packets = mem_read_u8(&memory, ioctlv.in_vectors[0].address + 16);
+  endpoint = mem_read_u8(&memory, ioctlv.in_vectors[0].address + 17);
   packet_sizes_addr = ioctlv.GetVector(1)->address;
   u32 total_packet_size = 0;
   for (size_t i = 0; i < num_packets; ++i)
   {
-    const u32 packet_size = memory.Read_U16(static_cast<u32>(packet_sizes_addr + i * sizeof(u16)));
+    const u32 packet_size =
+        mem_read_u16(&memory, static_cast<u32>(packet_sizes_addr + i * sizeof(u16)));
     packet_sizes[i] = static_cast<u16>(packet_size);
     total_packet_size += packet_size;
   }
@@ -107,8 +108,8 @@ USBV5ResourceManager::USBV5Device* USBV5ResourceManager::GetUSBV5Device(u32 in_b
 {
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  const u8 index = memory.Read_U8(in_buffer + offsetof(DeviceID, index));
-  const u16 number = memory.Read_U16(in_buffer + offsetof(DeviceID, number));
+  const u8 index = mem_read_u8(&memory, in_buffer + offsetof(DeviceID, index));
+  const u16 number = mem_read_u16(&memory, in_buffer + offsetof(DeviceID, number));
 
   if (index >= ARRAY_SIZE(m_usbv5_devices))
     return nullptr;
@@ -143,7 +144,7 @@ IPCReply USBV5ResourceManager::SetAlternateSetting(USBV5Device& device, const IO
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  const u8 alt_setting = memory.Read_U8(request.buffer_in + 2 * sizeof(s32));
+  const u8 alt_setting = mem_read_u8(&memory, request.buffer_in + 2 * sizeof(s32));
 
   const bool success = host_device->SetAltSetting(alt_setting) == 0;
   return IPCReply(success ? IPC_SUCCESS : IPC_EINVAL);
@@ -171,7 +172,7 @@ IPCReply USBV5ResourceManager::SuspendResume(USBV5Device& device, const IOCtlReq
   auto& memory = system.GetMemory();
 
   const auto host_device = GetDeviceById(device.host_id);
-  const s32 resumed = memory.Read_U32(request.buffer_in + 8);
+  const s32 resumed = mem_read_u32(&memory, request.buffer_in + 8);
 
   // Note: this is unimplemented because there's no easy way to do this in a
   // platform-independant way (libusb does not support power management).
@@ -200,7 +201,7 @@ IPCReply USBV5ResourceManager::GetUSBVersion(const IOCtlRequest& request) const
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  memory.Write_U32(VERSION, request.buffer_out);
+  mem_write_u32(&memory, VERSION, request.buffer_out);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -295,7 +296,7 @@ void USBV5ResourceManager::TriggerDeviceChangeReply()
     entry.interface_number = usbv5_device.interface_number;
     entry.num_altsettings = device->GetNumberOfAltSettings(entry.interface_number);
 
-    memory.CopyToEmu(hook.buffer_out + sizeof(entry) * num_devices, &entry, sizeof(entry));
+    mem_copy_to_emu(&memory, hook.buffer_out + sizeof(entry) * num_devices, &entry, sizeof(entry));
     ++num_devices;
   }
 

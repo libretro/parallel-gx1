@@ -95,7 +95,7 @@ IPCReply BluetoothRealDevice::IOCtlV(const IOCtlVRequest& request)
 
     const USB::V0CtrlMessage ctrl(GetEmulationKernel(), request);
     const USB::V0CtrlMessage* const cmd = &ctrl;
-    const u16 opcode = Common::swap16(memory.Read_U16(cmd->data_address));
+    const u16 opcode = Common::swap16(mem_read_u16(&memory, cmd->data_address));
     if (!m_lib_usb_bt_adapter->IsWiiBTModule() && (opcode == 0xFC4C || opcode == 0xFC4F))
     {
       if (m_fake_reply_count < MAX_FAKE_REPLIES)
@@ -116,7 +116,7 @@ IPCReply BluetoothRealDevice::IOCtlV(const IOCtlVRequest& request)
 
         // Delete link key(s) from our own link key storage when the game tells the adapter to
         hci_delete_stored_link_key_cp delete_cmd;
-        memory.CopyFromEmu(&delete_cmd, cmd->data_address, sizeof(delete_cmd));
+        mem_copy_from_emu(&memory, &delete_cmd, cmd->data_address, sizeof(delete_cmd));
 
         if (delete_cmd.delete_all != 0)
           m_link_key_count = 0;
@@ -130,7 +130,7 @@ IPCReply BluetoothRealDevice::IOCtlV(const IOCtlVRequest& request)
       }
 
       // Lent from guest memory; the adapter copies it into the transfer.
-      const u8* const payload = memory.GetPointerForRange(cmd->data_address, cmd->length);
+      const u8* const payload = mem_get_pointer_for_range(&memory, cmd->data_address, cmd->length);
       if (payload)
       {
         m_lib_usb_bt_adapter->SendControlTransfer(cmd->request_type, cmd->request, cmd->value,
@@ -163,7 +163,7 @@ IPCReply BluetoothRealDevice::IOCtlV(const IOCtlVRequest& request)
     }
 
     auto& memory = GetSystem().GetMemory();
-    const u8* const payload = memory.GetPointerForRange(cmd->data_address, cmd->length);
+    const u8* const payload = mem_get_pointer_for_range(&memory, cmd->data_address, cmd->length);
     if (payload)
       m_lib_usb_bt_adapter->SendBulkTransfer(cmd->endpoint, payload, cmd->length);
     delete cmd;
@@ -471,7 +471,7 @@ void BluetoothRealDevice::FakeVendorCommandReply(u16 opcode, USB::V0IntrMessage&
 
   assert(sizeof(payload) <= ctrl.length);
 
-  GetSystem().GetMemory().CopyToEmu(ctrl.data_address, &payload, sizeof(payload));
+  mem_copy_to_emu(&GetSystem().GetMemory(), ctrl.data_address, &payload, sizeof(payload));
   GetEmulationKernel().EnqueueIPCReply(ctrl.ios_request, s32(sizeof(payload)));
 }
 
@@ -482,8 +482,8 @@ void BluetoothRealDevice::FakeSyncButtonEvent(USB::V0IntrMessage& ctrl, const u8
 
   auto& memory = GetSystem().GetMemory();
 
-  memory.CopyToEmu(ctrl.data_address, &hci_event, sizeof(hci_event));
-  memory.CopyToEmu(ctrl.data_address + sizeof(hci_event), payload, size);
+  mem_copy_to_emu(&memory, ctrl.data_address, &hci_event, sizeof(hci_event));
+  mem_copy_to_emu(&memory, ctrl.data_address + sizeof(hci_event), payload, size);
   GetEmulationKernel().EnqueueIPCReply(ctrl.ios_request, s32(sizeof(hci_event) + size));
 }
 

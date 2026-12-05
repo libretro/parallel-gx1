@@ -380,7 +380,8 @@ void AXUCode::DownloadAndMixWithVolume(u32 addr, u16 vol_main, u16 vol_auxa, u16
   auto& memory = m_dsphle->GetSystem().GetMemory();
   for (u32 i = 0; i < 3; ++i)
   {
-    int* ptr = reinterpret_cast<int*>(memory.GetPointerForRange(addr, 3 * 5 * 32 * sizeof(int)));
+    int* ptr =
+        reinterpret_cast<int*>(mem_get_pointer_for_range(&memory, addr, 3 * 5 * 32 * sizeof(int)));
     // a buffer that is not in emulated memory is not mixed
     if (!ptr)
       continue;
@@ -405,12 +406,12 @@ static bool HasLpf(u32 crc)
 }
 
 // Read a PB from MRAM/ARAM
-void AXUCode::ReadPB(Memory::MemoryManager& memory, u32 addr, AXPB& pb)
+void AXUCode::ReadPB(memory_manager_t& memory, u32 addr, AXPB& pb)
 {
   if (HasLpf(m_crc))
   {
     u16* dst = (u16*)&pb;
-    memory.CopyFromEmuSwapped<u16>(dst, addr, sizeof(pb));
+    mem_copy_from_emu_swapped16(&memory, dst, addr, sizeof(pb));
   }
   else
   {
@@ -421,19 +422,19 @@ void AXUCode::ReadPB(Memory::MemoryManager& memory, u32 addr, AXPB& pb)
     constexpr size_t lpf_off = offsetof(AXPB, lpf);
     constexpr size_t lc_off = offsetof(AXPB, loop_counter);
 
-    memory.CopyFromEmuSwapped<u16>((u16*)dst, addr, lpf_off);
+    mem_copy_from_emu_swapped16(&memory, (u16*)dst, addr, lpf_off);
     memset(dst + lpf_off, 0, lc_off - lpf_off);
-    memory.CopyFromEmuSwapped<u16>((u16*)(dst + lc_off), addr + lpf_off, sizeof(pb) - lc_off);
+    mem_copy_from_emu_swapped16(&memory, (u16*)(dst + lc_off), addr + lpf_off, sizeof(pb) - lc_off);
   }
 }
 
 // Write a PB back to MRAM/ARAM
-void AXUCode::WritePB(Memory::MemoryManager& memory, u32 addr, const AXPB& pb)
+void AXUCode::WritePB(memory_manager_t& memory, u32 addr, const AXPB& pb)
 {
   if (HasLpf(m_crc))
   {
     const u16* src = (const u16*)&pb;
-    memory.CopyToEmuSwapped<u16>(addr, src, sizeof(pb));
+    mem_copy_to_emu_swapped16(&memory, addr, src, sizeof(pb));
   }
   else
   {
@@ -443,8 +444,9 @@ void AXUCode::WritePB(Memory::MemoryManager& memory, u32 addr, const AXPB& pb)
     constexpr size_t lpf_off = offsetof(AXPB, lpf);
     constexpr size_t lc_off = offsetof(AXPB, loop_counter);
 
-    memory.CopyToEmuSwapped<u16>(addr, (const u16*)src, lpf_off);
-    memory.CopyToEmuSwapped<u16>(addr + lpf_off, (const u16*)(src + lc_off), sizeof(pb) - lc_off);
+    mem_copy_to_emu_swapped16(&memory, addr, (const u16*)src, lpf_off);
+    mem_copy_to_emu_swapped16(&memory, addr + lpf_off, (const u16*)(src + lc_off),
+                              sizeof(pb) - lc_off);
   }
 }
 
@@ -510,16 +512,17 @@ void AXUCode::MixAUXSamples(int aux_id, u32 write_addr, u32 read_addr)
   {
     for (auto& buffer : buffers)
     {
-      memory.CopyToEmuSwapped(write_addr, buffer, 5 * 32 * sizeof(int));
+      mem_copy_to_emu_swapped32(&memory, write_addr, buffer, 5 * 32 * sizeof(int));
       write_addr += 5 * 32 * sizeof(int);
     }
   }
 
   // Then, we read the new temp from the CPU and add to our current
   // temp.
-  int* ptr = reinterpret_cast<int*>(memory.GetPointerForRange(
-      read_addr, sizeof(m_samples_main_left) + sizeof(m_samples_main_right) +
-                     sizeof(m_samples_main_surround)));
+  int* ptr = reinterpret_cast<int*>(mem_get_pointer_for_range(&memory, read_addr,
+                                                              sizeof(m_samples_main_left) +
+                                                                  sizeof(m_samples_main_right) +
+                                                                  sizeof(m_samples_main_surround)));
   // a buffer that is not in emulated memory is not mixed
   if (!ptr)
     return;
@@ -538,7 +541,7 @@ void AXUCode::UploadLRS(u32 dst_addr)
 
   for (const auto& samples : {m_samples_main_left, m_samples_main_right, m_samples_main_surround})
   {
-    memory.CopyToEmuSwapped(dst_addr, samples, 5 * 32 * sizeof(int));
+    mem_copy_to_emu_swapped32(&memory, dst_addr, samples, 5 * 32 * sizeof(int));
     dst_addr += 5 * 32 * sizeof(int);
   }
 }
@@ -546,7 +549,8 @@ void AXUCode::UploadLRS(u32 dst_addr)
 void AXUCode::SetMainLR(u32 src_addr)
 {
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  int* ptr = reinterpret_cast<int*>(memory.GetPointerForRange(src_addr, 5 * 32 * sizeof(int)));
+  int* ptr =
+      reinterpret_cast<int*>(mem_get_pointer_for_range(&memory, src_addr, 5 * 32 * sizeof(int)));
   // a buffer that is not in emulated memory is not mixed
   if (!ptr)
     return;
@@ -600,7 +604,7 @@ void AXUCode::RunCompressor(u16 threshold, u16 release_frames, u32 table_addr, u
   // apply the selected ramp
   auto& memory = m_dsphle->GetSystem().GetMemory();
   u16* ramp = reinterpret_cast<u16*>(
-      memory.GetPointerForRange(table_addr + table_offset, 32 * millis * sizeof(u16)));
+      mem_get_pointer_for_range(&memory, table_addr + table_offset, 32 * millis * sizeof(u16)));
   // a buffer that is not in emulated memory is not mixed
   if (!ramp)
     return;
@@ -615,7 +619,7 @@ void AXUCode::RunCompressor(u16 threshold, u16 release_frames, u32 table_addr, u
 void AXUCode::OutputSamples(u32 lr_addr, u32 surround_addr)
 {
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  memory.CopyToEmuSwapped(surround_addr, m_samples_main_surround, 5 * 32 * sizeof(int));
+  mem_copy_to_emu_swapped32(&memory, surround_addr, m_samples_main_surround, 5 * 32 * sizeof(int));
 
   // 32 samples per ms, 5 ms, 2 channels
   short buffer[5 * 32 * 2];
@@ -630,21 +634,22 @@ void AXUCode::OutputSamples(u32 lr_addr, u32 surround_addr)
     buffer[2 * i + 1] = Common::swap16(left);
   }
 
-  memory.CopyToEmu(lr_addr, buffer, sizeof(buffer));
+  mem_copy_to_emu(&memory, lr_addr, buffer, sizeof(buffer));
 }
 
 void AXUCode::MixAUXBLR(u32 ul_addr, u32 dl_addr)
 {
   // Upload AUXB L/R
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  memory.CopyToEmuSwapped(ul_addr, m_samples_auxB_left, sizeof(m_samples_auxB_left));
-  memory.CopyToEmuSwapped(ul_addr + sizeof(m_samples_auxB_left), m_samples_auxB_right,
-                          sizeof(m_samples_auxB_right));
+  mem_copy_to_emu_swapped32(&memory, ul_addr, m_samples_auxB_left, sizeof(m_samples_auxB_left));
+  mem_copy_to_emu_swapped32(&memory, ul_addr + sizeof(m_samples_auxB_left), m_samples_auxB_right,
+                            sizeof(m_samples_auxB_right));
 
   // Mix AUXB L/R to MAIN L/R, and replace AUXB L/R: the right one goes in inverted (the microcode
   // negates it before the add), as for the surround a Dolby Pro Logic II decoder takes from the
   // difference of the two
-  int* ptr = reinterpret_cast<int*>(memory.GetPointerForRange(dl_addr, 2 * 5 * 32 * sizeof(int)));
+  int* ptr =
+      reinterpret_cast<int*>(mem_get_pointer_for_range(&memory, dl_addr, 2 * 5 * 32 * sizeof(int)));
   // a buffer that is not in emulated memory is not mixed
   if (!ptr)
     return;
@@ -665,7 +670,8 @@ void AXUCode::MixAUXBLR(u32 ul_addr, u32 dl_addr)
 void AXUCode::SetOppositeLR(u32 src_addr)
 {
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  int* ptr = reinterpret_cast<int*>(memory.GetPointerForRange(src_addr, 5 * 32 * sizeof(int)));
+  int* ptr =
+      reinterpret_cast<int*>(mem_get_pointer_for_range(&memory, src_addr, 5 * 32 * sizeof(int)));
   // a buffer that is not in emulated memory is not mixed
   if (!ptr)
     return;
@@ -683,14 +689,15 @@ void AXUCode::SendAUXAndMix(u32 auxa_lrs_up, u32 auxb_s_up, u32 main_l_dl, u32 m
 {
   // Upload AUXA LRS
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  memory.CopyToEmuSwapped(auxa_lrs_up, m_samples_auxA_left, 32 * 5 * sizeof(int));
-  memory.CopyToEmuSwapped(auxa_lrs_up + 32 * 5 * sizeof(int), m_samples_auxA_right,
-                          32 * 5 * sizeof(int));
-  memory.CopyToEmuSwapped(auxa_lrs_up + 2 * 32 * 5 * sizeof(int), m_samples_auxA_surround,
-                          32 * 5 * sizeof(int));
+  mem_copy_to_emu_swapped32(&memory, auxa_lrs_up, m_samples_auxA_left, 32 * 5 * sizeof(int));
+  mem_copy_to_emu_swapped32(&memory, auxa_lrs_up + 32 * 5 * sizeof(int), m_samples_auxA_right,
+                            32 * 5 * sizeof(int));
+  mem_copy_to_emu_swapped32(&memory, auxa_lrs_up + 2 * 32 * 5 * sizeof(int),
+                            m_samples_auxA_surround, 32 * 5 * sizeof(int));
 
   // Upload AUXB S
-  memory.CopyToEmuSwapped(auxb_s_up, m_samples_auxB_surround, sizeof(m_samples_auxB_surround));
+  mem_copy_to_emu_swapped32(&memory, auxb_s_up, m_samples_auxB_surround,
+                            sizeof(m_samples_auxB_surround));
 
   // Download buffers and addresses
   int* const dl_buffers[4] = {
@@ -709,8 +716,8 @@ void AXUCode::SendAUXAndMix(u32 auxa_lrs_up, u32 auxb_s_up, u32 main_l_dl, u32 m
   // Download and mix
   for (size_t i = 0; i < 4; ++i)
   {
-    const int* dl_src =
-        reinterpret_cast<int*>(memory.GetPointerForRange(dl_addrs[i], 32 * 5 * sizeof(int)));
+    const int* dl_src = reinterpret_cast<int*>(
+        mem_get_pointer_for_range(&memory, dl_addrs[i], 32 * 5 * sizeof(int)));
     // a buffer that is not in emulated memory is not mixed
     if (!dl_src)
       continue;
@@ -801,7 +808,7 @@ void AXUCode::CopyCmdList(u32 addr, u16 size)
   }
 
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  memory.CopyFromEmuSwapped(m_cmdlist, addr, size * sizeof(u16));
+  mem_copy_from_emu_swapped16(&memory, m_cmdlist, addr, size * sizeof(u16));
 }
 
 void AXUCode::Update()

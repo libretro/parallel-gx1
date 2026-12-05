@@ -63,8 +63,8 @@ IPCReply ESDevice::OpenContent(u32 uid, const IOCtlVRequest& request)
 
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
-    const u32 content_index = memory.Read_U32(request.in_vectors[2].address);
+    const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
+    const u32 content_index = mem_read_u32(&memory, request.in_vectors[2].address);
     // TODO: check the ticket view, check permissions.
 
     const auto tmd = m_core.FindInstalledTMD(title_id, ticks);
@@ -83,7 +83,7 @@ IPCReply ESDevice::OpenActiveTitleContent(u32 caller_uid, const IOCtlVRequest& r
 
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    const u32 content_index = memory.Read_U32(request.in_vectors[0].address);
+    const u32 content_index = mem_read_u32(&memory, request.in_vectors[0].address);
 
     if (!m_core.m_title_context.active)
       return ES_EINVAL;
@@ -120,12 +120,13 @@ IPCReply ESDevice::ReadContent(u32 uid, const IOCtlVRequest& request)
 
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    const u32 cfd = memory.Read_U32(request.in_vectors[0].address);
+    const u32 cfd = mem_read_u32(&memory, request.in_vectors[0].address);
     const u32 size = request.io_vectors[0].size;
     const u32 addr = request.io_vectors[0].address;
 
     INFO_LOG(IOS_ES, "ReadContent(uid=%#x, cfd=%u, size=%u, addr=%08x)", uid, cfd, size, addr);
-    return m_core.ReadContent(cfd, memory.GetPointerForRange(addr, size), size, uid, ticks);
+    return m_core.ReadContent(cfd, mem_get_pointer_for_range(&memory, addr, size), size, uid,
+                              ticks);
   });
 }
 
@@ -154,7 +155,7 @@ IPCReply ESDevice::CloseContent(u32 uid, const IOCtlVRequest& request)
 
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    const u32 cfd = memory.Read_U32(request.in_vectors[0].address);
+    const u32 cfd = mem_read_u32(&memory, request.in_vectors[0].address);
     return m_core.CloseContent(cfd, uid, ticks);
   });
 }
@@ -181,9 +182,9 @@ IPCReply ESDevice::SeekContent(u32 uid, const IOCtlVRequest& request)
 
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    const u32 cfd = memory.Read_U32(request.in_vectors[0].address);
-    const u32 offset = memory.Read_U32(request.in_vectors[1].address);
-    const auto mode = static_cast<SeekMode>(memory.Read_U32(request.in_vectors[2].address));
+    const u32 cfd = mem_read_u32(&memory, request.in_vectors[0].address);
+    const u32 offset = mem_read_u32(&memory, request.in_vectors[1].address);
+    const auto mode = static_cast<SeekMode>(mem_read_u32(&memory, request.in_vectors[2].address));
 
     return m_core.SeekContent(cfd, offset, mode, uid, ticks);
   });

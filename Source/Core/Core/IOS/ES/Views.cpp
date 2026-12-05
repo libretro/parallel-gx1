@@ -43,7 +43,7 @@ IPCReply ESDevice::GetTicketViewCount(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u64 TitleID = memory.Read_U64(request.in_vectors[0].address);
+  const u64 TitleID = mem_read_u64(&memory, request.in_vectors[0].address);
 
   const ES::TicketReader ticket = m_core.FindSignedTicket(TitleID);
   u32 view_count = ticket.IsValid() ? static_cast<u32>(ticket.GetNumberOfTickets()) : 0;
@@ -73,7 +73,7 @@ IPCReply ESDevice::GetTicketViewCount(const IOCtlVRequest& request)
   INFO_LOG(IOS_ES, "IOCTL_ES_GETVIEWCNT for titleID: %016" PRIx64 " (View Count = %u)",
            (u64)TitleID, view_count);
 
-  memory.Write_U32(view_count, request.io_vectors[0].address);
+  mem_write_u32(&memory, view_count, request.io_vectors[0].address);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -85,8 +85,8 @@ IPCReply ESDevice::GetTicketViews(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u64 TitleID = memory.Read_U64(request.in_vectors[0].address);
-  const u32 maxViews = memory.Read_U32(request.in_vectors[1].address);
+  const u64 TitleID = mem_read_u64(&memory, request.in_vectors[0].address);
+  const u32 maxViews = mem_read_u32(&memory, request.in_vectors[1].address);
 
   const ES::TicketReader ticket = m_core.FindSignedTicket(TitleID);
 
@@ -99,7 +99,7 @@ IPCReply ESDevice::GetTicketViews(const IOCtlVRequest& request)
     const u32 ticket_count = static_cast<u32>(ticket.GetNumberOfTickets());
     u32 number_of_views = maxViews < ticket_count ? maxViews : ticket_count;
     // written straight into guest memory
-    u8* const views = memory.GetPointerForRange(request.io_vectors[0].address,
+    u8* const views = mem_get_pointer_for_range(&memory, request.io_vectors[0].address,
                                                 number_of_views * sizeof(ES::TicketView));
     if (views)
     {
@@ -109,7 +109,7 @@ IPCReply ESDevice::GetTicketViews(const IOCtlVRequest& request)
   }
   else if (ShouldReturnFakeViewsForIOSes(TitleID, m_core.m_title_context))
   {
-    memory.Memset(request.io_vectors[0].address, 0, sizeof(ES::TicketView));
+    mem_memset(&memory, request.io_vectors[0].address, 0, sizeof(ES::TicketView));
     WARN_LOG(IOS_ES, "GetViews: Faking IOS title %016" PRIx64 " being present", (u64)TitleID);
   }
 
@@ -187,12 +187,13 @@ IPCReply ESDevice::GetV0TicketFromView(const IOCtlVRequest& request)
   auto& memory = system.GetMemory();
   // a buffer for the ticket that is not in emulated memory, which the core would take for a
   // request for its size
-  u8* const ticket = memory.GetPointerForRange(request.io_vectors[0].address, sizeof(ES::Ticket));
+  u8* const ticket =
+      mem_get_pointer_for_range(&memory, request.io_vectors[0].address, sizeof(ES::Ticket));
   if (!ticket)
     return IPCReply(ES_EINVAL);
   return IPCReply(m_core.GetTicketFromView(
-      memory.GetPointerForRange(request.in_vectors[0].address, sizeof(ES::TicketView)), ticket,
-      nullptr, 0));
+      mem_get_pointer_for_range(&memory, request.in_vectors[0].address, sizeof(ES::TicketView)),
+      ticket, nullptr, 0));
 }
 
 IPCReply ESDevice::GetTicketSizeFromView(const IOCtlVRequest& request)
@@ -208,9 +209,9 @@ IPCReply ESDevice::GetTicketSizeFromView(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
   const ReturnCode ret = m_core.GetTicketFromView(
-      memory.GetPointerForRange(request.in_vectors[0].address, sizeof(ES::TicketView)), nullptr,
-      &ticket_size, ANY_TICKET_VERSION);
-  memory.Write_U32(ticket_size, request.io_vectors[0].address);
+      mem_get_pointer_for_range(&memory, request.in_vectors[0].address, sizeof(ES::TicketView)),
+      nullptr, &ticket_size, ANY_TICKET_VERSION);
+  mem_write_u32(&memory, ticket_size, request.io_vectors[0].address);
   return IPCReply(ret);
 }
 
@@ -226,18 +227,18 @@ IPCReply ESDevice::GetTicketFromView(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  u32 ticket_size = memory.Read_U32(request.in_vectors[1].address);
+  u32 ticket_size = mem_read_u32(&memory, request.in_vectors[1].address);
   if (ticket_size != request.io_vectors[0].size)
     return IPCReply(ES_EINVAL);
 
   // a buffer for the ticket that is not in emulated memory, which the core would take for a
   // request for its size
-  u8* const ticket = memory.GetPointerForRange(request.io_vectors[0].address, ticket_size);
+  u8* const ticket = mem_get_pointer_for_range(&memory, request.io_vectors[0].address, ticket_size);
   if (!ticket)
     return IPCReply(ES_EINVAL);
   return IPCReply(m_core.GetTicketFromView(
-      memory.GetPointerForRange(request.in_vectors[0].address, sizeof(ES::TicketView)), ticket,
-      &ticket_size, ANY_TICKET_VERSION));
+      mem_get_pointer_for_range(&memory, request.in_vectors[0].address, sizeof(ES::TicketView)),
+      ticket, &ticket_size, ANY_TICKET_VERSION));
 }
 
 IPCReply ESDevice::GetTMDViewSize(const IOCtlVRequest& request)
@@ -248,14 +249,14 @@ IPCReply ESDevice::GetTMDViewSize(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u64 TitleID = memory.Read_U64(request.in_vectors[0].address);
+  const u64 TitleID = mem_read_u64(&memory, request.in_vectors[0].address);
   const ES::TMDReader tmd = m_core.FindInstalledTMD(TitleID);
 
   if (!tmd.IsValid())
     return IPCReply(FS_ENOENT);
 
   const u32 view_size = static_cast<u32>(tmd.GetRawViewSize());
-  memory.Write_U32(view_size, request.io_vectors[0].address);
+  mem_write_u32(&memory, view_size, request.io_vectors[0].address);
 
   INFO_LOG(IOS_ES, "GetTMDViewSize: %u bytes for title %016" PRIx64, view_size, (u64)TitleID);
   return IPCReply(IPC_SUCCESS);
@@ -269,12 +270,12 @@ IPCReply ESDevice::GetTMDViews(const IOCtlVRequest& request)
   if (!request.HasNumberOfValidVectors(2, 1) ||
       request.in_vectors[0].size != sizeof(ES::TMDHeader::title_id) ||
       request.in_vectors[1].size != sizeof(u32) ||
-      memory.Read_U32(request.in_vectors[1].address) != request.io_vectors[0].size)
+      mem_read_u32(&memory, request.in_vectors[1].address) != request.io_vectors[0].size)
   {
     return IPCReply(ES_EINVAL);
   }
 
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
   const ES::TMDReader tmd = m_core.FindInstalledTMD(title_id);
 
   if (!tmd.IsValid())
@@ -285,7 +286,7 @@ IPCReply ESDevice::GetTMDViews(const IOCtlVRequest& request)
     return IPCReply(ES_EINVAL);
 
   // written straight into guest memory
-  u8* const view = memory.GetPointerForRange(request.io_vectors[0].address, view_size);
+  u8* const view = mem_get_pointer_for_range(&memory, request.io_vectors[0].address, view_size);
   if (!view)
     return IPCReply(ES_EINVAL);
   tmd.GetRawView(view);
@@ -319,7 +320,8 @@ IPCReply ESDevice::DIGetTMDViewSize(const IOCtlVRequest& request)
     ES::TMDReader tmd;
     u8* const tmd_bytes = tmd.ResizeBytes(request.in_vectors[0].size);
     if (tmd_bytes)
-      memory.CopyFromEmu(tmd_bytes, request.in_vectors[0].address, request.in_vectors[0].size);
+      mem_copy_from_emu(&memory, tmd_bytes, request.in_vectors[0].address,
+                        request.in_vectors[0].size);
 
     // Yes, this returns -1017, not ES_INVALID_TMD.
     // IOS simply checks whether the TMD has all required content entries.
@@ -337,7 +339,7 @@ IPCReply ESDevice::DIGetTMDViewSize(const IOCtlVRequest& request)
     tmd_view_size = m_core.m_title_context.tmd.GetRawViewSize();
   }
 
-  memory.Write_U32(static_cast<u32>(tmd_view_size), request.io_vectors[0].address);
+  mem_write_u32(&memory, static_cast<u32>(tmd_view_size), request.io_vectors[0].address);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -355,7 +357,7 @@ IPCReply ESDevice::DIGetTMDView(const IOCtlVRequest& request)
 
   // Check whether the TMD view size is consistent.
   if (request.in_vectors[1].size != sizeof(u32) ||
-      memory.Read_U32(request.in_vectors[1].address) != request.io_vectors[0].size)
+      mem_read_u32(&memory, request.in_vectors[1].address) != request.io_vectors[0].size)
   {
     return IPCReply(ES_EINVAL);
   }
@@ -369,7 +371,8 @@ IPCReply ESDevice::DIGetTMDView(const IOCtlVRequest& request)
     // read into the reader straight from guest memory
     u8* const tmd_bytes = passed_tmd.ResizeBytes(request.in_vectors[0].size);
     if (tmd_bytes)
-      memory.CopyFromEmu(tmd_bytes, request.in_vectors[0].address, request.in_vectors[0].size);
+      mem_copy_from_emu(&memory, tmd_bytes, request.in_vectors[0].address,
+                        request.in_vectors[0].size);
 
     if (!passed_tmd.IsValid())
       return IPCReply(ES_EINVAL);
@@ -388,7 +391,7 @@ IPCReply ESDevice::DIGetTMDView(const IOCtlVRequest& request)
     return IPCReply(ES_EINVAL);
 
   // written straight into guest memory
-  u8* const view = memory.GetPointerForRange(request.io_vectors[0].address, view_size);
+  u8* const view = mem_get_pointer_for_range(&memory, request.io_vectors[0].address, view_size);
   if (!view)
     return IPCReply(ES_EINVAL);
   tmd->GetRawView(view);
@@ -413,7 +416,8 @@ IPCReply ESDevice::DIGetTicketView(const IOCtlVRequest& request)
   auto& memory = system.GetMemory();
 
   // written straight into guest memory
-  u8* const view = memory.GetPointerForRange(request.io_vectors[0].address, sizeof(ES::TicketView));
+  u8* const view =
+      mem_get_pointer_for_range(&memory, request.io_vectors[0].address, sizeof(ES::TicketView));
   if (!view)
     return IPCReply(ES_EINVAL);
 
@@ -430,7 +434,7 @@ IPCReply ESDevice::DIGetTicketView(const IOCtlVRequest& request)
   {
     // the ticket view is made from the guest's ticket where it lies
     const u8* const ticket_bytes =
-        memory.GetPointerForRange(request.in_vectors[0].address, sizeof(ES::Ticket));
+        mem_get_pointer_for_range(&memory, request.in_vectors[0].address, sizeof(ES::Ticket));
     if (!ticket_bytes)
       return IPCReply(ES_EINVAL);
     ES::TicketReader::GetRawTicketView(ticket_bytes, 0, view);
@@ -451,7 +455,7 @@ IPCReply ESDevice::DIGetTMDSize(const IOCtlVRequest& request)
   auto& memory = system.GetMemory();
   size_t tmd_size;
   m_core.m_title_context.tmd.GetBytes(&tmd_size);
-  memory.Write_U32(static_cast<u32>(tmd_size), request.io_vectors[0].address);
+  mem_write_u32(&memory, static_cast<u32>(tmd_size), request.io_vectors[0].address);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -463,7 +467,7 @@ IPCReply ESDevice::DIGetTMD(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 tmd_size = memory.Read_U32(request.in_vectors[0].address);
+  const u32 tmd_size = mem_read_u32(&memory, request.in_vectors[0].address);
   if (tmd_size != request.io_vectors[0].size)
     return IPCReply(ES_EINVAL);
 
@@ -476,7 +480,7 @@ IPCReply ESDevice::DIGetTMD(const IOCtlVRequest& request)
   if (static_cast<u32>(tmd_bytes_size) > tmd_size)
     return IPCReply(ES_EINVAL);
 
-  memory.CopyToEmu(request.io_vectors[0].address, tmd_bytes, tmd_bytes_size);
+  mem_copy_to_emu(&memory, request.io_vectors[0].address, tmd_bytes, tmd_bytes_size);
   return IPCReply(IPC_SUCCESS);
 }
 }  // namespace IOS::HLE

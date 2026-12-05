@@ -50,13 +50,13 @@ void WiiNetConfig::ResetConfig(FS::FileSystem* fs)
   WriteConfig(fs);
 }
 
-void WiiNetConfig::WriteToMem(Memory::MemoryManager& memory, const u32 address) const
+void WiiNetConfig::WriteToMem(memory_manager_t& memory, const u32 address) const
 {
-  memory.CopyToEmu(address, &m_data, sizeof(m_data));
+  mem_copy_to_emu(&memory, address, &m_data, sizeof(m_data));
 }
 
-void WiiNetConfig::ReadFromMem(const Memory::MemoryManager& memory, const u32 address)
+void WiiNetConfig::ReadFromMem(const memory_manager_t& memory, const u32 address)
 {
-  memory.CopyFromEmu(&m_data, address, sizeof(m_data));
+  mem_copy_from_emu(&memory, &m_data, address, sizeof(m_data));
 }
 }  // namespace IOS::HLE::Net

@@ -153,7 +153,7 @@ void PatchFixedFunctions(Core::System& system)
   {
     Patch(system, 0x80001800, "HBReload");
     auto& memory = system.GetMemory();
-    memory.CopyToEmu(0x00001804, "STUBHAXX", 8);
+    mem_copy_to_emu(&memory, 0x00001804, "STUBHAXX", 8);
   }
 
   // Not part of the binary itself, but either we or Gecko OS might insert

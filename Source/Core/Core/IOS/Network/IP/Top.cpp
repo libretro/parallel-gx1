@@ -603,9 +603,9 @@ IPCReply NetIPTopDevice::HandleSocketRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 af = memory.Read_U32(request.buffer_in);
-  const u32 type = memory.Read_U32(request.buffer_in + 4);
-  const u32 prot = memory.Read_U32(request.buffer_in + 8);
+  const u32 af = mem_read_u32(&memory, request.buffer_in);
+  const u32 type = mem_read_u32(&memory, request.buffer_in + 4);
+  const u32 prot = mem_read_u32(&memory, request.buffer_in + 8);
 
   const s32 return_value = GetEmulationKernel().GetSocketManager()->NewSocket(af, type, prot);
   INFO_LOG(IOS_NET,
@@ -622,7 +622,7 @@ IPCReply NetIPTopDevice::HandleICMPSocketRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 pf = memory.Read_U32(request.buffer_in);
+  const u32 pf = mem_read_u32(&memory, request.buffer_in);
 
   const s32 return_value =
       GetEmulationKernel().GetSocketManager()->NewSocket(pf, SOCK_RAW, IPPROTO_ICMP);
@@ -635,7 +635,7 @@ IPCReply NetIPTopDevice::HandleCloseRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 fd = memory.Read_U32(request.buffer_in);
+  const u32 fd = mem_read_u32(&memory, request.buffer_in);
   const s32 return_value = GetEmulationKernel().GetSocketManager()->DeleteSocket(fd);
   const char* const close_fn =
       request.request == IOCTL_SO_ICMPCLOSE ? "IOCTL_SO_ICMPCLOSE" : "IOCTL_SO_CLOSE";
@@ -650,7 +650,7 @@ IPCReply NetIPTopDevice::HandleDoSockRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 fd = memory.Read_U32(request.buffer_in);
+  const u32 fd = mem_read_u32(&memory, request.buffer_in);
   GetEmulationKernel().GetSocketManager()->DoSock(fd, request,
                                                   static_cast<NET_IOCTL>(request.request));
   return IPCReply::None();
@@ -668,8 +668,8 @@ IPCReply NetIPTopDevice::HandleShutdownRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 fd = memory.Read_U32(request.buffer_in);
-  const u32 how = memory.Read_U32(request.buffer_in + 4);
+  const u32 fd = mem_read_u32(&memory, request.buffer_in);
+  const u32 how = mem_read_u32(&memory, request.buffer_in + 4);
   const s32 return_value = GetEmulationKernel().GetSocketManager()->ShutdownSocket(fd, how);
 
   INFO_LOG(IOS_NET, "IOCTL_SO_SHUTDOWN(fd=%u, how=%u) = %d", fd, how, return_value);
@@ -681,8 +681,8 @@ IPCReply NetIPTopDevice::HandleListenRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  u32 fd = memory.Read_U32(request.buffer_in);
-  u32 BACKLOG = memory.Read_U32(request.buffer_in + 0x04);
+  u32 fd = mem_read_u32(&memory, request.buffer_in);
+  u32 BACKLOG = mem_read_u32(&memory, request.buffer_in + 0x04);
   auto socket_manager = GetEmulationKernel().GetSocketManager();
   u32 ret = listen(socket_manager->GetHostSocket(fd), BACKLOG);
 
@@ -695,9 +695,9 @@ IPCReply NetIPTopDevice::HandleGetSockOptRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  u32 fd = memory.Read_U32(request.buffer_out);
-  u32 level = memory.Read_U32(request.buffer_out + 4);
-  u32 optname = memory.Read_U32(request.buffer_out + 8);
+  u32 fd = mem_read_u32(&memory, request.buffer_out);
+  u32 level = mem_read_u32(&memory, request.buffer_out + 4);
+  u32 optname = mem_read_u32(&memory, request.buffer_out + 8);
 
   request.Log(GetDeviceName(), Common::Log::LogType::IOS_WC24);
 
@@ -713,15 +713,15 @@ IPCReply NetIPTopDevice::HandleGetSockOptRequest(const IOCtlRequest& request)
                        (socklen_t*)&optlen);
   const s32 return_value = socket_manager->GetNetErrorCode(ret, "SO_GETSOCKOPT", false);
 
-  memory.Write_U32(optlen, request.buffer_out + 0xC);
-  memory.CopyToEmu(request.buffer_out + 0x10, optval, optlen);
+  mem_write_u32(&memory, optlen, request.buffer_out + 0xC);
+  mem_copy_to_emu(&memory, request.buffer_out + 0x10, optval, optlen);
 
   if (optname == SO_ERROR)
   {
     s32 last_error = socket_manager->GetLastNetError();
 
-    memory.Write_U32(sizeof(s32), request.buffer_out + 0xC);
-    memory.Write_U32(last_error, request.buffer_out + 0x10);
+    mem_write_u32(&memory, sizeof(s32), request.buffer_out + 0xC);
+    mem_write_u32(&memory, last_error, request.buffer_out + 0x10);
   }
 
   return IPCReply(return_value);
@@ -732,13 +732,13 @@ IPCReply NetIPTopDevice::HandleSetSockOptRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 fd = memory.Read_U32(request.buffer_in);
-  const u32 level = memory.Read_U32(request.buffer_in + 4);
-  const u32 optname = memory.Read_U32(request.buffer_in + 8);
-  u32 optlen = memory.Read_U32(request.buffer_in + 0xc);
+  const u32 fd = mem_read_u32(&memory, request.buffer_in);
+  const u32 level = mem_read_u32(&memory, request.buffer_in + 4);
+  const u32 optname = mem_read_u32(&memory, request.buffer_in + 8);
+  u32 optlen = mem_read_u32(&memory, request.buffer_in + 0xc);
   u8 optval[20];
   optlen = std::min(optlen, (u32)sizeof(optval));
-  memory.CopyFromEmu(optval, request.buffer_in + 0x10, optlen);
+  mem_copy_from_emu(&memory, optval, request.buffer_in + 0x10, optlen);
 
   INFO_LOG(IOS_NET,
            "IOCTL_SO_SETSOCKOPT(%08x, %08x, %08x, %08x) "
@@ -773,7 +773,7 @@ IPCReply NetIPTopDevice::HandleGetSockNameRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  u32 fd = memory.Read_U32(request.buffer_in);
+  u32 fd = mem_read_u32(&memory, request.buffer_in);
 
   request.Log(GetDeviceName(), Common::Log::LogType::IOS_WC24);
 
@@ -786,13 +786,13 @@ IPCReply NetIPTopDevice::HandleGetSockNameRequest(const IOCtlRequest& request)
     WARN_LOG(IOS_NET, "IOCTL_SO_GETSOCKNAME output buffer is too small. Truncating");
 
   if (request.buffer_out_size > 0)
-    memory.Write_U8(request.buffer_out_size, request.buffer_out);
+    mem_write_u8(&memory, request.buffer_out_size, request.buffer_out);
   if (request.buffer_out_size > 1)
-    memory.Write_U8(sa.sa_family & 0xFF, request.buffer_out + 1);
+    mem_write_u8(&memory, sa.sa_family & 0xFF, request.buffer_out + 1);
   if (request.buffer_out_size > 2)
   {
-    memory.CopyToEmu(request.buffer_out + 2, &sa.sa_data,
-                     std::min<size_t>(sizeof(sa.sa_data), request.buffer_out_size - 2));
+    mem_copy_to_emu(&memory, request.buffer_out + 2, &sa.sa_data,
+                    std::min<size_t>(sizeof(sa.sa_data), request.buffer_out_size - 2));
   }
 
   return IPCReply(ret);
@@ -803,7 +803,7 @@ IPCReply NetIPTopDevice::HandleGetPeerNameRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  u32 fd = memory.Read_U32(request.buffer_in);
+  u32 fd = mem_read_u32(&memory, request.buffer_in);
 
   sockaddr sa{};
   socklen_t sa_len = sizeof(sa);
@@ -814,13 +814,13 @@ IPCReply NetIPTopDevice::HandleGetPeerNameRequest(const IOCtlRequest& request)
     WARN_LOG(IOS_NET, "IOCTL_SO_GETPEERNAME output buffer is too small. Truncating");
 
   if (request.buffer_out_size > 0)
-    memory.Write_U8(request.buffer_out_size, request.buffer_out);
+    mem_write_u8(&memory, request.buffer_out_size, request.buffer_out);
   if (request.buffer_out_size > 1)
-    memory.Write_U8(AF_INET, request.buffer_out + 1);
+    mem_write_u8(&memory, AF_INET, request.buffer_out + 1);
   if (request.buffer_out_size > 2)
   {
-    memory.CopyToEmu(request.buffer_out + 2, &sa.sa_data,
-                     std::min<size_t>(sizeof(sa.sa_data), request.buffer_out_size - 2));
+    mem_copy_to_emu(&memory, request.buffer_out + 2, &sa.sa_data,
+                    std::min<size_t>(sizeof(sa.sa_data), request.buffer_out_size - 2));
   }
 
   INFO_LOG(IOS_NET, "IOCTL_SO_GETPEERNAME(%x)", fd);
@@ -842,7 +842,7 @@ IPCReply NetIPTopDevice::HandleInetAToNRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const std::string hostname = memory.GetString(request.buffer_in);
+  const std::string hostname = mem_get_string(&memory, request.buffer_in, 0);
   hostent* remoteHost = gethostbyname(hostname.c_str());
 
   if (remoteHost == nullptr || remoteHost->h_addr_list == nullptr ||
@@ -858,7 +858,7 @@ IPCReply NetIPTopDevice::HandleInetAToNRequest(const IOCtlRequest& request)
   }
 
   const auto ip = Common::swap32(reinterpret_cast<u8*>(remoteHost->h_addr_list[0]));
-  memory.Write_U32(ip, request.buffer_out);
+  mem_write_u32(&memory, ip, request.buffer_out);
 
   INFO_LOG(IOS_NET,
            "IOCTL_SO_INETATON = 0 "
@@ -874,14 +874,14 @@ IPCReply NetIPTopDevice::HandleInetPToNRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const std::string address = memory.GetString(request.buffer_in);
+  const std::string address = mem_get_string(&memory, request.buffer_in, 0);
   INFO_LOG(IOS_NET, "IOCTL_SO_INETPTON (Translating: %s)", address.c_str());
 
   u32 result;
   if (!inet_pton(address.c_str(), &result))
     return IPCReply(0);
 
-  memory.CopyToEmu(request.buffer_out + 4, &result, sizeof(u32));
+  mem_copy_to_emu(&memory, request.buffer_out + 4, &result, sizeof(u32));
   return IPCReply(1);
 }
 
@@ -890,17 +890,18 @@ IPCReply NetIPTopDevice::HandleInetNToPRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  // u32 af = memory.Read_U32(BufferIn);
-  // u32 validAddress = memory.Read_U32(request.buffer_in + 4);
-  // u32 src = memory.Read_U32(request.buffer_in + 8);
+  // u32 af = mem_read_u32(&memory, BufferIn);
+  // u32 validAddress = mem_read_u32(&memory, request.buffer_in + 4);
+  // u32 src = mem_read_u32(&memory, request.buffer_in + 8);
 
   char ip_s[16]{};
-  snprintf(ip_s, sizeof(ip_s), "%u.%u.%u.%u", memory.Read_U8(request.buffer_in + 8),
-           memory.Read_U8(request.buffer_in + 8 + 1), memory.Read_U8(request.buffer_in + 8 + 2),
-           memory.Read_U8(request.buffer_in + 8 + 3));
+  snprintf(ip_s, sizeof(ip_s), "%u.%u.%u.%u", mem_read_u8(&memory, request.buffer_in + 8),
+           mem_read_u8(&memory, request.buffer_in + 8 + 1),
+           mem_read_u8(&memory, request.buffer_in + 8 + 2),
+           mem_read_u8(&memory, request.buffer_in + 8 + 3));
 
   INFO_LOG(IOS_NET, "IOCTL_SO_INETNTOP %s", ip_s);
-  memory.CopyToEmu(request.buffer_out, reinterpret_cast<u8*>(ip_s), std::strlen(ip_s));
+  mem_copy_to_emu(&memory, request.buffer_out, reinterpret_cast<u8*>(ip_s), std::strlen(ip_s));
   return IPCReply(0);
 }
 
@@ -915,7 +916,7 @@ IPCReply NetIPTopDevice::HandlePollRequest(const IOCtlRequest& request)
   auto& memory = system.GetMemory();
 
   // Negative timeout indicates wait forever
-  const s64 timeout = static_cast<s64>(memory.Read_U64(request.buffer_in));
+  const s64 timeout = static_cast<s64>(mem_read_u64(&memory, request.buffer_in));
 
   const u32 nfds = request.buffer_out_size / 0xc;
   if (nfds == 0 || nfds > WII_SOCKET_FD_MAX)
@@ -933,9 +934,9 @@ IPCReply NetIPTopDevice::HandlePollRequest(const IOCtlRequest& request)
 
   for (u32 i = 0; i < nfds; ++i)
   {
-    const s32 wii_fd = memory.Read_U32(request.buffer_out + 0xc * i);
+    const s32 wii_fd = mem_read_u32(&memory, request.buffer_out + 0xc * i);
     ufds[i].fd = sm->GetHostSocket(wii_fd);                                // fd
-    const int events = memory.Read_U32(request.buffer_out + 0xc * i + 4);  // events
+    const int events = mem_read_u32(&memory, request.buffer_out + 0xc * i + 4);  // events
     ufds[i].revents = 0;
 
     // Translate Wii to native events
@@ -967,7 +968,7 @@ IPCReply NetIPTopDevice::HandleGetHostByNameRequest(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const std::string hostname = memory.GetString(request.buffer_in);
+  const std::string hostname = mem_get_string(&memory, request.buffer_in, 0);
   hostent* remoteHost = gethostbyname(hostname.c_str());
 
   INFO_LOG(IOS_NET,
@@ -1002,8 +1003,9 @@ IPCReply NetIPTopDevice::HandleGetHostByNameRequest(const IOCtlRequest& request)
     ERROR_LOG(IOS_NET, "Hostname too long in IOCTL_SO_GETHOSTBYNAME");
     return IPCReply(-1);
   }
-  memory.CopyToEmu(request.buffer_out + GETHOSTBYNAME_STRUCT_SIZE, remoteHost->h_name, name_length);
-  memory.Write_U32(request.buffer_out + GETHOSTBYNAME_STRUCT_SIZE, request.buffer_out);
+  mem_copy_to_emu(&memory, request.buffer_out + GETHOSTBYNAME_STRUCT_SIZE, remoteHost->h_name,
+                  name_length);
+  mem_write_u32(&memory, request.buffer_out + GETHOSTBYNAME_STRUCT_SIZE, request.buffer_out);
 
   // IP address list; located at offset 0x110.
   u32 num_ip_addr = 0;
@@ -1016,30 +1018,32 @@ IPCReply NetIPTopDevice::HandleGetHostByNameRequest(const IOCtlRequest& request)
   for (u32 i = 0; i < num_ip_addr; ++i)
   {
     u32 addr = request.buffer_out + GETHOSTBYNAME_IP_LIST_OFFSET + i * 4;
-    memory.Write_U32_Swap(*(u32*)(remoteHost->h_addr_list[i]), addr);
+    mem_write_u32_swap(&memory, *(u32*)(remoteHost->h_addr_list[i]), addr);
   }
 
   // List of pointers to IP addresses; located at offset 0x340.
   // This must be exact: PPC code to convert the struct hardcodes
   // this offset.
   static const u32 GETHOSTBYNAME_IP_PTR_LIST_OFFSET = 0x340;
-  memory.Write_U32(request.buffer_out + GETHOSTBYNAME_IP_PTR_LIST_OFFSET, request.buffer_out + 12);
+  mem_write_u32(&memory, request.buffer_out + GETHOSTBYNAME_IP_PTR_LIST_OFFSET,
+                request.buffer_out + 12);
   for (u32 i = 0; i < num_ip_addr; ++i)
   {
     u32 addr = request.buffer_out + GETHOSTBYNAME_IP_PTR_LIST_OFFSET + i * 4;
-    memory.Write_U32(request.buffer_out + GETHOSTBYNAME_IP_LIST_OFFSET + i * 4, addr);
+    mem_write_u32(&memory, request.buffer_out + GETHOSTBYNAME_IP_LIST_OFFSET + i * 4, addr);
   }
-  memory.Write_U32(0, request.buffer_out + GETHOSTBYNAME_IP_PTR_LIST_OFFSET + num_ip_addr * 4);
+  mem_write_u32(&memory, 0,
+                request.buffer_out + GETHOSTBYNAME_IP_PTR_LIST_OFFSET + num_ip_addr * 4);
 
   // Aliases - empty. (Hardware doesn't return anything.)
-  memory.Write_U32(request.buffer_out + GETHOSTBYNAME_IP_PTR_LIST_OFFSET + num_ip_addr * 4,
-                   request.buffer_out + 4);
+  mem_write_u32(&memory, request.buffer_out + GETHOSTBYNAME_IP_PTR_LIST_OFFSET + num_ip_addr * 4,
+                request.buffer_out + 4);
 
   // Returned struct must be ipv4.
   ASSERT_MSG(IOS_NET, remoteHost->h_addrtype == AF_INET && remoteHost->h_length == sizeof(u32),
              "returned host info is not IPv4");
-  memory.Write_U16(AF_INET, request.buffer_out + 8);
-  memory.Write_U16(sizeof(u32), request.buffer_out + 10);
+  mem_write_u16(&memory, AF_INET, request.buffer_out + 8);
+  mem_write_u16(&memory, sizeof(u32), request.buffer_out + 10);
 
   return IPCReply(0);
 }
@@ -1055,10 +1059,10 @@ IPCReply NetIPTopDevice::HandleGetInterfaceOptRequest(const IOCtlVRequest& reque
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 param = memory.Read_U32(request.in_vectors[0].address);
-  const u32 param2 = memory.Read_U32(request.in_vectors[0].address + 4);
-  const u32 param3 = memory.Read_U32(request.io_vectors[0].address);
-  const u32 param4 = memory.Read_U32(request.io_vectors[1].address);
+  const u32 param = mem_read_u32(&memory, request.in_vectors[0].address);
+  const u32 param2 = mem_read_u32(&memory, request.in_vectors[0].address + 4);
+  const u32 param3 = mem_read_u32(&memory, request.io_vectors[0].address);
+  const u32 param4 = mem_read_u32(&memory, request.io_vectors[1].address);
   u32 param5 = 0;
 
   if (param != 0xfffe)
@@ -1069,7 +1073,7 @@ IPCReply NetIPTopDevice::HandleGetInterfaceOptRequest(const IOCtlVRequest& reque
 
   if (request.io_vectors[0].size >= 8)
   {
-    param5 = memory.Read_U32(request.io_vectors[0].address + 4);
+    param5 = mem_read_u32(&memory, request.io_vectors[0].address + 4);
   }
 
   INFO_LOG(IOS_NET,
@@ -1175,50 +1179,51 @@ IPCReply NetIPTopDevice::HandleGetInterfaceOptRequest(const IOCtlVRequest& reque
     INFO_LOG(IOS_NET, "Primary DNS: %X", address);
     INFO_LOG(IOS_NET, "Secondary DNS: %X", default_backup_dns_resolver);
 
-    memory.Write_U32(address, request.io_vectors[0].address);
-    memory.Write_U32(default_backup_dns_resolver, request.io_vectors[0].address + 4);
+    mem_write_u32(&memory, address, request.io_vectors[0].address);
+    mem_write_u32(&memory, default_backup_dns_resolver, request.io_vectors[0].address + 4);
     break;
   }
   case 0x1003:  // error
-    memory.Write_U32(0, request.io_vectors[0].address);
+    mem_write_u32(&memory, 0, request.io_vectors[0].address);
     break;
 
   case 0x1004:  // mac address
   {
     const Common::MACAddress address = IOS::Net::GetMACAddress();
-    memory.CopyToEmu(request.io_vectors[0].address, address.bytes, sizeof(address.bytes));
+    mem_copy_to_emu(&memory, request.io_vectors[0].address, address.bytes, sizeof(address.bytes));
     break;
   }
 
   case 0x1005:  // link state
-    memory.Write_U32(1, request.io_vectors[0].address);
+    mem_write_u32(&memory, 1, request.io_vectors[0].address);
     break;
 
   case 0x3001:  // hardcoded value
-    memory.Write_U32(0x10, request.io_vectors[0].address);
+    mem_write_u32(&memory, 0x10, request.io_vectors[0].address);
     break;
 
   case 0x4002:  // ip addr numberHandle
-    memory.Write_U32(1, request.io_vectors[0].address);
+    mem_write_u32(&memory, 1, request.io_vectors[0].address);
     break;
 
   case 0x4003:  // ip addr table
   {
     // XXX: this isn't exactly right; the buffer can be larger than 12 bytes,
     // in which case, depending on some interface settings, SO can write 12 more bytes
-    memory.Write_U32(0xC, request.io_vectors[1].address);
+    mem_write_u32(&memory, 0xC, request.io_vectors[1].address);
     DefaultInterface net_interface;
     GetSystemDefaultInterfaceOrFallback(&net_interface);
-    memory.Write_U32(ntohl(net_interface.inet.s_addr), request.io_vectors[0].address);
-    memory.Write_U32(ntohl(net_interface.netmask.s_addr), request.io_vectors[0].address + 4);
-    memory.Write_U32(ntohl(net_interface.broadcast.s_addr), request.io_vectors[0].address + 8);
+    mem_write_u32(&memory, ntohl(net_interface.inet.s_addr), request.io_vectors[0].address);
+    mem_write_u32(&memory, ntohl(net_interface.netmask.s_addr), request.io_vectors[0].address + 4);
+    mem_write_u32(&memory, ntohl(net_interface.broadcast.s_addr),
+                  request.io_vectors[0].address + 8);
     break;
   }
 
   case 0x4005:
     // get routing table size, which is almost always hardcoded to be 0x20 in IOS
     // on pc its often around 0x20 too so... meh
-    memory.Write_U32(0x20, request.io_vectors[0].address);
+    mem_write_u32(&memory, 0x20, request.io_vectors[0].address);
     break;
 
   case 0x4006:  // get routing table
@@ -1228,39 +1233,42 @@ IPCReply NetIPTopDevice::HandleGetInterfaceOptRequest(const IOCtlVRequest& reque
     for (u32 i = 0; i < net_interface.routing_table.count; i++)
     {
       const InterfaceRouting& route = net_interface.routing_table.routes[i];
-      memory.Write_U32(ntohl(route.destination.s_addr), request.io_vectors[0].address + param5);
-      memory.Write_U32(ntohl(route.netmask.s_addr), request.io_vectors[0].address + param5 + 4);
-      memory.Write_U32(ntohl(route.gateway.s_addr), request.io_vectors[0].address + param5 + 8);
+      mem_write_u32(&memory, ntohl(route.destination.s_addr),
+                    request.io_vectors[0].address + param5);
+      mem_write_u32(&memory, ntohl(route.netmask.s_addr),
+                    request.io_vectors[0].address + param5 + 4);
+      mem_write_u32(&memory, ntohl(route.gateway.s_addr),
+                    request.io_vectors[0].address + param5 + 8);
 
       // write flags. unknown what they do but when gateway was 0 bit 0 was always 0
-      memory.Write_U32(route.gateway.s_addr == 0 ? 0 : 1,
-                       request.io_vectors[0].address + param5 + 12);
+      mem_write_u32(&memory, route.gateway.s_addr == 0 ? 0 : 1,
+                    request.io_vectors[0].address + param5 + 12);
 
       // some unknown
-      memory.Write_U64(0x00, request.io_vectors[0].address + param5 + 16);
+      mem_write_u64(&memory, 0x00, request.io_vectors[0].address + param5 + 16);
       param5 += 24;
       if (param5 >= param4)
         break;
     }
 
-    memory.Write_U32(param5, request.io_vectors[1].address);
+    mem_write_u32(&memory, param5, request.io_vectors[1].address);
     break;
   }
 
   case 0x6003:  // hardcoded value
-    memory.Write_U32(0x80, request.io_vectors[0].address);
+    mem_write_u32(&memory, 0x80, request.io_vectors[0].address);
     break;
 
   case 0x600a:  // hardcoded value
-    memory.Write_U32(0x80, request.io_vectors[0].address);
+    mem_write_u32(&memory, 0x80, request.io_vectors[0].address);
     break;
 
   case 0x600c:  // hardcoded value
-    memory.Write_U32(0x80, request.io_vectors[0].address);
+    mem_write_u32(&memory, 0x80, request.io_vectors[0].address);
     break;
 
   case 0xb002:  // hardcoded value
-    memory.Write_U32(2, request.io_vectors[0].address);
+    mem_write_u32(&memory, 2, request.io_vectors[0].address);
     break;
 
   default:
@@ -1276,7 +1284,7 @@ IPCReply NetIPTopDevice::HandleSendToRequest(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  u32 fd = memory.Read_U32(request.in_vectors[1].address);
+  u32 fd = mem_read_u32(&memory, request.in_vectors[1].address);
   GetEmulationKernel().GetSocketManager()->DoSock(fd, request, IOCTLV_SO_SENDTO);
   return IPCReply::None();
 }
@@ -1286,7 +1294,7 @@ IPCReply NetIPTopDevice::HandleRecvFromRequest(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  u32 fd = memory.Read_U32(request.in_vectors[0].address);
+  u32 fd = mem_read_u32(&memory, request.in_vectors[0].address);
   GetEmulationKernel().GetSocketManager()->DoSock(fd, request, IOCTLV_SO_RECVFROM);
   return IPCReply::None();
 }
@@ -1301,11 +1309,11 @@ IPCReply NetIPTopDevice::HandleGetAddressInfoRequest(const IOCtlVRequest& reques
 
   if (hints_valid)
   {
-    hints.ai_flags = memory.Read_U32(request.in_vectors[2].address);
-    hints.ai_family = memory.Read_U32(request.in_vectors[2].address + 0x4);
-    hints.ai_socktype = memory.Read_U32(request.in_vectors[2].address + 0x8);
-    hints.ai_protocol = memory.Read_U32(request.in_vectors[2].address + 0xC);
-    hints.ai_addrlen = memory.Read_U32(request.in_vectors[2].address + 0x10);
+    hints.ai_flags = mem_read_u32(&memory, request.in_vectors[2].address);
+    hints.ai_family = mem_read_u32(&memory, request.in_vectors[2].address + 0x4);
+    hints.ai_socktype = mem_read_u32(&memory, request.in_vectors[2].address + 0x8);
+    hints.ai_protocol = mem_read_u32(&memory, request.in_vectors[2].address + 0xC);
+    hints.ai_addrlen = mem_read_u32(&memory, request.in_vectors[2].address + 0x10);
     hints.ai_canonname = nullptr;
     hints.ai_addr = nullptr;
     hints.ai_next = nullptr;
@@ -1317,7 +1325,8 @@ IPCReply NetIPTopDevice::HandleGetAddressInfoRequest(const IOCtlVRequest& reques
   const char* pNodeName = nullptr;
   if (!request.in_vectors.empty() && request.in_vectors[0].size > 0)
   {
-    nodeNameStr = memory.GetString(request.in_vectors[0].address, request.in_vectors[0].size);
+    nodeNameStr =
+        mem_get_string(&memory, request.in_vectors[0].address, request.in_vectors[0].size);
     if (const char* const patch =
             WC24PatchEngine::GetNetworkPatch(nodeNameStr.data(), nodeNameStr.size(), false))
     {
@@ -1330,7 +1339,8 @@ IPCReply NetIPTopDevice::HandleGetAddressInfoRequest(const IOCtlVRequest& reques
   const char* pServiceName = nullptr;
   if (request.in_vectors.size() > 1 && request.in_vectors[1].size > 0)
   {
-    serviceNameStr = memory.GetString(request.in_vectors[1].address, request.in_vectors[1].size);
+    serviceNameStr =
+        mem_get_string(&memory, request.in_vectors[1].address, request.in_vectors[1].size);
     pServiceName = serviceNameStr.c_str();
   }
 
@@ -1343,35 +1353,35 @@ IPCReply NetIPTopDevice::HandleGetAddressInfoRequest(const IOCtlVRequest& reques
     constexpr size_t WII_ADDR_INFO_SIZE = 0x20;
     for (addrinfo* result_iter = result; result_iter != nullptr; result_iter = result_iter->ai_next)
     {
-      memory.Write_U32(result_iter->ai_flags, addr);
-      memory.Write_U32(result_iter->ai_family, addr + 0x04);
-      memory.Write_U32(result_iter->ai_socktype, addr + 0x08);
-      memory.Write_U32(result_iter->ai_protocol, addr + 0x0C);
-      memory.Write_U32((u32)result_iter->ai_addrlen, addr + 0x10);
+      mem_write_u32(&memory, result_iter->ai_flags, addr);
+      mem_write_u32(&memory, result_iter->ai_family, addr + 0x04);
+      mem_write_u32(&memory, result_iter->ai_socktype, addr + 0x08);
+      mem_write_u32(&memory, result_iter->ai_protocol, addr + 0x0C);
+      mem_write_u32(&memory, (u32)result_iter->ai_addrlen, addr + 0x10);
       // what to do? where to put? the buffer of 0x834 doesn't allow space for this
-      memory.Write_U32(/*result->ai_cannonname*/ 0, addr + 0x14);
+      mem_write_u32(&memory, /*result->ai_cannonname*/ 0, addr + 0x14);
 
       if (result_iter->ai_addr)
       {
-        memory.Write_U32(sockoffset, addr + 0x18);
-        memory.Write_U8(result_iter->ai_addrlen & 0xFF, sockoffset);
-        memory.Write_U8(result_iter->ai_addr->sa_family & 0xFF, sockoffset + 0x01);
-        memory.CopyToEmu(sockoffset + 0x2, result_iter->ai_addr->sa_data,
-                         sizeof(result_iter->ai_addr->sa_data));
+        mem_write_u32(&memory, sockoffset, addr + 0x18);
+        mem_write_u8(&memory, result_iter->ai_addrlen & 0xFF, sockoffset);
+        mem_write_u8(&memory, result_iter->ai_addr->sa_family & 0xFF, sockoffset + 0x01);
+        mem_copy_to_emu(&memory, sockoffset + 0x2, result_iter->ai_addr->sa_data,
+                        sizeof(result_iter->ai_addr->sa_data));
         sockoffset += 0x1C;
       }
       else
       {
-        memory.Write_U32(0, addr + 0x18);
+        mem_write_u32(&memory, 0, addr + 0x18);
       }
 
       if (result_iter->ai_next)
       {
-        memory.Write_U32(addr + WII_ADDR_INFO_SIZE, addr + 0x1C);
+        mem_write_u32(&memory, addr + WII_ADDR_INFO_SIZE, addr + 0x1C);
       }
       else
       {
-        memory.Write_U32(0, addr + 0x1C);
+        mem_write_u32(&memory, 0, addr + 0x1C);
       }
 
       addr += WII_ADDR_INFO_SIZE;
@@ -1411,19 +1421,19 @@ IPCReply NetIPTopDevice::HandleICMPPingRequest(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 fd = memory.Read_U32(request.in_vectors[0].address);
-  const u32 num_ip = memory.Read_U32(request.in_vectors[0].address + 4);
-  const u64 timeout = memory.Read_U64(request.in_vectors[0].address + 8);
+  const u32 fd = mem_read_u32(&memory, request.in_vectors[0].address);
+  const u32 num_ip = mem_read_u32(&memory, request.in_vectors[0].address + 4);
+  const u64 timeout = mem_read_u64(&memory, request.in_vectors[0].address + 8);
 
   if (num_ip != 1)
   {
     INFO_LOG(IOS_NET, "IOCTLV_SO_ICMPPING %u IPs", num_ip);
   }
 
-  ip_info.length = memory.Read_U8(request.in_vectors[0].address + 16);
-  ip_info.addr_family = memory.Read_U8(request.in_vectors[0].address + 17);
-  ip_info.icmp_id = memory.Read_U16(request.in_vectors[0].address + 18);
-  ip_info.ip = memory.Read_U32(request.in_vectors[0].address + 20);
+  ip_info.length = mem_read_u8(&memory, request.in_vectors[0].address + 16);
+  ip_info.addr_family = mem_read_u8(&memory, request.in_vectors[0].address + 17);
+  ip_info.icmp_id = mem_read_u16(&memory, request.in_vectors[0].address + 18);
+  ip_info.ip = mem_read_u32(&memory, request.in_vectors[0].address + 20);
 
   if (ip_info.length != 8 || ip_info.addr_family != AF_INET)
   {
@@ -1446,7 +1456,7 @@ IPCReply NetIPTopDevice::HandleICMPPingRequest(const IOCtlVRequest& request)
 
   if (request.in_vectors.size() > 1 && request.in_vectors[1].size == sizeof(data))
   {
-    memory.CopyFromEmu(data, request.in_vectors[1].address, request.in_vectors[1].size);
+    mem_copy_from_emu(&memory, data, request.in_vectors[1].address, request.in_vectors[1].size);
   }
   else
   {

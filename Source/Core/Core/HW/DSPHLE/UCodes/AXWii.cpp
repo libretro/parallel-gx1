@@ -272,7 +272,8 @@ void AXWiiUCode::SetupProcessing(u32 init_addr)
 void AXWiiUCode::AddToLR(u32 val_addr, bool neg)
 {
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  int* ptr = reinterpret_cast<int*>(memory.GetPointerForRange(val_addr, 32 * 3 * sizeof(int)));
+  int* ptr =
+      reinterpret_cast<int*>(mem_get_pointer_for_range(&memory, val_addr, 32 * 3 * sizeof(int)));
   // a buffer that is not in emulated memory is not mixed
   if (!ptr)
     return;
@@ -290,7 +291,8 @@ void AXWiiUCode::AddToLR(u32 val_addr, bool neg)
 void AXWiiUCode::AddSubToLR(u32 val_addr)
 {
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  int* ptr = reinterpret_cast<int*>(memory.GetPointerForRange(val_addr, 2 * 32 * 3 * sizeof(int)));
+  int* ptr = reinterpret_cast<int*>(
+      mem_get_pointer_for_range(&memory, val_addr, 2 * 32 * 3 * sizeof(int)));
   // a buffer that is not in emulated memory is not mixed
   if (!ptr)
     return;
@@ -382,7 +384,7 @@ void AXWiiUCode::GenerateVolumeRamp(u16* output, u16 vol1, u16 vol2, size_t nval
   }
 }
 
-void AXWiiUCode::ReadPB(Memory::MemoryManager& memory, u32 addr, AXPBWii& pb)
+void AXWiiUCode::ReadPB(memory_manager_t& memory, u32 addr, AXPBWii& pb)
 {
   // The Wii PB memory layout changed twice.
   // For HLE, we use the largest struct version.
@@ -396,32 +398,34 @@ void AXWiiUCode::ReadPB(Memory::MemoryManager& memory, u32 addr, AXPBWii& pb)
   case 0x7699af32:
   case 0xfa450138:
     // The hpf field is a bit smaller than the biquad. Skip the difference.
-    memory.CopyFromEmuSwapped<u16>((u16*)dst, addr, gap_begin);
+    mem_copy_from_emu_swapped16(&memory, (u16*)dst, addr, gap_begin);
     memset(dst + gap_begin, 0, gap_end - gap_begin);
-    memory.CopyFromEmuSwapped<u16>((u16*)(dst + gap_end), addr + gap_begin, sizeof(pb) - gap_end);
+    mem_copy_from_emu_swapped16(&memory, (u16*)(dst + gap_end), addr + gap_begin,
+                                sizeof(pb) - gap_end);
     break;
   case 0xd9c4bf34:
   case 0xadbc06bd:
     // Skip updates field and skip gap after hpf.
-    memory.CopyFromEmuSwapped<u16>((u16*)dst, addr, updates_begin);
+    mem_copy_from_emu_swapped16(&memory, (u16*)dst, addr, updates_begin);
     memset(dst + updates_begin, 0, sizeof(PBUpdatesWii));
-    memory.CopyFromEmuSwapped<u16>((u16*)(dst + updates_end), addr + updates_begin,
-                                   gap_begin - updates_end);
+    mem_copy_from_emu_swapped16(&memory, (u16*)(dst + updates_end), addr + updates_begin,
+                                gap_begin - updates_end);
     memset(dst + gap_begin, 0, gap_end - gap_begin);
-    memory.CopyFromEmuSwapped<u16>((u16*)(dst + gap_end), addr + gap_begin, sizeof(pb) - gap_end);
+    mem_copy_from_emu_swapped16(&memory, (u16*)(dst + gap_end), addr + gap_begin,
+                                sizeof(pb) - gap_end);
     break;
   case 0x347112ba:
   case 0x4cc52064:
     // Just skip updates field.
-    memory.CopyFromEmuSwapped<u16>((u16*)dst, addr, updates_begin);
+    mem_copy_from_emu_swapped16(&memory, (u16*)dst, addr, updates_begin);
     memset(dst + updates_begin, 0, sizeof(PBUpdatesWii));
-    memory.CopyFromEmuSwapped<u16>((u16*)(dst + updates_end), addr + updates_begin,
-                                   sizeof(pb) - updates_end);
+    mem_copy_from_emu_swapped16(&memory, (u16*)(dst + updates_end), addr + updates_begin,
+                                sizeof(pb) - updates_end);
     break;
   }
 }
 
-void AXWiiUCode::WritePB(Memory::MemoryManager& memory, u32 addr, const AXPBWii& pb)
+void AXWiiUCode::WritePB(memory_manager_t& memory, u32 addr, const AXPBWii& pb)
 {
   const char* src = (const char*)&pb;
   constexpr size_t updates_begin = offsetof(AXPBWii, updates);
@@ -432,23 +436,23 @@ void AXWiiUCode::WritePB(Memory::MemoryManager& memory, u32 addr, const AXPBWii&
   {
   case 0x7699af32:
   case 0xfa450138:
-    memory.CopyToEmuSwapped<u16>(addr, (const u16*)src, gap_begin);
-    memory.CopyToEmuSwapped<u16>(addr + gap_begin, (const u16*)(src + gap_end),
-                                 sizeof(pb) - gap_end);
+    mem_copy_to_emu_swapped16(&memory, addr, (const u16*)src, gap_begin);
+    mem_copy_to_emu_swapped16(&memory, addr + gap_begin, (const u16*)(src + gap_end),
+                              sizeof(pb) - gap_end);
     break;
   case 0xd9c4bf34:
   case 0xadbc06bd:
-    memory.CopyToEmuSwapped<u16>(addr, (const u16*)src, updates_begin);
-    memory.CopyToEmuSwapped<u16>(addr + updates_begin, (const u16*)(src + updates_end),
-                                 gap_begin - updates_end);
-    memory.CopyToEmuSwapped<u16>(addr + gap_begin, (const u16*)(src + gap_end),
-                                 sizeof(pb) - gap_end);
+    mem_copy_to_emu_swapped16(&memory, addr, (const u16*)src, updates_begin);
+    mem_copy_to_emu_swapped16(&memory, addr + updates_begin, (const u16*)(src + updates_end),
+                              gap_begin - updates_end);
+    mem_copy_to_emu_swapped16(&memory, addr + gap_begin, (const u16*)(src + gap_end),
+                              sizeof(pb) - gap_end);
     break;
   case 0x347112ba:
   case 0x4cc52064:
-    memory.CopyToEmuSwapped<u16>(addr, (const u16*)src, updates_begin);
-    memory.CopyToEmuSwapped<u16>(addr + updates_begin, (const u16*)(src + updates_end),
-                                 sizeof(pb) - updates_end);
+    mem_copy_to_emu_swapped16(&memory, addr, (const u16*)src, updates_begin);
+    mem_copy_to_emu_swapped16(&memory, addr + updates_begin, (const u16*)(src + updates_end),
+                              sizeof(pb) - updates_end);
     break;
   }
 }
@@ -545,14 +549,14 @@ void AXWiiUCode::MixAUXSamples(int aux_id, u32 write_addr, u32 read_addr, u16 vo
   {
     for (const auto& buffer : buffers)
     {
-      memory.CopyToEmuSwapped(write_addr, buffer, 3 * 32 * sizeof(int));
+      mem_copy_to_emu_swapped32(&memory, write_addr, buffer, 3 * 32 * sizeof(int));
       write_addr += 3 * 32 * sizeof(int);
     }
   }
 
   // Then read the buffers from the CPU and add to our main buffers.
-  const int* ptr =
-      reinterpret_cast<int*>(memory.GetPointerForRange(read_addr, 3 * 3 * 32 * sizeof(int)));
+  const int* ptr = reinterpret_cast<int*>(
+      mem_get_pointer_for_range(&memory, read_addr, 3 * 3 * 32 * sizeof(int)));
   // a buffer that is not in emulated memory is not mixed
   if (!ptr)
     return;
@@ -575,11 +579,12 @@ void AXWiiUCode::UploadAUXMixLRSC(int aux_id, u32* addresses, u16 volume)
   int* auxc_buffer = aux_id ? m_samples_auxC_surround : m_samples_auxC_right;
 
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  memory.CopyToEmuSwapped(addresses[0], aux_left, 96 * sizeof(int));
-  memory.CopyToEmuSwapped(addresses[0] + 96 * sizeof(int), aux_right, 96 * sizeof(int));
-  memory.CopyToEmuSwapped(addresses[0] + 2 * 96 * sizeof(int), aux_surround, 96 * sizeof(int));
+  mem_copy_to_emu_swapped32(&memory, addresses[0], aux_left, 96 * sizeof(int));
+  mem_copy_to_emu_swapped32(&memory, addresses[0] + 96 * sizeof(int), aux_right, 96 * sizeof(int));
+  mem_copy_to_emu_swapped32(&memory, addresses[0] + 2 * 96 * sizeof(int), aux_surround,
+                            96 * sizeof(int));
 
-  memory.CopyToEmuSwapped(addresses[1], auxc_buffer, 96 * sizeof(int));
+  mem_copy_to_emu_swapped32(&memory, addresses[1], auxc_buffer, 96 * sizeof(int));
 
   u16 volume_ramp[96];
   GenerateVolumeRamp(volume_ramp, m_last_aux_volumes[aux_id], volume, 96);
@@ -589,7 +594,7 @@ void AXWiiUCode::UploadAUXMixLRSC(int aux_id, u32* addresses, u16 volume)
                       m_samples_auxC_left};
   for (u32 mix_i = 0; mix_i < 4; ++mix_i)
   {
-    memory.CopyFromEmuSwapped(aux_left, addresses[2 + mix_i], 96 * sizeof(int));
+    mem_copy_from_emu_swapped32(&memory, aux_left, addresses[2 + mix_i], 96 * sizeof(int));
 
     for (u32 i = 0; i < 96; ++i)
     {
@@ -607,12 +612,12 @@ void AXWiiUCode::OutputSamples(u32 lr_addr, u32 surround_addr, u16 volume, bool 
   m_last_main_volume = volume;
 
   auto& memory = m_dsphle->GetSystem().GetMemory();
-  memory.CopyToEmuSwapped(surround_addr, m_samples_main_surround, 3 * 32 * sizeof(int));
+  mem_copy_to_emu_swapped32(&memory, surround_addr, m_samples_main_surround, 3 * 32 * sizeof(int));
 
   if (upload_auxc)
   {
-    memory.CopyToEmuSwapped(surround_addr + 3 * 32 * sizeof(int), m_samples_auxC_left,
-                            3 * 32 * sizeof(int));
+    mem_copy_to_emu_swapped32(&memory, surround_addr + 3 * 32 * sizeof(int), m_samples_auxC_left,
+                              3 * 32 * sizeof(int));
   }
 
   // Clamp internal buffers to 16 bits.
@@ -637,7 +642,7 @@ void AXWiiUCode::OutputSamples(u32 lr_addr, u32 surround_addr, u16 volume, bool 
     buffer[2 * i + 1] = Common::swap16(m_samples_main_left[i]);
   }
 
-  memory.CopyToEmu(lr_addr, buffer, sizeof(buffer));
+  mem_copy_to_emu(&memory, lr_addr, buffer, sizeof(buffer));
   m_mail_handler.PushMail(DSP_SYNC, true);
 }
 
@@ -649,7 +654,8 @@ void AXWiiUCode::OutputWMSamples(u32* addresses)
   for (u32 i = 0; i < 4; ++i)
   {
     int* in = buffers[i];
-    u16* out = reinterpret_cast<u16*>(memory.GetPointerForRange(addresses[i], 3 * 6 * sizeof(s16)));
+    u16* out = reinterpret_cast<u16*>(
+        mem_get_pointer_for_range(&memory, addresses[i], 3 * 6 * sizeof(s16)));
     // a buffer that is not in emulated memory is not mixed
     if (!out)
       continue;

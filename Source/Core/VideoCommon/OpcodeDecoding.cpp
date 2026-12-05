@@ -99,7 +99,7 @@ static void opcode_display_list(u32 address, u32 size, bool preprocess, opcode_r
 
   if (preprocess)
   {
-    start_address = system.GetMemory().GetPointerForRange(address, size);
+    start_address = mem_get_pointer_for_range(&system.GetMemory(), address, size);
     fifo_push_aux_buffer(&system.GetFifo(), start_address, size);
     if (start_address)
       opcode_run_preprocess(start_address, size, run);
@@ -110,7 +110,7 @@ static void opcode_display_list(u32 address, u32 size, bool preprocess, opcode_r
     if (fifo_use_deterministic_gpu_thread(fifo))
       start_address = (const u8*)fifo_pop_aux_buffer(fifo, size);
     else
-      start_address = system.GetMemory().GetPointerForRange(address, size);
+      start_address = mem_get_pointer_for_range(&system.GetMemory(), address, size);
     /* the range may not be in memory */
     if (start_address)
       opcode_run_main(start_address, size, run);

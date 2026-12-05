@@ -56,8 +56,8 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
   case IOCTL_WFS_UNKNOWN_8:
     // TODO(wfs): Figure out what this actually does.
     INFO_LOG(IOS_WFS, "IOCTL_WFS_UNKNOWN_8");
-    memory.Write_U8(7, request.buffer_out);
-    memory.CopyToEmu(request.buffer_out + 1, "msc01\x00\x00\x00", 8);
+    mem_write_u8(&memory, 7, request.buffer_out);
+    mem_copy_to_emu(&memory, request.buffer_out + 1, "msc01\x00\x00\x00", 8);
     break;
 
   case IOCTL_WFS_SHUTDOWN:
@@ -67,33 +67,33 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
     for (size_t i = 0; i < m_hanging_count; i++)
     {
       IOCtlRequest hanging_request{system, m_hanging[i]};
-      memory.Write_U32(0x80000000, hanging_request.buffer_out);
-      memory.Write_U32(0, hanging_request.buffer_out + 4);
-      memory.Write_U32(0, hanging_request.buffer_out + 8);
+      mem_write_u32(&memory, 0x80000000, hanging_request.buffer_out);
+      mem_write_u32(&memory, 0, hanging_request.buffer_out + 4);
+      mem_write_u32(&memory, 0, hanging_request.buffer_out + 8);
       GetEmulationKernel().EnqueueIPCReply(hanging_request, 0);
     }
     break;
 
   case IOCTL_WFS_DEVICE_INFO:
     INFO_LOG(IOS_WFS, "IOCTL_WFS_DEVICE_INFO");
-    memory.Write_U64(16ull << 30, request.buffer_out);  // 16GB storage.
-    memory.Write_U8(4, request.buffer_out + 8);
+    mem_write_u64(&memory, 16ull << 30, request.buffer_out);  // 16GB storage.
+    mem_write_u8(&memory, 4, request.buffer_out + 8);
     break;
 
   case IOCTL_WFS_GET_DEVICE_NAME:
   {
     INFO_LOG(IOS_WFS, "IOCTL_WFS_GET_DEVICE_NAME");
-    memory.Write_U8(static_cast<u8>(m_device_name.size()), request.buffer_out);
-    memory.CopyToEmu(request.buffer_out + 1, m_device_name.data(), m_device_name.size());
+    mem_write_u8(&memory, static_cast<u8>(m_device_name.size()), request.buffer_out);
+    mem_copy_to_emu(&memory, request.buffer_out + 1, m_device_name.data(), m_device_name.size());
     break;
   }
 
   case IOCTL_WFS_ATTACH_DETACH_2:
     // TODO(wfs): Implement.
     INFO_LOG(IOS_WFS, "IOCTL_WFS_ATTACH_DETACH_2(%u)", request.request);
-    memory.Write_U32(1, request.buffer_out);
-    memory.Write_U32(0, request.buffer_out + 4);  // device id?
-    memory.Write_U32(0, request.buffer_out + 8);
+    mem_write_u32(&memory, 1, request.buffer_out);
+    mem_write_u32(&memory, 0, request.buffer_out + 4);  // device id?
+    mem_write_u32(&memory, 0, request.buffer_out + 8);
     break;
 
   case IOCTL_WFS_ATTACH_DETACH:
@@ -119,8 +119,8 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
 
   case IOCTL_WFS_MKDIR:
   {
-    const std::string path = NormalizePath(
-        memory.GetString(request.buffer_in + 34, memory.Read_U16(request.buffer_in + 32)));
+    const std::string path = NormalizePath(mem_get_string(
+        &memory, request.buffer_in + 34, mem_read_u16(&memory, request.buffer_in + 32)));
     const std::string native_path = WFS::NativePath(path);
 
     if (File::Exists(native_path))
@@ -144,8 +144,8 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
   // (listing /vol/*) which is required to get the installer to work.
   case IOCTL_WFS_GLOB_START:
     INFO_LOG(IOS_WFS, "IOCTL_WFS_GLOB_START(%u)", request.request);
-    memory.Memset(request.buffer_out, 0, request.buffer_out_size);
-    memory.CopyToEmu(request.buffer_out + 0x14, m_device_name.data(), m_device_name.size());
+    mem_memset(&memory, request.buffer_out, 0, request.buffer_out_size);
+    mem_copy_to_emu(&memory, request.buffer_out + 0x14, m_device_name.data(), m_device_name.size());
     break;
 
   case IOCTL_WFS_GLOB_NEXT:
@@ -155,33 +155,35 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
 
   case IOCTL_WFS_GLOB_END:
     INFO_LOG(IOS_WFS, "IOCTL_WFS_GLOB_END(%u)", request.request);
-    memory.Memset(request.buffer_out, 0, request.buffer_out_size);
+    mem_memset(&memory, request.buffer_out, 0, request.buffer_out_size);
     break;
 
   case IOCTL_WFS_SET_HOMEDIR:
-    m_home_directory = memory.GetString(request.buffer_in + 2, memory.Read_U16(request.buffer_in));
+    m_home_directory =
+        mem_get_string(&memory, request.buffer_in + 2, mem_read_u16(&memory, request.buffer_in));
     INFO_LOG(IOS_WFS, "IOCTL_WFS_SET_HOMEDIR: %s", m_home_directory.c_str());
     break;
 
   case IOCTL_WFS_CHDIR:
     m_current_directory =
-        memory.GetString(request.buffer_in + 2, memory.Read_U16(request.buffer_in));
+        mem_get_string(&memory, request.buffer_in + 2, mem_read_u16(&memory, request.buffer_in));
     INFO_LOG(IOS_WFS, "IOCTL_WFS_CHDIR: %s", m_current_directory.c_str());
     break;
 
   case IOCTL_WFS_GET_HOMEDIR:
     INFO_LOG(IOS_WFS, "IOCTL_WFS_GET_HOMEDIR: %s", m_home_directory.c_str());
-    memory.Write_U16(static_cast<u16>(m_home_directory.size()), request.buffer_out);
-    memory.CopyToEmu(request.buffer_out + 2, m_home_directory.data(), m_home_directory.size());
+    mem_write_u16(&memory, static_cast<u16>(m_home_directory.size()), request.buffer_out);
+    mem_copy_to_emu(&memory, request.buffer_out + 2, m_home_directory.data(),
+                    m_home_directory.size());
     break;
 
   case IOCTL_WFS_GET_ATTRIBUTES:
   {
-    const std::string path =
-        NormalizePath(memory.GetString(request.buffer_in + 2, memory.Read_U16(request.buffer_in)));
+    const std::string path = NormalizePath(
+        mem_get_string(&memory, request.buffer_in + 2, mem_read_u16(&memory, request.buffer_in)));
     const std::string native_path = WFS::NativePath(path);
 
-    memory.Memset(0, request.buffer_out, request.buffer_out_size);
+    mem_memset(&memory, 0, request.buffer_out, request.buffer_out_size);
     if (!File::Exists(native_path))
     {
       INFO_LOG(IOS_WFS, "IOCTL_WFS_GET_ATTRIBUTES(%s): no such file or directory", path.c_str());
@@ -190,13 +192,13 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
     else if (File::IsDirectory(native_path))
     {
       INFO_LOG(IOS_WFS, "IOCTL_WFS_GET_ATTRIBUTES(%s): directory", path.c_str());
-      memory.Write_U32(0x80000000, request.buffer_out + 4);
+      mem_write_u32(&memory, 0x80000000, request.buffer_out + 4);
     }
     else
     {
       const auto size = static_cast<u32>(File::GetSize(native_path));
       INFO_LOG(IOS_WFS, "IOCTL_WFS_GET_ATTRIBUTES(%s): file with size %u", path.c_str(), size);
-      memory.Write_U32(size, request.buffer_out);
+      mem_write_u32(&memory, size, request.buffer_out);
     }
     break;
   }
@@ -205,9 +207,9 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
   case IOCTL_WFS_RENAME_2:
   {
     const std::string source_path =
-        memory.GetString(request.buffer_in + 2, memory.Read_U16(request.buffer_in));
-    const std::string dest_path =
-        memory.GetString(request.buffer_in + 512 + 2, memory.Read_U16(request.buffer_in + 512));
+        mem_get_string(&memory, request.buffer_in + 2, mem_read_u16(&memory, request.buffer_in));
+    const std::string dest_path = mem_get_string(&memory, request.buffer_in + 512 + 2,
+                                                 mem_read_u16(&memory, request.buffer_in + 512));
     return_error_code = Rename(source_path, dest_path);
     break;
   }
@@ -217,9 +219,10 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
   {
     const char* ioctl_name =
         request.request == IOCTL_WFS_OPEN ? "IOCTL_WFS_OPEN" : "IOCTL_WFS_CREATE_OPEN";
-    const u32 mode = request.request == IOCTL_WFS_OPEN ? memory.Read_U32(request.buffer_in) : 2;
-    const u16 path_len = memory.Read_U16(request.buffer_in + 0x20);
-    std::string path = memory.GetString(request.buffer_in + 0x22, path_len);
+    const u32 mode =
+        request.request == IOCTL_WFS_OPEN ? mem_read_u32(&memory, request.buffer_in) : 2;
+    const u16 path_len = mem_read_u16(&memory, request.buffer_in + 0x20);
+    std::string path = mem_get_string(&memory, request.buffer_in + 0x22, path_len);
 
     path = NormalizePath(path);
 
@@ -247,18 +250,18 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
     INFO_LOG(IOS_WFS, "%s(%s, %u) -> %u", ioctl_name, path.c_str(), mode, (unsigned)fd);
     if (request.request == IOCTL_WFS_OPEN)
     {
-      memory.Write_U16(fd, request.buffer_out + 0x14);
+      mem_write_u16(&memory, fd, request.buffer_out + 0x14);
     }
     else
     {
-      memory.Write_U16(fd, request.buffer_out);
+      mem_write_u16(&memory, fd, request.buffer_out);
     }
     break;
   }
 
   case IOCTL_WFS_GET_SIZE:
   {
-    const u16 fd = memory.Read_U16(request.buffer_in);
+    const u16 fd = mem_read_u16(&memory, request.buffer_in);
     FileDescriptor* fd_obj = FindFileDescriptor(fd);
     if (fd_obj == nullptr)
     {
@@ -275,13 +278,13 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
       ERROR_LOG(IOS_WFS, "IOCTL_WFS_GET_SIZE: file %u too large (%" PRIu64 ")", (unsigned)fd,
                 (u64)size);
     }
-    memory.Write_U32(truncated_size, request.buffer_out);
+    mem_write_u32(&memory, truncated_size, request.buffer_out);
     break;
   }
 
   case IOCTL_WFS_CLOSE:
   {
-    const u16 fd = memory.Read_U16(request.buffer_in + 0x4);
+    const u16 fd = mem_read_u16(&memory, request.buffer_in + 0x4);
     INFO_LOG(IOS_WFS, "IOCTL_WFS_CLOSE(%u)", (unsigned)fd);
     ReleaseFileDescriptor(fd);
     break;
@@ -291,7 +294,7 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
   {
     // TODO(wfs): Figure out the exact semantics difference from the other
     // close.
-    const u16 fd = memory.Read_U16(request.buffer_in + 0x4);
+    const u16 fd = mem_read_u16(&memory, request.buffer_in + 0x4);
     INFO_LOG(IOS_WFS, "IOCTL_WFS_CLOSE_2(%u)", (unsigned)fd);
     ReleaseFileDescriptor(fd);
     break;
@@ -300,10 +303,10 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
   case IOCTL_WFS_READ:
   case IOCTL_WFS_READ_ABSOLUTE:
   {
-    const u32 addr = memory.Read_U32(request.buffer_in);
-    const u32 position = memory.Read_U32(request.buffer_in + 4);  // Only for absolute.
-    const u16 fd = memory.Read_U16(request.buffer_in + 0xC);
-    const u32 size = memory.Read_U32(request.buffer_in + 8);
+    const u32 addr = mem_read_u32(&memory, request.buffer_in);
+    const u32 position = mem_read_u32(&memory, request.buffer_in + 4);  // Only for absolute.
+    const u16 fd = mem_read_u16(&memory, request.buffer_in + 0xC);
+    const u32 size = mem_read_u32(&memory, request.buffer_in + 8);
 
     const bool absolute = request.request == IOCTL_WFS_READ_ABSOLUTE;
 
@@ -315,7 +318,7 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
       break;
     }
 
-    u8* const dest = memory.GetPointerForRange(addr, size);
+    u8* const dest = mem_get_pointer_for_range(&memory, addr, size);
     // the file is read into emulated memory, or not at all
     if (!dest)
     {
@@ -349,10 +352,10 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
   case IOCTL_WFS_WRITE:
   case IOCTL_WFS_WRITE_ABSOLUTE:
   {
-    const u32 addr = memory.Read_U32(request.buffer_in);
-    const u32 position = memory.Read_U32(request.buffer_in + 4);  // Only for absolute.
-    const u16 fd = memory.Read_U16(request.buffer_in + 0xC);
-    const u32 size = memory.Read_U32(request.buffer_in + 8);
+    const u32 addr = mem_read_u32(&memory, request.buffer_in);
+    const u32 position = mem_read_u32(&memory, request.buffer_in + 4);  // Only for absolute.
+    const u16 fd = mem_read_u16(&memory, request.buffer_in + 0xC);
+    const u32 size = mem_read_u32(&memory, request.buffer_in + 8);
 
     const bool absolute = request.request == IOCTL_WFS_WRITE_ABSOLUTE;
 
@@ -364,7 +367,7 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
       break;
     }
 
-    const u8* const src = memory.GetPointerForRange(addr, size);
+    const u8* const src = mem_get_pointer_for_range(&memory, addr, size);
     // the file is written from emulated memory, or not at all
     if (!src)
     {
@@ -398,7 +401,7 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
     // properly stubbed it's easier to simulate the methods succeeding.
     request.DumpUnknown(system, GetDeviceName(), Common::Log::LogType::IOS_WFS,
                         Common::Log::LogLevel::LWARNING);
-    memory.Memset(request.buffer_out, 0, request.buffer_out_size);
+    mem_memset(&memory, request.buffer_out, 0, request.buffer_out_size);
     break;
   }
 

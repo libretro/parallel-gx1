@@ -56,7 +56,7 @@ IPCReply NetNCDManageDevice::IOCtlV(const IOCtlVRequest& request)
       // We will just write the value of the file descriptor.
       // The value will be positive so this will work fine.
       m_ipc_fd = request.fd;
-      memory.Write_U32(request.fd, request.io_vectors[0].address + 4);
+      mem_write_u32(&memory, request.fd, request.io_vectors[0].address + 4);
     }
     break;
 
@@ -71,7 +71,7 @@ IPCReply NetNCDManageDevice::IOCtlV(const IOCtlVRequest& request)
     if (request.io_vectors[0].size < sizeof(u32))
       return IPCReply(IPC_EINVAL);
 
-    const u32 request_handle = memory.Read_U32(request.in_vectors[0].address);
+    const u32 request_handle = mem_read_u32(&memory, request.in_vectors[0].address);
     if (m_ipc_fd == request_handle)
     {
       m_ipc_fd = 0;
@@ -111,7 +111,8 @@ IPCReply NetNCDManageDevice::IOCtlV(const IOCtlVRequest& request)
   case IOCTLV_NCD_GETLINKSTATUS:
     INFO_LOG(IOS_NET, "NET_NCD_MANAGE: IOCTLV_NCD_GETLINKSTATUS");
     // Always connected
-    memory.Write_U32(Net::ConnectionSettings::LINK_WIRED, request.io_vectors.at(0).address + 4);
+    mem_write_u32(&memory, Net::ConnectionSettings::LINK_WIRED,
+                  request.io_vectors.at(0).address + 4);
     break;
 
   case IOCTLV_NCD_GETWIRELESSMACADDRESS:
@@ -119,7 +120,8 @@ IPCReply NetNCDManageDevice::IOCtlV(const IOCtlVRequest& request)
     INFO_LOG(IOS_NET, "NET_NCD_MANAGE: IOCTLV_NCD_GETWIRELESSMACADDRESS");
 
     const Common::MACAddress address = IOS::Net::GetMACAddress();
-    memory.CopyToEmu(request.io_vectors.at(1).address, address.bytes, sizeof(address.bytes));
+    mem_copy_to_emu(&memory, request.io_vectors.at(1).address, address.bytes,
+                    sizeof(address.bytes));
     break;
   }
 
@@ -128,10 +130,10 @@ IPCReply NetNCDManageDevice::IOCtlV(const IOCtlVRequest& request)
     break;
   }
 
-  memory.Write_U32(common_result, request.io_vectors.at(common_vector).address);
+  mem_write_u32(&memory, common_result, request.io_vectors.at(common_vector).address);
   if (common_vector == 1)
   {
-    memory.Write_U32(common_result, request.io_vectors.at(common_vector).address + 4);
+    mem_write_u32(&memory, common_result, request.io_vectors.at(common_vector).address + 4);
   }
   return IPCReply(return_value);
 }

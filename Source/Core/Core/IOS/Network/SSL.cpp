@@ -373,8 +373,8 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
   {
   case IOCTLV_NET_SSL_NEW:
   {
-    int verifyOption = memory.Read_U32(BufferOut);
-    std::string hostname = memory.GetString(BufferOut2, BufferOutSize2);
+    int verifyOption = mem_read_u32(&memory, BufferOut);
+    std::string hostname = mem_get_string(&memory, BufferOut2, BufferOutSize2);
 
     int freeSSL = GetSSLFreeID();
     if (freeSSL && hostname.size() < sizeof(_SSL[0].hostname))
@@ -404,7 +404,7 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
   }
   case IOCTLV_NET_SSL_SHUTDOWN:
   {
-    int sslID = memory.Read_U32(BufferOut) - 1;
+    int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       ResetSSL(&_SSL[sslID]);
@@ -433,11 +433,11 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
              BufferIn, BufferInSize, BufferIn2, BufferInSize2, BufferIn3, BufferInSize3, BufferOut,
              BufferOutSize, BufferOut2, BufferOutSize2, BufferOut3, BufferOutSize3);
 
-    int sslID = memory.Read_U32(BufferOut) - 1;
+    int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       WII_SSL* ssl = &_SSL[sslID];
-      const u8* const der = memory.GetPointerForRange(BufferOut2, BufferOutSize2);
+      const u8* const der = mem_get_pointer_for_range(&memory, BufferOut2, BufferOutSize2);
       // the root CA as the guest gives it, DER
       const bool ok = der && BufferOutSize2 &&
                       std::memcmp(der, "-----BEGIN", BufferOutSize2 < 10 ? BufferOutSize2 : 10) &&
@@ -468,7 +468,7 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
              BufferIn, BufferInSize, BufferIn2, BufferInSize2, BufferIn3, BufferInSize3, BufferOut,
              BufferOutSize, BufferOut2, BufferOutSize2, BufferOut3, BufferOutSize3);
 
-    int sslID = memory.Read_U32(BufferOut) - 1;
+    int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       WII_SSL* ssl = &_SSL[sslID];
@@ -522,7 +522,7 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
              BufferIn, BufferInSize, BufferIn2, BufferInSize2, BufferIn3, BufferInSize3, BufferOut,
              BufferOutSize, BufferOut2, BufferOutSize2, BufferOut3, BufferOutSize3);
 
-    int sslID = memory.Read_U32(BufferOut) - 1;
+    int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       WII_SSL* ssl = &_SSL[sslID];
@@ -540,7 +540,7 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
   }
   case IOCTLV_NET_SSL_SETBUILTINROOTCA:
   {
-    int sslID = memory.Read_U32(BufferOut) - 1;
+    int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       WII_SSL* ssl = &_SSL[sslID];
@@ -569,11 +569,11 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
   }
   case IOCTLV_NET_SSL_CONNECT:
   {
-    int sslID = memory.Read_U32(BufferOut) - 1;
+    int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       WII_SSL* ssl = &_SSL[sslID];
-      ssl->sockfd = memory.Read_U32(BufferOut2);
+      ssl->sockfd = mem_read_u32(&memory, BufferOut2);
       ssl->hostfd = GetEmulationKernel().GetSocketManager()->GetHostSocket(ssl->sockfd);
       INFO_LOG(IOS_SSL, "IOCTLV_NET_SSL_CONNECT socket = %d", ssl->sockfd);
       WriteReturnValue(memory, SSL_OK, BufferIn);
@@ -593,7 +593,7 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
   }
   case IOCTLV_NET_SSL_DOHANDSHAKE:
   {
-    int sslID = memory.Read_U32(BufferOut) - 1;
+    int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       GetEmulationKernel().GetSocketManager()->DoSock(_SSL[sslID].sockfd, request,
@@ -608,7 +608,7 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
   }
   case IOCTLV_NET_SSL_WRITE:
   {
-    const int sslID = memory.Read_U32(BufferOut) - 1;
+    const int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       GetEmulationKernel().GetSocketManager()->DoSock(_SSL[sslID].sockfd, request,
@@ -626,13 +626,13 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
              "BufferOut2: (%08x, %u), BufferOut3: (%08x, %u)",
              BufferIn, BufferInSize, BufferIn2, BufferInSize2, BufferIn3, BufferInSize3, BufferOut,
              BufferOutSize, BufferOut2, BufferOutSize2, BufferOut3, BufferOutSize3);
-    INFO_LOG(IOS_SSL, "%s", memory.GetString(BufferOut2).c_str());
+    INFO_LOG(IOS_SSL, "%s", mem_get_string(&memory, BufferOut2, 0).c_str());
     break;
   }
   case IOCTLV_NET_SSL_READ:
   {
     int ret = 0;
-    int sslID = memory.Read_U32(BufferOut) - 1;
+    int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       GetEmulationKernel().GetSocketManager()->DoSock(_SSL[sslID].sockfd, request,
@@ -655,7 +655,7 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
   }
   case IOCTLV_NET_SSL_SETROOTCADEFAULT:
   {
-    int sslID = memory.Read_U32(BufferOut) - 1;
+    int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       WriteReturnValue(memory, SSL_OK, BufferIn);
@@ -683,7 +683,7 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
              BufferIn, BufferInSize, BufferIn2, BufferInSize2, BufferIn3, BufferInSize3, BufferOut,
              BufferOutSize, BufferOut2, BufferOutSize2, BufferOut3, BufferOutSize3);
 
-    int sslID = memory.Read_U32(BufferOut) - 1;
+    int sslID = mem_read_u32(&memory, BufferOut) - 1;
     if (IsSSLIDValid(sslID))
     {
       WriteReturnValue(memory, SSL_OK, BufferIn);

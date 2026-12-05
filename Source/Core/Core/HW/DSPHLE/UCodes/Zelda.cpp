@@ -501,20 +501,23 @@ void ZeldaUCode::RunPendingCommands()
 
       // a table that is not in emulated memory reads as zeros
       memset(m_renderer.ResamplingCoeffs(), 0, 0x100 * sizeof(s16));
-      memory.CopyFromEmuSwapped(m_renderer.ResamplingCoeffs(), address, 0x100 * sizeof(s16));
+      mem_copy_from_emu_swapped16(&memory, m_renderer.ResamplingCoeffs(), address,
+                                  0x100 * sizeof(s16));
       memset(m_renderer.ConstPatterns(), 0, 0x100 * sizeof(s16));
-      memory.CopyFromEmuSwapped(m_renderer.ConstPatterns(), address + 0x200, 0x100 * sizeof(s16));
+      mem_copy_from_emu_swapped16(&memory, m_renderer.ConstPatterns(), address + 0x200,
+                                  0x100 * sizeof(s16));
 
       // The sine table is only used for Dolby mixing
       // which the light protocol doesn't support.
       if ((m_flags & LIGHT_PROTOCOL) == 0)
       {
         memset(m_renderer.SineTable(), 0, 0x80 * sizeof(s16));
-        memory.CopyFromEmuSwapped(m_renderer.SineTable(), address + 0x400, 0x80 * sizeof(s16));
+        mem_copy_from_emu_swapped16(&memory, m_renderer.SineTable(), address + 0x400,
+                                    0x80 * sizeof(s16));
       }
 
       memset(m_renderer.AfcCoeffs(), 0, 0x20 * sizeof(s16));
-      memory.CopyFromEmuSwapped(m_renderer.AfcCoeffs(), Read32(), 0x20 * sizeof(s16));
+      mem_copy_from_emu_swapped16(&memory, m_renderer.AfcCoeffs(), Read32(), 0x20 * sizeof(s16));
 
       m_renderer.SetReverbPBBaseAddress(Read32());
 
@@ -1137,7 +1140,7 @@ void ZeldaAudioRenderer::ApplyReverb(bool post_rendering)
   {
     ReverbPB rpb{};
     u32 rpb_addr = m_reverb_pb_base_addr + rpb_idx * sizeof(ReverbPB);
-    memory.CopyFromEmuSwapped(reinterpret_cast<u16*>(&rpb), rpb_addr, sizeof(ReverbPB));
+    mem_copy_from_emu_swapped16(&memory, reinterpret_cast<u16*>(&rpb), rpb_addr, sizeof(ReverbPB));
 
     if (!rpb.enabled)
       continue;
@@ -1154,7 +1157,7 @@ void ZeldaAudioRenderer::ApplyReverb(bool post_rendering)
       for (u16 i = 0; i < 8; ++i)
         buffer[i] = last8_samples_buffers[rpb_idx][i];
 
-      memory.CopyFromEmuSwapped(&buffer[8], mram_addr, 0x50 * sizeof(s16));
+      mem_copy_from_emu_swapped16(&memory, &buffer[8], mram_addr, 0x50 * sizeof(s16));
 
       for (u16 i = 0; i < 8; ++i)
         last8_samples_buffers[rpb_idx][i] = buffer[0x50 + i];
@@ -1204,7 +1207,7 @@ void ZeldaAudioRenderer::ApplyReverb(bool post_rendering)
       MixingBuffer* buffer = reverb_buffers[rpb_idx];
 
       // Upload the reverb data to RAM.
-      memory.CopyToEmuSwapped(mram_addr, *buffer, sizeof(*buffer));
+      mem_copy_to_emu_swapped16(&memory, mram_addr, *buffer, sizeof(*buffer));
 
       // a ring of no frames stays on its first frame instead of dividing by zero
       mram_buffer_idx =
@@ -1484,8 +1487,10 @@ void ZeldaAudioRenderer::FinalizeFrame()
   ApplyVolumeInPlace(m_buf_front_right, m_output_volume, 4);
 
   auto& memory = m_system.GetMemory();
-  memory.CopyToEmuSwapped(m_output_lbuf_addr, m_buf_front_left, sizeof(m_buf_front_left));
-  memory.CopyToEmuSwapped(m_output_rbuf_addr, m_buf_front_right, sizeof(m_buf_front_right));
+  mem_copy_to_emu_swapped16(&memory, m_output_lbuf_addr, m_buf_front_left,
+                            sizeof(m_buf_front_left));
+  mem_copy_to_emu_swapped16(&memory, m_output_rbuf_addr, m_buf_front_right,
+                            sizeof(m_buf_front_right));
   m_output_lbuf_addr += sizeof(m_buf_front_left);
   m_output_rbuf_addr += sizeof(m_buf_front_right);
 
@@ -1507,7 +1512,7 @@ void ZeldaAudioRenderer::FetchVPB(u16 voice_id, VPB* vpb)
   u32 vpb_size = ((m_flags & TINY_VPB) ? 0x80 : 0xC0) * sizeof(u16);
 
   u32 base_idx = voice_id * vpb_size;
-  memory.CopyFromEmuSwapped(vpb_words, m_vpb_base_addr + base_idx, vpb_size);
+  mem_copy_from_emu_swapped16(&memory, vpb_words, m_vpb_base_addr + base_idx, vpb_size);
 
   if (m_flags & TINY_VPB)
     vpb->Uncompress();
@@ -1525,7 +1530,7 @@ void ZeldaAudioRenderer::StoreVPB(u16 voice_id, VPB* vpb)
     vpb->Compress();
 
   // Only the first 0x80 words are transferred back - the rest is read-only.
-  memory.CopyToEmuSwapped(m_vpb_base_addr + base_idx, vpb_words, vpb_size - 0x80);
+  mem_copy_to_emu_swapped16(&memory, m_vpb_base_addr + base_idx, vpb_words, vpb_size - 0x80);
 }
 
 void ZeldaAudioRenderer::LoadInputSamples(MixingBuffer* buffer, VPB* vpb)
@@ -1724,7 +1729,7 @@ static u8* GetARAMPointerForRange(const Core::System& system, u32 aram_base_addr
   if (system.IsWii())
   {
     const auto& memory = system.GetMemory();
-    return memory.GetPointerForRange(aram_base_addr + offset, size);
+    return mem_get_pointer_for_range(&memory, aram_base_addr + offset, size);
   }
   else
   {
@@ -1999,7 +2004,7 @@ void ZeldaAudioRenderer::DownloadRawSamplesFromMRAM(s16* dst, VPB* vpb, u16 requ
     s16 last_sample = 0;
     if (remaining_length != 0)
     {
-      memory.CopyFromEmuSwapped(dst, addr, remaining_length * sizeof(s16));
+      mem_copy_from_emu_swapped16(&memory, dst, addr, remaining_length * sizeof(s16));
       last_sample = dst[remaining_length - 1];
     }
     // the rest of the request holds the last sample, after the ones read
@@ -2016,16 +2021,16 @@ void ZeldaAudioRenderer::DownloadRawSamplesFromMRAM(s16* dst, VPB* vpb, u16 requ
     vpb->samples_before_loop = vpb->loop_start_position_h - vpb->current_position_h;
     if (requested_samples_count <= vpb->samples_before_loop)
     {
-      memory.CopyFromEmuSwapped(dst, addr, requested_samples_count * sizeof(s16));
+      mem_copy_from_emu_swapped16(&memory, dst, addr, requested_samples_count * sizeof(s16));
       vpb->current_position_h += requested_samples_count;
     }
     else
     {
-      memory.CopyFromEmuSwapped(dst, addr, vpb->samples_before_loop * sizeof(s16));
+      mem_copy_from_emu_swapped16(&memory, dst, addr, vpb->samples_before_loop * sizeof(s16));
       vpb->SetBaseAddress(vpb->GetLoopAddress());
       vpb->current_position_h = requested_samples_count - vpb->samples_before_loop;
-      memory.CopyFromEmuSwapped(dst + vpb->samples_before_loop, vpb->GetLoopAddress(),
-                                vpb->current_position_h * sizeof(s16));
+      mem_copy_from_emu_swapped16(&memory, dst + vpb->samples_before_loop, vpb->GetLoopAddress(),
+                                  vpb->current_position_h * sizeof(s16));
     }
   }
 }

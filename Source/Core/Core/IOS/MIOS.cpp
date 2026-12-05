@@ -35,7 +35,7 @@ static void ReinitHardware(Core::System& system)
 
   // IOS clears mem2 and overwrites it with pseudo-random data (for security).
   auto& memory = system.GetMemory();
-  std::memset(memory.GetEXRAM(), 0, memory.GetExRamSizeReal());
+  std::memset(memory.exram, 0, memory.exram_size_real);
   // MIOS appears to only reset the DI and the PPC.
   // HACK However, resetting DI will reset the DTK config, which is set by the system menu
   // (and not by MIOS), causing games that use DTK to break.  Perhaps MIOS doesn't actually
@@ -59,8 +59,8 @@ bool Load(Core::System& system)
 
   ASSERT(Core::IsCPUThread());
 
-  memory.Write_U32(0x00000000, ADDRESS_INIT_SEMAPHORE);
-  memory.Write_U32(0x09142001, 0x3180);
+  mem_write_u32(&memory, 0x00000000, ADDRESS_INIT_SEMAPHORE);
+  mem_write_u32(&memory, 0x09142001, 0x3180);
 
   ReinitHardware(system);
   NOTICE_LOG(IOS, "Reinitialised hardware.");
@@ -97,11 +97,11 @@ bool Load(Core::System& system)
 
   // IOS writes 0 to 0x30f8 before bootstrapping the PPC. Once started, the IPL eventually writes
   // 0xdeadbeef there, then waits for it to be cleared by IOS before continuing.
-  while (memory.Read_U32(ADDRESS_INIT_SEMAPHORE) != 0xdeadbeef)
+  while (mem_read_u32(&memory, ADDRESS_INIT_SEMAPHORE) != 0xdeadbeef)
     power_pc.SingleStep();
   power_pc.SetMode(core_mode);
 
-  memory.Write_U32(0x00000000, ADDRESS_INIT_SEMAPHORE);
+  mem_write_u32(&memory, 0x00000000, ADDRESS_INIT_SEMAPHORE);
   NOTICE_LOG(IOS, "IPL ready.");
   system.SetIsMIOS(true);
   system.GetDVDInterface().UpdateRunningGameMetadata();

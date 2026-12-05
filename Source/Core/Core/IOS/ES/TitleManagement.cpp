@@ -112,7 +112,7 @@ void ESCore::TitleImportExportContext::DoState(PointerWrap& p)
 
 // An IPC input vector's bytes, lent where they lie in guest memory; an empty
 // one is empty wherever it points.
-static bool GuestBytes(const Memory::MemoryManager& memory, const IOCtlVRequest::IOVector& vector,
+static bool GuestBytes(const memory_manager_t& memory, const IOCtlVRequest::IOVector& vector,
                        const u8** out)
 {
   if (!vector.size)
@@ -120,7 +120,7 @@ static bool GuestBytes(const Memory::MemoryManager& memory, const IOCtlVRequest:
     *out = nullptr;
     return true;
   }
-  *out = memory.GetPointerForRange(vector.address, vector.size);
+  *out = mem_get_pointer_for_range(&memory, vector.address, vector.size);
   return *out != nullptr;
 }
 
@@ -433,8 +433,8 @@ IPCReply ESDevice::ImportContentBegin(Context& context, const IOCtlVRequest& req
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  u64 title_id = memory.Read_U64(request.in_vectors[0].address);
-  u32 content_id = memory.Read_U32(request.in_vectors[1].address);
+  u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
+  u32 content_id = mem_read_u32(&memory, request.in_vectors[1].address);
   return IPCReply(m_core.ImportContentBegin(context, title_id, content_id));
 }
 
@@ -458,9 +458,9 @@ IPCReply ESDevice::ImportContentData(Context& context, const IOCtlVRequest& requ
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  u32 content_fd = memory.Read_U32(request.in_vectors[0].address);
+  u32 content_fd = mem_read_u32(&memory, request.in_vectors[0].address);
   u32 data_size = request.in_vectors[1].size;
-  u8* data_start = memory.GetPointerForRange(request.in_vectors[1].address, data_size);
+  u8* data_start = mem_get_pointer_for_range(&memory, request.in_vectors[1].address, data_size);
   // data that is not in emulated memory is not imported
   if (!data_start && data_size != 0)
     return IPCReply(ES_EINVAL);
@@ -560,7 +560,7 @@ IPCReply ESDevice::ImportContentEnd(Context& context, const IOCtlVRequest& reque
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  u32 content_fd = memory.Read_U32(request.in_vectors[0].address);
+  u32 content_fd = mem_read_u32(&memory, request.in_vectors[0].address);
   return IPCReply(m_core.ImportContentEnd(context, content_fd));
 }
 
@@ -690,7 +690,7 @@ IPCReply ESDevice::DeleteTitle(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
   return IPCReply(m_core.DeleteTitle(title_id));
 }
 
@@ -763,7 +763,7 @@ IPCReply ESDevice::DeleteTicket(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
   return IPCReply(m_core.DeleteTicket(
-      memory.GetPointerForRange(request.in_vectors[0].address, sizeof(ES::TicketView))));
+      mem_get_pointer_for_range(&memory, request.in_vectors[0].address, sizeof(ES::TicketView))));
 }
 
 ReturnCode ESCore::DeleteTitleContent(u64 title_id) const
@@ -801,7 +801,7 @@ IPCReply ESDevice::DeleteTitleContent(const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  return IPCReply(m_core.DeleteTitleContent(memory.Read_U64(request.in_vectors[0].address)));
+  return IPCReply(m_core.DeleteTitleContent(mem_read_u64(&memory, request.in_vectors[0].address)));
 }
 
 ReturnCode ESCore::DeleteContent(u64 title_id, u32 content_id) const
@@ -834,8 +834,8 @@ IPCReply ESDevice::DeleteContent(const IOCtlVRequest& request)
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
-  return IPCReply(m_core.DeleteContent(memory.Read_U64(request.in_vectors[0].address),
-                                       memory.Read_U32(request.in_vectors[1].address)));
+  return IPCReply(m_core.DeleteContent(mem_read_u64(&memory, request.in_vectors[0].address),
+                                       mem_read_u32(&memory, request.in_vectors[1].address)));
 }
 
 ReturnCode ESCore::ExportTitleInit(Context& context, u64 title_id, u8* tmd_bytes, u32 tmd_size,
@@ -877,9 +877,9 @@ IPCReply ESDevice::ExportTitleInit(Context& context, const IOCtlVRequest& reques
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
   const u32 tmd_size = request.io_vectors[0].size;
-  u8* tmd_bytes = memory.GetPointerForRange(request.io_vectors[0].address, tmd_size);
+  u8* tmd_bytes = mem_get_pointer_for_range(&memory, request.io_vectors[0].address, tmd_size);
 
   return IPCReply(m_core.ExportTitleInit(context, title_id, tmd_bytes, tmd_size,
                                          m_core.m_title_context.tmd.GetTitleId(),
@@ -926,8 +926,8 @@ IPCReply ESDevice::ExportContentBegin(Context& context, const IOCtlVRequest& req
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u64 title_id = memory.Read_U64(request.in_vectors[0].address);
-  const u32 content_id = memory.Read_U32(request.in_vectors[1].address);
+  const u64 title_id = mem_read_u64(&memory, request.in_vectors[0].address);
+  const u32 content_id = mem_read_u32(&memory, request.in_vectors[1].address);
 
   return IPCReply(m_core.ExportContentBegin(context, title_id, content_id));
 }
@@ -972,9 +972,9 @@ IPCReply ESDevice::ExportContentData(Context& context, const IOCtlVRequest& requ
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 content_fd = memory.Read_U32(request.in_vectors[0].address);
+  const u32 content_fd = mem_read_u32(&memory, request.in_vectors[0].address);
   const u32 bytes_to_read = request.io_vectors[0].size;
-  u8* data = memory.GetPointerForRange(request.io_vectors[0].address, bytes_to_read);
+  u8* data = mem_get_pointer_for_range(&memory, request.io_vectors[0].address, bytes_to_read);
 
   return IPCReply(m_core.ExportContentData(context, content_fd, data, bytes_to_read));
 }
@@ -994,7 +994,7 @@ IPCReply ESDevice::ExportContentEnd(Context& context, const IOCtlVRequest& reque
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  const u32 content_fd = memory.Read_U32(request.in_vectors[0].address);
+  const u32 content_fd = mem_read_u32(&memory, request.in_vectors[0].address);
   return IPCReply(m_core.ExportContentEnd(context, content_fd));
 }
 
@@ -1079,7 +1079,7 @@ IPCReply ESDevice::DeleteSharedContent(const IOCtlVRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  memory.CopyFromEmu(sha1, request.in_vectors[0].address, request.in_vectors[0].size);
+  mem_copy_from_emu(&memory, sha1, request.in_vectors[0].address, request.in_vectors[0].size);
   return IPCReply(m_core.DeleteSharedContent(sha1));
 }
 }  // namespace IOS::HLE

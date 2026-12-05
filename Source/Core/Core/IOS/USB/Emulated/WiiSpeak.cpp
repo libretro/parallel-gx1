@@ -263,7 +263,7 @@ int WiiSpeak::HandleTransfer(IsoMessage* cmd)
   auto& system = cmd->GetEmulationKernel().GetSystem();
   auto& memory = system.GetMemory();
 
-  u8* packets = memory.GetPointerForRange(cmd->data_address, cmd->length);
+  u8* packets = mem_get_pointer_for_range(&memory, cmd->data_address, cmd->length);
   if (packets == nullptr)
   {
     ERROR_LOG(IOS_USB, "Wii Speak command invalid");
@@ -321,9 +321,9 @@ void WiiSpeak::SetRegister(CtrlMessage* cmd)
 {
   auto& system = cmd->GetEmulationKernel().GetSystem();
   auto& memory = system.GetMemory();
-  const u8 reg = memory.Read_U8(cmd->data_address + 1) & ~1;
-  const u16 arg1 = memory.Read_U16(cmd->data_address + 2);
-  const u16 arg2 = memory.Read_U16(cmd->data_address + 4);
+  const u8 reg = mem_read_u8(&memory, cmd->data_address + 1) & ~1;
+  const u16 arg1 = mem_read_u16(&memory, cmd->data_address + 2);
+  const u16 arg2 = mem_read_u16(&memory, cmd->data_address + 4);
 
   DEBUG_LOG(IOS_USB, "Wii Speak register set (reg=%02x, arg1=%04x, arg2=%04x)", (unsigned)reg,
             (unsigned)arg1, (unsigned)arg2);
@@ -414,7 +414,7 @@ void WiiSpeak::GetRegister(CtrlMessage* cmd) const
 {
   auto& system = cmd->GetEmulationKernel().GetSystem();
   auto& memory = system.GetMemory();
-  const u8 reg = memory.Read_U8(cmd->data_address + 1) & ~1;
+  const u8 reg = mem_read_u8(&memory, cmd->data_address + 1) & ~1;
   const u32 arg1 = cmd->data_address + 2;
   const u32 arg2 = cmd->data_address + 4;
 
@@ -424,16 +424,16 @@ void WiiSpeak::GetRegister(CtrlMessage* cmd) const
   switch (reg)
   {
   case SAMPLER_STATE:
-    memory.Write_U16(m_sampler.IsSampleOn() ? 1 : 0, arg1);
+    mem_write_u16(&memory, m_sampler.IsSampleOn() ? 1 : 0, arg1);
     break;
   case SAMPLER_FREQ:
     switch (m_sampler.freq)
     {
     case 8000:
-      memory.Write_U16(FREQ_8KHZ, arg1);
+      mem_write_u16(&memory, FREQ_8KHZ, arg1);
       break;
     case 11025:
-      memory.Write_U16(FREQ_11KHZ, arg1);
+      mem_write_u16(&memory, FREQ_11KHZ, arg1);
       break;
     default:
       WARN_LOG(IOS_USB,
@@ -442,7 +442,7 @@ void WiiSpeak::GetRegister(CtrlMessage* cmd) const
                arg1, arg2);
       [[fallthrough]];
     case 16000:
-      memory.Write_U16(FREQ_16KHZ, arg1);
+      mem_write_u16(&memory, FREQ_16KHZ, arg1);
       break;
     }
     break;
@@ -450,13 +450,13 @@ void WiiSpeak::GetRegister(CtrlMessage* cmd) const
     switch (m_sampler.gain)
     {
     case 0:
-      memory.Write_U16(0x300 | GAIN_00dB, arg1);
+      mem_write_u16(&memory, 0x300 | GAIN_00dB, arg1);
       break;
     case 15:
-      memory.Write_U16(0x300 | GAIN_15dB, arg1);
+      mem_write_u16(&memory, 0x300 | GAIN_15dB, arg1);
       break;
     case 30:
-      memory.Write_U16(0x300 | GAIN_30dB, arg1);
+      mem_write_u16(&memory, 0x300 | GAIN_30dB, arg1);
       break;
     default:
       WARN_LOG(IOS_USB,
@@ -465,25 +465,25 @@ void WiiSpeak::GetRegister(CtrlMessage* cmd) const
                arg1, arg2);
       [[fallthrough]];
     case 36:
-      memory.Write_U16(0x300 | GAIN_36dB, arg1);
+      mem_write_u16(&memory, 0x300 | GAIN_36dB, arg1);
       break;
     }
     break;
   case EC_STATE:
-    memory.Write_U16(m_sampler.ec_reset ? 1 : 0, arg1);
+    mem_write_u16(&memory, m_sampler.ec_reset ? 1 : 0, arg1);
     break;
   case SP_STATE:
-    switch (memory.Read_U16(arg1))
+    switch (mem_read_u16(&memory, arg1))
     {
     case SP_ENABLE:
-      memory.Write_U16(1, arg2);
+      mem_write_u16(&memory, 1, arg2);
       break;
     case SP_SIN:
       break;
     case SP_SOUT:
       // TODO: Find how it was measured and how accurate it was
-      // memory.Write_U16(0x39B0, arg2);  // 6dB
-      memory.Write_U16(m_microphone->GetLoudnessLevel(), arg2);
+      // mem_write_u16(&memory, 0x39B0, arg2);  // 6dB
+      mem_write_u16(&memory, m_microphone->GetLoudnessLevel(), arg2);
       break;
     case SP_RIN:
       break;
@@ -493,7 +493,7 @@ void WiiSpeak::GetRegister(CtrlMessage* cmd) const
     }
     break;
   case SAMPLER_MUTE:
-    memory.Write_U16(m_sampler.IsMuted() ? 1 : 0, arg1);
+    mem_write_u16(&memory, m_sampler.IsMuted() ? 1 : 0, arg1);
     break;
   default:
     WARN_LOG(IOS_USB, "Wii Speak unsupported register get (reg=%02x, arg1=%08x, arg2=%08x)",

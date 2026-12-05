@@ -53,7 +53,7 @@ IPCReply USB_HIDv4::IOCtl(const IOCtlRequest& request)
   {
     if (request.buffer_in == 0 || request.buffer_in_size != 32)
       return IPCReply(IPC_EINVAL);
-    const auto device = GetDeviceByIOSID(memory.Read_U32(request.buffer_in + 16));
+    const auto device = GetDeviceByIOSID(mem_read_u32(&memory, request.buffer_in + 16));
     if (!device)
       return IPCReply(IPC_ENOENT);
     if (!device->Attach())
@@ -74,10 +74,10 @@ IPCReply USB_HIDv4::CancelInterrupt(const IOCtlRequest& request)
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
 
-  auto device = GetDeviceByIOSID(memory.Read_U32(request.buffer_in));
+  auto device = GetDeviceByIOSID(mem_read_u32(&memory, request.buffer_in));
   if (!device)
     return IPCReply(IPC_ENOENT);
-  device->CancelTransfer(memory.Read_U8(request.buffer_in + 4));
+  device->CancelTransfer(mem_read_u8(&memory, request.buffer_in + 4));
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -105,7 +105,7 @@ IPCReply USB_HIDv4::Shutdown(const IOCtlRequest& request)
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
     const IOCtlRequest hook(system, m_devicechange_hook_address);
-    memory.Write_U32(0xffffffff, hook.buffer_out);
+    mem_write_u32(&memory, 0xffffffff, hook.buffer_out);
     GetEmulationKernel().EnqueueIPCReply(hook, -1);
     m_devicechange_hook_address = 0;
     m_is_shut_down = true;
@@ -279,11 +279,11 @@ void USB_HIDv4::TriggerDeviceChangeReply()
         WARN_LOG(IOS_USB, "Too many devices connected, skipping");
         break;
       }
-      memory.CopyToEmu(dest + offset, device_section, section_size);
+      mem_copy_to_emu(&memory, dest + offset, device_section, section_size);
       offset += Common::AlignUp(static_cast<u32>(section_size), 4);
     }
     // IOS writes 0xffffffff to the buffer when there are no more devices
-    memory.Write_U32(0xffffffff, dest + offset);
+    mem_write_u32(&memory, 0xffffffff, dest + offset);
   }
 
   GetEmulationKernel().EnqueueIPCReply(hook, IPC_SUCCESS, 0, CT_FROM_ANY);

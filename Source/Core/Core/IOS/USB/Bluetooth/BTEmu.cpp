@@ -202,12 +202,13 @@ IPCReply BluetoothEmuDevice::IOCtlV(const IOCtlVRequest& request)
 
       // This is the ACL datapath from CPU to Wii Remote
       const auto* acl_header = reinterpret_cast<hci_acldata_hdr_t*>(
-          memory.GetPointerForRange(ctrl.data_address, sizeof(hci_acldata_hdr_t)));
+          mem_get_pointer_for_range(&memory, ctrl.data_address, sizeof(hci_acldata_hdr_t)));
       // the header and the packet after it, both in emulated memory, or nothing is sent
       u8* const acl_data =
-          acl_header ? memory.GetPointerForRange(ctrl.data_address + sizeof(hci_acldata_hdr_t),
-                                                 acl_header->length) :
-                       nullptr;
+          acl_header ?
+              mem_get_pointer_for_range(&memory, ctrl.data_address + sizeof(hci_acldata_hdr_t),
+                                        acl_header->length) :
+              nullptr;
       if (!acl_data)
       {
         ERROR_LOG(IOS_WIIMOTE, "ACL_DATA_OUT: packet at %#010x is not in emulated memory",
@@ -296,8 +297,8 @@ void BluetoothEmuDevice::SendACLPacket(const bdaddr_t& source, const u8* data, u
     auto& memory = system.GetMemory();
 
     // the header and the packet after it, both written into emulated memory
-    hci_acldata_hdr_t* header = reinterpret_cast<hci_acldata_hdr_t*>(
-        memory.GetPointerForRange(m_acl_endpoint->data_address, sizeof(hci_acldata_hdr_t) + size));
+    hci_acldata_hdr_t* header = reinterpret_cast<hci_acldata_hdr_t*>(mem_get_pointer_for_range(
+        &memory, m_acl_endpoint->data_address, sizeof(hci_acldata_hdr_t) + size));
     if (!header)
     {
       ERROR_LOG(IOS_WIIMOTE, "ACL endpoint buffer at %#010x is not in emulated memory",
@@ -463,8 +464,8 @@ void BluetoothEmuDevice::ACLPool::WriteToEndpoint(const USB::V0BulkMessage& endp
   auto& memory = system.GetMemory();
 
   // the header and the packet after it, both written into emulated memory
-  hci_acldata_hdr_t* header = (hci_acldata_hdr_t*)memory.GetPointerForRange(
-      endpoint.data_address, sizeof(hci_acldata_hdr_t) + size);
+  hci_acldata_hdr_t* header = (hci_acldata_hdr_t*)mem_get_pointer_for_range(
+      &memory, endpoint.data_address, sizeof(hci_acldata_hdr_t) + size);
   if (!header)
   {
     ERROR_LOG(IOS_WIIMOTE, "ACL endpoint buffer at %#010x is not in emulated memory",
@@ -1004,7 +1005,7 @@ void BluetoothEmuDevice::ExecuteHCICommandMessage(const USB::V0CtrlMessage& ctrl
   const u32 input_address = ctrl_message.data_address + 3;
 
   SCommandMessage msg;
-  memory.CopyFromEmu(&msg, ctrl_message.data_address, sizeof(msg));
+  mem_copy_from_emu(&memory, &msg, ctrl_message.data_address, sizeof(msg));
 
   const u16 ocf = HCI_OCF(msg.Opcode);
   const u16 ogf = HCI_OGF(msg.Opcode);
@@ -1169,7 +1170,7 @@ void BluetoothEmuDevice::ExecuteHCICommandMessage(const USB::V0CtrlMessage& ctrl
                 (unsigned)ocf);
       for (int i = 0; i < msg.len; i++)
       {
-        ERROR_LOG(IOS_WIIMOTE, "  0x02%#x", (unsigned)memory.Read_U8(input_address + i));
+        ERROR_LOG(IOS_WIIMOTE, "  0x02%#x", (unsigned)mem_read_u8(&memory, input_address + i));
       }
     }
     else
@@ -1196,7 +1197,7 @@ void BluetoothEmuDevice::CommandInquiry(u32 input_address)
 
   // Inquiry should not be called normally
   hci_inquiry_cp inquiry;
-  memory.CopyFromEmu(&inquiry, input_address, sizeof(inquiry));
+  mem_copy_from_emu(&memory, &inquiry, input_address, sizeof(inquiry));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_INQUIRY:");
   DEBUG_LOG(IOS_WIIMOTE, "write:");
@@ -1226,7 +1227,7 @@ void BluetoothEmuDevice::CommandCreateCon(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_create_con_cp create_connection;
-  memory.CopyFromEmu(&create_connection, input_address, sizeof(create_connection));
+  mem_copy_from_emu(&memory, &create_connection, input_address, sizeof(create_connection));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_CREATE_CON");
   DEBUG_LOG(IOS_WIIMOTE, "Input:");
@@ -1257,7 +1258,7 @@ void BluetoothEmuDevice::CommandDisconnect(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_discon_cp disconnect;
-  memory.CopyFromEmu(&disconnect, input_address, sizeof(disconnect));
+  mem_copy_from_emu(&memory, &disconnect, input_address, sizeof(disconnect));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_DISCONNECT");
   DEBUG_LOG(IOS_WIIMOTE, "  ConnectionHandle: %#06x", (unsigned)disconnect.con_handle);
@@ -1277,7 +1278,7 @@ void BluetoothEmuDevice::CommandAcceptCon(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_accept_con_cp accept_connection;
-  memory.CopyFromEmu(&accept_connection, input_address, sizeof(accept_connection));
+  mem_copy_from_emu(&memory, &accept_connection, input_address, sizeof(accept_connection));
 
   static constexpr const char* roles[] = {
       "Master (0x00)",
@@ -1318,7 +1319,7 @@ void BluetoothEmuDevice::CommandLinkKeyRep(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_link_key_rep_cp key_rep;
-  memory.CopyFromEmu(&key_rep, input_address, sizeof(key_rep));
+  mem_copy_from_emu(&memory, &key_rep, input_address, sizeof(key_rep));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_LINK_KEY_REP");
   DEBUG_LOG(IOS_WIIMOTE, "  bd: %02x:%02x:%02x:%02x:%02x:%02x", (unsigned)key_rep.bdaddr[0],
@@ -1338,7 +1339,7 @@ void BluetoothEmuDevice::CommandLinkKeyNegRep(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_link_key_neg_rep_cp key_neg;
-  memory.CopyFromEmu(&key_neg, input_address, sizeof(key_neg));
+  mem_copy_from_emu(&memory, &key_neg, input_address, sizeof(key_neg));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_LINK_KEY_NEG_REP");
   DEBUG_LOG(IOS_WIIMOTE, "  bd: %02x:%02x:%02x:%02x:%02x:%02x", (unsigned)key_neg.bdaddr[0],
@@ -1358,7 +1359,7 @@ void BluetoothEmuDevice::CommandChangeConPacketType(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_change_con_pkt_type_cp change_packet_type;
-  memory.CopyFromEmu(&change_packet_type, input_address, sizeof(change_packet_type));
+  mem_copy_from_emu(&memory, &change_packet_type, input_address, sizeof(change_packet_type));
 
   // ntd stack sets packet type 0xcc18, which is HCI_PKT_DH5 | HCI_PKT_DM5 | HCI_PKT_DH1 |
   // HCI_PKT_DM1
@@ -1377,7 +1378,7 @@ void BluetoothEmuDevice::CommandAuthenticationRequested(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_auth_req_cp auth_req;
-  memory.CopyFromEmu(&auth_req, input_address, sizeof(auth_req));
+  mem_copy_from_emu(&memory, &auth_req, input_address, sizeof(auth_req));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_AUTH_REQ");
   DEBUG_LOG(IOS_WIIMOTE, "  ConnectionHandle: %#06x", (unsigned)auth_req.con_handle);
@@ -1392,7 +1393,7 @@ void BluetoothEmuDevice::CommandRemoteNameReq(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_remote_name_req_cp remote_name_req;
-  memory.CopyFromEmu(&remote_name_req, input_address, sizeof(remote_name_req));
+  mem_copy_from_emu(&memory, &remote_name_req, input_address, sizeof(remote_name_req));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_REMOTE_NAME_REQ");
   DEBUG_LOG(IOS_WIIMOTE, "  bd: %02x:%02x:%02x:%02x:%02x:%02x", (unsigned)remote_name_req.bdaddr[0],
@@ -1413,7 +1414,7 @@ void BluetoothEmuDevice::CommandReadRemoteFeatures(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_read_remote_features_cp read_remote_features;
-  memory.CopyFromEmu(&read_remote_features, input_address, sizeof(read_remote_features));
+  mem_copy_from_emu(&memory, &read_remote_features, input_address, sizeof(read_remote_features));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_READ_REMOTE_FEATURES");
   DEBUG_LOG(IOS_WIIMOTE, "  ConnectionHandle: %#06x", (unsigned)read_remote_features.con_handle);
@@ -1428,7 +1429,7 @@ void BluetoothEmuDevice::CommandReadRemoteVerInfo(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_read_remote_ver_info_cp read_remote_ver_info;
-  memory.CopyFromEmu(&read_remote_ver_info, input_address, sizeof(read_remote_ver_info));
+  mem_copy_from_emu(&memory, &read_remote_ver_info, input_address, sizeof(read_remote_ver_info));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_READ_REMOTE_VER_INFO");
   DEBUG_LOG(IOS_WIIMOTE, "  ConnectionHandle: %#04x", (unsigned)read_remote_ver_info.con_handle);
@@ -1443,7 +1444,7 @@ void BluetoothEmuDevice::CommandReadClockOffset(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_read_clock_offset_cp read_clock_offset;
-  memory.CopyFromEmu(&read_clock_offset, input_address, sizeof(read_clock_offset));
+  mem_copy_from_emu(&memory, &read_clock_offset, input_address, sizeof(read_clock_offset));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_READ_CLOCK_OFFSET");
   DEBUG_LOG(IOS_WIIMOTE, "  ConnectionHandle: %#04x", (unsigned)read_clock_offset.con_handle);
@@ -1458,7 +1459,7 @@ void BluetoothEmuDevice::CommandSniffMode(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_sniff_mode_cp sniff_mode;
-  memory.CopyFromEmu(&sniff_mode, input_address, sizeof(sniff_mode));
+  mem_copy_from_emu(&memory, &sniff_mode, input_address, sizeof(sniff_mode));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_SNIFF_MODE");
   DEBUG_LOG(IOS_WIIMOTE, "  ConnectionHandle: %#06x", (unsigned)sniff_mode.con_handle);
@@ -1477,7 +1478,7 @@ void BluetoothEmuDevice::CommandWriteLinkPolicy(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_write_link_policy_settings_cp link_policy;
-  memory.CopyFromEmu(&link_policy, input_address, sizeof(link_policy));
+  mem_copy_from_emu(&memory, &link_policy, input_address, sizeof(link_policy));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_WRITE_LINK_POLICY_SETTINGS");
   DEBUG_LOG(IOS_WIIMOTE, "  ConnectionHandle: %#06x", (unsigned)link_policy.con_handle);
@@ -1503,7 +1504,7 @@ void BluetoothEmuDevice::CommandSetEventFilter(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_set_event_filter_cp set_event_filter;
-  memory.CopyFromEmu(&set_event_filter, input_address, sizeof(set_event_filter));
+  mem_copy_from_emu(&memory, &set_event_filter, input_address, sizeof(set_event_filter));
 
   // It looks like software only ever sets a "new device inquiry response" filter.
   // This is one we can safely ignore because of our fake inquiry implementation
@@ -1528,7 +1529,7 @@ void BluetoothEmuDevice::CommandWritePinType(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_write_pin_type_cp write_pin_type;
-  memory.CopyFromEmu(&write_pin_type, input_address, sizeof(write_pin_type));
+  mem_copy_from_emu(&memory, &write_pin_type, input_address, sizeof(write_pin_type));
 
   hci_write_pin_type_rp reply;
   reply.status = 0x00;
@@ -1545,7 +1546,7 @@ void BluetoothEmuDevice::CommandReadStoredLinkKey(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_read_stored_link_key_cp read_stored_link_key;
-  memory.CopyFromEmu(&read_stored_link_key, input_address, sizeof(read_stored_link_key));
+  mem_copy_from_emu(&memory, &read_stored_link_key, input_address, sizeof(read_stored_link_key));
 
   hci_read_stored_link_key_rp reply;
   reply.status = 0x00;
@@ -1579,7 +1580,8 @@ void BluetoothEmuDevice::CommandDeleteStoredLinkKey(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_delete_stored_link_key_cp delete_stored_link_key;
-  memory.CopyFromEmu(&delete_stored_link_key, input_address, sizeof(delete_stored_link_key));
+  mem_copy_from_emu(&memory, &delete_stored_link_key, input_address,
+                    sizeof(delete_stored_link_key));
 
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_OCF_DELETE_STORED_LINK_KEY");
   DEBUG_LOG(IOS_WIIMOTE, "  bd: %02x:%02x:%02x:%02x:%02x:%02x",
@@ -1609,7 +1611,7 @@ void BluetoothEmuDevice::CommandWriteLocalName(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_write_local_name_cp write_local_name;
-  memory.CopyFromEmu(&write_local_name, input_address, sizeof(write_local_name));
+  mem_copy_from_emu(&memory, &write_local_name, input_address, sizeof(write_local_name));
 
   hci_write_local_name_rp reply;
   reply.status = 0x00;
@@ -1626,7 +1628,7 @@ void BluetoothEmuDevice::CommandWritePageTimeOut(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_write_page_timeout_cp write_page_timeout;
-  memory.CopyFromEmu(&write_page_timeout, input_address, sizeof(write_page_timeout));
+  mem_copy_from_emu(&memory, &write_page_timeout, input_address, sizeof(write_page_timeout));
 
   hci_host_buffer_size_rp reply;
   reply.status = 0x00;
@@ -1643,7 +1645,7 @@ void BluetoothEmuDevice::CommandWriteScanEnable(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_write_scan_enable_cp write_scan_enable;
-  memory.CopyFromEmu(&write_scan_enable, input_address, sizeof(write_scan_enable));
+  mem_copy_from_emu(&memory, &write_scan_enable, input_address, sizeof(write_scan_enable));
 
   m_scan_enable = write_scan_enable.scan_enable;
 
@@ -1670,7 +1672,7 @@ void BluetoothEmuDevice::CommandWriteUnitClass(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_write_unit_class_cp write_unit_class;
-  memory.CopyFromEmu(&write_unit_class, input_address, sizeof(write_unit_class));
+  mem_copy_from_emu(&memory, &write_unit_class, input_address, sizeof(write_unit_class));
 
   hci_write_unit_class_rp reply;
   reply.status = 0x00;
@@ -1689,7 +1691,7 @@ void BluetoothEmuDevice::CommandHostBufferSize(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_host_buffer_size_cp host_buffer_size;
-  memory.CopyFromEmu(&host_buffer_size, input_address, sizeof(host_buffer_size));
+  mem_copy_from_emu(&memory, &host_buffer_size, input_address, sizeof(host_buffer_size));
 
   hci_host_buffer_size_rp reply;
   reply.status = 0x00;
@@ -1709,7 +1711,7 @@ void BluetoothEmuDevice::CommandWriteLinkSupervisionTimeout(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_write_link_supervision_timeout_cp supervision;
-  memory.CopyFromEmu(&supervision, input_address, sizeof(supervision));
+  mem_copy_from_emu(&memory, &supervision, input_address, sizeof(supervision));
 
   // timeout of 0 means timing out is disabled
   INFO_LOG(IOS_WIIMOTE, "Command: HCI_CMD_WRITE_LINK_SUPERVISION_TIMEOUT");
@@ -1730,7 +1732,7 @@ void BluetoothEmuDevice::CommandWriteInquiryScanType(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_write_inquiry_scan_type_cp set_event_filter;
-  memory.CopyFromEmu(&set_event_filter, input_address, sizeof(set_event_filter));
+  mem_copy_from_emu(&memory, &set_event_filter, input_address, sizeof(set_event_filter));
 
   hci_write_inquiry_scan_type_rp reply;
   reply.status = 0x00;
@@ -1748,7 +1750,7 @@ void BluetoothEmuDevice::CommandWriteInquiryMode(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_write_inquiry_mode_cp inquiry_mode;
-  memory.CopyFromEmu(&inquiry_mode, input_address, sizeof(inquiry_mode));
+  mem_copy_from_emu(&memory, &inquiry_mode, input_address, sizeof(inquiry_mode));
 
   hci_write_inquiry_mode_rp reply;
   reply.status = 0x00;
@@ -1772,7 +1774,7 @@ void BluetoothEmuDevice::CommandWritePageScanType(u32 input_address)
   auto& memory = system.GetMemory();
 
   hci_write_page_scan_type_cp write_page_scan_type;
-  memory.CopyFromEmu(&write_page_scan_type, input_address, sizeof(write_page_scan_type));
+  mem_copy_from_emu(&memory, &write_page_scan_type, input_address, sizeof(write_page_scan_type));
 
   hci_write_page_scan_type_rp reply;
   reply.status = 0x00;

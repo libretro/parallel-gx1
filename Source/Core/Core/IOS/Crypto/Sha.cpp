@@ -56,7 +56,8 @@ HLE::ReturnCode ShaDevice::ProcessShaCommand(ShaIoctlv command, const IOCtlVRequ
   u8 output_hash[20] = {};
   sha1_state context;
   ShaDevice::ShaContext engine_context;
-  memory.CopyFromEmu(&engine_context, request.io_vectors[0].address, sizeof(ShaDevice::ShaContext));
+  mem_copy_from_emu(&memory, &engine_context, request.io_vectors[0].address,
+                    sizeof(ShaDevice::ShaContext));
   ConvertContext(engine_context, &context);
 
   // reset the context
@@ -67,7 +68,7 @@ HLE::ReturnCode ShaDevice::ProcessShaCommand(ShaIoctlv command, const IOCtlVRequ
   else
   {
     const u32 size = request.in_vectors[0].size;
-    const u8* const input = memory.GetPointerForRange(request.in_vectors[0].address, size);
+    const u8* const input = mem_get_pointer_for_range(&memory, request.in_vectors[0].address, size);
     if (!input && size)
       ok = false;
     else
@@ -77,9 +78,10 @@ HLE::ReturnCode ShaDevice::ProcessShaCommand(ShaIoctlv command, const IOCtlVRequ
   }
 
   ConvertContext(context, &engine_context);
-  memory.CopyToEmu(request.io_vectors[0].address, &engine_context, sizeof(ShaDevice::ShaContext));
+  mem_copy_to_emu(&memory, request.io_vectors[0].address, &engine_context,
+                  sizeof(ShaDevice::ShaContext));
   if (ok && command == ShaIoctlv::FinalizeState)
-    memory.CopyToEmu(request.io_vectors[1].address, output_hash, sizeof(output_hash));
+    mem_copy_to_emu(&memory, request.io_vectors[1].address, output_hash, sizeof(output_hash));
 
   return ok ? HLE::ReturnCode::IPC_SUCCESS : HLE::ReturnCode::IPC_EACCES;
 }

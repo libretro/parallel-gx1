@@ -167,11 +167,11 @@ void dspi_reinit(dsp_interface_t* dspi, bool hle)
 
   if (dspi->system->IsWii())
   {
-    Memory::MemoryManager& memory = dspi->system->GetMemory();
+    memory_manager_t& memory = dspi->system->GetMemory();
     dspi->aram.wii_mode = true;
-    dspi->aram.size = memory.GetExRamSizeReal();
-    dspi->aram.mask = memory.GetExRamMask();
-    dspi->aram.ptr = memory.GetEXRAM();
+    dspi->aram.size = memory.exram_size_real;
+    dspi->aram.mask = memory.exram_mask;
+    dspi->aram.ptr = memory.exram;
   }
   else
   {
@@ -463,7 +463,7 @@ void dspi_update_audio_dma(dsp_interface_t* dspi)
     // external audio fifo in the emulator, to be mixed with the disc
     // streaming output.
     const void* const address =
-        dspi->system->GetMemory().GetPointerForRange(dma->current_source_address, 32);
+        mem_get_pointer_for_range(&dspi->system->GetMemory(), dma->current_source_address, 32);
     // a block that is not in emulated memory plays as silence
     field_audio_push_dma(address ? (const s16*)address : zero_samples, 8);
 
@@ -502,7 +502,7 @@ static void dspi_aram_dma_counted(dsp_interface_t* dspi, u32 bytes)
 static void dspi_do_aram_dma(dsp_interface_t* dspi)
 {
   Core::System& system = *dspi->system;
-  Memory::MemoryManager& memory = system.GetMemory();
+  memory_manager_t& memory = system.GetMemory();
   dspi_aram_dma_t* const dma = &dspi->aram_dma;
   const dspi_aram_t* const aram = &dspi->aram;
   // ARAM DMA transfer rate has been measured on real hw
@@ -529,7 +529,7 @@ static void dspi_do_aram_dma(dsp_interface_t* dspi)
       while (dspi_aram_dma_count(dspi))
       {
         /* the ARAM info's memory maps 3 and 4 read the same */
-        memory.Write_U64_Swap(*(u64*)&aram->ptr[dma->ar_addr & aram->mask], dma->mm_addr);
+        mem_write_u64_swap(&memory, *(u64*)&aram->ptr[dma->ar_addr & aram->mask], dma->mm_addr);
 
         dma->mm_addr += 8;
         dma->ar_addr += 8;
@@ -538,7 +538,7 @@ static void dspi_do_aram_dma(dsp_interface_t* dspi)
     }
     else if (!aram->wii_mode)
     {
-      u8* mm_ptr = memory.GetPointerForRange(dma->mm_addr, dspi_aram_dma_count(dspi));
+      u8* mm_ptr = mem_get_pointer_for_range(&memory, dma->mm_addr, dspi_aram_dma_count(dspi));
       if (mm_ptr != NULL)
       {
         hsp_t* const hsp = &system.GetHSP();
@@ -572,10 +572,10 @@ static void dspi_do_aram_dma(dsp_interface_t* dspi)
         if ((dspi->aram_info & 0xf) == 4 && dma->ar_addr < 0x400000)
         {
           *(u64*)&aram->ptr[(dma->ar_addr + 0x400000) & aram->mask] =
-              Common::swap64(memory.Read_U64(dma->mm_addr));
+              Common::swap64(mem_read_u64(&memory, dma->mm_addr));
         }
         *(u64*)&aram->ptr[dma->ar_addr & aram->mask] =
-            Common::swap64(memory.Read_U64(dma->mm_addr));
+            Common::swap64(mem_read_u64(&memory, dma->mm_addr));
 
         dma->mm_addr += 8;
         dma->ar_addr += 8;
@@ -584,7 +584,7 @@ static void dspi_do_aram_dma(dsp_interface_t* dspi)
     }
     else if (!aram->wii_mode)
     {
-      u8* mm_ptr = memory.GetPointerForRange(dma->mm_addr, dspi_aram_dma_count(dspi));
+      u8* mm_ptr = mem_get_pointer_for_range(&memory, dma->mm_addr, dspi_aram_dma_count(dspi));
       if (mm_ptr != NULL)
       {
         hsp_t* const hsp = &system.GetHSP();
@@ -606,8 +606,8 @@ u8 dspi_read_aram(const dsp_interface_t* dspi, u32 address)
 {
   if (dspi->aram.wii_mode && !(address & 0x10000000))
   {
-    const Memory::MemoryManager& memory = dspi->system->GetMemory();
-    return memory.Read_U8(address & memory.GetRamMask());
+    const memory_manager_t& memory = dspi->system->GetMemory();
+    return mem_read_u8(&memory, address & memory.ram_mask);
   }
   return dspi->aram.ptr[address & dspi->aram.mask];
 }

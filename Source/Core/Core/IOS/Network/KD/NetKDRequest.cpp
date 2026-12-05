@@ -926,8 +926,8 @@ IPCReply NetKDRequestDevice::HandleNWC24CheckMailNow(const IOCtlRequest& request
   const NWC24::ErrorCode reply = KDCheckMail(&mail_flag, &interval);
 
   WriteReturnValue(memory, reply, request.buffer_out);
-  memory.Write_U32(mail_flag, request.buffer_out + 4);
-  memory.Write_U32(interval, request.buffer_out + 8);
+  mem_write_u32(&memory, mail_flag, request.buffer_out + 4);
+  mem_write_u32(&memory, interval, request.buffer_out + 8);
   return IPCReply(IPC_SUCCESS);
 }
 
@@ -953,12 +953,12 @@ IPCReply NetKDRequestDevice::HandleNWC24DownloadNowEx(const IOCtlRequest& reques
     return IPCReply(IPC_SUCCESS);
   }
 
-  const u32 flags = memory.Read_U32(request.buffer_in);
+  const u32 flags = mem_read_u32(&memory, request.buffer_in);
   // Nintendo converts the entry ID between a u32 and u16
   // several times, presumably for alignment purposes.
   // We'll skip past buffer_in+4 and keep the entry index as a u16.
-  const u16 entry_index = memory.Read_U16(request.buffer_in + 6);
-  const u32 subtask_bitmask = memory.Read_U32(request.buffer_in + 8);
+  const u16 entry_index = mem_read_u16(&memory, request.buffer_in + 6);
+  const u32 subtask_bitmask = mem_read_u32(&memory, request.buffer_in + 8);
 
   INFO_LOG(IOS_WC24,
            "NET_KD_REQ: IOCTL_NWC24_DOWNLOAD_NOW_EX - NI - flags: %u, index: %u, bitmask: %u",
@@ -1017,7 +1017,7 @@ IPCReply NetKDRequestDevice::HandleRequestRegisterUserId(const IOS::HLE::IOCtlRe
 
   INFO_LOG(IOS_WC24, "NET_KD_REQ: IOCTL_NWC24_REQUEST_REGISTER_USER_ID");
   // Always 0 for some reason, never modified anywhere else
-  memory.Write_U32(0, request.buffer_out + 4);
+  mem_write_u32(&memory, 0, request.buffer_out + 4);
 
   if (m_ios.GetIOSC().IsUsingDefaultId())
   {
@@ -1191,7 +1191,7 @@ IPCReply NetKDRequestDevice::IOCtl(const IOCtlRequest& request)
 
   case IOCTL_NWC24_STARTUP_SOCKET:  // NWC24iStartupSocket
     WriteReturnValue(memory, 0, request.buffer_out);
-    memory.Write_U32(0, request.buffer_out + 4);
+    mem_write_u32(&memory, 0, request.buffer_out + 4);
     return_value = 0;
     INFO_LOG(IOS_WC24, "NET_KD_REQ: IOCTL_NWC24_STARTUP_SOCKET - NI");
     break;
@@ -1268,8 +1268,8 @@ IPCReply NetKDRequestDevice::IOCtl(const IOCtlRequest& request)
     {
       WriteReturnValue(memory, NWC24::WC24_ERR_ID_REGISTERED, request.buffer_out);
     }
-    memory.Write_U64(m_config.Id(), request.buffer_out + 4);
-    memory.Write_U32(u32(m_config.CreationStage()), request.buffer_out + 0xC);
+    mem_write_u64(&memory, m_config.Id(), request.buffer_out + 4);
+    mem_write_u32(&memory, u32(m_config.CreationStage()), request.buffer_out + 0xC);
     break;
 
   case IOCTL_NWC24_GET_SCHEDULER_STAT:
@@ -1290,7 +1290,7 @@ IPCReply NetKDRequestDevice::IOCtl(const IOCtlRequest& request)
     for (size_t i = 0; i < 256; ++i)
       buffer[i] = LoadSchedulerWord(i);
     const u32 out_size = std::min(request.buffer_out_size, 256U);
-    memory.CopyToEmu(request.buffer_out, buffer, out_size);
+    mem_copy_to_emu(&memory, request.buffer_out, buffer, out_size);
     break;
   }
 
@@ -1318,7 +1318,7 @@ IPCReply NetKDRequestDevice::IOCtl(const IOCtlRequest& request)
     }
 
     INFO_LOG(IOS_WC24, "NET_KD_REQ: IOCTL_NWC24_REQUEST_SHUTDOWN");
-    [[maybe_unused]] const u32 event = memory.Read_U32(request.buffer_in);
+    [[maybe_unused]] const u32 event = mem_read_u32(&memory, request.buffer_in);
     // TODO: Advertise shutdown event
     // TODO: Shutdown USB keyboard LEDs if event == 3
     // TODO: IOCTLV_NCD_SETCONFIG
@@ -1342,10 +1342,10 @@ IPCReply NetKDRequestDevice::IOCtl(const IOCtlRequest& request)
 
     INFO_LOG(IOS_WC24, "NET_KD_REQ: IOCTL_NWC24_KD_GET_TIME_TRIGGERS");
 
-    memory.Write_U32(static_cast<u32>(retro_atomic_load_acquire_int(&m_mail_span)),
-                     request.buffer_out + 4);
-    memory.Write_U32(static_cast<u32>(retro_atomic_load_acquire_int(&m_download_span)),
-                     request.buffer_out + 8);
+    mem_write_u32(&memory, static_cast<u32>(retro_atomic_load_acquire_int(&m_mail_span)),
+                  request.buffer_out + 4);
+    mem_write_u32(&memory, static_cast<u32>(retro_atomic_load_acquire_int(&m_download_span)),
+                  request.buffer_out + 8);
     WriteReturnValue(memory, NWC24::WC24_OK, request.buffer_out);
 
     return_value = IPC_SUCCESS;

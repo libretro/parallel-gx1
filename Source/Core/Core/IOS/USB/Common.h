@@ -173,7 +173,7 @@ struct IsoMessage : TransferCommand
 
 private:
   inline void SetPacketReturnValue(size_t packet_num, u16 return_value,
-                                   Memory::MemoryManager& memory) const;
+                                   memory_manager_t& memory) const;
 };
 
 // Shared between the scan thread's list and the hosts': each holder keeps a reference.

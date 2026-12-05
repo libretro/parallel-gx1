@@ -813,9 +813,9 @@ void DVDInterface::ExecuteCommand(ReplyType reply_type)
   {
     // (shuffle2) Taken from my Wii
     auto& memory = m_system.GetMemory();
-    memory.Write_U32(0x00000002, m_DIMAR);      // Revision level, device code
-    memory.Write_U32(0x20060526, m_DIMAR + 4);  // Release date
-    memory.Write_U32(0x41000000, m_DIMAR + 8);  // Version
+    mem_write_u32(&memory, 0x00000002, m_DIMAR);      // Revision level, device code
+    mem_write_u32(&memory, 0x20060526, m_DIMAR + 4);  // Release date
+    mem_write_u32(&memory, 0x41000000, m_DIMAR + 8);  // Version
 
     INFO_LOG(DVDINTERFACE, "DVDLowInquiry (Buffer %#010x, %#x)", m_DIMAR, m_DILENGTH);
     break;
@@ -944,9 +944,9 @@ void DVDInterface::ExecuteCommand(ReplyType reply_type)
 
     auto& memory = m_system.GetMemory();
     // TODO: Read the .bca file that cleanrip generates, if it exists
-    // memory.CopyToEmu(output_address, bca_data, 0x40);
-    memory.Memset(m_DIMAR, 0, 0x40);
-    memory.Write_U8(1, m_DIMAR + 0x33);
+    // mem_copy_to_emu(&memory, output_address, bca_data, 0x40);
+    mem_memset(&memory, m_DIMAR, 0, 0x40);
+    mem_write_u8(&memory, 1, m_DIMAR + 0x33);
     break;
   }
   // Wii-exclusive

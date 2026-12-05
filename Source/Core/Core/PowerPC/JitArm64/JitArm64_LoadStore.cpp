@@ -147,7 +147,7 @@ void JitArm64::SafeLoadToReg(u32 dest, s32 addr, s32 offsetReg, u32 flags, s32 o
     regs_in_use[DecodeReg(ARM64Reg::W1)] = false;
     regs_in_use[DecodeReg(ARM64Reg::W30)] = false;
     regs_in_use[DecodeReg(dest_reg)] = false;
-    MMIOLoadToReg(m_system, m_system.GetMemory().GetMMIOMapping(), this, &m_float_emit, regs_in_use,
+    MMIOLoadToReg(m_system, m_system.GetMemory().mmio_mapping, this, &m_float_emit, regs_in_use,
                   fprs_in_use, dest_reg, mmio_address, flags);
     addr_reg_set = false;
   }
@@ -320,7 +320,7 @@ void JitArm64::SafeStoreFromReg(s32 dest, u32 value, s32 regOffset, u32 flags, s
     regs_in_use[DecodeReg(ARM64Reg::W2)] = false;
     regs_in_use[DecodeReg(ARM64Reg::W30)] = false;
     regs_in_use[DecodeReg(RS)] = false;
-    MMIOWriteRegToAddr(m_system, m_system.GetMemory().GetMMIOMapping(), this, &m_float_emit,
+    MMIOWriteRegToAddr(m_system, m_system.GetMemory().mmio_mapping, this, &m_float_emit,
                        regs_in_use, fprs_in_use, RS, mmio_address, flags);
     addr_reg_set = false;
   }

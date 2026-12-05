@@ -434,9 +434,9 @@ void FifoPlayer::WriteMemory(const MemoryUpdate& memUpdate)
   u8* mem = nullptr;
 
   if (memUpdate.address & 0x10000000)
-    mem = &memory.GetEXRAM()[memUpdate.address & memory.GetExRamMask()];
+    mem = &memory.exram[memUpdate.address & memory.exram_mask];
   else
-    mem = &memory.GetRAM()[memUpdate.address & memory.GetRamMask()];
+    mem = &memory.ram[memUpdate.address & memory.ram_mask];
 
   std::memcpy(mem, memUpdate.data, memUpdate.dataSize);
 }

@@ -242,7 +242,7 @@ int LogitechMic::GetAudioControl(CtrlMessage* cmd)
   {
   case USBGETAID(FeatureUnitControlSelector::Mute, RequestCode::GetCur, 0x0200):
   {
-    memory.Write_U8(m_sampler.IsMuted() ? 1 : 0, cmd->data_address);
+    mem_write_u8(&memory, m_sampler.IsMuted() ? 1 : 0, cmd->data_address);
     ret = 1;
     break;
   }
@@ -253,7 +253,7 @@ int LogitechMic::GetAudioControl(CtrlMessage* cmd)
       const uint16_t vol =
           (retro_atomic_load_acquire_int(&m_sampler.volume) * 0x8800 + 127) / 255 + 0x8000;
       DEBUG_LOG(IOS_USB, "GetAudioControl: Get volume %04x", (unsigned)vol);
-      memory.Write_U16(vol, cmd->data_address);
+      mem_write_u16(&memory, vol, cmd->data_address);
       ret = 2;
     }
     break;
@@ -262,7 +262,7 @@ int LogitechMic::GetAudioControl(CtrlMessage* cmd)
   {
     if (cn < 1 || cn == 0xff)
     {
-      memory.Write_U16(0x8001, cmd->data_address);
+      mem_write_u16(&memory, 0x8001, cmd->data_address);
       ret = 2;
     }
     break;
@@ -271,7 +271,7 @@ int LogitechMic::GetAudioControl(CtrlMessage* cmd)
   {
     if (cn < 1 || cn == 0xff)
     {
-      memory.Write_U16(0x0800, cmd->data_address);
+      mem_write_u16(&memory, 0x0800, cmd->data_address);
       ret = 2;
     }
     break;
@@ -280,7 +280,7 @@ int LogitechMic::GetAudioControl(CtrlMessage* cmd)
   {
     if (cn < 1 || cn == 0xff)
     {
-      memory.Write_U16(0x0088, cmd->data_address);
+      mem_write_u16(&memory, 0x0088, cmd->data_address);
       ret = 2;
     }
     break;
@@ -316,7 +316,7 @@ int LogitechMic::SetAudioControl(CtrlMessage* cmd)
   {
   case USBGETAID(FeatureUnitControlSelector::Mute, RequestCode::SetCur, 0x0200):
   {
-    retro_atomic_store_release_int(&m_sampler.mute, memory.Read_U8(cmd->data_address) & 0x01);
+    retro_atomic_store_release_int(&m_sampler.mute, mem_read_u8(&memory, cmd->data_address) & 0x01);
     DEBUG_LOG(IOS_USB, "SetAudioControl: Setting mute to %s",
               m_sampler.IsMuted() ? "true" : "false");
     ret = 0;
@@ -327,7 +327,7 @@ int LogitechMic::SetAudioControl(CtrlMessage* cmd)
     if (cn < 1 || cn == 0xff)
     {
       // TODO: Lego Rock Band's mic sensitivity setting provides unknown values to this.
-      uint16_t vol = memory.Read_U16(cmd->data_address);
+      uint16_t vol = mem_read_u16(&memory, cmd->data_address);
       const uint16_t original_vol = vol;
 
       vol -= 0x8000;
@@ -381,9 +381,9 @@ int LogitechMic::EndpointAudioControl(CtrlMessage* cmd)
   {
     if (cn == 0xff)
     {
-      const uint32_t sr = memory.Read_U8(cmd->data_address) |
-                          (memory.Read_U8(cmd->data_address + 1) << 8) |
-                          (memory.Read_U8(cmd->data_address + 2) << 16);
+      const uint32_t sr = mem_read_u8(&memory, cmd->data_address) |
+                          (mem_read_u8(&memory, cmd->data_address + 1) << 8) |
+                          (mem_read_u8(&memory, cmd->data_address + 2) << 16);
       if (static_cast<u32>(retro_atomic_load_acquire_int(&m_sampler.sample_rate)) != sr)
       {
         retro_atomic_store_release_int(&m_sampler.sample_rate, static_cast<int>(sr));
@@ -405,9 +405,9 @@ int LogitechMic::EndpointAudioControl(CtrlMessage* cmd)
   case USBGETAID(EndpointControlSelector::SamplingFreq, RequestCode::GetCur, ENDPOINT_AUDIO_IN):
   {
     const u32 sample_rate = static_cast<u32>(retro_atomic_load_acquire_int(&m_sampler.sample_rate));
-    memory.Write_U8(sample_rate & 0xff, cmd->data_address + 2);
-    memory.Write_U8((sample_rate >> 8) & 0xff, cmd->data_address + 1);
-    memory.Write_U8((sample_rate >> 16) & 0xff, cmd->data_address);
+    mem_write_u8(&memory, sample_rate & 0xff, cmd->data_address + 2);
+    mem_write_u8(&memory, (sample_rate >> 8) & 0xff, cmd->data_address + 1);
+    mem_write_u8(&memory, (sample_rate >> 16) & 0xff, cmd->data_address);
     ret = 3;
     break;
   }
@@ -746,7 +746,7 @@ int LogitechMic::HandleTransfer(IsoMessage* cmd)
   auto& system = cmd->GetEmulationKernel().GetSystem();
   auto& memory = system.GetMemory();
 
-  u8* packets = memory.GetPointerForRange(cmd->data_address, cmd->length);
+  u8* packets = mem_get_pointer_for_range(&memory, cmd->data_address, cmd->length);
   if (packets == nullptr)
   {
     ERROR_LOG(IOS_USB, "Logitech USB Microphone command invalid");

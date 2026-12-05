@@ -197,11 +197,11 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
   {
   case IOCTL_WFSI_IMPORT_TITLE_INIT:
   {
-    const u32 tmd_addr = memory.Read_U32(request.buffer_in);
-    const u32 tmd_size = memory.Read_U32(request.buffer_in + 4);
+    const u32 tmd_addr = mem_read_u32(&memory, request.buffer_in);
+    const u32 tmd_size = mem_read_u32(&memory, request.buffer_in + 4);
 
-    m_patch_type = static_cast<PatchType>(memory.Read_U32(request.buffer_in + 32));
-    m_continue_install = memory.Read_U32(request.buffer_in + 36);
+    m_patch_type = static_cast<PatchType>(mem_read_u32(&memory, request.buffer_in + 32));
+    m_continue_install = mem_read_u32(&memory, request.buffer_in + 36);
 
     INFO_LOG(IOS_WFS, "IOCTL_WFSI_IMPORT_TITLE_INIT: patch type %u, continue install: %s",
              std::to_underlying(m_patch_type), m_continue_install ? "true" : "false");
@@ -225,7 +225,7 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
     // read into the reader straight from guest memory
     u8* const tmd_bytes = m_tmd.ResizeBytes(tmd_size);
     if (tmd_bytes)
-      memory.CopyFromEmu(tmd_bytes, tmd_addr, tmd_size);
+      mem_copy_from_emu(&memory, tmd_bytes, tmd_addr, tmd_size);
 
     const ES::TicketReader ticket =
         GetEmulationKernel().GetESCore().FindSignedTicket(m_tmd.GetTitleId());
@@ -260,7 +260,7 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
                                  "IOCTL_WFSI_PREPARE_CONTENT";
 
     // Initializes the IV from the index of the content in the TMD contents.
-    const u32 content_id = memory.Read_U32(request.buffer_in + 8);
+    const u32 content_id = mem_read_u32(&memory, request.buffer_in + 8);
     ES::Content content_info;
     if (!m_tmd.FindContentById(content_id, &content_info))
     {
@@ -286,13 +286,13 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
                                  "IOCTL_WFSI_IMPORT_PROFILE" :
                                  "IOCTL_WFSI_IMPORT_CONTENT";
 
-    const u32 content_id = memory.Read_U32(request.buffer_in + 0xC);
-    const u32 input_ptr = memory.Read_U32(request.buffer_in + 0x10);
-    const u32 input_size = memory.Read_U32(request.buffer_in + 0x14);
+    const u32 content_id = mem_read_u32(&memory, request.buffer_in + 0xC);
+    const u32 input_ptr = mem_read_u32(&memory, request.buffer_in + 0x10);
+    const u32 input_size = mem_read_u32(&memory, request.buffer_in + 0x14);
     INFO_LOG(IOS_WFS, "%s: %08x bytes of data at %08x from content id %u", ioctl_name, input_size,
              input_ptr, content_id);
 
-    const u8* const input = memory.GetPointerForRange(input_ptr, input_size);
+    const u8* const input = mem_get_pointer_for_range(&memory, input_ptr, input_size);
     // data that is not in emulated memory is not imported
     if (!input && input_size != 0)
     {
@@ -406,8 +406,8 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
 
   case IOCTL_WFSI_CHANGE_TITLE:
   {
-    const u64 title_id = memory.Read_U64(request.buffer_in);
-    const u16 group_id = memory.Read_U16(request.buffer_in + 0x1C);
+    const u64 title_id = mem_read_u64(&memory, request.buffer_in);
+    const u16 group_id = mem_read_u16(&memory, request.buffer_in + 0x1C);
 
     // TODO: Handle permissions
     SetCurrentTitleIdAndGroupId(title_id, group_id);
@@ -433,14 +433,14 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
 
   case IOCTL_WFSI_GET_VERSION:
     INFO_LOG(IOS_WFS, "IOCTL_WFSI_GET_VERSION");
-    memory.Write_U32(0x20, request.buffer_out);
+    mem_write_u32(&memory, 0x20, request.buffer_out);
     break;
 
   case IOCTL_WFSI_IMPORT_TITLE_CANCEL:
   {
     INFO_LOG(IOS_WFS, "IOCTL_WFSI_IMPORT_TITLE_CANCEL");
 
-    const bool continue_install = memory.Read_U32(request.buffer_in) != 0;
+    const bool continue_install = mem_read_u32(&memory, request.buffer_in) != 0;
     if (m_patch_type == PatchType::NOT_A_PATCH)
       return_error_code = CancelTitleImport(continue_install);
     else if (m_patch_type == PatchType::PATCH_TYPE_1 || m_patch_type == PatchType::PATCH_TYPE_2)
@@ -470,7 +470,7 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
 
   case IOCTL_WFSI_SET_DEVICE_NAME:
     INFO_LOG(IOS_WFS, "IOCTL_WFSI_SET_DEVICE_NAME");
-    m_device_name = memory.GetString(request.buffer_in);
+    m_device_name = mem_get_string(&memory, request.buffer_in, 0);
     break;
 
   case IOCTL_WFSI_APPLY_TITLE_PROFILE:
@@ -517,29 +517,29 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
 
   case IOCTL_WFSI_GET_TMD:
   {
-    const u64 subtitle_id = memory.Read_U64(request.buffer_in);
-    const u32 address = memory.Read_U32(request.buffer_in + 24);
+    const u64 subtitle_id = mem_read_u64(&memory, request.buffer_in);
+    const u32 address = mem_read_u32(&memory, request.buffer_in + 24);
     INFO_LOG(IOS_WFS, "IOCTL_WFSI_GET_TMD: subtitle ID %016" PRIx64, (u64)subtitle_id);
 
     u32 tmd_size;
     return_error_code =
         GetTmd(m_current_group_id, m_current_title_id, subtitle_id, address, &tmd_size);
-    memory.Write_U32(tmd_size, request.buffer_out);
+    mem_write_u32(&memory, tmd_size, request.buffer_out);
     break;
   }
 
   case IOCTL_WFSI_GET_TMD_ABSOLUTE:
   {
-    const u64 subtitle_id = memory.Read_U64(request.buffer_in);
-    const u32 address = memory.Read_U32(request.buffer_in + 24);
-    const u16 group_id = memory.Read_U16(request.buffer_in + 36);
-    const u32 title_id = memory.Read_U32(request.buffer_in + 32);
+    const u64 subtitle_id = mem_read_u64(&memory, request.buffer_in);
+    const u32 address = mem_read_u32(&memory, request.buffer_in + 24);
+    const u16 group_id = mem_read_u16(&memory, request.buffer_in + 36);
+    const u32 title_id = mem_read_u32(&memory, request.buffer_in + 32);
     INFO_LOG(IOS_WFS, "IOCTL_WFSI_GET_TMD_ABSOLUTE: tid %08x, gid %04x, subtitle ID %016" PRIx64,
              title_id, (unsigned)group_id, (u64)subtitle_id);
 
     u32 tmd_size;
     return_error_code = GetTmd(group_id, title_id, subtitle_id, address, &tmd_size);
-    memory.Write_U32(tmd_size, request.buffer_out);
+    mem_write_u32(&memory, tmd_size, request.buffer_out);
     break;
   }
 
@@ -559,9 +559,9 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
         StringFromFormat("/vol/%s/title/%s/%s/content", m_device_name.c_str(),
                          m_current_group_id_str.c_str(), m_current_title_id_str.c_str());
 
-    const u32 dol_addr = memory.Read_U32(request.buffer_in + 0x18);
-    const u32 max_dol_size = memory.Read_U32(request.buffer_in + 0x14);
-    const u16 dol_extension_id = memory.Read_U16(request.buffer_in + 0x1e);
+    const u32 dol_addr = mem_read_u32(&memory, request.buffer_in + 0x18);
+    const u32 max_dol_size = mem_read_u32(&memory, request.buffer_in + 0x14);
+    const u16 dol_extension_id = mem_read_u16(&memory, request.buffer_in + 0x1e);
 
     if (dol_extension_id == 0)
     {
@@ -587,11 +587,11 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
     if (dol_addr == 0)
     {
       // Write the expected size to the size parameter, in the input.
-      memory.Write_U32(real_dol_size, request.buffer_in + 0x14);
+      mem_write_u32(&memory, real_dol_size, request.buffer_in + 0x14);
     }
     else
     {
-      u8* const dol = memory.GetPointerForRange(dol_addr, max_dol_size);
+      u8* const dol = mem_get_pointer_for_range(&memory, dol_addr, max_dol_size);
       // the DOL is read into emulated memory, or not at all
       if (!dol)
       {
@@ -600,7 +600,7 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
       }
       fp.ReadBytes(dol, max_dol_size);
     }
-    memory.Write_U32(real_dol_size, request.buffer_out);
+    mem_write_u32(&memory, real_dol_size, request.buffer_out);
     break;
   }
 
@@ -627,7 +627,7 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
     // succeeding.
     request.DumpUnknown(system, GetDeviceName(), Common::Log::LogType::IOS_WFS,
                         Common::Log::LogLevel::LWARNING);
-    memory.Memset(request.buffer_out, 0, request.buffer_out_size);
+    mem_memset(&memory, request.buffer_out, 0, request.buffer_out_size);
     break;
   }
 
@@ -650,7 +650,7 @@ u32 WFSIDevice::GetTmd(u16 group_id, u32 title_id, u64 subtitle_id, u32 address,
   {
     auto& system = GetSystem();
     auto& memory = system.GetMemory();
-    u8* const tmd = memory.GetPointerForRange(address, *size);
+    u8* const tmd = mem_get_pointer_for_range(&memory, address, *size);
     // the TMD is read into emulated memory, or not at all
     if (!tmd)
       return WFS_EINVAL;
