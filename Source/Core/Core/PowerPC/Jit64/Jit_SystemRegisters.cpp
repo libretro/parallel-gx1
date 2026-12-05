@@ -219,7 +219,7 @@ void Jit64::UpdateFPExceptionSummary(X64Reg fpscr, X64Reg tmp1, X64Reg tmp2)
 
 static void DoICacheReset(PowerPC::PowerPCState& ppc_state, jit_interface_t* jit_interface)
 {
-  ppc_state.iCache.Reset(jit_interface);
+  ppc_icache_reset(&ppc_state.iCache, jit_interface);
 }
 
 void Jit64::mtspr(UGeckoInstruction inst)

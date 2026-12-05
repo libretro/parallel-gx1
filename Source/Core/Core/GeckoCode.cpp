@@ -225,7 +225,7 @@ static Installation InstallCodeHandlerLocked()
   jit_interface_t* const jit_interface = Core::System::GetInstance().GetJitInterface();
   for (u32 j = 0; j < (INSTALLER_END_ADDRESS - INSTALLER_BASE_ADDRESS); j += 32)
   {
-    ppc_state.iCache.Invalidate(memory, jit_interface, INSTALLER_BASE_ADDRESS + j);
+    ppc_icache_invalidate(&ppc_state.iCache, memory, jit_interface, INSTALLER_BASE_ADDRESS + j);
   }
   return Installation::Installed;
 }

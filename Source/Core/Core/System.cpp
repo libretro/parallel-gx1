@@ -190,6 +190,7 @@ struct System::Impl
   {
     power_pc_t ppc;
     explicit OwnedPowerPC(System& system) { ppc_construct(&ppc, &system); }
+    ~OwnedPowerPC() { ppc_destroy(&ppc); }
     OwnedPowerPC(const OwnedPowerPC&) = delete;
     OwnedPowerPC& operator=(const OwnedPowerPC&) = delete;
   } m_power_pc;

@@ -187,8 +187,8 @@ struct PowerPCState
 
   TLBEntry tlb[NUM_TLBS][TLB_SIZE / TLB_WAYS];
 
-  InstructionCache iCache;
-  Cache dCache;
+  ppc_icache_t iCache;
+  ppc_cache_t dCache;
 
   void UpdateCR1()
   {
@@ -294,6 +294,8 @@ typedef struct power_pc
 } power_pc_t;
 
 void ppc_construct(power_pc_t* ppc, Core::System* system);
+/* the caches' tables freed */
+void ppc_destroy(power_pc_t* ppc);
 
 void ppc_init(power_pc_t* ppc, PowerPC::CPUCore cpu_core);
 void ppc_reset(power_pc_t* ppc);

@@ -54,7 +54,7 @@ void GeckoCodeHandlerICacheFlush()
   }
   mmu_host_write_u32(gch_gameid + 1, Gecko::INSTALLER_BASE_ADDRESS);
 
-  ppc_state.iCache.Reset(jit_interface);
+  ppc_icache_reset(&ppc_state.iCache, jit_interface);
 }
 
 // Because Dolphin messes around with the CPU state instead of patching the game binary, we

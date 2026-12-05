@@ -52,8 +52,8 @@ void PairedSingle::SetPS1(double value)
 
 static void InvalidateCacheThreadSafe(Core::System& system, u64 userdata, s64 cyclesLate)
 {
-  system.GetPPCState().iCache.Invalidate(system.GetMemory(), system.GetJitInterface(),
-                                         static_cast<u32>(userdata));
+  ppc_icache_invalidate(&system.GetPPCState().iCache, system.GetMemory(), system.GetJitInterface(),
+                        static_cast<u32>(userdata));
 }
 
 CPUCore DefaultCPUCore()
@@ -184,6 +184,14 @@ void ppc_construct(power_pc_t* ppc, Core::System* system)
   ppc->mode = CoreMode::Interpreter;
   ppc->invalidate_cache_thread_safe = NULL;
   ppc->system = system;
+  ppc_icache_construct(&ppc->ppc_state.iCache);
+  ppc_cache_construct(&ppc->ppc_state.dCache);
+}
+
+void ppc_destroy(power_pc_t* ppc)
+{
+  ppc_icache_destroy(&ppc->ppc_state.iCache);
+  ppc_cache_destroy(&ppc->ppc_state.dCache);
 }
 
 void ppc_do_state(power_pc_t* ppc, PointerWrap& p)
@@ -229,8 +237,8 @@ void ppc_do_state(power_pc_t* ppc, PointerWrap& p)
   p.Do(ppc->ppc_state.reserve_address);
 
   auto& memory = ppc->system->GetMemory();
-  ppc->ppc_state.iCache.DoState(memory, p);
-  ppc->ppc_state.dCache.DoState(memory, p);
+  ppc_cache_do_state(&ppc->ppc_state.iCache.cache, memory, p);
+  ppc_cache_do_state(&ppc->ppc_state.dCache, memory, p);
 
   auto& mmu = ppc->system->GetMMU();
   if (p.IsReadMode())
@@ -240,7 +248,7 @@ void ppc_do_state(power_pc_t* ppc, PointerWrap& p)
     if (!ppc->ppc_state.m_enable_dcache)
     {
       INFO_LOG(POWERPC, "Flushing data cache");
-      ppc->ppc_state.dCache.FlushAll(memory);
+      ppc_cache_flush_all(&ppc->ppc_state.dCache, memory);
     }
 
     RoundingModeUpdated(ppc->ppc_state);
@@ -366,7 +374,7 @@ static void ppc_refresh_config(power_pc_t* ppc)
   if (old_enable_dcache && !ppc->ppc_state.m_enable_dcache)
   {
     INFO_LOG(POWERPC, "Flushing data cache");
-    ppc->ppc_state.dCache.FlushAll(ppc->system->GetMemory());
+    ppc_cache_flush_all(&ppc->ppc_state.dCache, ppc->system->GetMemory());
   }
 }
 
@@ -383,8 +391,8 @@ void ppc_init(power_pc_t* ppc, CPUCore cpu_core)
 
   ppc_initialize_cpu_core(ppc, cpu_core);
   auto& memory = ppc->system->GetMemory();
-  ppc->ppc_state.iCache.Init(memory);
-  ppc->ppc_state.dCache.Init(memory);
+  ppc_icache_init(&ppc->ppc_state.iCache, memory);
+  ppc_cache_init(&ppc->ppc_state.dCache, memory);
 }
 
 void ppc_reset(power_pc_t* ppc)
@@ -399,8 +407,8 @@ void ppc_reset(power_pc_t* ppc)
   }
 
   ppc_reset_registers(ppc);
-  ppc->ppc_state.iCache.Reset(ppc->system->GetJitInterface());
-  ppc->ppc_state.dCache.Reset();
+  ppc_icache_reset(&ppc->ppc_state.iCache, ppc->system->GetJitInterface());
+  ppc_cache_reset(&ppc->ppc_state.dCache);
   mmu_reset(&ppc->system->GetMMU());
 }
 
@@ -415,8 +423,8 @@ void ppc_schedule_invalidate_cache_thread_safe(power_pc_t* ppc, u32 address)
   }
   else
   {
-    ppc->ppc_state.iCache.Invalidate(ppc->system->GetMemory(), ppc->system->GetJitInterface(),
-                                     static_cast<u32>(address));
+    ppc_icache_invalidate(&ppc->ppc_state.iCache, ppc->system->GetMemory(),
+                          ppc->system->GetJitInterface(), static_cast<u32>(address));
   }
 }
 

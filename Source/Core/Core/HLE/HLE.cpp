@@ -131,7 +131,7 @@ void Patch(Core::System& system, u32 addr, std::string_view func_name)
     if (os_patches[i].name == func_name)
     {
       SetHook(addr, i);
-      ppc_state.iCache.Invalidate(memory, jit_interface, addr);
+      ppc_icache_invalidate(&ppc_state.iCache, memory, jit_interface, addr);
       return;
     }
   }
@@ -177,7 +177,7 @@ void PatchFunctions(Core::System& system)
   for (u32 i = 0; i < s_hooked_count; i++)
   {
     if (os_patches[s_hooked[i].index].flags != HookFlag::Fixed)
-      ppc_state.iCache.Invalidate(memory, jit_interface, s_hooked[i].address);
+      ppc_icache_invalidate(&ppc_state.iCache, memory, jit_interface, s_hooked[i].address);
     else
       s_hooked[kept++] = s_hooked[i];
   }
@@ -197,7 +197,7 @@ void PatchFunctions(Core::System& system)
       for (u32 addr = symbol->address; addr < symbol->address + symbol->size; addr += 4)
       {
         SetHook(addr, i);
-        ppc_state.iCache.Invalidate(memory, jit_interface, addr);
+        ppc_icache_invalidate(&ppc_state.iCache, memory, jit_interface, addr);
       }
       INFO_LOG(OSHLE, "Patching %s %08x", os_patches[i].name, symbol->address);
       index++;
@@ -312,7 +312,7 @@ u32 UnPatch(Core::System& system, std::string_view patch_name)
       if (s_hooked[i].index == patch_idx)
       {
         addr = s_hooked[i].address;
-        ppc_state.iCache.Invalidate(memory, jit_interface, addr);
+        ppc_icache_invalidate(&ppc_state.iCache, memory, jit_interface, addr);
       }
       else
       {
@@ -332,7 +332,7 @@ u32 UnPatch(Core::System& system, std::string_view patch_name)
       const u32 slot = FindHookSlot(addr);
       if (slot < s_hooked_count && s_hooked[slot].address == addr)
         RemoveHookSlot(slot);
-      ppc_state.iCache.Invalidate(memory, jit_interface, addr);
+      ppc_icache_invalidate(&ppc_state.iCache, memory, jit_interface, addr);
     }
     return symbol->address;
   }

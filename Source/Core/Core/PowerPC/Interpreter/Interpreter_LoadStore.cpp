@@ -633,7 +633,7 @@ void interp_icbi(interpreter_t* interpreter, UGeckoInstruction inst)
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
   auto& memory = interpreter->system->GetMemory();
   jit_interface_t* const jit_interface = interpreter->system->GetJitInterface();
-  ppc_state.iCache.Invalidate(memory, jit_interface, address);
+  ppc_icache_invalidate(&ppc_state.iCache, memory, jit_interface, address);
 }
 
 void interp_lbzux(interpreter_t* interpreter, UGeckoInstruction inst)

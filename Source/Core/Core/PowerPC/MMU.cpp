@@ -400,8 +400,8 @@ static T mmu_read_from_hardware(mmu_t* mmu, u32 em_address)
     }
     else
     {
-      mmu->ppc_state->dCache.Read((*mmu->memory), em_address, &value, sizeof(T),
-                                  HID0((*mmu->ppc_state)).DLOCK || flag != XCheckTLBFlag::Read);
+      ppc_cache_read(&mmu->ppc_state->dCache, (*mmu->memory), em_address, &value, sizeof(T),
+                     HID0((*mmu->ppc_state)).DLOCK || flag != XCheckTLBFlag::Read);
     }
 
     return bswap(value);
@@ -419,8 +419,8 @@ static T mmu_read_from_hardware(mmu_t* mmu, u32 em_address)
     }
     else
     {
-      mmu->ppc_state->dCache.Read((*mmu->memory), em_address + 0x10000000, &value, sizeof(T),
-                                  HID0((*mmu->ppc_state)).DLOCK || flag != XCheckTLBFlag::Read);
+      ppc_cache_read(&mmu->ppc_state->dCache, (*mmu->memory), em_address + 0x10000000, &value,
+                     sizeof(T), HID0((*mmu->ppc_state)).DLOCK || flag != XCheckTLBFlag::Read);
     }
 
     return bswap(value);
@@ -602,8 +602,8 @@ static void mmu_write_to_hardware(mmu_t* mmu, u32 em_address, const u32 data, co
     em_address &= mmu->memory->ram_mask;
 
     if (mmu->ppc_state->m_enable_dcache && !wi)
-      mmu->ppc_state->dCache.Write((*mmu->memory), em_address, &swapped_data, size,
-                                   HID0((*mmu->ppc_state)).DLOCK);
+      ppc_cache_write(&mmu->ppc_state->dCache, (*mmu->memory), em_address, &swapped_data, size,
+                      HID0((*mmu->ppc_state)).DLOCK);
 
     if (!mmu->ppc_state->m_enable_dcache || wi || flag != XCheckTLBFlag::Write)
       std::memcpy(&mmu->memory->ram[em_address], &swapped_data, size);
@@ -618,8 +618,8 @@ static void mmu_write_to_hardware(mmu_t* mmu, u32 em_address, const u32 data, co
 
     if (mmu->ppc_state->m_enable_dcache && !wi)
     {
-      mmu->ppc_state->dCache.Write((*mmu->memory), em_address + 0x10000000, &swapped_data, size,
-                                   HID0((*mmu->ppc_state)).DLOCK);
+      ppc_cache_write(&mmu->ppc_state->dCache, (*mmu->memory), em_address + 0x10000000,
+                      &swapped_data, size, HID0((*mmu->ppc_state)).DLOCK);
     }
 
     if (!mmu->ppc_state->m_enable_dcache || wi || flag != XCheckTLBFlag::Write)
@@ -692,7 +692,8 @@ TryReadInstResult mmu_try_read_instruction(mmu_t* mmu, u32 address)
   }
   else
   {
-    hex = mmu->ppc_state->iCache.ReadInstruction((*mmu->memory), (*mmu->ppc_state), address);
+    hex = ppc_icache_read_instruction(&mmu->ppc_state->iCache, (*mmu->memory), (*mmu->ppc_state),
+                                      address);
   }
   return TryReadInstResult{true, from_bat, hex, address};
 }
@@ -714,7 +715,8 @@ bool mmu_peek_instruction(mmu_t* mmu, u32 address, u32* hex, u32* in_memory)
   }
   else
   {
-    *hex = mmu->ppc_state->iCache.PeekInstruction((*mmu->memory), (*mmu->ppc_state), address);
+    *hex = ppc_icache_peek_instruction(&mmu->ppc_state->iCache, (*mmu->memory), (*mmu->ppc_state),
+                                       address);
     if (in_memory)
       *in_memory = mem_read_u32(mmu->memory, address);
   }
@@ -1061,7 +1063,7 @@ void mmu_store_dcache_line(mmu_t* mmu, u32 address)
   }
 
   if (mmu->ppc_state->m_enable_dcache)
-    mmu->ppc_state->dCache.Store((*mmu->memory), address);
+    ppc_cache_store(&mmu->ppc_state->dCache, (*mmu->memory), address);
 }
 
 void mmu_invalidate_dcache_line(mmu_t* mmu, u32 address)
@@ -1083,7 +1085,7 @@ void mmu_invalidate_dcache_line(mmu_t* mmu, u32 address)
   }
 
   if (mmu->ppc_state->m_enable_dcache)
-    mmu->ppc_state->dCache.Invalidate((*mmu->memory), address);
+    ppc_cache_invalidate(&mmu->ppc_state->dCache, (*mmu->memory), address);
 }
 
 void mmu_flush_dcache_line(mmu_t* mmu, u32 address)
@@ -1107,7 +1109,7 @@ void mmu_flush_dcache_line(mmu_t* mmu, u32 address)
   }
 
   if (mmu->ppc_state->m_enable_dcache)
-    mmu->ppc_state->dCache.Flush((*mmu->memory), address);
+    ppc_cache_flush(&mmu->ppc_state->dCache, (*mmu->memory), address);
 }
 
 u32 mmu_is_optimizable_mmio_access(const mmu_t* mmu, u32 address, u32 access_size)

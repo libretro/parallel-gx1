@@ -361,7 +361,7 @@ void interp_mtspr(interpreter_t* interpreter, UGeckoInstruction inst)
       // this is rather slow
       // most games do it only once during initialization
       jit_interface_t* const jit_interface = interpreter->system->GetJitInterface();
-      ppc_state.iCache.Reset(jit_interface);
+      ppc_icache_reset(&ppc_state.iCache, jit_interface);
     }
   }
   break;
