@@ -25,6 +25,7 @@ public:
   explicit CacheFiller(BlobReader* reader, bool attempt_to_scrub)
       : m_thread_reader{reader}, m_attempt_to_scrub{attempt_to_scrub}
   {
+    lazy_region_construct(&m_memory_region);
     m_thread = sthread_create(Common::ThreadEntry<&CacheFiller::ThreadFunc>, this);
   }
 
@@ -34,6 +35,7 @@ public:
     Common::JoinThread(m_thread);
     // the thread's reader, when the thread never ran
     DestroyBlobReader(m_thread_reader);
+    lazy_region_destroy(&m_memory_region);
   }
 
   CacheFiller(const CacheFiller&) = delete;
@@ -120,7 +122,7 @@ private:
     const auto start_time = Clock::now();
     const u64 total_size = reader->GetDataSize();
 
-    m_memory_region_data = static_cast<u8*>(m_memory_region.Create(total_size));
+    m_memory_region_data = static_cast<u8*>(lazy_region_create(&m_memory_region, total_size));
     if (m_memory_region_data == nullptr)
     {
       ERROR_LOG(DISCIO, "CachedBlobReader: Failed to create memory region.");
@@ -181,7 +183,7 @@ private:
 
       if (!m_scrubber.CanBlockBeScrubbed(read_offset))
       {
-        m_memory_region.EnsureMemoryPagesWritable(read_offset, read_size);
+        lazy_region_ensure_pages_writable(&m_memory_region, read_offset, read_size);
 
         if (!reader->Read(read_offset, read_size, m_memory_region_data + read_offset))
         {
@@ -208,7 +210,7 @@ private:
   // The thread has read non-scrubbed bytes into memory up to this point.
   retro_atomic_64_t m_cache_filled_pos{};
 
-  Common::LazyMemoryRegion m_memory_region;
+  lazy_region_t m_memory_region;
   u8* m_memory_region_data{};
 
   DiscScrubber m_scrubber;

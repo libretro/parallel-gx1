@@ -172,6 +172,7 @@ bool JitBlock::OverlapsPhysicalRange(u32 address, u32 length) const
 
 JitBaseBlockCache::JitBaseBlockCache(JitBase& jit) : m_jit{jit}
 {
+  lazy_region_construct(&m_entry_points_arena);
   /* Room from the start for what the heaviest games reach: these tables grow by moving every
    * entry into twice the room, a frame's worth of copying, and keep their room across clears.
    * Their room takes memory only as entries come. */
@@ -231,6 +232,7 @@ JitBaseBlockCache::~JitBaseBlockCache()
   jit_block_lists_free(&block_map);
   jit_block_lists_free(&suspended_map);
   jit_link_lists_free(&links_to);
+  lazy_region_destroy(&m_entry_points_arena);
 }
 
 JitBlock* JitBaseBlockCache::TakeBlock()
@@ -360,7 +362,8 @@ void JitBaseBlockCache::Init()
   m_entry_points_ptr = nullptr;
 #if defined(_ARCH_64) && !defined(IPHONEOS)
   if (Config::Get(Config::MAIN_LARGE_ENTRY_POINTS_MAP))
-    m_entry_points_ptr = static_cast<u8**>(m_entry_points_arena.Create(FAST_BLOCK_MAP_SIZE));
+    m_entry_points_ptr =
+        static_cast<u8**>(lazy_region_create(&m_entry_points_arena, FAST_BLOCK_MAP_SIZE));
 #endif
 
   Clear();
@@ -370,7 +373,7 @@ void JitBaseBlockCache::Shutdown()
 {
   Common::JitRegister::Shutdown();
 
-  m_entry_points_arena.Release();
+  lazy_region_release(&m_entry_points_arena);
 }
 
 // This clears the JIT cache. It's called from JitCache.cpp when the JIT cache
@@ -422,7 +425,7 @@ void JitBaseBlockCache::Clear()
   valid_block.ClearAll();
 
   if (m_entry_points_ptr)
-    m_entry_points_arena.Clear();
+    lazy_region_clear(&m_entry_points_arena);
 }
 
 void JitBaseBlockCache::SuspendAll(bool forget_learned)
@@ -546,7 +549,7 @@ void JitBaseBlockCache::FinalizeBlock(JitBlock& block, bool block_link,
   size_t index = FastLookupIndexForAddress(block.effectiveAddress, block.feature_flags);
   if (m_entry_points_ptr)
   {
-    m_entry_points_arena.EnsureMemoryPageWritable(index * sizeof(u8*));
+    lazy_region_ensure_page_writable(&m_entry_points_arena, index * sizeof(u8*));
     m_entry_points_ptr[index] = block.normalEntry;
   }
   else
@@ -1569,7 +1572,7 @@ JitBlock* JitBaseBlockCache::MoveBlockIntoFastCache(u32 addr, CPUEmuFeatureFlags
   size_t index = FastLookupIndexForAddress(addr, feature_flags);
   if (m_entry_points_ptr)
   {
-    m_entry_points_arena.EnsureMemoryPageWritable(index * sizeof(u8*));
+    lazy_region_ensure_page_writable(&m_entry_points_arena, index * sizeof(u8*));
     m_entry_points_ptr[index] = block->normalEntry;
   }
   else

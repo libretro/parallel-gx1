@@ -446,7 +446,7 @@ private:
   // This contains the entry points for each block.
   // It is used by the assembly dispatcher to quickly
   // know where to jump based on pc and msr bits.
-  Common::LazyMemoryRegion m_entry_points_arena;
+  lazy_region_t m_entry_points_arena;
   u8** m_entry_points_ptr = nullptr;
 
   // An alternative for the above but without a shm segment

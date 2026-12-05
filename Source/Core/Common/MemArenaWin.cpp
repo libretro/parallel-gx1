@@ -104,194 +104,6 @@ static DWORD GetLowDWORD(u64 value)
   return static_cast<DWORD>(value);
 }
 
-LazyMemoryRegion::LazyMemoryRegion()
-{
-  InitWindowsMemoryFunctions(&m_memory_functions);
-}
-
-LazyMemoryRegion::~LazyMemoryRegion()
-{
-  Release();
-}
-
-void* LazyMemoryRegion::Create(size_t size)
-{
-  ASSERT(!m_memory);
-
-  if (size == 0)
-    return nullptr;
-
-  if (!m_memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.IsOpen())
-    return nullptr;
-
-  // reserve block of memory
-  const size_t memory_size = Common::AlignUp(size, BLOCK_SIZE);
-  const size_t block_count = memory_size / BLOCK_SIZE;
-  u8* memory =
-      static_cast<u8*>(reinterpret_cast<PVirtualAlloc2>(m_memory_functions.m_address_VirtualAlloc2)(
-          nullptr, nullptr, memory_size, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS,
-          nullptr, 0));
-  if (!memory)
-  {
-    NOTICE_LOG(MEMMAP, "Memory reservation of %" PRIu64 " bytes failed.", (u64)size);
-    return nullptr;
-  }
-
-  // split into individual block-sized regions
-  for (size_t i = 0; i < block_count - 1; ++i)
-  {
-    if (!VirtualFree(memory + i * BLOCK_SIZE, BLOCK_SIZE, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
-    {
-      NOTICE_LOG(MEMMAP, "Region splitting failed: %s", GetLastErrorString().c_str());
-
-      // release every split block as well as the remaining unsplit one
-      for (size_t j = 0; j < i + 1; ++j)
-        VirtualFree(memory + j * BLOCK_SIZE, 0, MEM_RELEASE);
-
-      return nullptr;
-    }
-  }
-
-  m_memory = memory;
-  m_size = memory_size;
-
-  // allocate a single block of real memory in the page file
-  HANDLE zero_block = CreateFileMapping(INVALID_HANDLE_VALUE, nullptr, PAGE_READONLY,
-                                        GetHighDWORD(BLOCK_SIZE), GetLowDWORD(BLOCK_SIZE), nullptr);
-  if (zero_block == nullptr)
-  {
-    NOTICE_LOG(MEMMAP, "CreateFileMapping() failed for zero block: %s",
-               GetLastErrorString().c_str());
-    Release();
-    return nullptr;
-  }
-
-  m_zero_block = zero_block;
-
-  // map the zero page into every block
-  for (size_t i = 0; i < block_count; ++i)
-  {
-    void* result = reinterpret_cast<PMapViewOfFile3>(m_memory_functions.m_address_MapViewOfFile3)(
-        zero_block, nullptr, memory + i * BLOCK_SIZE, 0, BLOCK_SIZE, MEM_REPLACE_PLACEHOLDER,
-        PAGE_READONLY, nullptr, 0);
-    if (!result)
-    {
-      NOTICE_LOG(MEMMAP, "Mapping the zero block failed: %s", GetLastErrorString().c_str());
-      Release();
-      return nullptr;
-    }
-  }
-
-  m_writable_block_handles.resize(block_count, nullptr);
-
-  return memory;
-}
-
-void LazyMemoryRegion::Clear()
-{
-  ASSERT(m_memory);
-  u8* const memory = static_cast<u8*>(m_memory);
-
-  // reset every writable block back to the zero block
-  for (size_t i = 0; i < m_writable_block_handles.size(); ++i)
-  {
-    if (m_writable_block_handles[i] == nullptr)
-      continue;
-
-    // unmap the writable block
-    if (!reinterpret_cast<PUnmapViewOfFileEx>(m_memory_functions.m_address_UnmapViewOfFileEx)(
-            memory + i * BLOCK_SIZE, MEM_PRESERVE_PLACEHOLDER))
-    {
-      PanicAlert("Failed to unmap the writable block: %s", GetLastErrorString().c_str());
-    }
-
-    // free the writable block
-    if (!CloseHandle(m_writable_block_handles[i]))
-    {
-      PanicAlert("Failed to free the writable block: %s", GetLastErrorString().c_str());
-    }
-    m_writable_block_handles[i] = nullptr;
-
-    // map the zero block
-    void* map_result =
-        reinterpret_cast<PMapViewOfFile3>(m_memory_functions.m_address_MapViewOfFile3)(
-            m_zero_block, nullptr, memory + i * BLOCK_SIZE, 0, BLOCK_SIZE, MEM_REPLACE_PLACEHOLDER,
-            PAGE_READONLY, nullptr, 0);
-    if (!map_result)
-    {
-      PanicAlert("Failed to re-map the zero block: %s", GetLastErrorString().c_str());
-    }
-  }
-}
-
-void LazyMemoryRegion::Release()
-{
-  if (m_memory)
-  {
-    // unmap all pages and release the not-zero block handles
-    u8* const memory = static_cast<u8*>(m_memory);
-    for (size_t i = 0; i < m_writable_block_handles.size(); ++i)
-    {
-      reinterpret_cast<PUnmapViewOfFileEx>(m_memory_functions.m_address_UnmapViewOfFileEx)(
-          memory + i * BLOCK_SIZE, MEM_PRESERVE_PLACEHOLDER);
-      if (m_writable_block_handles[i])
-      {
-        CloseHandle(m_writable_block_handles[i]);
-        m_writable_block_handles[i] = nullptr;
-      }
-    }
-  }
-  if (m_zero_block)
-  {
-    CloseHandle(m_zero_block);
-    m_zero_block = nullptr;
-  }
-  if (m_memory)
-  {
-    u8* const memory = static_cast<u8*>(m_memory);
-    const size_t block_count = m_size / BLOCK_SIZE;
-    for (size_t i = 0; i < block_count; ++i)
-      VirtualFree(memory + i * BLOCK_SIZE, 0, MEM_RELEASE);
-    m_memory = nullptr;
-    m_size = 0;
-  }
-}
-
-void LazyMemoryRegion::MakeMemoryBlockWritable(size_t block_index)
-{
-  u8* const memory = static_cast<u8*>(m_memory);
-
-  // unmap the zero block
-  if (!reinterpret_cast<PUnmapViewOfFileEx>(m_memory_functions.m_address_UnmapViewOfFileEx)(
-          memory + block_index * BLOCK_SIZE, MEM_PRESERVE_PLACEHOLDER))
-  {
-    PanicAlert("Failed to unmap the zero block: %s", GetLastErrorString().c_str());
-    return;
-  }
-
-  // allocate a fresh block to map
-  HANDLE block = CreateFileMapping(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
-                                   GetHighDWORD(BLOCK_SIZE), GetLowDWORD(BLOCK_SIZE), nullptr);
-  if (block == nullptr)
-  {
-    PanicAlert("CreateFileMapping() failed for writable block: %s", GetLastErrorString().c_str());
-    return;
-  }
-
-  // map the new block
-  void* map_result = reinterpret_cast<PMapViewOfFile3>(m_memory_functions.m_address_MapViewOfFile3)(
-      block, nullptr, memory + block_index * BLOCK_SIZE, 0, BLOCK_SIZE, MEM_REPLACE_PLACEHOLDER,
-      PAGE_READWRITE, nullptr, 0);
-  if (!map_result)
-  {
-    PanicAlert("Failed to map the writable block: %s", GetLastErrorString().c_str());
-    CloseHandle(block);
-    return;
-  }
-
-  m_writable_block_handles[block_index] = block;
-}
-
 }  // namespace Common
 
 using namespace Common;
@@ -758,4 +570,211 @@ size_t mem_arena_page_size(const mem_arena_t* arena)
   }
 
   return si.dwPageSize;
+}
+
+void lazy_region_construct(lazy_region_t* region)
+{
+  region->memory = NULL;
+  region->size = 0;
+  region->zero_block = NULL;
+  region->writable_block_handles = NULL;
+  region->num_writable_blocks = 0;
+  InitWindowsMemoryFunctions(&region->memory_functions);
+}
+
+void lazy_region_destroy(lazy_region_t* region)
+{
+  lazy_region_release(region);
+}
+
+void* lazy_region_create(lazy_region_t* region, size_t size)
+{
+  ASSERT(!region->memory);
+
+  if (size == 0)
+    return nullptr;
+
+  if (!region->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.IsOpen())
+    return nullptr;
+
+  // reserve block of memory
+  const size_t memory_size = Common::AlignUp(size, LAZY_REGION_BLOCK_SIZE);
+  const size_t block_count = memory_size / LAZY_REGION_BLOCK_SIZE;
+  u8* memory = static_cast<u8*>(reinterpret_cast<PVirtualAlloc2>(
+      region->memory_functions.m_address_VirtualAlloc2)(nullptr, nullptr, memory_size,
+                                                        MEM_RESERVE | MEM_RESERVE_PLACEHOLDER,
+                                                        PAGE_NOACCESS, nullptr, 0));
+  if (!memory)
+  {
+    NOTICE_LOG(MEMMAP, "Memory reservation of %" PRIu64 " bytes failed.", (u64)size);
+    return nullptr;
+  }
+
+  // split into individual block-sized regions
+  for (size_t i = 0; i < block_count - 1; ++i)
+  {
+    if (!VirtualFree(memory + i * LAZY_REGION_BLOCK_SIZE, LAZY_REGION_BLOCK_SIZE,
+                     MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
+    {
+      NOTICE_LOG(MEMMAP, "Region splitting failed: %s", GetLastErrorString().c_str());
+
+      // release every split block as well as the remaining unsplit one
+      for (size_t j = 0; j < i + 1; ++j)
+        VirtualFree(memory + j * LAZY_REGION_BLOCK_SIZE, 0, MEM_RELEASE);
+
+      return nullptr;
+    }
+  }
+
+  region->memory = memory;
+  region->size = memory_size;
+
+  // allocate a single block of real memory in the page file
+  HANDLE zero_block = CreateFileMapping(INVALID_HANDLE_VALUE, nullptr, PAGE_READONLY,
+                                        GetHighDWORD(LAZY_REGION_BLOCK_SIZE),
+                                        GetLowDWORD(LAZY_REGION_BLOCK_SIZE), nullptr);
+  if (zero_block == nullptr)
+  {
+    NOTICE_LOG(MEMMAP, "CreateFileMapping() failed for zero block: %s",
+               GetLastErrorString().c_str());
+    lazy_region_release(region);
+    return nullptr;
+  }
+
+  region->zero_block = zero_block;
+
+  // map the zero page into every block
+  for (size_t i = 0; i < block_count; ++i)
+  {
+    void* result =
+        reinterpret_cast<PMapViewOfFile3>(region->memory_functions.m_address_MapViewOfFile3)(
+            zero_block, nullptr, memory + i * LAZY_REGION_BLOCK_SIZE, 0, LAZY_REGION_BLOCK_SIZE,
+            MEM_REPLACE_PLACEHOLDER, PAGE_READONLY, nullptr, 0);
+    if (!result)
+    {
+      NOTICE_LOG(MEMMAP, "Mapping the zero block failed: %s", GetLastErrorString().c_str());
+      lazy_region_release(region);
+      return nullptr;
+    }
+  }
+
+  region->writable_block_handles = static_cast<void**>(std::calloc(block_count, sizeof(void*)));
+  if (!region->writable_block_handles)
+  {
+    lazy_region_release(region);
+    return nullptr;
+  }
+  region->num_writable_blocks = block_count;
+
+  return memory;
+}
+
+void lazy_region_clear(lazy_region_t* region)
+{
+  ASSERT(region->memory);
+  u8* const memory = static_cast<u8*>(region->memory);
+
+  // reset every writable block back to the zero block
+  for (size_t i = 0; i < region->num_writable_blocks; ++i)
+  {
+    if (region->writable_block_handles[i] == nullptr)
+      continue;
+
+    // unmap the writable block
+    if (!reinterpret_cast<PUnmapViewOfFileEx>(region->memory_functions.m_address_UnmapViewOfFileEx)(
+            memory + i * LAZY_REGION_BLOCK_SIZE, MEM_PRESERVE_PLACEHOLDER))
+    {
+      PanicAlert("Failed to unmap the writable block: %s", GetLastErrorString().c_str());
+    }
+
+    // free the writable block
+    if (!CloseHandle(region->writable_block_handles[i]))
+    {
+      PanicAlert("Failed to free the writable block: %s", GetLastErrorString().c_str());
+    }
+    region->writable_block_handles[i] = nullptr;
+
+    // map the zero block
+    void* map_result =
+        reinterpret_cast<PMapViewOfFile3>(region->memory_functions.m_address_MapViewOfFile3)(
+            region->zero_block, nullptr, memory + i * LAZY_REGION_BLOCK_SIZE, 0,
+            LAZY_REGION_BLOCK_SIZE, MEM_REPLACE_PLACEHOLDER, PAGE_READONLY, nullptr, 0);
+    if (!map_result)
+    {
+      PanicAlert("Failed to re-map the zero block: %s", GetLastErrorString().c_str());
+    }
+  }
+}
+
+void lazy_region_release(lazy_region_t* region)
+{
+  if (region->memory)
+  {
+    // unmap all pages and release the not-zero block handles
+    u8* const memory = static_cast<u8*>(region->memory);
+    for (size_t i = 0; i < region->num_writable_blocks; ++i)
+    {
+      reinterpret_cast<PUnmapViewOfFileEx>(region->memory_functions.m_address_UnmapViewOfFileEx)(
+          memory + i * LAZY_REGION_BLOCK_SIZE, MEM_PRESERVE_PLACEHOLDER);
+      if (region->writable_block_handles[i])
+      {
+        CloseHandle(region->writable_block_handles[i]);
+        region->writable_block_handles[i] = nullptr;
+      }
+    }
+  }
+  if (region->zero_block)
+  {
+    CloseHandle(region->zero_block);
+    region->zero_block = nullptr;
+  }
+  if (region->memory)
+  {
+    u8* const memory = static_cast<u8*>(region->memory);
+    const size_t block_count = region->size / LAZY_REGION_BLOCK_SIZE;
+    for (size_t i = 0; i < block_count; ++i)
+      VirtualFree(memory + i * LAZY_REGION_BLOCK_SIZE, 0, MEM_RELEASE);
+    region->memory = nullptr;
+    region->size = 0;
+  }
+  std::free(region->writable_block_handles);
+  region->writable_block_handles = NULL;
+  region->num_writable_blocks = 0;
+}
+
+void lazy_region_make_block_writable(lazy_region_t* region, size_t block_index)
+{
+  u8* const memory = static_cast<u8*>(region->memory);
+
+  // unmap the zero block
+  if (!reinterpret_cast<PUnmapViewOfFileEx>(region->memory_functions.m_address_UnmapViewOfFileEx)(
+          memory + block_index * LAZY_REGION_BLOCK_SIZE, MEM_PRESERVE_PLACEHOLDER))
+  {
+    PanicAlert("Failed to unmap the zero block: %s", GetLastErrorString().c_str());
+    return;
+  }
+
+  // allocate a fresh block to map
+  HANDLE block = CreateFileMapping(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+                                   GetHighDWORD(LAZY_REGION_BLOCK_SIZE),
+                                   GetLowDWORD(LAZY_REGION_BLOCK_SIZE), nullptr);
+  if (block == nullptr)
+  {
+    PanicAlert("CreateFileMapping() failed for writable block: %s", GetLastErrorString().c_str());
+    return;
+  }
+
+  // map the new block
+  void* map_result =
+      reinterpret_cast<PMapViewOfFile3>(region->memory_functions.m_address_MapViewOfFile3)(
+          block, nullptr, memory + block_index * LAZY_REGION_BLOCK_SIZE, 0, LAZY_REGION_BLOCK_SIZE,
+          MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0);
+  if (!map_result)
+  {
+    PanicAlert("Failed to map the writable block: %s", GetLastErrorString().c_str());
+    CloseHandle(block);
+    return;
+  }
+
+  region->writable_block_handles[block_index] = block;
 }

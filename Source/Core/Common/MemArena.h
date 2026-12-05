@@ -5,7 +5,6 @@
 
 #include <cstddef>
 #include <string_view>
-#include <vector>
 
 #ifdef __APPLE__
 #include <mach/mach.h>
@@ -28,78 +27,6 @@ struct WindowsMemoryFunctions
   void* m_address_MapViewOfFile3 = nullptr;
 };
 #endif
-
-// This class represents a single fixed-size memory region where the individual memory pages are
-// only actually allocated on first access. The memory will be zero on first access.
-class LazyMemoryRegion final
-{
-public:
-  LazyMemoryRegion();
-  ~LazyMemoryRegion();
-  LazyMemoryRegion(const LazyMemoryRegion&) = delete;
-  LazyMemoryRegion(LazyMemoryRegion&&) = delete;
-  LazyMemoryRegion& operator=(const LazyMemoryRegion&) = delete;
-  LazyMemoryRegion& operator=(LazyMemoryRegion&&) = delete;
-
-  ///
-  /// Reserve a memory region.
-  ///
-  /// @param size The size of the region.
-  ///
-  /// @return The address the region was mapped at. Returns nullptr on failure.
-  ///
-  void* Create(size_t size);
-
-  ///
-  /// Reset the memory region back to zero, throwing away any mapped pages.
-  /// This can only be called after a successful call to Create().
-  ///
-  void Clear();
-
-  ///
-  /// Release the memory previously reserved with Create(). After this call the pointer that was
-  /// returned by Create() will become invalid.
-  ///
-  void Release();
-
-  ///
-  /// Ensure that the memory page at the given byte offset from the start of the memory region is
-  /// writable. We use this on Windows as a workaround to only actually commit pages as they are
-  /// written to. On other OSes this does nothing.
-  ///
-  /// @param offset The offset into the memory region that should be made writable if it isn't.
-  ///
-  void EnsureMemoryPageWritable(size_t offset)
-  {
-#ifdef _WIN32
-    const size_t block_index = offset / BLOCK_SIZE;
-    if (m_writable_block_handles[block_index] == nullptr)
-      MakeMemoryBlockWritable(block_index);
-#endif
-  }
-
-  void EnsureMemoryPagesWritable(size_t offset, size_t size)
-  {
-#ifdef _WIN32
-    for (const auto end_offset = offset + size; offset < end_offset; offset += BLOCK_SIZE)
-      EnsureMemoryPageWritable(offset);
-#endif
-  }
-
-private:
-  void* m_memory = nullptr;
-  size_t m_size = 0;
-
-#ifdef _WIN32
-  void* m_zero_block = nullptr;
-  constexpr static size_t BLOCK_SIZE = 8 * 1024 * 1024;  // size of allocated memory blocks
-  WindowsMemoryFunctions m_memory_functions;
-  std::vector<void*> m_writable_block_handles;
-
-  void MakeMemoryBlockWritable(size_t offset);
-#endif
-};
-
 }  // namespace Common
 
 /* A block of anonymous RAM, with views mapped into it at will: several views can mirror the same
@@ -170,3 +97,68 @@ void mem_arena_unmap_from_memory_region(mem_arena_t* arena, void* view, size_t s
 
 /* The system's page size or required page alignment, whichever is larger. */
 size_t mem_arena_page_size(const mem_arena_t* arena);
+
+/* A single fixed-size memory region whose pages are only allocated when first used, and read as
+ * zero until written. */
+#ifdef _WIN32
+/* the region's blocks, each taken from the page file when first written */
+#define LAZY_REGION_BLOCK_SIZE (8 * 1024 * 1024)
+#endif
+
+typedef struct lazy_region
+{
+  void* memory;
+  size_t size;
+#ifdef _WIN32
+  void* zero_block;
+  Common::WindowsMemoryFunctions memory_functions;
+  /* a handle per block, NULL while it is still the zero block */
+  void** writable_block_handles;
+  size_t num_writable_blocks;
+#endif
+} lazy_region_t;
+
+void lazy_region_construct(lazy_region_t* region);
+/* releases it */
+void lazy_region_destroy(lazy_region_t* region);
+
+/* Reserves the region, size bytes; the address it is at, NULL on failure. */
+void* lazy_region_create(lazy_region_t* region, size_t size);
+
+/* Back to zero, the pages used thrown away; after a lazy_region_create that succeeded. */
+void lazy_region_clear(lazy_region_t* region);
+
+/* Releases what lazy_region_create reserved: the address it gave is no longer valid. */
+void lazy_region_release(lazy_region_t* region);
+
+#ifdef _WIN32
+void lazy_region_make_block_writable(lazy_region_t* region, size_t block_index);
+#endif
+
+/* Makes the page at offset in the region writable, where the system commits pages only as they
+ * are written to (Windows); nothing elsewhere. */
+static inline void lazy_region_ensure_page_writable(lazy_region_t* region, size_t offset)
+{
+#ifdef _WIN32
+  const size_t block_index = offset / LAZY_REGION_BLOCK_SIZE;
+  if (region->writable_block_handles[block_index] == NULL)
+    lazy_region_make_block_writable(region, block_index);
+#else
+  (void)region;
+  (void)offset;
+#endif
+}
+
+static inline void lazy_region_ensure_pages_writable(lazy_region_t* region, size_t offset,
+                                                     size_t size)
+{
+#ifdef _WIN32
+  const size_t end_offset = offset + size;
+  for (; offset < end_offset; offset += LAZY_REGION_BLOCK_SIZE)
+    lazy_region_ensure_page_writable(region, offset);
+#else
+  (void)region;
+  (void)offset;
+  (void)size;
+#endif
+}

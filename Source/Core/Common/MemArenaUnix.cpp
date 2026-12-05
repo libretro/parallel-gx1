@@ -21,65 +21,11 @@
 #include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
 
-namespace Common
-{
-
-LazyMemoryRegion::LazyMemoryRegion() = default;
-
-LazyMemoryRegion::~LazyMemoryRegion()
-{
-  Release();
-}
-
 #if !defined MAP_NORESERVE && (defined __FreeBSD__ || defined __OpenBSD__ || defined __NetBSD__)
 // BSD does not implement MAP_NORESERVE, so define the flag to nothing.
 // See https://reviews.freebsd.org/rS273250
 #define MAP_NORESERVE 0
 #endif
-
-void* LazyMemoryRegion::Create(size_t size)
-{
-  ASSERT(!m_memory);
-
-  if (size == 0)
-    return nullptr;
-
-  void* memory = mmap(nullptr, size, PROT_READ | PROT_WRITE,
-                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-  if (memory == MAP_FAILED)
-  {
-    NOTICE_LOG(MEMMAP, "Memory allocation of %" PRIu64 " bytes failed.", (u64)size);
-    return nullptr;
-  }
-
-  m_memory = memory;
-  m_size = size;
-
-  return memory;
-}
-
-void LazyMemoryRegion::Clear()
-{
-  ASSERT(m_memory);
-
-  void* new_memory = mmap(m_memory, m_size, PROT_READ | PROT_WRITE,
-                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-  ASSERT(new_memory == m_memory);
-}
-
-void LazyMemoryRegion::Release()
-{
-  if (m_memory)
-  {
-    munmap(m_memory, m_size);
-    m_memory = nullptr;
-    m_size = 0;
-  }
-}
-
-}  // namespace Common
-
-using namespace Common;
 
 void mem_arena_construct(mem_arena_t* arena)
 {
@@ -138,7 +84,7 @@ u8* mem_arena_reserve_memory_region(mem_arena_t* arena, size_t memory_size)
   void* base = mmap(nullptr, memory_size, PROT_NONE, flags, -1, 0);
   if (base == MAP_FAILED)
   {
-    PanicAlert("Failed to map enough memory space: %s", LastStrerrorString().c_str());
+    PanicAlert("Failed to map enough memory space: %s", Common::LastStrerrorString().c_str());
     return nullptr;
   }
   arena->reserved_region = base;
@@ -197,4 +143,55 @@ void mem_arena_unmap_from_memory_region(mem_arena_t* arena, void* view, size_t s
 size_t mem_arena_page_size(const mem_arena_t* arena)
 {
   return sysconf(_SC_PAGESIZE);
+}
+
+void lazy_region_construct(lazy_region_t* region)
+{
+  region->memory = NULL;
+  region->size = 0;
+}
+
+void lazy_region_destroy(lazy_region_t* region)
+{
+  lazy_region_release(region);
+}
+
+void* lazy_region_create(lazy_region_t* region, size_t size)
+{
+  ASSERT(!region->memory);
+
+  if (size == 0)
+    return nullptr;
+
+  void* memory = mmap(nullptr, size, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (memory == MAP_FAILED)
+  {
+    NOTICE_LOG(MEMMAP, "Memory allocation of %" PRIu64 " bytes failed.", (u64)size);
+    return nullptr;
+  }
+
+  region->memory = memory;
+  region->size = size;
+
+  return memory;
+}
+
+void lazy_region_clear(lazy_region_t* region)
+{
+  ASSERT(region->memory);
+
+  void* new_memory = mmap(region->memory, region->size, PROT_READ | PROT_WRITE,
+                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+  ASSERT(new_memory == region->memory);
+}
+
+void lazy_region_release(lazy_region_t* region)
+{
+  if (region->memory)
+  {
+    munmap(region->memory, region->size);
+    region->memory = nullptr;
+    region->size = 0;
+  }
 }

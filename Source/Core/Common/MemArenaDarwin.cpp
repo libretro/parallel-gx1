@@ -8,72 +8,6 @@
 #include "Common/Assert.h"
 #include "Common/Logging/Log.h"
 
-namespace Common
-{
-
-LazyMemoryRegion::LazyMemoryRegion() = default;
-
-LazyMemoryRegion::~LazyMemoryRegion()
-{
-  Release();
-}
-
-void* LazyMemoryRegion::Create(size_t size)
-{
-  ASSERT(!m_memory);
-
-  if (size == 0)
-    return nullptr;
-
-  vm_address_t memory = 0;
-
-  kern_return_t retval = vm_allocate(mach_task_self(), &memory, size, VM_FLAGS_ANYWHERE);
-  if (retval != KERN_SUCCESS)
-  {
-    ERROR_LOG(MEMMAP, "Failed to allocate memory space: %#x", static_cast<unsigned>(retval));
-    return nullptr;
-  }
-
-  m_memory = reinterpret_cast<void*>(memory);
-  m_size = size;
-
-  return m_memory;
-}
-
-void LazyMemoryRegion::Clear()
-{
-  ASSERT(m_memory);
-
-  vm_address_t new_memory = reinterpret_cast<vm_address_t>(m_memory);
-
-  kern_return_t retval =
-      vm_allocate(mach_task_self(), &new_memory, m_size, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE);
-  if (retval != KERN_SUCCESS)
-  {
-    ERROR_LOG(MEMMAP, "Failed to reallocate memory space: %#x", static_cast<unsigned>(retval));
-
-    m_memory = nullptr;
-
-    return;
-  }
-
-  m_memory = reinterpret_cast<void*>(new_memory);
-}
-
-void LazyMemoryRegion::Release()
-{
-  if (m_memory)
-  {
-    vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(m_memory), m_size);
-  }
-
-  m_memory = nullptr;
-  m_size = 0;
-}
-}  // namespace Common
-
-using namespace Common;
-
 void mem_arena_construct(mem_arena_t* arena)
 {
   arena->shm_address = 0;
@@ -273,4 +207,68 @@ void mem_arena_unmap_from_memory_region(mem_arena_t* arena, void* view, size_t s
 size_t mem_arena_page_size(const mem_arena_t* arena)
 {
   return getpagesize();
+}
+
+void lazy_region_construct(lazy_region_t* region)
+{
+  region->memory = NULL;
+  region->size = 0;
+}
+
+void lazy_region_destroy(lazy_region_t* region)
+{
+  lazy_region_release(region);
+}
+
+void* lazy_region_create(lazy_region_t* region, size_t size)
+{
+  ASSERT(!region->memory);
+
+  if (size == 0)
+    return nullptr;
+
+  vm_address_t memory = 0;
+
+  kern_return_t retval = vm_allocate(mach_task_self(), &memory, size, VM_FLAGS_ANYWHERE);
+  if (retval != KERN_SUCCESS)
+  {
+    ERROR_LOG(MEMMAP, "Failed to allocate memory space: %#x", static_cast<unsigned>(retval));
+    return nullptr;
+  }
+
+  region->memory = reinterpret_cast<void*>(memory);
+  region->size = size;
+
+  return region->memory;
+}
+
+void lazy_region_clear(lazy_region_t* region)
+{
+  ASSERT(region->memory);
+
+  vm_address_t new_memory = reinterpret_cast<vm_address_t>(region->memory);
+
+  kern_return_t retval =
+      vm_allocate(mach_task_self(), &new_memory, region->size, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE);
+  if (retval != KERN_SUCCESS)
+  {
+    ERROR_LOG(MEMMAP, "Failed to reallocate memory space: %#x", static_cast<unsigned>(retval));
+
+    region->memory = nullptr;
+
+    return;
+  }
+
+  region->memory = reinterpret_cast<void*>(new_memory);
+}
+
+void lazy_region_release(lazy_region_t* region)
+{
+  if (region->memory)
+  {
+    vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(region->memory), region->size);
+  }
+
+  region->memory = nullptr;
+  region->size = 0;
 }
