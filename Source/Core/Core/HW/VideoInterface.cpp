@@ -315,7 +315,8 @@ static void vi_unk_aa_lo_write(Core::System& system, uintptr_t ctx, u32 addr, u1
 static void vi_control_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
 {
   video_interface_t* const vi = &system.GetVideoInterface();
-  UVIDisplayControlRegister tmpConfig(val);
+  UVIDisplayControlRegister tmpConfig;
+  tmpConfig.Hex = val;
   vi_sync(vi);
 
   vi->display_control_register.ENB = tmpConfig.ENB;
@@ -967,6 +968,7 @@ static void vi_end_field(video_interface_t* vi, FieldType field, u64 ticks)
 // Run when: When a frame is scanned (progressive/interlace)
 void vi_update(video_interface_t* vi, u64 ticks)
 {
+  u32 i;
   constexpr u32 odd_field_begin = 0;
   // Even-field begins where the odd-field ends.
   const u32 even_field_begin = vi_half_lines_per_odd_field(vi);
@@ -1036,13 +1038,14 @@ void vi_update(video_interface_t* vi, u64 ticks)
   // Check if we need to assert IR_INT. Note that the granularity of our current horizontal
   // position is limited to half-lines.
 
-  for (UVIInterruptRegister& reg : vi->interrupt_register)
+  for (i = 0; i < 4; i++)
   {
-    u32 target_halfline = (reg.HCT > vi->h_timing_0.HLW) ? 1 : 0;
-    if ((1 + (vi->half_line_count) / 2 == reg.VCT) &&
+    UVIInterruptRegister* const reg = &vi->interrupt_register[i];
+    u32 target_halfline = (reg->HCT > vi->h_timing_0.HLW) ? 1 : 0;
+    if ((1 + (vi->half_line_count) / 2 == reg->VCT) &&
         ((vi->half_line_count & 1) == target_halfline))
     {
-      reg.IR_INT = 1;
+      reg->IR_INT = 1;
     }
   }
 
@@ -1054,6 +1057,7 @@ void vi_update(video_interface_t* vi, u64 ticks)
  * the half-line the count moves to. */
 static bool vi_half_line_has_work(const video_interface_t* vi, u32 half_line)
 {
+  u32 i;
   const u32 total = vi_half_lines_per_even_field(vi) + vi_half_lines_per_odd_field(vi);
   const u32 next = half_line + 1 == total ? 0 : half_line + 1;
   if (half_line == 0 || half_line == vi_half_lines_per_odd_field(vi) ||
@@ -1063,10 +1067,11 @@ static bool vi_half_line_has_work(const video_interface_t* vi, u32 half_line)
   {
     return true;
   }
-  for (const UVIInterruptRegister& reg : vi->interrupt_register)
+  for (i = 0; i < 4; i++)
   {
-    const u32 target_halfline = (reg.HCT > vi->h_timing_0.HLW) ? 1 : 0;
-    if (1 + next / 2 == reg.VCT && (next & 1) == target_halfline)
+    const UVIInterruptRegister* const reg = &vi->interrupt_register[i];
+    const u32 target_halfline = (reg->HCT > vi->h_timing_0.HLW) ? 1 : 0;
+    if (1 + next / 2 == reg->VCT && (next & 1) == target_halfline)
       return true;
   }
   return false;
@@ -1088,6 +1093,7 @@ static void NearerWork(u32 half_line, u32 count, u32 total, u32* best)
  * that can have any. */
 static u32 vi_steps_to_work(const video_interface_t* vi)
 {
+  u32 i;
   const u32 total = vi_half_lines_per_even_field(vi) + vi_half_lines_per_odd_field(vi);
   const u32 count = vi->half_line_count;
   u32 best = total;
@@ -1110,13 +1116,14 @@ static u32 vi_steps_to_work(const video_interface_t* vi)
   NearerWork(vi->odd_field_last_hl, count, total, &best);
   NearerWork(vi->even_field_last_hl, count, total, &best);
   NearerWork(vi->half_line_of_next_si_poll, count, total, &best);
-  for (const UVIInterruptRegister& reg : vi->interrupt_register)
+  for (i = 0; i < 4; i++)
   {
+    const UVIInterruptRegister* const reg = &vi->interrupt_register[i];
     /* raised as the count moves to 2 * (VCT - 1) + target: from the half-line before */
-    const u32 target_halfline = (reg.HCT > vi->h_timing_0.HLW) ? 1 : 0;
-    if (reg.VCT >= 1)
+    const u32 target_halfline = (reg->HCT > vi->h_timing_0.HLW) ? 1 : 0;
+    if (reg->VCT >= 1)
     {
-      const u32 next = 2 * (reg.VCT - 1) + target_halfline;
+      const u32 next = 2 * (reg->VCT - 1) + target_halfline;
       if (next < total)
         NearerWork(next == 0 ? total - 1 : next - 1, count, total, &best);
     }

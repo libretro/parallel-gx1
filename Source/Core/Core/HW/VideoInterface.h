@@ -86,23 +86,20 @@ enum
   // VI_INTERLACE                      = 0x850, // ??? MYSTERY OLD CODE
 };
 
-union UVIVerticalTimingRegister
+typedef union UVIVerticalTimingRegister
 {
-  u16 Hex = 0;
+  u16 Hex;
   struct
   {
     u16 EQU : 4;   // Equalization pulse in half lines
     u16 ACV : 10;  // Active video in lines per field (seems always zero)
     u16 : 2;
   };
+} UVIVerticalTimingRegister;
 
-  UVIVerticalTimingRegister() = default;
-  explicit UVIVerticalTimingRegister(u16 hex) : Hex{hex} {}
-};
-
-union UVIDisplayControlRegister
+typedef union UVIDisplayControlRegister
 {
-  u16 Hex = 0;
+  u16 Hex;
   struct
   {
     u16 ENB : 1;  // Enables video timing generation and data request
@@ -115,14 +112,11 @@ union UVIDisplayControlRegister
     u16 FMT : 2;  // 0: NTSC, 1: PAL, 2: MPAL, 3: Debug
     u16 : 6;
   };
+} UVIDisplayControlRegister;
 
-  UVIDisplayControlRegister() = default;
-  explicit UVIDisplayControlRegister(u16 hex) : Hex{hex} {}
-};
-
-union UVIHorizontalTiming0
+typedef union UVIHorizontalTiming0
 {
-  u32 Hex = 0;
+  u32 Hex;
   struct
   {
     u16 Lo, Hi;
@@ -136,11 +130,11 @@ union UVIHorizontalTiming0
     u32 HCS : 7;  // Horizontal Sync Start to Color Burst Start
     u32 : 1;
   };
-};
+} UVIHorizontalTiming0;
 
-union UVIHorizontalTiming1
+typedef union UVIHorizontalTiming1
 {
-  u32 Hex = 0;
+  u32 Hex;
   struct
   {
     u16 Lo, Hi;
@@ -152,12 +146,12 @@ union UVIHorizontalTiming1
     u32 HBS640 : 10;  // Half line to horizontal blanking start
     u32 : 5;
   };
-};
+} UVIHorizontalTiming1;
 
 // Exists for both odd and even fields
-union UVIVBlankTimingRegister
+typedef union UVIVBlankTimingRegister
 {
-  u32 Hex = 0;
+  u32 Hex;
   struct
   {
     u16 Lo, Hi;
@@ -169,12 +163,12 @@ union UVIVBlankTimingRegister
     u32 PSB : 10;  // Post blanking in half lines
     u32 : 6;
   };
-};
+} UVIVBlankTimingRegister;
 
 // Exists for both odd and even fields
-union UVIBurstBlankingRegister
+typedef union UVIBurstBlankingRegister
 {
-  u32 Hex = 0;
+  u32 Hex;
   struct
   {
     u16 Lo, Hi;
@@ -186,11 +180,11 @@ union UVIBurstBlankingRegister
     u32 BS2 : 5;   // Field x+2 start to burst blanking start in halflines
     u32 BE2 : 11;  // Field x+2 start to burst blanking end in halflines
   };
-};
+} UVIBurstBlankingRegister;
 
-union UVIFBInfoRegister
+typedef union UVIFBInfoRegister
 {
-  u32 Hex = 0;
+  u32 Hex;
   struct
   {
     u16 Lo, Hi;
@@ -205,12 +199,12 @@ union UVIFBInfoRegister
     u32 POFF : 1;  // Page offset: 1: fb address is (address>>5)
     u32 CLRPOFF : 3;  // ? setting bit 31 clears POFF
   };
-};
+} UVIFBInfoRegister;
 
 // VI Interrupt Register
-union UVIInterruptRegister
+typedef union UVIInterruptRegister
 {
-  u32 Hex = 0;
+  u32 Hex;
   struct
   {
     u16 Lo, Hi;
@@ -225,11 +219,11 @@ union UVIInterruptRegister
     u32 : 2;
     u32 IR_INT : 1;  // Interrupt Status (1=Active, 0=Clear)
   };
-};
+} UVIInterruptRegister;
 
-union UVILatchRegister
+typedef union UVILatchRegister
 {
-  u32 Hex = 0;
+  u32 Hex;
   struct
   {
     u16 Lo, Hi;
@@ -242,22 +236,22 @@ union UVILatchRegister
     u32 : 4;
     u32 TRG : 1;  // Trigger Flag
   };
-};
+} UVILatchRegister;
 
-union PictureConfigurationRegister
+typedef union PictureConfigurationRegister
 {
-  u16 Hex = 0;
+  u16 Hex;
   struct
   {
     u16 STD : 8;
     u16 WPL : 7;
     u16 : 1;
   };
-};
+} PictureConfigurationRegister;
 
-union UVIHorizontalScaling
+typedef union UVIHorizontalScaling
 {
-  u16 Hex = 0;
+  u16 Hex;
   struct
   {
     u16 STP : 9;  // Horizontal stepping size (U1.8 Scaler Value) (0x160 Works for 320)
@@ -265,15 +259,12 @@ union UVIHorizontalScaling
     u16 HS_EN : 1;  // Enable Horizontal Scaling
     u16 : 3;
   };
-
-  UVIHorizontalScaling() = default;
-  explicit UVIHorizontalScaling(u16 hex) : Hex{hex} {}
-};
+} UVIHorizontalScaling;
 
 // Used for tables 0-2
-union UVIFilterCoefTable3
+typedef union UVIFilterCoefTable3
 {
-  u32 Hex = 0;
+  u32 Hex;
   struct
   {
     u16 Lo, Hi;
@@ -285,12 +276,12 @@ union UVIFilterCoefTable3
     u32 Tap2 : 10;
     u32 : 2;
   };
-};
+} UVIFilterCoefTable3;
 
 // Used for tables 3-6
-union UVIFilterCoefTable4
+typedef union UVIFilterCoefTable4
 {
-  u32 Hex = 0;
+  u32 Hex;
   struct
   {
     u16 Lo, Hi;
@@ -302,18 +293,18 @@ union UVIFilterCoefTable4
     u32 Tap2 : 8;
     u32 Tap3 : 8;
   };
-};
+} UVIFilterCoefTable4;
 
-struct SVIFilterCoefTables
+typedef struct SVIFilterCoefTables
 {
   UVIFilterCoefTable3 Tables02[3];
   UVIFilterCoefTable4 Tables36[4];
-};
+} SVIFilterCoefTables;
 
 // Debug video mode only, probably never used in Dolphin...
-union UVIBorderBlankRegister
+typedef union UVIBorderBlankRegister
 {
-  u32 Hex = 0;
+  u32 Hex;
   struct
   {
     u16 Lo, Hi;
@@ -325,35 +316,34 @@ union UVIBorderBlankRegister
     u32 HBS656 : 10;  // Border Horizontal Blank start
     u32 BRDR_EN : 1;  // Border Enable
   };
-};
+} UVIBorderBlankRegister;
 
 // ntsc-j and component cable bits
-union UVIDTVStatus
+typedef union UVIDTVStatus
 {
-  u16 Hex = 0;
+  u16 Hex;
   struct
   {
     u16 component_plugged : 1;
     u16 ntsc_j : 1;
     u16 : 14;
   };
-};
+} UVIDTVStatus;
 
-union UVIHorizontalStepping
+typedef union UVIHorizontalStepping
 {
-  u16 Hex = 0;
+  u16 Hex;
   struct
   {
     u16 srcwidth : 10;
     u16 : 6;
   };
-};
+} UVIHorizontalStepping;
 
 }  // namespace VideoInterface
 
 /* The video interface: its registers, the half-line count it times fields and interrupts by,
- * and the refresh rate. A plain struct and functions on it, as everything here is to be; the
- * register unions above stay for now. */
+ * and the refresh rate. A plain struct and functions on it, as everything here is to be. */
 typedef struct video_interface
 {
   Core::System* system;
