@@ -401,18 +401,18 @@ bool PPCSymbolDB::LoadMap(const char* filename, bool bad)
       if (type == Common::Symbol::Type::Function)
       {
         // Can't compute the checksum if not in RAM
-        good = !bad && PowerPC::MMU::HostIsInstructionRAMAddress(vaddress) &&
-               PowerPC::MMU::HostIsInstructionRAMAddress(vaddress + size - 4);
+        good = !bad && mmu_host_is_instruction_ram_address(vaddress) &&
+               mmu_host_is_instruction_ram_address(vaddress + size - 4);
         if (!good)
         {
           // check for BLR before function
           PowerPC::TryReadInstResult read_result =
-              Core::System::GetInstance().GetMMU().TryReadInstruction(vaddress - 4);
+              mmu_try_read_instruction(&Core::System::GetInstance().GetMMU(), vaddress - 4);
           if (read_result.valid && read_result.hex == 0x4e800020)
           {
             // check for BLR at end of function
-            read_result =
-                Core::System::GetInstance().GetMMU().TryReadInstruction(vaddress + size - 4);
+            read_result = mmu_try_read_instruction(&Core::System::GetInstance().GetMMU(),
+                                                   vaddress + size - 4);
             good = read_result.valid && read_result.hex == 0x4e800020;
           }
         }
@@ -420,8 +420,8 @@ bool PPCSymbolDB::LoadMap(const char* filename, bool bad)
       else
       {
         // Data type, can have any length.
-        good = !bad && PowerPC::MMU::HostIsRAMAddress(vaddress) &&
-               PowerPC::MMU::HostIsRAMAddress(vaddress + size - 1);
+        good = !bad && mmu_host_is_ram_address(vaddress) &&
+               mmu_host_is_ram_address(vaddress + size - 1);
       }
 
       if (good)

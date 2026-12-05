@@ -49,7 +49,7 @@ public:
 
     for (size_t i = 0; i < sizeof(T); i += 1, addr += 1)
     {
-      reinterpret_cast<u8*>(&obj)[i] = PowerPC::MMU::HostRead<u8>(addr);
+      reinterpret_cast<u8*>(&obj)[i] = mmu_host_read_u8(addr);
     }
 
     return obj;
@@ -70,7 +70,7 @@ public:
     else
     {
       m_stack = Common::AlignUp(m_stack, 4);
-      value = PowerPC::MMU::HostRead<u32>(m_stack);
+      value = mmu_host_read_u32(m_stack);
       m_stack += 4;
     }
 
@@ -93,7 +93,7 @@ public:
     else
     {
       m_stack = Common::AlignUp(m_stack, 8);
-      value = PowerPC::MMU::HostRead<u64>(m_stack);
+      value = mmu_host_read_u64(m_stack);
       m_stack += 8;
     }
 
@@ -114,7 +114,7 @@ public:
     else
     {
       m_stack = Common::AlignUp(m_stack, 8);
-      value = PowerPC::MMU::HostRead<double>(m_stack);
+      value = mmu_host_read_f64(m_stack);
       m_stack += 8;
     }
 

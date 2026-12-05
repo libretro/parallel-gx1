@@ -49,7 +49,7 @@ void PresetTimeBaseTicks(Core::System& system)
 
   const u64 time_base_ticks = emulated_time * 40500000ULL;
 
-  PowerPC::MMU::HostWrite<u64>(time_base_ticks, 0x800030D8);
+  mmu_host_write_u64(time_base_ticks, 0x800030D8);
 }
 }  // Anonymous namespace
 
@@ -130,8 +130,8 @@ void CBoot::SetupBAT(Core::System& system, bool is_wii)
   }
 
   auto& mmu = system.GetMMU();
-  mmu.DBATUpdated();
-  mmu.IBATUpdated();
+  mmu_dbat_updated(&mmu, true);
+  mmu_ibat_updated(&mmu, true);
 }
 
 bool CBoot::RunApploader(Core::System& system, bool is_wii, const DiscIO::VolumeDisc& volume)
@@ -164,13 +164,13 @@ bool CBoot::RunApploader(Core::System& system, bool is_wii, const DiscIO::Volume
   ppc_state.gpr[4] = iAppLoaderFuncAddr + 4;
   ppc_state.gpr[5] = iAppLoaderFuncAddr + 8;
   RunFunction(system, entry_value);
-  const u32 iAppLoaderInit = mmu.Read<u32>(iAppLoaderFuncAddr + 0);
-  const u32 iAppLoaderMain = mmu.Read<u32>(iAppLoaderFuncAddr + 4);
-  const u32 iAppLoaderClose = mmu.Read<u32>(iAppLoaderFuncAddr + 8);
+  const u32 iAppLoaderInit = mmu_read_u32(&mmu, iAppLoaderFuncAddr + 0);
+  const u32 iAppLoaderMain = mmu_read_u32(&mmu, iAppLoaderFuncAddr + 4);
+  const u32 iAppLoaderClose = mmu_read_u32(&mmu, iAppLoaderFuncAddr + 8);
 
   // iAppLoaderInit
   DEBUG_LOG(BOOT, "Call iAppLoaderInit");
-  PowerPC::MMU::HostWrite<u32>(0x4E800020, 0x81300000);         // Write BLR
+  mmu_host_write_u32(0x4E800020, 0x81300000);                   // Write BLR
   HLE::Patch(system, 0x81300000, "AppLoaderReport");            // HLE OSReport for Apploader
   ppc_state.gpr[3] = 0x81300000;
   RunFunction(system, iAppLoaderInit);
@@ -192,9 +192,9 @@ bool CBoot::RunApploader(Core::System& system, bool is_wii, const DiscIO::Volume
   // iAppLoaderMain returns 0 when there are no more sections to copy.
   while (ppc_state.gpr[3] != 0x00)
   {
-    const u32 ram_address = mmu.Read<u32>(0x81300004);
-    const u32 length = mmu.Read<u32>(0x81300008);
-    const u32 dvd_offset = mmu.Read<u32>(0x8130000c) << (is_wii ? 2 : 0);
+    const u32 ram_address = mmu_read_u32(&mmu, 0x81300004);
+    const u32 length = mmu_read_u32(&mmu, 0x81300008);
+    const u32 dvd_offset = mmu_read_u32(&mmu, 0x8130000c) << (is_wii ? 2 : 0);
 
     INFO_LOG(BOOT, "DVDRead: offset: %08x   memOffset: %08x   length: %u", dvd_offset, ram_address,
              length);
@@ -235,35 +235,35 @@ void CBoot::SetupGCMemory(Core::System& system)
   auto& memory = system.GetMemory();
 
   // Booted from bootrom. 0xE5207C22 = booted from jtag
-  PowerPC::MMU::HostWrite<u32>(0x0D15EA5E, 0x80000020);
+  mmu_host_write_u32(0x0D15EA5E, 0x80000020);
 
   // Physical Memory Size (24MB on retail)
-  PowerPC::MMU::HostWrite<u32>(memory.ram_size_real, 0x80000028);
+  mmu_host_write_u32(memory.ram_size_real, 0x80000028);
 
   // Console type - DevKit  (retail ID == 0x00000003) see YAGCD 4.2.1.1.2
   // TODO: determine why some games fail when using a retail ID.
   // (Seem to take different EXI paths, see Ikaruga for example)
   const u32 console_type = static_cast<u32>(Core::ConsoleType::LatestDevkit);
-  PowerPC::MMU::HostWrite<u32>(console_type, 0x8000002C);
+  mmu_host_write_u32(console_type, 0x8000002C);
 
   // Fake the VI Init of the IPL (YAGCD 4.2.1.4)
-  PowerPC::MMU::HostWrite<u32>(DiscIO::IsNTSC(SConfig::GetInstance().m_region) ? 0 : 1, 0x800000CC);
+  mmu_host_write_u32(DiscIO::IsNTSC(SConfig::GetInstance().m_region) ? 0 : 1, 0x800000CC);
 
   // ARAM Size. 16MB main + 4/16/32MB external. (retail consoles have no external ARAM)
-  PowerPC::MMU::HostWrite<u32>(0x01000000, 0x800000d0);
+  mmu_host_write_u32(0x01000000, 0x800000d0);
 
-  PowerPC::MMU::HostWrite<u32>(0x09a7ec80, 0x800000F8);  // Bus Clock Speed
-  PowerPC::MMU::HostWrite<u32>(0x1cf7c580, 0x800000FC);  // CPU Clock Speed
+  mmu_host_write_u32(0x09a7ec80, 0x800000F8);  // Bus Clock Speed
+  mmu_host_write_u32(0x1cf7c580, 0x800000FC);  // CPU Clock Speed
 
-  PowerPC::MMU::HostWrite<u32>(0x4c000064, 0x80000300);  // Write default DSI Handler: rfi
-  PowerPC::MMU::HostWrite<u32>(0x4c000064, 0x80000800);  // Write default FPU Handler: rfi
-  PowerPC::MMU::HostWrite<u32>(0x4c000064,
-                               0x80000C00);  // Write default Syscall Handler: rfi
+  mmu_host_write_u32(0x4c000064, 0x80000300);  // Write default DSI Handler: rfi
+  mmu_host_write_u32(0x4c000064, 0x80000800);  // Write default FPU Handler: rfi
+  mmu_host_write_u32(0x4c000064,
+                     0x80000C00);  // Write default Syscall Handler: rfi
 
   PresetTimeBaseTicks(system);
 
   // HIO checks this
-  // PowerPC::MMU::HostWrite<u16>(0x8200, 0x000030e6);   // Console type
+  // mmu_host_write_u16(0x8200, 0x000030e6);   // Console type
 }
 
 // __________________________________________________________________________________________________

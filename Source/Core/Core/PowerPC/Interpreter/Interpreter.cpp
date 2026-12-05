@@ -60,7 +60,7 @@ void Interpreter::UpdatePC()
   m_ppc_state.pc = m_ppc_state.npc;
 }
 
-Interpreter::Interpreter(Core::System& system, PowerPC::PowerPCState& ppc_state, PowerPC::MMU& mmu,
+Interpreter::Interpreter(Core::System& system, PowerPC::PowerPCState& ppc_state, mmu_t& mmu,
                          PPCSymbolDB& ppc_symbol_db)
     : CPUCoreBase(CPUCoreKind::Interpreter), m_system(system), m_ppc_state(ppc_state), m_mmu(mmu),
       m_ppc_symbol_db(ppc_symbol_db)
@@ -102,7 +102,7 @@ int Interpreter::SingleStepInner()
   }
 
   m_ppc_state.npc = m_ppc_state.pc + sizeof(UGeckoInstruction);
-  m_prev_inst.hex = m_mmu.Read_Opcode(m_ppc_state.pc);
+  m_prev_inst.hex = mmu_read_opcode(&m_mmu, m_ppc_state.pc);
 
   const GekkoOPInfo* opinfo = PPCTables::GetOpInfo(m_prev_inst, m_ppc_state.pc);
 
@@ -202,7 +202,7 @@ void Interpreter::unknown_instruction(Interpreter& interpreter, UGeckoInstructio
   auto& system = interpreter.m_system;
 
   const u32 last_pc = interpreter.m_last_pc;
-  const u32 opcode = PowerPC::MMU::HostRead<u32>(last_pc);
+  const u32 opcode = mmu_host_read_u32(last_pc);
   NOTICE_LOG(POWERPC, "Last PC = %08x : %08x", last_pc, opcode);
   Dolphin_Debugger::PrintCallstack(Common::Log::LogType::POWERPC, Common::Log::LogLevel::LNOTICE);
 

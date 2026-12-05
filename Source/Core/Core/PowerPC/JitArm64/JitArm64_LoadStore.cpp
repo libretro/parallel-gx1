@@ -134,9 +134,9 @@ void JitArm64::SafeLoadToReg(u32 dest, s32 addr, s32 offsetReg, u32 flags, s32 o
   u32 access_size = BackPatchInfo::GetFlagSize(flags);
   u32 mmio_address = 0;
   if (is_immediate)
-    mmio_address = m_mmu.IsOptimizableMMIOAccess(imm_addr, access_size);
+    mmio_address = mmu_is_optimizable_mmio_access(&m_mmu, imm_addr, access_size);
 
-  if (is_immediate && m_mmu.IsOptimizableRAMAddress(imm_addr, access_size))
+  if (is_immediate && mmu_is_optimizable_ram_address(&m_mmu, imm_addr, access_size))
   {
     set_addr_reg_if_needed();
     EmitBackpatchRoutine(flags, MemAccessMode::AlwaysFastAccess, dest_reg, XA, regs_in_use,
@@ -281,9 +281,10 @@ void JitArm64::SafeStoreFromReg(s32 dest, u32 value, s32 regOffset, u32 flags, s
   u32 access_size = BackPatchInfo::GetFlagSize(flags);
   u32 mmio_address = 0;
   if (is_immediate)
-    mmio_address = m_mmu.IsOptimizableMMIOAccess(imm_addr, access_size);
+    mmio_address = mmu_is_optimizable_mmio_access(&m_mmu, imm_addr, access_size);
 
-  if (is_immediate && jo.optimizeGatherPipe && m_mmu.IsOptimizableGatherPipeWrite(imm_addr))
+  if (is_immediate && jo.optimizeGatherPipe &&
+      mmu_is_optimizable_gather_pipe_write(&m_mmu, imm_addr))
   {
     int accessSize;
     if (flags & BackPatchInfo::FLAG_SIZE_32)
@@ -309,7 +310,7 @@ void JitArm64::SafeStoreFromReg(s32 dest, u32 value, s32 regOffset, u32 flags, s
 
     js.fifoBytesSinceCheck += accessSize >> 3;
   }
-  else if (is_immediate && m_mmu.IsOptimizableRAMAddress(imm_addr, access_size))
+  else if (is_immediate && mmu_is_optimizable_ram_address(&m_mmu, imm_addr, access_size))
   {
     set_addr_reg_if_needed();
     EmitBackpatchRoutine(flags, MemAccessMode::AlwaysFastAccess, RS, XA, regs_in_use, fprs_in_use);
@@ -361,7 +362,7 @@ FixupBranch JitArm64::CheckIfSafeAddress(Arm64Gen::ARM64Reg addr, Arm64Gen::ARM6
 {
   tmp2 = EncodeRegTo64(tmp2);
 
-  MOVP2R(tmp2, m_mmu.GetDBATTable());
+  MOVP2R(tmp2, m_mmu.dbat_table);
   LSR(tmp1, addr, PowerPC::BAT_INDEX_SHIFT);
   LDR(tmp1, tmp2, ArithOption(tmp1, true));
   FixupBranch pass = TBNZ(tmp1, MathUtil::IntLog2(PowerPC::BAT_PHYSICAL_BIT));
@@ -792,7 +793,7 @@ void JitArm64::dcbx(UGeckoInstruction inst)
   FixupBranch bat_lookup_failed;
   if (m_ppc_state.feature_flags & FEATURE_FLAG_MSR_IR)
   {
-    bat_lookup_failed = BATAddressLookup(physical_addr, effective_addr, WA, m_mmu.GetIBATTable());
+    bat_lookup_failed = BATAddressLookup(physical_addr, effective_addr, WA, m_mmu.ibat_table);
     BFI(physical_addr, effective_addr, 0, PowerPC::BAT_INDEX_SHIFT);
     // Check whether a JIT cache line needs to be invalidated.
     LSR(physical_addr, physical_addr, 5 + 5);  // >> 5 for cache line size, >> 5 for width of bitset

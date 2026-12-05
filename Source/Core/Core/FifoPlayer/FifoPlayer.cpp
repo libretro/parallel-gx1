@@ -591,8 +591,8 @@ void FifoPlayer::LoadMemory()
   m_system.GetPowerPC().MSRUpdated();
 
   auto& mmu = m_system.GetMMU();
-  mmu.DBATUpdated();
-  mmu.IBATUpdated();
+  mmu_dbat_updated(&mmu, true);
+  mmu_ibat_updated(&mmu, true);
 
   SetupFifo();
   LoadRegisters();
@@ -654,12 +654,12 @@ void FifoPlayer::LoadTextureMemory()
 
 void FifoPlayer::WriteCP(u32 address, u16 value)
 {
-  m_system.GetMMU().Write<u16>(value, 0xCC000000 | address);
+  mmu_write_u16(&m_system.GetMMU(), value, 0xCC000000 | address);
 }
 
 void FifoPlayer::WritePI(u32 address, u32 value)
 {
-  m_system.GetMMU().Write<u32>(value, 0xCC003000 | address);
+  mmu_write_u32(&m_system.GetMMU(), value, 0xCC003000 | address);
 }
 
 void FifoPlayer::FlushWGP()
@@ -759,13 +759,13 @@ bool FifoPlayer::ShouldLoadXF(u8 reg)
 bool FifoPlayer::IsIdleSet() const
 {
   cp_status_reg_t status;
-  status.Hex = m_system.GetMMU().Read<u16>(0xCC000000 | CP_STATUS_REGISTER);
+  status.Hex = mmu_read_u16(&m_system.GetMMU(), 0xCC000000 | CP_STATUS_REGISTER);
   return status.CommandIdle;
 }
 
 bool FifoPlayer::IsHighWatermarkSet() const
 {
   cp_status_reg_t status;
-  status.Hex = m_system.GetMMU().Read<u16>(0xCC000000 | CP_STATUS_REGISTER);
+  status.Hex = mmu_read_u16(&m_system.GetMMU(), 0xCC000000 | CP_STATUS_REGISTER);
   return status.OverflowHiWatermark;
 }

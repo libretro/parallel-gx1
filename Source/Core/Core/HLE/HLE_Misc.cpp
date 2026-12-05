@@ -43,7 +43,7 @@ void GeckoCodeHandlerICacheFlush()
   // been read into memory, or such, so we do the first 5 frames.  More
   // robust alternative would be to actually detect memory writes, but that
   // would be even uglier.)
-  u32 gch_gameid = PowerPC::MMU::HostRead<u32>(Gecko::INSTALLER_BASE_ADDRESS);
+  u32 gch_gameid = mmu_host_read_u32(Gecko::INSTALLER_BASE_ADDRESS);
   if (gch_gameid - Gecko::MAGIC_GAMEID == 5)
   {
     return;
@@ -52,7 +52,7 @@ void GeckoCodeHandlerICacheFlush()
   {
     gch_gameid = Gecko::MAGIC_GAMEID;
   }
-  PowerPC::MMU::HostWrite<u32>(gch_gameid + 1, Gecko::INSTALLER_BASE_ADDRESS);
+  mmu_host_write_u32(gch_gameid + 1, Gecko::INSTALLER_BASE_ADDRESS);
 
   ppc_state.iCache.Reset(jit_interface);
 }
@@ -68,14 +68,14 @@ void GeckoReturnTrampoline()
 
   // Stack frame is built in GeckoCode.cpp, Gecko::RunCodeHandler.
   const u32 SP = ppc_state.gpr[1];
-  ppc_state.gpr[1] = PowerPC::MMU::HostRead<u32>(SP + 8);
-  ppc_state.npc = PowerPC::MMU::HostRead<u32>(SP + 12);
-  LR(ppc_state) = PowerPC::MMU::HostRead<u32>(SP + 16);
-  ppc_state.cr.Set(PowerPC::MMU::HostRead<u32>(SP + 20));
+  ppc_state.gpr[1] = mmu_host_read_u32(SP + 8);
+  ppc_state.npc = mmu_host_read_u32(SP + 12);
+  LR(ppc_state) = mmu_host_read_u32(SP + 16);
+  ppc_state.cr.Set(mmu_host_read_u32(SP + 20));
   for (int i = 0; i < 14; ++i)
   {
-    ppc_state.ps[i].SetBoth(PowerPC::MMU::HostRead<u64>(SP + 24 + 2 * i * sizeof(u64)),
-                            PowerPC::MMU::HostRead<u64>(SP + 24 + (2 * i + 1) * sizeof(u64)));
+    ppc_state.ps[i].SetBoth(mmu_host_read_u64(SP + 24 + 2 * i * sizeof(u64)),
+                            mmu_host_read_u64(SP + 24 + (2 * i + 1) * sizeof(u64)));
   }
 }
 }  // namespace HLE_Misc

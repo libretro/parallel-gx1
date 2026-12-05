@@ -204,7 +204,7 @@ void Interpreter::mtsr(Interpreter& interpreter, UGeckoInstruction inst)
   const u32 index = inst.SR;
   const u32 value = ppc_state.gpr[inst.RS];
   ppc_state.sr[index] = value;
-  interpreter.m_system.GetMMU().SRUpdated();
+  mmu_sr_updated(&interpreter.m_system.GetMMU());
 }
 
 void Interpreter::mtsrin(Interpreter& interpreter, UGeckoInstruction inst)
@@ -219,7 +219,7 @@ void Interpreter::mtsrin(Interpreter& interpreter, UGeckoInstruction inst)
   const u32 index = (ppc_state.gpr[inst.RB] >> 28) & 0xF;
   const u32 value = ppc_state.gpr[inst.RS];
   ppc_state.sr[index] = value;
-  interpreter.m_system.GetMMU().SRUpdated();
+  mmu_sr_updated(&interpreter.m_system.GetMMU());
 }
 
 void Interpreter::mftb(Interpreter& interpreter, UGeckoInstruction inst)
@@ -385,8 +385,8 @@ void Interpreter::mtspr(Interpreter& interpreter, UGeckoInstruction inst)
     if (old_value != ppc_state.spr[index])
     {
       INFO_LOG(POWERPC, "HID4 updated %x %x", old_value, ppc_state.spr[index]);
-      interpreter.m_mmu.IBATUpdated();
-      interpreter.m_mmu.DBATUpdated();
+      mmu_ibat_updated(&interpreter.m_mmu, true);
+      mmu_dbat_updated(&interpreter.m_mmu, true);
     }
     break;
 
@@ -420,9 +420,9 @@ void Interpreter::mtspr(Interpreter& interpreter, UGeckoInstruction inst)
       if (length == 0)
         length = 128;
       if (DMAL(ppc_state).DMA_LD)
-        interpreter.m_mmu.DMA_MemoryToLC(cache_address, mem_address, length);
+        mmu_dma_memory_to_lc(&interpreter.m_mmu, cache_address, mem_address, length);
       else
-        interpreter.m_mmu.DMA_LCToMemory(mem_address, cache_address, length);
+        mmu_dma_lc_to_memory(&interpreter.m_mmu, mem_address, cache_address, length);
     }
     DMAL(ppc_state).DMA_T = 0;
     break;
@@ -442,7 +442,7 @@ void Interpreter::mtspr(Interpreter& interpreter, UGeckoInstruction inst)
 
   // Page table base etc
   case SPR_SDR:
-    interpreter.m_mmu.SDRUpdated();
+    mmu_sdr_updated(&interpreter.m_mmu);
     break;
 
   case SPR_XER:
@@ -468,7 +468,7 @@ void Interpreter::mtspr(Interpreter& interpreter, UGeckoInstruction inst)
     if (old_value != ppc_state.spr[index])
     {
       INFO_LOG(POWERPC, "DBAT updated %u %x %x", index, old_value, ppc_state.spr[index]);
-      interpreter.m_mmu.DBATUpdated();
+      mmu_dbat_updated(&interpreter.m_mmu, true);
     }
     break;
 
@@ -491,7 +491,7 @@ void Interpreter::mtspr(Interpreter& interpreter, UGeckoInstruction inst)
     if (old_value != ppc_state.spr[index])
     {
       INFO_LOG(POWERPC, "IBAT updated %u %x %x", index, old_value, ppc_state.spr[index]);
-      interpreter.m_mmu.IBATUpdated();
+      mmu_ibat_updated(&interpreter.m_mmu, true);
     }
     break;
 

@@ -157,7 +157,8 @@ bool Jit64::HandleFault(uintptr_t access_address, SContext* ctx)
     // a page the game's page table maps, not mapped on the host yet: mapped now, the access runs
     // again and stays fast
     else if (ppc_state.msr.DR && IsInSpace(reinterpret_cast<u8*>(ctx->CTX_PC)) &&
-             m_mmu.MapPageForFastmemFault(static_cast<u32>(access_address - memory_base), &missing))
+             mmu_map_page_for_fastmem_fault(&m_mmu, static_cast<u32>(access_address - memory_base),
+                                            &missing))
     {
       return true;
     }
@@ -614,7 +615,7 @@ void Jit64::MSRUpdated(const OpArg& msr, X64Reg scratch_reg)
     }
     CMP(8, PPCSTATE(pagetable_update_pending), Imm8(0));
     FixupBranch update_not_pending = J_CC(CC_E);
-    ABI_CallFunctionP(&PowerPC::MMU::PageTableUpdatedFromJit, &m_system.GetMMU());
+    ABI_CallFunctionP(&mmu_page_table_updated_from_jit, &m_system.GetMMU());
     SetJumpTarget(update_not_pending);
     if (!msr.IsImm())
       SetJumpTarget(dr_unset);
@@ -1278,8 +1279,8 @@ void Jit64::IntializeSpeculativeConstants()
   for (auto i : code_block.m_gpr_inputs)
   {
     u32 compileTimeValue = m_ppc_state.gpr[i];
-    if (m_mmu.IsOptimizableGatherPipeWrite(compileTimeValue) ||
-        m_mmu.IsOptimizableGatherPipeWrite(compileTimeValue - 0x8000) ||
+    if (mmu_is_optimizable_gather_pipe_write(&m_mmu, compileTimeValue) ||
+        mmu_is_optimizable_gather_pipe_write(&m_mmu, compileTimeValue - 0x8000) ||
         compileTimeValue == 0xCC000000)
     {
       if (!target)

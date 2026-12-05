@@ -44,10 +44,10 @@ class InfinityBase;
 }  // namespace IOS::HLE::USB
 typedef struct memory_interface memory_interface_t;
 typedef struct memory_manager memory_manager_t;
+typedef struct mmu mmu_t;
 typedef struct pixel_engine pixel_engine_t;
 namespace PowerPC
 {
-class MMU;
 class PowerPCManager;
 struct PowerPCState;
 }  // namespace PowerPC
@@ -120,7 +120,7 @@ public:
   wii_ipc_t& GetWiiIPC() const;
   memory_manager_t& GetMemory() const;
   memory_interface_t& GetMemoryInterface() const;
-  PowerPC::MMU& GetMMU() const;
+  mmu_t& GetMMU() const;
   pixel_engine_t& GetPixelEngine() const;
   pixel_shader_manager_t& GetPixelShaderManager() const;
   PowerPC::PowerPCManager& GetPowerPC() const;

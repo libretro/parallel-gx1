@@ -160,11 +160,10 @@ static Installation InstallCodeHandlerLocked()
   for (u32 h = 0; h < data_size; h += 4)
   {
     // Patch MMIO address
-    if (PowerPC::MMU::HostRead<u32>(INSTALLER_BASE_ADDRESS + h) ==
-        (0x3f000000u | ((mmio_addr ^ 1) << 8)))
+    if (mmu_host_read_u32(INSTALLER_BASE_ADDRESS + h) == (0x3f000000u | ((mmio_addr ^ 1) << 8)))
     {
       NOTICE_LOG(ACTIONREPLAY, "Patching MMIO access at %08x", INSTALLER_BASE_ADDRESS + h);
-      PowerPC::MMU::HostWrite<u32>(0x3f000000u | mmio_addr << 8, INSTALLER_BASE_ADDRESS + h);
+      mmu_host_write_u32(0x3f000000u | mmio_addr << 8, INSTALLER_BASE_ADDRESS + h);
     }
   }
 
@@ -175,11 +174,11 @@ static Installation InstallCodeHandlerLocked()
 
   // Write a magic value to 'gameid' (codehandleronly does not actually read this).
   // This value will be read back and modified over time by HLE_Misc::GeckoCodeHandlerICacheFlush.
-  PowerPC::MMU::HostWrite<u32>(MAGIC_GAMEID, INSTALLER_BASE_ADDRESS);
+  mmu_host_write_u32(MAGIC_GAMEID, INSTALLER_BASE_ADDRESS);
 
   // Create GCT in memory
-  PowerPC::MMU::HostWrite<u32>(0x00d0c0de, codelist_base_address);
-  PowerPC::MMU::HostWrite<u32>(0x00d0c0de, codelist_base_address + 4);
+  mmu_host_write_u32(0x00d0c0de, codelist_base_address);
+  mmu_host_write_u32(0x00d0c0de, codelist_base_address + 4);
 
   // Each code is 8 bytes (2 words) wide. There is a starter code and an end code.
   const u32 start_address = codelist_base_address + CODE_SIZE;
@@ -203,9 +202,8 @@ static Installation InstallCodeHandlerLocked()
 
     for (u32 w = 0; w < active_code->num_words; w += 2)
     {
-      PowerPC::MMU::HostWrite<u32>(s_active_words[active_code->first_word + w], next_address);
-      PowerPC::MMU::HostWrite<u32>(s_active_words[active_code->first_word + w + 1],
-                                   next_address + 4);
+      mmu_host_write_u32(s_active_words[active_code->first_word + w], next_address);
+      mmu_host_write_u32(s_active_words[active_code->first_word + w + 1], next_address + 4);
       next_address += CODE_SIZE;
     }
   }
@@ -214,12 +212,12 @@ static Installation InstallCodeHandlerLocked()
            end_address - start_address);
 
   // Stop code. Tells the handler that this is the end of the list.
-  PowerPC::MMU::HostWrite<u32>(0xF0000000, next_address);
-  PowerPC::MMU::HostWrite<u32>(0x00000000, next_address + 4);
-  PowerPC::MMU::HostWrite<u32>(0, HLE_TRAMPOLINE_ADDRESS);
+  mmu_host_write_u32(0xF0000000, next_address);
+  mmu_host_write_u32(0x00000000, next_address + 4);
+  mmu_host_write_u32(0, HLE_TRAMPOLINE_ADDRESS);
 
   // Turn on codes
-  PowerPC::MMU::HostWrite<u8>(1, INSTALLER_BASE_ADDRESS + 7);
+  mmu_host_write_u8(1, INSTALLER_BASE_ADDRESS + 7);
 
   // Invalidate the icache and any asm codes
   auto& ppc_state = Core::System::GetInstance().GetPPCState();
@@ -290,17 +288,17 @@ void RunCodeHandler()
   ppc_state.gpr[1] -= 8;                          // Fake stack frame for codehandler
   ppc_state.gpr[1] &= 0xFFFFFFF0;                 // Align stack to 16bytes
   u32 SP = ppc_state.gpr[1];                      // Stack Pointer
-  PowerPC::MMU::HostWrite<u32>(SP + 8, SP);
+  mmu_host_write_u32(SP + 8, SP);
   // SP + 4 is reserved for the codehandler to save LR to the stack.
-  PowerPC::MMU::HostWrite<u32>(SFP, SP + 8);  // Real stack frame
-  PowerPC::MMU::HostWrite<u32>(ppc_state.pc, SP + 12);
-  PowerPC::MMU::HostWrite<u32>(LR(ppc_state), SP + 16);
-  PowerPC::MMU::HostWrite<u32>(ppc_state.cr.Get(), SP + 20);
+  mmu_host_write_u32(SFP, SP + 8);  // Real stack frame
+  mmu_host_write_u32(ppc_state.pc, SP + 12);
+  mmu_host_write_u32(LR(ppc_state), SP + 16);
+  mmu_host_write_u32(ppc_state.cr.Get(), SP + 20);
   // Registers FPR0->13 are volatile
   for (u32 i = 0; i < 14; ++i)
   {
-    PowerPC::MMU::HostWrite<u64>(ppc_state.ps[i].PS0AsU64(), SP + 24 + 2 * i * sizeof(u64));
-    PowerPC::MMU::HostWrite<u64>(ppc_state.ps[i].PS1AsU64(), SP + 24 + (2 * i + 1) * sizeof(u64));
+    mmu_host_write_u64(ppc_state.ps[i].PS0AsU64(), SP + 24 + 2 * i * sizeof(u64));
+    mmu_host_write_u64(ppc_state.ps[i].PS1AsU64(), SP + 24 + (2 * i + 1) * sizeof(u64));
   }
   DEBUG_LOG(ACTIONREPLAY,
             "GeckoCodes: Initiating phantom branch-and-link. "

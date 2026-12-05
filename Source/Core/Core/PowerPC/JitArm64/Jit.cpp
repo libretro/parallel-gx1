@@ -150,8 +150,9 @@ bool JitArm64::HandleFault(uintptr_t access_address, SContext* ctx)
       }
       // a page the game's page table maps, not mapped on the host yet: mapped now, the access
       // runs again and stays fast
-      else if (m_ppc_state.msr.DR && m_mmu.MapPageForFastmemFault(
-                                         static_cast<u32>(access_address - memory_base), &missing))
+      else if (m_ppc_state.msr.DR &&
+               mmu_map_page_for_fastmem_fault(
+                   &m_mmu, static_cast<u32>(access_address - memory_base), &missing))
       {
         success = true;
       }
@@ -391,8 +392,8 @@ void JitArm64::IntializeSpeculativeConstants()
   for (auto i : code_block.m_gpr_inputs)
   {
     u32 compile_time_value = m_ppc_state.gpr[i];
-    if (m_mmu.IsOptimizableGatherPipeWrite(compile_time_value) ||
-        m_mmu.IsOptimizableGatherPipeWrite(compile_time_value - 0x8000) ||
+    if (mmu_is_optimizable_gather_pipe_write(&m_mmu, compile_time_value) ||
+        mmu_is_optimizable_gather_pipe_write(&m_mmu, compile_time_value - 0x8000) ||
         compile_time_value == 0xCC000000)
     {
       if (!fail)
@@ -466,7 +467,7 @@ void JitArm64::MSRUpdated(u32 msr)
     static_assert(PPCSTATE_OFF(pagetable_update_pending) < 0x1000);
     LDRB(IndexType::Unsigned, WA, PPC_REG, PPCSTATE_OFF(pagetable_update_pending));
     FixupBranch update_not_pending = CBZ(WA);
-    ABI_CallFunction(&PowerPC::MMU::PageTableUpdatedFromJit, &m_system.GetMMU());
+    ABI_CallFunction(&mmu_page_table_updated_from_jit, &m_system.GetMMU());
     SetJumpTarget(update_not_pending);
   }
 }
@@ -503,7 +504,7 @@ void JitArm64::MSRUpdated(ARM64Reg msr)
   static_assert(PPCSTATE_OFF(pagetable_update_pending) < 0x1000);
   LDRB(IndexType::Unsigned, WA, PPC_REG, PPCSTATE_OFF(pagetable_update_pending));
   FixupBranch update_not_pending = CBZ(WA);
-  ABI_CallFunction(&PowerPC::MMU::PageTableUpdatedFromJit, &m_system.GetMMU());
+  ABI_CallFunction(&mmu_page_table_updated_from_jit, &m_system.GetMMU());
   SetJumpTarget(update_not_pending);
   SetJumpTarget(dr_unset);
 }

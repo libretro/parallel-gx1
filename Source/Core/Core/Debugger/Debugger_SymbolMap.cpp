@@ -23,7 +23,7 @@ namespace Dolphin_Debugger
 // Returns true if the address is not a valid RAM address or NULL.
 static bool IsStackBottom(u32 addr)
 {
-  return !addr || !PowerPC::MMU::HostIsRAMAddress(addr);
+  return !addr || !mmu_host_is_ram_address(addr);
 }
 
 // The name of the symbol holding addr, or " --- "
@@ -55,12 +55,12 @@ void PrintCallstack(Common::Log::LogType type, Common::Log::LogLevel level)
   if (IsStackBottom(ppc_state.gpr[1]))
     return;
 
-  u32 addr = PowerPC::MMU::HostRead<u32>(ppc_state.gpr[1]);  // SP
+  u32 addr = mmu_host_read_u32(ppc_state.gpr[1]);  // SP
 
   // Walk the stack chain
   for (int count = 0; !IsStackBottom(addr + 4) && (count < 20); ++count)
   {
-    const u32 func_addr = PowerPC::MMU::HostRead<u32>(addr + 4);
+    const u32 func_addr = mmu_host_read_u32(addr + 4);
     const char* func_desc = GetDescription(ppc_symbol_db, func_addr);
     if (!*func_desc || !std::strcmp(func_desc, "Invalid"))
       func_desc = "(unknown)";
@@ -69,7 +69,7 @@ void PrintCallstack(Common::Log::LogType type, Common::Log::LogLevel level)
     if (IsStackBottom(addr))
       break;
 
-    addr = PowerPC::MMU::HostRead<u32>(addr);
+    addr = mmu_host_read_u32(addr);
   }
 }
 

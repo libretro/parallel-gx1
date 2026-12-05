@@ -65,69 +65,83 @@ SType ScaleAndClamp(double ps, u32 st_scale)
   return SType(std::clamp(conv_ps, min, max));
 }
 
-template <typename T>
-static T ReadUnpaired(PowerPC::MMU& mmu, u32 addr)
+template <typename T> static T ReadUnpaired(mmu_t& mmu, u32 addr);
+
+template <> u8 ReadUnpaired<u8>(mmu_t& mmu, u32 addr)
 {
-  return mmu.Read<T>(addr);
+  return mmu_read_u8(&mmu, addr);
+}
+
+template <> u16 ReadUnpaired<u16>(mmu_t& mmu, u32 addr)
+{
+  return mmu_read_u16(&mmu, addr);
+}
+
+template <> u32 ReadUnpaired<u32>(mmu_t& mmu, u32 addr)
+{
+  return mmu_read_u32(&mmu, addr);
 }
 
 // both halves of a pair, read as one access
-template <typename T>
-static void ReadPair(PowerPC::MMU& mmu, u32 addr, T* first, T* second);
+template <typename T> static void ReadPair(mmu_t& mmu, u32 addr, T* first, T* second);
 
-template <>
-void ReadPair<u8>(PowerPC::MMU& mmu, u32 addr, u8* first, u8* second)
+template <> void ReadPair<u8>(mmu_t& mmu, u32 addr, u8* first, u8* second)
 {
-  const u16 val = mmu.Read<u16>(addr);
+  const u16 val = mmu_read_u16(&mmu, addr);
   *first = u8(val >> 8);
   *second = u8(val);
 }
 
-template <>
-void ReadPair<u16>(PowerPC::MMU& mmu, u32 addr, u16* first, u16* second)
+template <> void ReadPair<u16>(mmu_t& mmu, u32 addr, u16* first, u16* second)
 {
-  const u32 val = mmu.Read<u32>(addr);
+  const u32 val = mmu_read_u32(&mmu, addr);
   *first = u16(val >> 16);
   *second = u16(val);
 }
 
-template <>
-void ReadPair<u32>(PowerPC::MMU& mmu, u32 addr, u32* first, u32* second)
+template <> void ReadPair<u32>(mmu_t& mmu, u32 addr, u32* first, u32* second)
 {
-  const u64 val = mmu.Read<u64>(addr);
+  const u64 val = mmu_read_u64(&mmu, addr);
   *first = u32(val >> 32);
   *second = u32(val);
 }
 
-template <typename T>
-static void WriteUnpaired(PowerPC::MMU& mmu, T val, u32 addr)
+template <typename T> static void WriteUnpaired(mmu_t& mmu, T val, u32 addr);
+
+template <> void WriteUnpaired<u8>(mmu_t& mmu, u8 val, u32 addr)
 {
-  mmu.Write<T>(val, addr);
+  mmu_write_u8(&mmu, val, addr);
+}
+
+template <> void WriteUnpaired<u16>(mmu_t& mmu, u16 val, u32 addr)
+{
+  mmu_write_u16(&mmu, val, addr);
+}
+
+template <> void WriteUnpaired<u32>(mmu_t& mmu, u32 val, u32 addr)
+{
+  mmu_write_u32(&mmu, val, addr);
+}
+
+template <typename T> static void WritePair(mmu_t& mmu, T val1, T val2, u32 addr);
+
+template <> void WritePair<u8>(mmu_t& mmu, u8 val1, u8 val2, u32 addr)
+{
+  mmu_write_u16(&mmu, (u16{val1} << 8) | u16{val2}, addr);
+}
+
+template <> void WritePair<u16>(mmu_t& mmu, u16 val1, u16 val2, u32 addr)
+{
+  mmu_write_u32(&mmu, (u32{val1} << 16) | u32{val2}, addr);
+}
+
+template <> void WritePair<u32>(mmu_t& mmu, u32 val1, u32 val2, u32 addr)
+{
+  mmu_write_u64(&mmu, (u64{val1} << 32) | u64{val2}, addr);
 }
 
 template <typename T>
-static void WritePair(PowerPC::MMU& mmu, T val1, T val2, u32 addr);
-
-template <>
-void WritePair<u8>(PowerPC::MMU& mmu, u8 val1, u8 val2, u32 addr)
-{
-  mmu.Write<u16>((u16{val1} << 8) | u16{val2}, addr);
-}
-
-template <>
-void WritePair<u16>(PowerPC::MMU& mmu, u16 val1, u16 val2, u32 addr)
-{
-  mmu.Write<u32>((u32{val1} << 16) | u32{val2}, addr);
-}
-
-template <>
-void WritePair<u32>(PowerPC::MMU& mmu, u32 val1, u32 val2, u32 addr)
-{
-  mmu.Write<u64>((u64{val1} << 32) | u64{val2}, addr);
-}
-
-template <typename T>
-void QuantizeAndStore(PowerPC::MMU& mmu, double ps0, double ps1, u32 addr, u32 instW, u32 st_scale)
+void QuantizeAndStore(mmu_t& mmu, double ps0, double ps1, u32 addr, u32 instW, u32 st_scale)
 {
   using U = std::make_unsigned_t<T>;
 
@@ -143,8 +157,8 @@ void QuantizeAndStore(PowerPC::MMU& mmu, double ps0, double ps1, u32 addr, u32 i
   }
 }
 
-static void Helper_Quantize(PowerPC::MMU& mmu, const PowerPC::PowerPCState* ppcs, u32 addr,
-                            u32 instI, u32 instRS, u32 instW)
+static void Helper_Quantize(mmu_t& mmu, const PowerPC::PowerPCState* ppcs, u32 addr, u32 instI,
+                            u32 instRS, u32 instW)
 {
   const UGQR gqr(ppcs->spr[SPR_GQR0 + instI]);
   const EQuantizeType st_type = gqr.st_type;
@@ -199,7 +213,7 @@ static void Helper_Quantize(PowerPC::MMU& mmu, const PowerPC::PowerPCState* ppcs
 }
 
 template <typename T>
-static void LoadAndDequantize(PowerPC::MMU& mmu, u32 addr, u32 instW, u32 ld_scale, double* out0,
+static void LoadAndDequantize(mmu_t& mmu, u32 addr, u32 instW, u32 ld_scale, double* out0,
                               double* out1)
 {
   using U = std::make_unsigned_t<T>;
@@ -223,7 +237,7 @@ static void LoadAndDequantize(PowerPC::MMU& mmu, u32 addr, u32 instW, u32 ld_sca
   *out1 = static_cast<double>(ps1);
 }
 
-static void Helper_Dequantize(PowerPC::MMU& mmu, PowerPC::PowerPCState* ppcs, u32 addr, u32 instI,
+static void Helper_Dequantize(mmu_t& mmu, PowerPC::PowerPCState* ppcs, u32 addr, u32 instI,
                               u32 instRD, u32 instW)
 {
   const UGQR gqr(ppcs->spr[SPR_GQR0 + instI]);

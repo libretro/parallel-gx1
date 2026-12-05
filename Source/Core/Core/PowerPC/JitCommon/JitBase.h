@@ -28,9 +28,9 @@ namespace Core
 {
 class System;
 }  // namespace Core
+typedef struct mmu mmu_t;
 namespace PowerPC
 {
-class MMU;
 struct PowerPCState;
 }  // namespace PowerPC
 class PPCSymbolDB;
@@ -221,7 +221,7 @@ public:
 
   Core::System& m_system;
   PowerPC::PowerPCState& m_ppc_state;
-  PowerPC::MMU& m_mmu;
+  mmu_t& m_mmu;
   PPCSymbolDB& m_ppc_symbol_db;
 };
 

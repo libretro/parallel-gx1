@@ -530,7 +530,7 @@ static bool Subtype_RamWriteAndFill(const ARAddr& addr, const u32 data)
 static bool Subtype_WriteToPointer(const ARAddr& addr, const u32 data)
 {
   const u32 new_addr = addr.GCAddress();
-  const u32 ptr = PowerPC::MMU::HostRead<u32>(new_addr);
+  const u32 ptr = mmu_host_read_u32(new_addr);
 
   LogInfo("Hardware Address: %08x", new_addr);
   LogInfo("Size: %08x", addr.size);
@@ -599,26 +599,24 @@ static bool Subtype_AddCode(const ARAddr& addr, const u32 data)
   case DATATYPE_8BIT:
     LogInfo("8-bit Add");
     LogInfo("--------");
-    ApplyMemoryPatch<u8>(PowerPC::MMU::HostRead<u8>(new_addr) + data, new_addr);
-    LogInfo("Wrote %02x to address %08x", (unsigned)(PowerPC::MMU::HostRead<u8>(new_addr)),
-            new_addr);
+    ApplyMemoryPatch<u8>(mmu_host_read_u8(new_addr) + data, new_addr);
+    LogInfo("Wrote %02x to address %08x", (unsigned)(mmu_host_read_u8(new_addr)), new_addr);
     LogInfo("--------");
     break;
 
   case DATATYPE_16BIT:
     LogInfo("16-bit Add");
     LogInfo("--------");
-    ApplyMemoryPatch<u16>(PowerPC::MMU::HostRead<u16>(new_addr) + data, new_addr);
-    LogInfo("Wrote %04x to address %08x", (unsigned)(PowerPC::MMU::HostRead<u16>(new_addr)),
-            new_addr);
+    ApplyMemoryPatch<u16>(mmu_host_read_u16(new_addr) + data, new_addr);
+    LogInfo("Wrote %04x to address %08x", (unsigned)(mmu_host_read_u16(new_addr)), new_addr);
     LogInfo("--------");
     break;
 
   case DATATYPE_32BIT:
     LogInfo("32-bit Add");
     LogInfo("--------");
-    ApplyMemoryPatch<u32>(PowerPC::MMU::HostRead<u32>(new_addr) + data, new_addr);
-    LogInfo("Wrote %08x to address %08x", PowerPC::MMU::HostRead<u32>(new_addr), new_addr);
+    ApplyMemoryPatch<u32>(mmu_host_read_u32(new_addr) + data, new_addr);
+    LogInfo("Wrote %08x to address %08x", mmu_host_read_u32(new_addr), new_addr);
     LogInfo("--------");
     break;
 
@@ -627,7 +625,7 @@ static bool Subtype_AddCode(const ARAddr& addr, const u32 data)
     LogInfo("32-bit floating Add");
     LogInfo("--------");
 
-    const u32 read = PowerPC::MMU::HostRead<u32>(new_addr);
+    const u32 read = mmu_host_read_u32(new_addr);
     const float read_float = std::bit_cast<float>(read);
     // data contains an (unsigned?) integer value
     const float fread = read_float + static_cast<float>(data);
@@ -759,14 +757,14 @@ static bool ZeroCode_MemoryCopy(const u32 val_last, const ARAddr& addr, const u3
     {  // Memory Copy With Pointers Support
       LogInfo("Memory Copy With Pointers Support");
       LogInfo("--------");
-      const u32 ptr_dest = PowerPC::MMU::HostRead<u32>(addr_dest);
+      const u32 ptr_dest = mmu_host_read_u32(addr_dest);
       LogInfo("Resolved Dest Address to: %08x", ptr_dest);
-      const u32 ptr_src = PowerPC::MMU::HostRead<u32>(addr_src);
+      const u32 ptr_src = mmu_host_read_u32(addr_src);
       LogInfo("Resolved Src Address to: %08x", ptr_src);
       for (int i = 0; i < num_bytes; ++i)
       {
-        ApplyMemoryPatch<u8>(PowerPC::MMU::HostRead<u8>(ptr_src + i), ptr_dest + i);
-        LogInfo("Wrote %08x to address %08x", (unsigned)(PowerPC::MMU::HostRead<u8>(ptr_src + i)),
+        ApplyMemoryPatch<u8>(mmu_host_read_u8(ptr_src + i), ptr_dest + i);
+        LogInfo("Wrote %08x to address %08x", (unsigned)(mmu_host_read_u8(ptr_src + i)),
                 ptr_dest + i);
       }
       LogInfo("--------");
@@ -777,8 +775,8 @@ static bool ZeroCode_MemoryCopy(const u32 val_last, const ARAddr& addr, const u3
       LogInfo("--------");
       for (int i = 0; i < num_bytes; ++i)
       {
-        ApplyMemoryPatch<u8>(PowerPC::MMU::HostRead<u8>(addr_src + i), addr_dest + i);
-        LogInfo("Wrote %08x to address %08x", (unsigned)(PowerPC::MMU::HostRead<u8>(addr_src + i)),
+        ApplyMemoryPatch<u8>(mmu_host_read_u8(addr_src + i), addr_dest + i);
+        LogInfo("Wrote %08x to address %08x", (unsigned)(mmu_host_read_u8(addr_src + i)),
                 addr_dest + i);
       }
       LogInfo("--------");
@@ -884,16 +882,16 @@ static bool ConditionalCode(const ARAddr& addr, const u32 data, int* const pSkip
   switch (addr.size)
   {
   case DATATYPE_8BIT:
-    result = CompareValues(PowerPC::MMU::HostRead<u8>(new_addr), (data & 0xFF), addr.type);
+    result = CompareValues(mmu_host_read_u8(new_addr), (data & 0xFF), addr.type);
     break;
 
   case DATATYPE_16BIT:
-    result = CompareValues(PowerPC::MMU::HostRead<u16>(new_addr), (data & 0xFFFF), addr.type);
+    result = CompareValues(mmu_host_read_u16(new_addr), (data & 0xFFFF), addr.type);
     break;
 
   case DATATYPE_32BIT_FLOAT:
   case DATATYPE_32BIT:
-    result = CompareValues(PowerPC::MMU::HostRead<u32>(new_addr), data, addr.type);
+    result = CompareValues(mmu_host_read_u32(new_addr), data, addr.type);
     break;
 
   default:

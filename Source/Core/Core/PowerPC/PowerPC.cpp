@@ -112,7 +112,7 @@ void PowerPCManager::DoState(PointerWrap& p)
   auto& mmu = m_system.GetMMU();
   if (p.IsReadMode())
   {
-    mmu.DoState(p, memcmp(old_sr, m_ppc_state.sr, sizeof(old_sr)) != 0);
+    mmu_do_state(&mmu, p, memcmp(old_sr, m_ppc_state.sr, sizeof(old_sr)) != 0);
 
     if (!m_ppc_state.m_enable_dcache)
     {
@@ -130,12 +130,12 @@ void PowerPCManager::DoState(PointerWrap& p)
     memcpy(new_bats + 16, &m_ppc_state.spr[SPR_IBAT4U], 16 * sizeof(u32));
     new_bats[32] = m_ppc_state.spr[SPR_HID4];
     const bool bats_changed = memcmp(old_bats, new_bats, sizeof(old_bats)) != 0;
-    mmu.IBATUpdated(bats_changed);
-    mmu.DBATUpdated(bats_changed);
+    mmu_ibat_updated(&mmu, bats_changed);
+    mmu_dbat_updated(&mmu, bats_changed);
   }
   else
   {
-    mmu.DoState(p, false);
+    mmu_do_state(&mmu, p, false);
   }
 
   // SystemTimers::DecrementerSet();
@@ -190,8 +190,8 @@ void PowerPCManager::ResetRegisters()
   m_ppc_state.SetXER({});
 
   auto& mmu = m_system.GetMMU();
-  mmu.DBATUpdated();
-  mmu.IBATUpdated();
+  mmu_dbat_updated(&mmu, true);
+  mmu_ibat_updated(&mmu, true);
 
   system_timers_t* const system_timers = &m_system.GetSystemTimers();
   TL(m_ppc_state) = 0;
@@ -289,7 +289,7 @@ void PowerPCManager::Reset()
   ResetRegisters();
   m_ppc_state.iCache.Reset(m_system.GetJitInterface());
   m_ppc_state.dCache.Reset();
-  m_system.GetMMU().Reset();
+  mmu_reset(&m_system.GetMMU());
 }
 
 void PowerPCManager::ScheduleInvalidateCacheThreadSafe(u32 address)
@@ -634,7 +634,7 @@ void PowerPCManager::MSRUpdated()
       (m_ppc_state.feature_flags & FEATURE_FLAG_PERFMON) | ((m_ppc_state.msr.Hex >> 4) & 0x3));
 
   if (m_ppc_state.msr.DR && m_ppc_state.pagetable_update_pending)
-    m_system.GetMMU().PageTableUpdated();
+    mmu_page_table_updated(&m_system.GetMMU());
 
   m_system.GetJitInterface().UpdateMembase();
 }

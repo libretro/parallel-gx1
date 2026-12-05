@@ -58,11 +58,11 @@ static void HLE_GeneralDebugPrint(ParameterType parameter_type)
   std::string report_message;
 
   // Is gpr3 pointing to a pointer (including nullptr) rather than an ASCII string
-  if (PowerPC::MMU::HostIsRAMAddress(ppc_state.gpr[3]) &&
-      (PowerPC::MMU::HostIsRAMAddress(PowerPC::MMU::HostRead<u32>(ppc_state.gpr[3])) ||
-       PowerPC::MMU::HostRead<u32>(ppc_state.gpr[3]) == 0))
+  if (mmu_host_is_ram_address(ppc_state.gpr[3]) &&
+      (mmu_host_is_ram_address(mmu_host_read_u32(ppc_state.gpr[3])) ||
+       mmu_host_read_u32(ppc_state.gpr[3]) == 0))
   {
-    if (PowerPC::MMU::HostIsRAMAddress(ppc_state.gpr[4]))
+    if (mmu_host_is_ram_address(ppc_state.gpr[4]))
     {
       // ___blank(void* this, const char* fmt, ...);
       report_message = GetStringVA(system, 4, parameter_type);
@@ -75,7 +75,7 @@ static void HLE_GeneralDebugPrint(ParameterType parameter_type)
   }
   else
   {
-    if (PowerPC::MMU::HostIsRAMAddress(ppc_state.gpr[3]))
+    if (mmu_host_is_ram_address(ppc_state.gpr[3]))
     {
       // ___blank(const char* fmt, ...);
       report_message = GetStringVA(system, 3, parameter_type);
@@ -112,9 +112,9 @@ void HLE_write_console()
   const auto& ppc_state = system.GetPPCState();
 
   std::string report_message = GetStringVA(system, 4);
-  if (PowerPC::MMU::HostIsRAMAddress(ppc_state.gpr[5]))
+  if (mmu_host_is_ram_address(ppc_state.gpr[5]))
   {
-    const u32 size = system.GetMMU().Read<u32>(ppc_state.gpr[5]);
+    const u32 size = mmu_read_u32(&system.GetMMU(), ppc_state.gpr[5]);
     if (size > report_message.size())
       WARN_LOG(OSREPORT_HLE, "__write_console uses an invalid size of %#010x", size);
     else if (size == 0)
@@ -171,16 +171,15 @@ static void HLE_LogFPrint(ParameterType parameter_type)
   // The structure FILE is implementation defined.
   // Both libogc and Dolphin SDK seem to store the fd at the same address.
   int fd = -1;
-  if (PowerPC::MMU::HostIsRAMAddress(ppc_state.gpr[3]) &&
-      PowerPC::MMU::HostIsRAMAddress(ppc_state.gpr[3] + 0xF))
+  if (mmu_host_is_ram_address(ppc_state.gpr[3]) && mmu_host_is_ram_address(ppc_state.gpr[3] + 0xF))
   {
     // The fd is stored as a short at FILE+0xE.
-    fd = static_cast<short>(PowerPC::MMU::HostRead<u16>(ppc_state.gpr[3] + 0xE));
+    fd = static_cast<short>(mmu_host_read_u16(ppc_state.gpr[3] + 0xE));
   }
   if (fd != 1 && fd != 2)
   {
     // On RVL SDK it seems stored at FILE+0x2.
-    fd = static_cast<short>(PowerPC::MMU::HostRead<u16>(ppc_state.gpr[3] + 0x2));
+    fd = static_cast<short>(mmu_host_read_u16(ppc_state.gpr[3] + 0x2));
   }
   if (fd != 1 && fd != 2)
     return;
@@ -224,14 +223,14 @@ std::string HLEPrintArgs::GetString(const u32* max_length)
 {
   if (max_length && *max_length == 0)
     return std::string();
-  return PowerPC::MMU::HostGetString(m_va_list->GetArgT<u32>(), max_length ? *max_length : 0);
+  return mmu_host_get_string(m_va_list->GetArgT<u32>(), max_length ? *max_length : 0);
 }
 
 std::u16string HLEPrintArgs::GetU16String(const u32* max_length)
 {
   if (max_length && *max_length == 0)
     return std::u16string();
-  return PowerPC::MMU::HostGetU16String(m_va_list->GetArgT<u32>(), max_length ? *max_length : 0);
+  return mmu_host_get_u16string(m_va_list->GetArgT<u32>(), max_length ? *max_length : 0);
 }
 
 // Appends @text, padded with spaces to @width (to its left, or its right when @left).
@@ -271,7 +270,7 @@ static std::string GetStringVA(Core::System& system, u32 str_reg, ParameterType 
 {
   auto& ppc_state = system.GetPPCState();
 
-  std::string string = PowerPC::MMU::HostGetString(ppc_state.gpr[str_reg]);
+  std::string string = mmu_host_get_string(ppc_state.gpr[str_reg], 0);
   // on the stack: a VAListStruct is held as the VAList it is
   HLE::SystemVABI::VAList ap = parameter_type == ParameterType::VariableArgumentList ?
                                    HLE::SystemVABI::VAListStruct(ppc_state.gpr[str_reg + 1]) :

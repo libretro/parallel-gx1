@@ -464,7 +464,7 @@ JitBlock** JitBaseBlockCache::GetFastBlockMapFallback()
 
 JitBlock* JitBaseBlockCache::AllocateBlock(u32 em_address)
 {
-  const u32 physical_address = m_jit.m_mmu.JitCache_TranslateAddress(em_address).address;
+  const u32 physical_address = mmu_jit_cache_translate_address(&m_jit.m_mmu, em_address).address;
   JitBlock& b = *TakeBlock();
   JitBlock** at = jit_block_lists_get(&block_map, AddressKey(physical_address));
   /* last in its address's list, as a multimap kept it */
@@ -740,7 +740,7 @@ bool JitBaseBlockCache::FetchesMatch(const JitBlock& block)
       {
         const u32 address = block.fetch_from[r] + 4 * i;
         u32 word, in_memory;
-        if (!m_jit.m_mmu.PeekInstruction(address, &word, &in_memory) || word != in_memory)
+        if (!mmu_peek_instruction(&m_jit.m_mmu, address, &word, &in_memory) || word != in_memory)
           return false;
         hash += FetchTerm(address, word);
       }
@@ -760,7 +760,7 @@ bool JitBaseBlockCache::FetchesMatch(const JitBlock& block)
                   address < block.fetch_from[o] + 4 * block.fetch_count[o];
       if (counted)
         continue;
-      if (!m_jit.m_mmu.PeekInstruction(address, &word, nullptr))
+      if (!mmu_peek_instruction(&m_jit.m_mmu, address, &word, nullptr))
         return false;
       hash += FetchTerm(address, word);
     }
@@ -777,7 +777,7 @@ void JitBaseBlockCache::FetchAgain(const JitBlock& block)
   for (r = 0; r < block.num_fetch_runs; r++)
   {
     for (i = 0; i < block.fetch_count[r]; i++)
-      m_jit.m_mmu.TryReadInstruction(block.fetch_from[r] + 4 * i);
+      mmu_try_read_instruction(&m_jit.m_mmu, block.fetch_from[r] + 4 * i);
   }
 }
 
@@ -786,7 +786,7 @@ bool JitBaseBlockCache::TranslateCodeAddress(u32 addr, CPUEmuFeatureFlags featur
 {
   if (feature_flags & FEATURE_FLAG_MSR_IR)
   {
-    const auto translated = m_jit.m_mmu.JitCache_TranslateAddress(addr);
+    const auto translated = mmu_jit_cache_translate_address(&m_jit.m_mmu, addr);
     if (!translated.valid)
       return false;
     *physical_address = translated.address;
@@ -1108,7 +1108,7 @@ const u8* JitBaseBlockCache::Dispatch()
 void JitBaseBlockCache::InvalidateICacheLine(u32 address)
 {
   const u32 cache_line_address = address & ~0x1f;
-  const auto translated = m_jit.m_mmu.JitCache_TranslateAddress(cache_line_address);
+  const auto translated = mmu_jit_cache_translate_address(&m_jit.m_mmu, cache_line_address);
   if (translated.valid)
     InvalidateICacheInternal(translated.address, cache_line_address, 32, false);
 }
@@ -1119,7 +1119,7 @@ void JitBaseBlockCache::InvalidateICache(u32 initial_address, u32 initial_length
   u32 length = initial_length;
   while (length > 0)
   {
-    const auto translated = m_jit.m_mmu.JitCache_TranslateAddress(address);
+    const auto translated = mmu_jit_cache_translate_address(&m_jit.m_mmu, address);
 
     const bool address_from_bat = translated.valid && translated.translated && translated.from_bat;
     const int shift = address_from_bat ? PowerPC::BAT_INDEX_SHIFT : PowerPC::HW_PAGE_INDEX_SHIFT;

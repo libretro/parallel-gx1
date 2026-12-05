@@ -35,7 +35,7 @@ void ApplyMemoryPatch(u8* value, size_t size, const u32 address, bool store_exis
   if (!size)
     return;
 
-  if (!PowerPC::MMU::HostIsRAMAddress(address))
+  if (!mmu_host_is_ram_address(address))
     return;
 
   auto& power_pc = Core::System::GetInstance().GetPowerPC();
@@ -43,10 +43,10 @@ void ApplyMemoryPatch(u8* value, size_t size, const u32 address, bool store_exis
   bool should_invalidate_cache = false;
   for (u32 offset = 0; offset < size; ++offset)
   {
-    u8 old_value = PowerPC::MMU::HostRead<u8>(address + offset);
+    u8 old_value = mmu_host_read_u8(address + offset);
     if (old_value != value[offset])
     {
-      PowerPC::MMU::HostWrite<u8>(value[offset], address + offset);
+      mmu_host_write_u8(value[offset], address + offset);
       should_invalidate_cache = true;
       if (store_existing_value)
         value[offset] = old_value;
@@ -359,12 +359,12 @@ static bool StackIsInLowMemory(u32 sp)
   for (depth = 0; depth < 64; depth++)
   {
     u32 above;
-    if (!PowerPC::MMU::HostIsRAMAddress(sp))
+    if (!mmu_host_is_ram_address(sp))
       break;
-    above = PowerPC::MMU::HostRead<u32>(sp);
-    if (above <= sp || !PowerPC::MMU::HostIsRAMAddress(above + 4))
+    above = mmu_host_read_u32(sp);
+    if (above <= sp || !mmu_host_is_ram_address(above + 4))
       break;
-    if (IsLowMemory(PowerPC::MMU::HostRead<u32>(above + 4)))
+    if (IsLowMemory(mmu_host_read_u32(above + 4)))
       return true;
     sp = above;
   }
@@ -375,11 +375,11 @@ static bool StackIsInLowMemory(u32 sp)
  * its stack. */
 static bool ContextIsInLowMemory(u32 context)
 {
-  if (!PowerPC::MMU::HostIsRAMAddress(context) || !PowerPC::MMU::HostIsRAMAddress(context + 0x19C))
+  if (!mmu_host_is_ram_address(context) || !mmu_host_is_ram_address(context + 0x19C))
     return false;
-  return IsLowMemory(PowerPC::MMU::HostRead<u32>(context + 0x198)) ||
-         IsLowMemory(PowerPC::MMU::HostRead<u32>(context + 0x84)) ||
-         StackIsInLowMemory(PowerPC::MMU::HostRead<u32>(context + 4));
+  return IsLowMemory(mmu_host_read_u32(context + 0x198)) ||
+         IsLowMemory(mmu_host_read_u32(context + 0x84)) ||
+         StackIsInLowMemory(mmu_host_read_u32(context + 4));
 }
 
 /* Whether the game is in the code a patch keeps below the executable, or is to return there:
@@ -394,16 +394,16 @@ static bool IsInLowMemory()
   if (IsLowMemory(ppc_state.pc) || IsLowMemory(ppc_state.spr[SPR_LR]) ||
       StackIsInLowMemory(ppc_state.gpr[1]))
     return true;
-  if (ContextIsInLowMemory(PowerPC::MMU::HostRead<u32>(0x800000D4)))
+  if (ContextIsInLowMemory(mmu_host_read_u32(0x800000D4)))
     return true;
-  thread = PowerPC::MMU::HostRead<u32>(0x800000DC);
+  thread = mmu_host_read_u32(0x800000DC);
   for (count = 0; count < 64; count++)
   {
-    if (!PowerPC::MMU::HostIsRAMAddress(thread) || !PowerPC::MMU::HostIsRAMAddress(thread + 0x2FC))
+    if (!mmu_host_is_ram_address(thread) || !mmu_host_is_ram_address(thread + 0x2FC))
       break;
     if (ContextIsInLowMemory(thread))
       return true;
-    thread = PowerPC::MMU::HostRead<u32>(thread + 0x2FC);
+    thread = mmu_host_read_u32(thread + 0x2FC);
   }
   return false;
 }
@@ -416,7 +416,7 @@ static bool HasOtherCode(const Patch* patch)
   for (e = 0; e < patch->num_entries; e++)
   {
     const PatchEntry* const entry = &patch->entries[e];
-    if (!entry->conditional && PowerPC::MMU::HostRead<u32>(entry->address) != entry->value)
+    if (!entry->conditional && mmu_host_read_u32(entry->address) != entry->value)
       return true;
   }
   return false;
@@ -444,13 +444,13 @@ static void ApplyPatches()
       switch (entry->type)
       {
       case PATCH_8BIT:
-        if (!entry->conditional || PowerPC::MMU::HostRead<u8>(addr) == static_cast<u8>(comparand))
+        if (!entry->conditional || mmu_host_read_u8(addr) == static_cast<u8>(comparand))
         {
           ApplyMemoryPatch<u8>(static_cast<u8>(value), addr);
         }
         break;
       case PATCH_16BIT:
-        if (!entry->conditional || PowerPC::MMU::HostRead<u16>(addr) == static_cast<u16>(comparand))
+        if (!entry->conditional || mmu_host_read_u16(addr) == static_cast<u16>(comparand))
         {
           ApplyMemoryPatch<u16>(static_cast<u16>(value), addr);
         }
@@ -461,7 +461,7 @@ static void ApplyPatches()
         else
         {
           /* A hook another version or rate of a built-in patch left is the patch's too */
-          const u32 word = PowerPC::MMU::HostRead<u32>(addr);
+          const u32 word = mmu_host_read_u32(addr);
           if (word == comparand || (patch->built_in && word != value && IsPatchBranch(addr, word)))
             ApplyMemoryPatch<u32>(value, addr);
         }
@@ -484,21 +484,19 @@ static bool IsStackValid()
 
   // Check the stack pointer
   const u32 SP = ppc_state.gpr[1];
-  if (!PowerPC::MMU::HostIsRAMAddress(SP))
+  if (!mmu_host_is_ram_address(SP))
     return false;
 
   // Read the frame pointer from the stack (find 2nd frame from top), assert that it makes sense
-  const u32 next_SP = PowerPC::MMU::HostRead<u32>(SP);
-  if (next_SP <= SP || !PowerPC::MMU::HostIsRAMAddress(next_SP) ||
-      !PowerPC::MMU::HostIsRAMAddress(next_SP + 4))
+  const u32 next_SP = mmu_host_read_u32(SP);
+  if (next_SP <= SP || !mmu_host_is_ram_address(next_SP) || !mmu_host_is_ram_address(next_SP + 4))
   {
     return false;
   }
 
   // Check the link register makes sense (that it points to a valid IBAT address)
-  const u32 address = PowerPC::MMU::HostRead<u32>(next_SP + 4);
-  return PowerPC::MMU::HostIsInstructionRAMAddress(address) &&
-         0 != PowerPC::MMU::HostRead_Instruction(address);
+  const u32 address = mmu_host_read_u32(next_SP + 4);
+  return mmu_host_is_instruction_ram_address(address) && 0 != mmu_host_read_instruction(address);
 }
 
 static void ApplyStartupPatches(Core::System& system)

@@ -15,10 +15,10 @@ HLE::SystemVABI::VAListStruct::VAListStruct(u32 address) : VAList(0)
   m_from_struct = true;
   m_address = address;
   m_has_fpr_area = Core::System::GetInstance().GetPPCState().cr.GetBit(6) == 1;
-  m_gpr += PowerPC::MMU::HostRead<u8>(address);
-  m_fpr += PowerPC::MMU::HostRead<u8>(address + 1);
-  m_stack = PowerPC::MMU::HostRead<u32>(address + 4);
-  m_reg_save_area = PowerPC::MMU::HostRead<u32>(address + 8);
+  m_gpr += mmu_host_read_u8(address);
+  m_fpr += mmu_host_read_u8(address + 1);
+  m_stack = mmu_host_read_u32(address + 4);
+  m_reg_save_area = mmu_host_read_u32(address + 8);
 }
 
 u32 HLE::SystemVABI::VAList::GetGPR(u32 gpr) const
@@ -31,7 +31,7 @@ u32 HLE::SystemVABI::VAList::GetGPR(u32 gpr) const
     return 0;
   }
   const u32 gpr_address = Common::AlignUp(m_reg_save_area + 4 * (gpr - 3), 4);
-  return PowerPC::MMU::HostRead<u32>(gpr_address);
+  return mmu_host_read_u32(gpr_address);
 }
 
 double HLE::SystemVABI::VAList::GetFPR(u32 fpr) const
@@ -45,5 +45,5 @@ double HLE::SystemVABI::VAList::GetFPR(u32 fpr) const
   }
   // the FPRs follow the eight saved GPRs
   const u32 fpr_address = Common::AlignUp(m_reg_save_area + 4 * 8 + 8 * (fpr - 1), 8);
-  return PowerPC::MMU::HostRead<double>(fpr_address);
+  return mmu_host_read_f64(fpr_address);
 }

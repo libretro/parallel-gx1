@@ -75,245 +75,150 @@ enum class XCheckTLBFlag
   OpcodeNoException
 };
 
-class MMU
-{
-public:
-  MMU(Core::System& system, memory_manager_t& memory, PowerPC::PowerPCManager& power_pc);
-  MMU(const MMU& other) = delete;
-  MMU(MMU&& other) = delete;
-  MMU& operator=(const MMU& other) = delete;
-  MMU& operator=(MMU&& other) = delete;
-  ~MMU();
-
-  void Reset();
-  void DoState(PointerWrap& p, bool sr_changed);
-
-  // Routines for debugger UI, cheats, etc. to access emulated memory from the
-  // perspective of the CPU.  Not for use by core emulation routines.
-  // Use "Host" prefix.
-
-  // Reads a value from emulated memory using the currently active MMU settings.
-  // If the read fails (eg. address does not correspond to a mapped address in the current address
-  // space), a PanicAlert will be shown to the user and zero (or an empty string for the string
-  // case) will be returned.
-  template <std::unsigned_integral T>
-  static T HostRead(u32 address);
-  template <typename T>
-  requires(!std::unsigned_integral<T>)
-  static T HostRead(const u32 address)
-  {
-    using U = Common::MakeUnsignedSameSize<T>;
-    U result = HostRead<U>(address);
-    return std::bit_cast<T>(result);
-  }
-
-  static u32 HostRead_Instruction(u32 address);
-  static std::string HostGetString(u32 address, size_t size = 0);
-  static std::u16string HostGetU16String(u32 address, size_t size = 0);
-
-  // Writes a value to emulated memory using the currently active MMU settings.
-  // If the write fails (eg. address does not correspond to a mapped address in the current address
-  // space), a PanicAlert will be shown to the user.
-  template <std::unsigned_integral T>
-  static void HostWrite(Common::MakeAtLeastU32<T> var, u32 address);
-  template <typename T>
-  static void HostWrite(T var, u32 address) requires(!std::unsigned_integral<T>)
-  {
-    using U = Common::MakeUnsignedSameSize<T>;
-    U cast_var = std::bit_cast<U>(var);
-    return HostWrite<U>(cast_var, address);
-  }
-
-  // Returns whether a read or write to the given address will resolve to a RAM access with the
-  // current MMU settings.
-  static bool HostIsRAMAddress(u32 address);
-
-  // Same as HostIsRAMAddress, but uses IBAT instead of DBAT.
-  static bool HostIsInstructionRAMAddress(u32 address);
-
-  // Routines for the CPU core to access memory.
-
-  // Used by interpreter to read instructions, uses iCache
-  u32 Read_Opcode(u32 address);
-  TryReadInstResult TryReadInstruction(u32 address);
-  // What TryReadInstruction would read, with the instruction cache left as it is; false where
-  // the address has no translation. in_memory, where given: the word in memory there, which is
-  // what is read once the instruction cache no longer holds its line.
-  bool PeekInstruction(u32 address, u32* hex, u32* in_memory);
-
-  template <std::unsigned_integral T>
-  T Read(u32 address);
-
-  template <std::unsigned_integral T>
-  void Write(Common::MakeAtLeastU32<T> var, u32 address);
-
-  void Write_U16_Swap(u32 var, u32 address);
-  void Write_U32_Swap(u32 var, u32 address);
-  void Write_U64_Swap(u64 var, u32 address);
-
-  void DMA_LCToMemory(u32 mem_address, u32 cache_address, u32 num_blocks);
-  void DMA_MemoryToLC(u32 cache_address, u32 mem_address, u32 num_blocks);
-
-  void ClearDCacheLine(u32 address);  // Zeroes 32 bytes; address should be 32-byte-aligned
-  void StoreDCacheLine(u32 address);
-  void InvalidateDCacheLine(u32 address);
-  void FlushDCacheLine(u32 address);
-
-  // TLB functions
-  void SDRUpdated();
-  void SRUpdated();
-  void InvalidateTLBEntry(u32 address);
-  void PageTableUpdated();
-  static void PageTableUpdatedFromJit(MMU* mmu);
-  bool MapPageForFastmemFault(u32 address, bool* missing);
-  // flush: the blocks compiled with the mapping before go; without, the caller knows the BAT
-  // registers are what they were
-  void DBATUpdated(bool flush = true);
-  void IBATUpdated(bool flush = true);
-
-  // Result changes based on the BAT registers and MSR.DR.  Returns whether
-  // it's safe to optimize a read or write to this address to an unguarded
-  // memory access.  Does not consider page tables.
-  bool IsOptimizableRAMAddress(u32 address, u32 access_size) const;
-  u32 IsOptimizableMMIOAccess(u32 address, u32 access_size) const;
-  bool IsOptimizableGatherPipeWrite(u32 address) const;
-
-  TranslateResult JitCache_TranslateAddress(u32 address);
-
-  BatTable& GetIBATTable() { return m_ibat_table; }
-  BatTable& GetDBATTable() { return m_dbat_table; }
-
-private:
-  enum class TranslateAddressResultEnum : u8
-  {
-    BAT_TRANSLATED,
-    PAGE_TABLE_TRANSLATED,
-    DIRECT_STORE_SEGMENT,
-    PAGE_FAULT,
-  };
-
-  struct TranslateAddressResult
-  {
-    u32 address;
-    TranslateAddressResultEnum result;
-    bool wi;  // Set to true if the view of memory is either write-through or cache-inhibited
-
-    TranslateAddressResult(TranslateAddressResultEnum result_, u32 address_, bool wi_ = false)
-        : address(address_), result(result_), wi(wi_)
-    {
-    }
-    bool Success() const { return result <= TranslateAddressResultEnum::PAGE_TABLE_TRANSLATED; }
-  };
-
-  union EffectiveAddress
-  {
-    BitField<0, 12, u32> offset;
-    BitField<12, 16, u32> page_index;
-    BitField<22, 6, u32> API;
-    BitField<28, 4, u32> SR;
-
-    u32 Hex = 0;
-
-    EffectiveAddress() = default;
-    explicit EffectiveAddress(u32 address) : Hex{address} {}
-  };
-
-  union PageMapping
-  {
-    // A small priority number wins over a larger priority number.
-    BitField<0, 11, u32> priority;
-    // Whether we're allowed to create a host mapping for this mapping.
-    BitField<11, 1, u32> host_mapping;
-    // The physical address of the page.
-    BitField<12, 20, u32> RPN;
-
-    u32 Hex = 0;
-
-    PageMapping() = default;
-    PageMapping(u32 RPN_, bool host_mapping_, u32 priority_)
-    {
-      RPN = RPN_;
-      host_mapping = host_mapping_;
-      priority = priority_;
-    }
-  };
-
-  template <const XCheckTLBFlag flag>
-  TranslateAddressResult TranslateAddress(u32 address);
-
-  template <const XCheckTLBFlag flag>
-  TranslateAddressResult TranslatePageAddress(EffectiveAddress address, bool* wi);
-
-  void GenerateDSIException(u32 effective_address, bool write);
-  void GenerateISIException(u32 effective_address);
-
-
-  void ClearPageTable();
-  void ReloadPageTable();
-  void PageTableUpdated(const u8* page_table, size_t page_table_size);
-
-  void UpdateBATs(BatTable& bat_table, u32 base_spr);
-  void UpdateFakeMMUBat(BatTable& bat_table, u32 start_addr);
-
-  template <XCheckTLBFlag flag, std::unsigned_integral T, bool never_translate = false>
-  T ReadFromHardware(u32 em_address);
-  template <XCheckTLBFlag flag, bool never_translate = false>
-  void WriteToHardware(u32 em_address, u32 data, u32 size);
-  template <XCheckTLBFlag flag>
-  bool IsEffectiveRAMAddress(u32 address);
-  bool IsPhysicalRAMAddress(u32 address) const;
-
-  Core::System& m_system;
-  memory_manager_t& m_memory;
-  PowerPC::PowerPCManager& m_power_pc;
-  PowerPC::PowerPCState& m_ppc_state;
-
-  // A copy of the guest's page table, 16-byte aligned for the comparisons; its block is kept
-  // when it empties, so a table of the same size or smaller allocates nothing.
-  struct PageTableCopy
-  {
-    u8* data = nullptr;
-    u32 size = 0;
-    u32 capacity = 0;
-  };
-  // size bytes, all zero
-  static void ResizePageTable(PageTableCopy* table, u32 size);
-  // As a std::vector<u8> is saved: its size, then its bytes
-  static void DoPageTable(PointerWrap& p, PageTableCopy* table);
-
-  // STATE_TO_SAVE
-  PageTableCopy m_page_table;
-  // END STATE_TO_SAVE
-
-  // This keeps track of all valid page table mappings in m_page_table.
-  // The key is the logical address, the value a PageMapping's Hex.
-  address_map_t m_page_mappings{};
-
-  // The host mappings one page table update removes, removed at its end in address order; kept
-  // with their block, cleared before use, so an update allocates nothing. None is added there:
-  // a page gets its host mapping when a fastmem access first faults on it
-  // (MapPageForFastmemFault), so the pages a game only runs code from, or swaps in and out
-  // untouched, cost the host nothing.
-  void NoteRemovedMapping(u32 logical_address);
-  void ApplyMappingChanges();
-
-  PageTableCopy m_temp_page_table;
-  static constexpr u32 PAGE_MAPPING_CHANGES_START = 16384;
-  u32* m_removed_mappings = nullptr;
-  u32 m_num_removed_mappings = 0;
-  u32 m_removed_mappings_capacity = 0;
-
-  BatTable m_ibat_table;
-  BatTable m_dbat_table;
-};
-
-void ClearDCacheLineFromJit(MMU& mmu, u32 address);
-template <std::unsigned_integral T>
-// Returns zero-extended value
-Common::MakeAtLeastU32<T> ReadFromJit(MMU& mmu, u32 address);
-template <std::unsigned_integral T>
-void WriteFromJit(MMU& mmu, Common::MakeAtLeastU32<T> var, u32 address);
-void WriteU16SwapFromJit(MMU& mmu, u32 var, u32 address);
-void WriteU32SwapFromJit(MMU& mmu, u32 var, u32 address);
-void WriteU64SwapFromJit(MMU& mmu, u64 var, u32 address);
 }  // namespace PowerPC
+
+/* A copy of the guest's page table, 16-byte aligned for the comparisons; its block is kept when
+ * it empties, so a table of the same size or smaller allocates nothing. */
+typedef struct mmu_page_table
+{
+  u8* data;
+  u32 size;
+  u32 capacity;
+} mmu_page_table_t;
+
+/* The CPU's view of memory: the BATs, the page table and the routines that go through them. A
+ * plain struct and functions on it, as everything here is to be. */
+typedef struct mmu
+{
+  Core::System* system;
+  memory_manager_t* memory;
+  PowerPC::PowerPCManager* power_pc;
+  PowerPC::PowerPCState* ppc_state;
+
+  /* STATE_TO_SAVE */
+  mmu_page_table_t page_table;
+  /* END STATE_TO_SAVE */
+
+  /* This keeps track of all valid page table mappings in page_table. The key is the logical
+   * address, the value a page mapping's Hex. */
+  address_map_t page_mappings;
+
+  /* The host mappings one page table update removes, removed at its end in address order; kept
+   * with their block, cleared before use, so an update allocates nothing. None is added there:
+   * a page gets its host mapping when a fastmem access first faults on it
+   * (mmu_map_page_for_fastmem_fault), so the pages a game only runs code from, or swaps in and
+   * out untouched, cost the host nothing. */
+  mmu_page_table_t temp_page_table;
+  u32* removed_mappings;
+  u32 num_removed_mappings;
+  u32 removed_mappings_capacity;
+
+  PowerPC::BatTable ibat_table;
+  PowerPC::BatTable dbat_table;
+} mmu_t;
+
+void mmu_construct(mmu_t* mmu, Core::System* system, memory_manager_t* memory,
+                   PowerPC::PowerPCManager* power_pc);
+void mmu_destroy(mmu_t* mmu);
+
+void mmu_reset(mmu_t* mmu);
+void mmu_do_state(mmu_t* mmu, PointerWrap& p, bool sr_changed);
+
+/* Routines for debugger UI, cheats, etc. to access emulated memory from the perspective of the
+ * CPU. Not for use by core emulation routines. Use "host" prefix.
+ *
+ * Reads a value from emulated memory using the currently active MMU settings. If the read fails
+ * (eg. address does not correspond to a mapped address in the current address space), a
+ * PanicAlert will be shown to the user and zero (or an empty string for the string case) will
+ * be returned. */
+u8 mmu_host_read_u8(u32 address);
+u16 mmu_host_read_u16(u32 address);
+u32 mmu_host_read_u32(u32 address);
+u64 mmu_host_read_u64(u32 address);
+double mmu_host_read_f64(u32 address);
+
+u32 mmu_host_read_instruction(u32 address);
+std::string mmu_host_get_string(u32 address, size_t size);
+std::u16string mmu_host_get_u16string(u32 address, size_t size);
+
+/* Writes a value to emulated memory using the currently active MMU settings. If the write fails
+ * (eg. address does not correspond to a mapped address in the current address space), a
+ * PanicAlert will be shown to the user. */
+void mmu_host_write_u8(u32 var, u32 address);
+void mmu_host_write_u16(u32 var, u32 address);
+void mmu_host_write_u32(u32 var, u32 address);
+void mmu_host_write_u64(u64 var, u32 address);
+
+/* Whether a read or write to the given address will resolve to a RAM access with the current
+ * MMU settings. */
+bool mmu_host_is_ram_address(u32 address);
+
+/* Same as mmu_host_is_ram_address, but uses IBAT instead of DBAT. */
+bool mmu_host_is_instruction_ram_address(u32 address);
+
+/* Routines for the CPU core to access memory. */
+
+/* Used by interpreter to read instructions, uses iCache */
+u32 mmu_read_opcode(mmu_t* mmu, u32 address);
+PowerPC::TryReadInstResult mmu_try_read_instruction(mmu_t* mmu, u32 address);
+/* What mmu_try_read_instruction would read, with the instruction cache left as it is; false
+ * where the address has no translation. in_memory, where given: the word in memory there, which
+ * is what is read once the instruction cache no longer holds its line. */
+bool mmu_peek_instruction(mmu_t* mmu, u32 address, u32* hex, u32* in_memory);
+
+u8 mmu_read_u8(mmu_t* mmu, u32 address);
+u16 mmu_read_u16(mmu_t* mmu, u32 address);
+u32 mmu_read_u32(mmu_t* mmu, u32 address);
+u64 mmu_read_u64(mmu_t* mmu, u32 address);
+
+void mmu_write_u8(mmu_t* mmu, u32 var, u32 address);
+void mmu_write_u16(mmu_t* mmu, u32 var, u32 address);
+void mmu_write_u32(mmu_t* mmu, u32 var, u32 address);
+void mmu_write_u64(mmu_t* mmu, u64 var, u32 address);
+
+void mmu_write_u16_swap(mmu_t* mmu, u32 var, u32 address);
+void mmu_write_u32_swap(mmu_t* mmu, u32 var, u32 address);
+void mmu_write_u64_swap(mmu_t* mmu, u64 var, u32 address);
+
+void mmu_dma_lc_to_memory(mmu_t* mmu, u32 mem_address, u32 cache_address, u32 num_blocks);
+void mmu_dma_memory_to_lc(mmu_t* mmu, u32 cache_address, u32 mem_address, u32 num_blocks);
+
+void mmu_clear_dcache_line(mmu_t* mmu, u32 address); /* Zeroes 32 bytes; 32-byte-aligned */
+void mmu_store_dcache_line(mmu_t* mmu, u32 address);
+void mmu_invalidate_dcache_line(mmu_t* mmu, u32 address);
+void mmu_flush_dcache_line(mmu_t* mmu, u32 address);
+
+/* TLB functions */
+void mmu_sdr_updated(mmu_t* mmu);
+void mmu_sr_updated(mmu_t* mmu);
+void mmu_invalidate_tlb_entry(mmu_t* mmu, u32 address);
+void mmu_page_table_updated(mmu_t* mmu);
+void mmu_page_table_updated_from_jit(mmu_t* mmu);
+bool mmu_map_page_for_fastmem_fault(mmu_t* mmu, u32 address, bool* missing);
+/* flush: the blocks compiled with the mapping before go; without, the caller knows the BAT
+ * registers are what they were */
+void mmu_dbat_updated(mmu_t* mmu, bool flush);
+void mmu_ibat_updated(mmu_t* mmu, bool flush);
+
+/* Result changes based on the BAT registers and MSR.DR. Returns whether it's safe to optimize a
+ * read or write to this address to an unguarded memory access. Does not consider page
+ * tables. */
+bool mmu_is_optimizable_ram_address(const mmu_t* mmu, u32 address, u32 access_size);
+u32 mmu_is_optimizable_mmio_access(const mmu_t* mmu, u32 address, u32 access_size);
+bool mmu_is_optimizable_gather_pipe_write(const mmu_t* mmu, u32 address);
+
+PowerPC::TranslateResult mmu_jit_cache_translate_address(mmu_t* mmu, u32 address);
+
+/* Called by the JITs' code: the reads give back the value zero-extended */
+void mmu_clear_dcache_line_from_jit(mmu_t* mmu, u32 address);
+u32 mmu_read_u8_from_jit(mmu_t* mmu, u32 address);
+u32 mmu_read_u16_from_jit(mmu_t* mmu, u32 address);
+u32 mmu_read_u32_from_jit(mmu_t* mmu, u32 address);
+u64 mmu_read_u64_from_jit(mmu_t* mmu, u32 address);
+void mmu_write_u8_from_jit(mmu_t* mmu, u32 var, u32 address);
+void mmu_write_u16_from_jit(mmu_t* mmu, u32 var, u32 address);
+void mmu_write_u32_from_jit(mmu_t* mmu, u32 var, u32 address);
+void mmu_write_u64_from_jit(mmu_t* mmu, u64 var, u32 address);
+void mmu_write_u16_swap_from_jit(mmu_t* mmu, u32 var, u32 address);
+void mmu_write_u32_swap_from_jit(mmu_t* mmu, u32 var, u32 address);
+void mmu_write_u64_swap_from_jit(mmu_t* mmu, u64 var, u32 address);

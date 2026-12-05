@@ -172,7 +172,7 @@ void JitBase::RefreshConfig()
   {
     // Mustn't call this if we're still initializing - it'll cause a crash
     if (Core::IsRunning(m_system))
-      m_system.GetMMU().PageTableUpdated();
+      mmu_page_table_updated(&m_system.GetMMU());
   }
 }
 

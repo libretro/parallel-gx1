@@ -11,9 +11,9 @@ namespace Core
 {
 class System;
 }  // namespace Core
+typedef struct mmu mmu_t;
 namespace PowerPC
 {
-class MMU;
 struct PowerPCState;
 }  // namespace PowerPC
 class PPCSymbolDB;
@@ -21,7 +21,7 @@ class PPCSymbolDB;
 class Interpreter final : public CPUCoreBase
 {
 public:
-  Interpreter(Core::System& system, PowerPC::PowerPCState& ppc_state, PowerPC::MMU& mmu,
+  Interpreter(Core::System& system, PowerPC::PowerPCState& ppc_state, mmu_t& mmu,
               PPCSymbolDB& ppc_symbol_db);
   Interpreter(const Interpreter&) = delete;
   Interpreter(Interpreter&&) = delete;
@@ -313,7 +313,7 @@ private:
 
   Core::System& m_system;
   PowerPC::PowerPCState& m_ppc_state;
-  PowerPC::MMU& m_mmu;
+  mmu_t& m_mmu;
   PPCSymbolDB& m_ppc_symbol_db;
 
   UGeckoInstruction m_prev_inst{};

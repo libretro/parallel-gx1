@@ -49,9 +49,9 @@ struct System::Impl
         m_cpu(system), m_dsp(system), m_dvd_interface(system), m_dvd_thread(system),
         m_expansion_interface(system), m_fifo(system, &m_command_processor.cp), m_gp_fifo(system),
         m_wii_ipc(system), m_memory(system), m_pixel_engine{system}, m_power_pc(system),
-        m_mmu(system, m_memory.mem, m_power_pc), m_processor_interface(system),
+        m_mmu(system, &m_memory.mem, &m_power_pc), m_processor_interface(system),
         m_serial_interface(system), m_system_timers(system), m_video_interface(system),
-        m_interpreter(system, m_power_pc.GetPPCState(), m_mmu, m_power_pc.GetSymbolDB()),
+        m_interpreter(system, m_power_pc.GetPPCState(), m_mmu.mmu, m_power_pc.GetSymbolDB()),
         m_jit_interface(system), m_fifo_player(system)
   {
     /* the timing counts the slice down in the PPC's downcount */
@@ -165,7 +165,17 @@ struct System::Impl
   } m_pixel_engine;
   pixel_shader_manager_t m_pixel_shader_manager{};
   PowerPC::PowerPCManager m_power_pc;
-  PowerPC::MMU m_mmu;
+  struct OwnedMMU
+  {
+    mmu_t mmu;
+    OwnedMMU(System& system, memory_manager_t* memory, PowerPC::PowerPCManager* power_pc)
+    {
+      mmu_construct(&mmu, &system, memory, power_pc);
+    }
+    ~OwnedMMU() { mmu_destroy(&mmu); }
+    OwnedMMU(const OwnedMMU&) = delete;
+    OwnedMMU& operator=(const OwnedMMU&) = delete;
+  } m_mmu;
   struct OwnedProcessorInterface
   {
     processor_interface_t pi;
@@ -332,9 +342,9 @@ memory_interface_t& System::GetMemoryInterface() const
   return m_impl->m_memory_interface;
 }
 
-PowerPC::MMU& System::GetMMU() const
+mmu_t& System::GetMMU() const
 {
-  return m_impl->m_mmu;
+  return m_impl->m_mmu.mmu;
 }
 
 

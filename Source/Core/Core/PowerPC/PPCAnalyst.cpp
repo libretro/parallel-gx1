@@ -87,8 +87,7 @@ bool AnalyzeFunction(u32 startAddr, Common::Symbol& func, u32 max_size)
   for (u32 addr = startAddr; true; addr += 4)
   {
     func.size += 4;
-    if (func.size >= JitBase::code_buffer_size * 4 ||
-        !PowerPC::MMU::HostIsInstructionRAMAddress(addr))
+    if (func.size >= JitBase::code_buffer_size * 4 || !mmu_host_is_instruction_ram_address(addr))
     {
       return false;
     }
@@ -100,7 +99,7 @@ bool AnalyzeFunction(u32 startAddr, Common::Symbol& func, u32 max_size)
       func.size -= 4;
       return true;
     }
-    const PowerPC::TryReadInstResult read_result = mmu.TryReadInstruction(addr);
+    const PowerPC::TryReadInstResult read_result = mmu_try_read_instruction(&mmu, addr);
     const UGeckoInstruction instr = read_result.hex;
     if (read_result.valid && PPCTables::IsValidInstruction(instr, addr))
     {
@@ -597,7 +596,7 @@ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeOp* buffer,
   auto& mmu = system.GetMMU();
   for (std::size_t i = 0; i < block_size; ++i)
   {
-    auto result = mmu.TryReadInstruction(address);
+    auto result = mmu_try_read_instruction(&mmu, address);
     if (!result.valid)
     {
       if (i == 0)
