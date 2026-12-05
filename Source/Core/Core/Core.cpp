@@ -292,7 +292,7 @@ static void DetachFifoCPUCore()
 
   ppc_inject_external_cpu_core(system.GetPowerPC(), nullptr);
   s_fifo_cpu_core = nullptr;
-  system.GetFifoPlayer().Close();
+  fifop_close(system.GetFifoPlayer());
 }
 
 static void FifoPlayerThread(Core::System& system)
@@ -303,7 +303,7 @@ static void FifoPlayerThread(Core::System& system)
     Common::SetCurrentThreadName("FIFO-GPU thread");
 
   // Enter CPU run loop. When we leave it - we are done.
-  if (cpu_core_t* const cpu_core = system.GetFifoPlayer().GetCPUCore())
+  if (cpu_core_t* const cpu_core = fifop_cpu_core(system.GetFifoPlayer()))
   {
     ppc_inject_external_cpu_core(system.GetPowerPC(), cpu_core);
 
@@ -321,12 +321,12 @@ static void FifoPlayerThread(Core::System& system)
     cpu_run(&system.GetCPU());
 
     ppc_inject_external_cpu_core(system.GetPowerPC(), nullptr);
-    system.GetFifoPlayer().Close();
+    fifop_close(system.GetFifoPlayer());
   }
   else
   {
     PanicAlert("FIFO file doesn't contain any frame, cannot playback.");
-    system.GetFifoPlayer().Close();
+    fifop_close(system.GetFifoPlayer());
     return;
   }
 }

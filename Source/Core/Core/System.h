@@ -26,7 +26,7 @@ typedef struct wii_ipc wii_ipc_t;
 typedef struct dvd_interface dvd_interface_t;
 typedef struct dvd_thread dvd_thread_t;
 typedef struct fifo_manager fifo_manager_t;
-class FifoPlayer;
+typedef struct fifo_player fifo_player_t;
 typedef struct gp_fifo gp_fifo_t;
 namespace IOS::HLE
 {
@@ -103,7 +103,7 @@ public:
   dvd_thread_t& GetDVDThread() const;
   exi_t& GetExpansionInterface() const;
   fifo_manager_t& GetFifo() const;
-  FifoPlayer& GetFifoPlayer() const;
+  fifo_player_t* GetFifoPlayer() const;
   geometry_shader_manager_t& GetGeometryShaderManager() const;
   gp_fifo_t& GetGPFifo() const;
   hsp_t& GetHSP() const;

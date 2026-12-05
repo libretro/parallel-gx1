@@ -253,7 +253,14 @@ struct System::Impl
     OwnedJitInterface& operator=(const OwnedJitInterface&) = delete;
   } m_jit_interface;
   VideoCommon::CustomResourceManager m_custom_resource_manager;
-  FifoPlayer m_fifo_player;
+  struct OwnedFifoPlayer
+  {
+    fifo_player_t fp;
+    explicit OwnedFifoPlayer(System& system) { fifop_construct(&fp, &system); }
+    ~OwnedFifoPlayer() { fifop_destroy(&fp); }
+    OwnedFifoPlayer(const OwnedFifoPlayer&) = delete;
+    OwnedFifoPlayer& operator=(const OwnedFifoPlayer&) = delete;
+  } m_fifo_player;
 };
 
 System::System() : m_impl{new Impl(*this)}
@@ -331,9 +338,9 @@ fifo_manager_t& System::GetFifo() const
   return m_impl->m_fifo.fifo;
 }
 
-FifoPlayer& System::GetFifoPlayer() const
+fifo_player_t* System::GetFifoPlayer() const
 {
-  return m_impl->m_fifo_player;
+  return &m_impl->m_fifo_player.fp;
 }
 
 geometry_shader_manager_t& System::GetGeometryShaderManager() const

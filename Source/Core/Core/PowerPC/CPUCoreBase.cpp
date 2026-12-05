@@ -32,15 +32,15 @@
 #endif
 
 /* The call made on the core this is */
-#define CPU_CORE_CALL(interp_call, call)                                                           \
+#define CPU_CORE_CALL(c_call, call)                                                                \
   switch (core->kind)                                                                              \
   {                                                                                                \
   case CPU_CORE_INTERPRETER:                                                                       \
-    return interp_##interp_call(reinterpret_cast<interpreter_t*>(core));                           \
+    return interp_##c_call(reinterpret_cast<interpreter_t*>(core));                                \
   case CPU_CORE_CACHED_INTERPRETER:                                                                \
     return static_cast<CachedInterpreter*>(core)->call;                                            \
   case CPU_CORE_FIFO_PLAYER:                                                                       \
-    return static_cast<FifoPlayerCPUCore*>(core)->call;                                            \
+    return fifop_core_##c_call(reinterpret_cast<fifo_player_t*>(core));                            \
     CPU_CORE_JIT64(call)                                                                           \
     CPU_CORE_JITARM64(call)                                                                        \
   default:                                                                                         \
@@ -82,7 +82,7 @@ const char* cpu_core_name(const cpu_core_t* core_const)
   case CPU_CORE_CACHED_INTERPRETER:
     return static_cast<CachedInterpreter*>(core)->GetName();
   case CPU_CORE_FIFO_PLAYER:
-    return static_cast<FifoPlayerCPUCore*>(core)->GetName();
+    return "FifoPlayer";
 #ifdef _M_X86_64
   case CPU_CORE_JIT64:
     return static_cast<Jit64*>(core)->GetName();

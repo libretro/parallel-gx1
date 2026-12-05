@@ -725,7 +725,7 @@ bool CBoot::BootUp(Core::System& system, BootParameters* boot)
     bool operator()(const BootParameters::DFF& dff) const
     {
       NOTICE_LOG(BOOT, "Booting DFF: %s", dff.dff_path);
-      return system.GetFifoPlayer().Open(dff.dff_path);
+      return fifop_open(system.GetFifoPlayer(), dff.dff_path);
     }
 
   private:

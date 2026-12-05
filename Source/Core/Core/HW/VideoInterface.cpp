@@ -643,8 +643,7 @@ float vi_aspect_ratio(const video_interface_t* vi)
 
   // 5. Calculate the final ratio and scale to 4:3
   float ratio = horizontal_active_ratio / vertical_active_ratio;
-  const bool running_fifo_log =
-      vi->system->GetFifoPlayer().IsRunningWithFakeVideoInterfaceUpdates();
+  const bool running_fifo_log = fifop_is_running_with_fake_vi_updates(vi->system->GetFifoPlayer());
   if (std::isnormal(ratio) &&      // Check we have a sane ratio without any infs/nans/zeros
       !running_fifo_log)           // we don't know the correct ratio for fifos
     return ratio * (4.0f / 3.0f);  // Scale to 4:3

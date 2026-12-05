@@ -53,159 +53,73 @@ class System;
 // Shitty global to fix a shitty problem
 extern bool IsPlayingBackFifologWithBrokenEFBCopies;
 
-enum class FramePartType
+enum frame_part_type
 {
-  Commands,
-  PrimitiveData,
-  EFBCopy,
+  FRAME_PART_COMMANDS,
+  FRAME_PART_PRIMITIVE_DATA,
+  FRAME_PART_EFB_COPY
 };
 
 struct FramePart
 {
-  FramePartType m_type;
+  enum frame_part_type m_type;
   u32 m_start;
   u32 m_end;
   CPState m_cpmem;
 };
 
-// A frame's parts in an allocation grown by doubling; FifoPlayer frees it
-struct AnalyzedFrameInfo
+/* A frame's parts in an allocation grown by doubling; the player frees it */
+typedef struct analyzed_frame_info
 {
   FramePart* parts;
   size_t part_count;
   size_t part_capacity;
+} analyzed_frame_info_t;
 
-  // False when out of memory
-  bool AddPart(FramePartType type, u32 start, u32 end, const CPState& cpmem);
-};
-
-class FifoPlayer;
-
-// The FIFO player as the CPU core PowerPC runs: it plays the FIFO log back
-class FifoPlayerCPUCore final : public cpu_core_t
+/* The FIFO player: it plays a FIFO log back as the CPU core PowerPC runs */
+typedef struct fifo_player
 {
-public:
-  explicit FifoPlayerCPUCore(FifoPlayer* parent)
-      : cpu_core_t{CPU_CORE_FIFO_PLAYER}, m_parent(parent)
-  {
-  }
-  FifoPlayerCPUCore(const FifoPlayerCPUCore&) = delete;
-  FifoPlayerCPUCore& operator=(const FifoPlayerCPUCore&) = delete;
+  cpu_core_t base; /* first: the CPU core it is */
+  Core::System* system;
 
-  void Init();
-  void Shutdown();
-  void ClearCache() {}
-  void SingleStep();
-  const char* GetName() const { return "FifoPlayer"; }
-  void Run();
+  bool loop;
+  /* all memory updates happen at once before the first frame */
+  bool early_memory_updates;
 
-private:
-  FifoPlayer* m_parent;
-};
+  u32 current_frame;
+  u32 frame_range_start;
+  u32 frame_range_end;
 
-class FifoPlayer
-{
-public:
-  explicit FifoPlayer(Core::System& system);
-  FifoPlayer(const FifoPlayer&) = delete;
-  FifoPlayer(FifoPlayer&&) = delete;
-  FifoPlayer& operator=(const FifoPlayer&) = delete;
-  FifoPlayer& operator=(FifoPlayer&&) = delete;
-  ~FifoPlayer();
+  u32 object_range_start;
+  u32 object_range_end;
 
-  bool Open(const char* filename);
-  void Close();
+  u64 cycles_per_frame;
+  u32 elapsed_cycles;
+  u32 frame_fifo_size;
 
-  // Returns a cpu_core_t instance that can be injected into PowerPC as a
-  // pseudo-CPU. The instance is only valid while the FifoPlayer is Open().
-  // Returns nullptr if the FifoPlayer is not initialized correctly.
-  // Play/Pause/Stop of the FifoLog can be controlled normally via the
-  // PowerPC state.
-  cpu_core_t* GetCPUCore();
+  Config::ConfigChangedCallbackID config_changed_callback_id;
 
-  bool IsPlaying() const;
+  FifoDataFile* file;  // owned
 
-  FifoDataFile* GetFile() const { return m_File; }
-  u32 GetCurrentFrameNum() const { return m_CurrentFrame; }
-  const AnalyzedFrameInfo& GetAnalyzedFrameInfo(u32 frame) const { return m_FrameInfo[frame]; }
-  // Frame range
-  u32 GetFrameRangeStart() const { return m_FrameRangeStart; }
+  analyzed_frame_info_t* frame_info;  // one per frame of file
+  u32 frame_info_count;
+} fifo_player_t;
 
-  u32 GetFrameRangeEnd() const { return m_FrameRangeEnd; }
+void fifop_construct(fifo_player_t* fp, Core::System* system);
+void fifop_destroy(fifo_player_t* fp);
 
-  // Object range
-  u32 GetObjectRangeStart() const { return m_ObjectRangeStart; }
-  void SetObjectRangeStart(u32 start) { m_ObjectRangeStart = start; }
-  u32 GetObjectRangeEnd() const { return m_ObjectRangeEnd; }
-  void SetObjectRangeEnd(u32 end) { m_ObjectRangeEnd = end; }
+bool fifop_open(fifo_player_t* fp, const char* filename);
+void fifop_close(fifo_player_t* fp);
 
-  bool IsRunningWithFakeVideoInterfaceUpdates() const;
+/* The player as a CPU core that can be injected into PowerPC, valid while a log is open; NULL
+ * where none with a frame is. Play/Pause/Stop are controlled via the PowerPC state. */
+cpu_core_t* fifop_cpu_core(fifo_player_t* fp);
 
-private:
-  friend class FifoPlayerCPUCore;
+bool fifop_is_running_with_fake_vi_updates(const fifo_player_t* fp);
 
-  FifoPlayerCPUCore m_cpu_core{this};
-
-  cpu_state_t AdvanceFrame();
-
-  void WriteFrame(const FifoFrameInfo& frame, const AnalyzedFrameInfo& info);
-  void WriteFramePart(const FramePart& part, u32* next_mem_update, const FifoFrameInfo& frame);
-
-  void WriteAllMemoryUpdates();
-  void WriteMemory(const MemoryUpdate& memUpdate);
-
-  // writes a range of data to the fifo
-  // start and end must be relative to frame's fifo data so elapsed cycles are figured correctly
-  void WriteFifo(const u8* data, u32 start, u32 end);
-
-  void SetupFifo();
-
-  void LoadMemory();
-  void LoadRegisters();
-  void LoadTextureMemory();
-  void ClearEfb();
-
-  void WriteCP(u32 address, u16 value);
-  void WritePI(u32 address, u32 value);
-
-  void FlushWGP();
-  void WaitForGPUInactive();
-
-  void LoadBPReg(u8 reg, u32 value);
-  void LoadCPReg(u8 reg, u32 value);
-  void LoadXFReg(u16 reg, u32 value);
-  void LoadXFMem16(u16 address, const u32* data);
-
-  static bool ShouldLoadBP(u8 address);
-  static bool ShouldLoadXF(u8 address);
-
-  bool IsIdleSet() const;
-  bool IsHighWatermarkSet() const;
-
-  void RefreshConfig();
-
-  Core::System& m_system;
-
-  bool m_Loop = true;
-  // If enabled then all memory updates happen at once before the first frame
-  bool m_EarlyMemoryUpdates = false;
-
-  u32 m_CurrentFrame = 0;
-  u32 m_FrameRangeStart = 0;
-  u32 m_FrameRangeEnd = 0;
-
-  u32 m_ObjectRangeStart = 0;
-  u32 m_ObjectRangeEnd = 10000;
-
-  u64 m_CyclesPerFrame = 0;
-  u32 m_ElapsedCycles = 0;
-  u32 m_FrameFifoSize = 0;
-
-  Config::ConfigChangedCallbackID m_config_changed_callback_id;
-
-  FifoDataFile* m_File = nullptr;  // owned
-
-  AnalyzedFrameInfo* m_FrameInfo = nullptr;  // one per frame of m_File
-  u32 m_frame_info_count = 0;
-  void FreeFrameInfo();
-};
+/* The CPU core's calls */
+void fifop_core_init(fifo_player_t* fp);
+void fifop_core_shutdown(fifo_player_t* fp);
+void fifop_core_clear_cache(fifo_player_t* fp);
+void fifop_core_single_step(fifo_player_t* fp);
+void fifop_core_run(fifo_player_t* fp);
