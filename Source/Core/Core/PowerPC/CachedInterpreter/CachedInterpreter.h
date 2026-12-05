@@ -17,7 +17,7 @@ namespace CPU
 {
 enum class State;
 }
-class Interpreter;
+#include "Core/PowerPC/Interpreter/Interpreter.h"
 
 class CachedInterpreter final : public JitBase, public CachedInterpreterCodeBlock
 {
@@ -94,8 +94,8 @@ struct CachedInterpreter::EndBlockOperands
 
 struct CachedInterpreter::InterpretOperands
 {
-  Interpreter& interpreter;
-  void (*func)(Interpreter&, UGeckoInstruction);  // Interpreter::Instruction
+  interpreter_t* interpreter;
+  interp_instruction_t func;
   u32 current_pc;
   UGeckoInstruction inst;
 };

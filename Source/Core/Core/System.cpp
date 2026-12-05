@@ -51,7 +51,7 @@ struct System::Impl
         m_wii_ipc(system), m_memory(system), m_pixel_engine{system}, m_power_pc(system),
         m_mmu(system, &m_memory.mem, &m_power_pc.ppc), m_processor_interface(system),
         m_serial_interface(system), m_system_timers(system), m_video_interface(system),
-        m_interpreter(system, m_power_pc.ppc.ppc_state, m_mmu.mmu, m_power_pc.ppc.symbol_db),
+        m_interpreter(system, &m_power_pc.ppc.ppc_state, &m_mmu.mmu, &m_power_pc.ppc.symbol_db),
         m_jit_interface(system), m_fifo_player(system)
   {
     /* the timing counts the slice down in the PPC's downcount */
@@ -233,7 +233,17 @@ struct System::Impl
     OwnedVI(const OwnedVI&) = delete;
     OwnedVI& operator=(const OwnedVI&) = delete;
   } m_video_interface;
-  Interpreter m_interpreter;
+  struct OwnedInterpreter
+  {
+    interpreter_t interpreter;
+    OwnedInterpreter(System& system, PowerPC::PowerPCState* ppc_state, mmu_t* mmu,
+                     PPCSymbolDB* ppc_symbol_db)
+    {
+      interp_construct(&interpreter, &system, ppc_state, mmu, ppc_symbol_db);
+    }
+    OwnedInterpreter(const OwnedInterpreter&) = delete;
+    OwnedInterpreter& operator=(const OwnedInterpreter&) = delete;
+  } m_interpreter;
   JitInterface m_jit_interface;
   VideoCommon::CustomResourceManager m_custom_resource_manager;
   FifoPlayer m_fifo_player;
@@ -334,9 +344,9 @@ hsp_t& System::GetHSP() const
   return m_impl->m_hsp.hsp;
 }
 
-Interpreter& System::GetInterpreter() const
+interpreter_t* System::GetInterpreter() const
 {
-  return m_impl->m_interpreter;
+  return &m_impl->m_interpreter.interpreter;
 }
 
 JitInterface& System::GetJitInterface() const

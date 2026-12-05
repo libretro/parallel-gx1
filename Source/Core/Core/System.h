@@ -8,7 +8,7 @@
 #include "Common/CommonTypes.h"
 
 typedef struct geometry_shader_manager geometry_shader_manager_t;
-class Interpreter;
+typedef struct interpreter interpreter_t;
 class JitInterface;
 typedef struct pixel_shader_manager pixel_shader_manager_t;
 typedef struct sram sram_t;
@@ -107,7 +107,7 @@ public:
   geometry_shader_manager_t& GetGeometryShaderManager() const;
   gp_fifo_t& GetGPFifo() const;
   hsp_t& GetHSP() const;
-  Interpreter& GetInterpreter() const;
+  interpreter_t* GetInterpreter() const;
   JitInterface& GetJitInterface() const;
   sky_portal_t* GetSkylanderPortal() const;
   infinity_base_t* GetInfinityBase() const;

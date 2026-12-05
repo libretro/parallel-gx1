@@ -112,7 +112,7 @@ ConstantPropagationResult ConstantPropagation::EvaluateAddImmCarry(UGeckoInstruc
   const bool rc = inst.OPCD & 1;
 
   ConstantPropagationResult result(inst.RD, a + inst.SIMM_16, rc);
-  result.carry = WriteFlag(Interpreter::Helper_Carry(a, inst.SIMM_16));
+  result.carry = WriteFlag(interp_helper_carry(a, inst.SIMM_16));
   return result;
 }
 

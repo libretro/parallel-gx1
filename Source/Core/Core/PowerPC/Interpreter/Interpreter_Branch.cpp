@@ -12,9 +12,9 @@
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/System.h"
 
-void Interpreter::bx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_bx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
 
   if (inst.LK)
     LR(ppc_state) = ppc_state.pc + 4;
@@ -24,13 +24,13 @@ void Interpreter::bx(Interpreter& interpreter, UGeckoInstruction inst)
     destination_addr += ppc_state.pc;
   ppc_state.npc = destination_addr;
 
-  interpreter.m_end_block = true;
+  interpreter->end_block = true;
 }
 
 // bcx - ugly, straight from PPC manual equations :)
-void Interpreter::bcx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_bcx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
 
   if ((inst.BO & BO_DONT_DECREMENT_FLAG) == 0)
     CTR(ppc_state)--;
@@ -53,12 +53,12 @@ void Interpreter::bcx(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.npc = destination_addr;
   }
 
-  interpreter.m_end_block = true;
+  interpreter->end_block = true;
 }
 
-void Interpreter::bcctrx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_bcctrx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
 
   DEBUG_ASSERT_MSG(POWERPC, (inst.BO_2 & BO_DONT_DECREMENT_FLAG) != 0,
                    "bcctrx with decrement and test CTR option is invalid!");
@@ -74,12 +74,12 @@ void Interpreter::bcctrx(Interpreter& interpreter, UGeckoInstruction inst)
       LR(ppc_state) = ppc_state.pc + 4;
   }
 
-  interpreter.m_end_block = true;
+  interpreter->end_block = true;
 }
 
-void Interpreter::bclrx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_bclrx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
 
   if ((inst.BO_2 & BO_DONT_DECREMENT_FLAG) == 0)
     CTR(ppc_state)--;
@@ -96,21 +96,21 @@ void Interpreter::bclrx(Interpreter& interpreter, UGeckoInstruction inst)
       LR(ppc_state) = ppc_state.pc + 4;
   }
 
-  interpreter.m_end_block = true;
+  interpreter->end_block = true;
 }
 
-void Interpreter::HLEFunction(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_hle_function(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  interpreter.m_end_block = true;
+  interpreter->end_block = true;
 
   ASSERT(Core::IsCPUThread());
 
-  HLE::Execute(interpreter.m_ppc_state.pc, inst.hex);
+  HLE::Execute((*interpreter->ppc_state).pc, inst.hex);
 }
 
-void Interpreter::rfi(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_rfi(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
 
   if (ppc_state.msr.PR)
   {
@@ -132,19 +132,19 @@ void Interpreter::rfi(Interpreter& interpreter, UGeckoInstruction inst)
   // set NPC to saved offset and resume
   ppc_state.npc = SRR0(ppc_state);
 
-  ppc_msr_updated(interpreter.m_system.GetPowerPC());
+  ppc_msr_updated(interpreter->system->GetPowerPC());
 
-  interpreter.m_end_block = true;
+  interpreter->end_block = true;
 }
 
 // sc isn't really used for anything important in GameCube games (just for a write barrier) so we
 // really don't have to emulate it.
 // We do it anyway, though :P
-void Interpreter::sc(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_sc(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
 
   ppc_state.Exceptions |= EXCEPTION_SYSCALL;
-  ppc_check_exceptions(interpreter.m_system.GetPowerPC());
-  interpreter.m_end_block = true;
+  ppc_check_exceptions(interpreter->system->GetPowerPC());
+  interpreter->end_block = true;
 }

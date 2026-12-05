@@ -32,11 +32,11 @@
 #endif
 
 /* The call made on the core this is */
-#define CPU_CORE_CALL(call)                                                                        \
+#define CPU_CORE_CALL(interp_call, call)                                                           \
   switch (core->kind)                                                                              \
   {                                                                                                \
   case CPU_CORE_INTERPRETER:                                                                       \
-    return static_cast<Interpreter*>(core)->call;                                                  \
+    return interp_##interp_call(reinterpret_cast<interpreter_t*>(core));                           \
   case CPU_CORE_CACHED_INTERPRETER:                                                                \
     return static_cast<CachedInterpreter*>(core)->call;                                            \
   case CPU_CORE_FIFO_PLAYER:                                                                       \
@@ -49,27 +49,27 @@
 
 void cpu_core_init(cpu_core_t* core)
 {
-  CPU_CORE_CALL(Init())
+  CPU_CORE_CALL(init, Init())
 }
 
 void cpu_core_shutdown(cpu_core_t* core)
 {
-  CPU_CORE_CALL(Shutdown())
+  CPU_CORE_CALL(shutdown, Shutdown())
 }
 
 void cpu_core_clear_cache(cpu_core_t* core)
 {
-  CPU_CORE_CALL(ClearCache())
+  CPU_CORE_CALL(clear_cache, ClearCache())
 }
 
 void cpu_core_run(cpu_core_t* core)
 {
-  CPU_CORE_CALL(Run())
+  CPU_CORE_CALL(run, Run())
 }
 
 void cpu_core_single_step(cpu_core_t* core)
 {
-  CPU_CORE_CALL(SingleStep())
+  CPU_CORE_CALL(single_step, SingleStep())
 }
 
 const char* cpu_core_name(const cpu_core_t* core_const)
@@ -78,7 +78,7 @@ const char* cpu_core_name(const cpu_core_t* core_const)
   switch (core->kind)
   {
   case CPU_CORE_INTERPRETER:
-    return static_cast<Interpreter*>(core)->GetName();
+    return interp_name(reinterpret_cast<interpreter_t*>(core));
   case CPU_CORE_CACHED_INTERPRETER:
     return static_cast<CachedInterpreter*>(core)->GetName();
   case CPU_CORE_FIFO_PLAYER:

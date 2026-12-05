@@ -273,8 +273,8 @@ void JitArm64::FallBackToInterpreter(UGeckoInstruction inst)
     STR(IndexType::Unsigned, WA, PPC_REG, PPCSTATE_OFF(npc));
   }
 
-  Interpreter::Instruction instr = Interpreter::GetInterpreterOp(inst);
-  ABI_CallFunction(instr, &m_system.GetInterpreter(), inst.hex);
+  interp_instruction_t instr = interp_get_op(inst);
+  ABI_CallFunction(instr, m_system.GetInterpreter(), inst.hex);
 
   // If the instruction wrote to any registers which were marked as discarded,
   // we must mark them as no longer discarded

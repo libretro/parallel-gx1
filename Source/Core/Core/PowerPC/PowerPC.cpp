@@ -334,13 +334,13 @@ static void ppc_initialize_cpu_core(power_pc_t* ppc, CPUCore cpu_core)
 {
   // We initialize the interpreter because
   // it is used on boot and code window independently.
-  auto& interpreter = ppc->system->GetInterpreter();
-  interpreter.Init();
+  interpreter_t* const interpreter = ppc->system->GetInterpreter();
+  interp_init(interpreter);
 
   switch (cpu_core)
   {
   case CPUCore::Interpreter:
-    ppc->cpu_core_base = &interpreter;
+    ppc->cpu_core_base = &interpreter->base;
     break;
 
   default:
@@ -354,7 +354,7 @@ static void ppc_initialize_cpu_core(power_pc_t* ppc, CPUCore cpu_core)
     break;
   }
 
-  ppc->mode = ppc->cpu_core_base == &interpreter ? CoreMode::Interpreter : CoreMode::JIT;
+  ppc->mode = ppc->cpu_core_base == &interpreter->base ? CoreMode::Interpreter : CoreMode::JIT;
 }
 
 static void ppc_refresh_config(power_pc_t* ppc)
@@ -425,7 +425,7 @@ void ppc_shutdown(power_pc_t* ppc)
   CPUThreadConfigCallback::RemoveConfigChangedCallback(ppc->registered_config_callback_id);
   ppc_inject_external_cpu_core(ppc, nullptr);
   ppc->system->GetJitInterface().Shutdown();
-  ppc->system->GetInterpreter().Shutdown();
+  interp_shutdown(ppc->system->GetInterpreter());
   ppc->cpu_core_base = nullptr;
 }
 
@@ -436,12 +436,12 @@ CoreMode ppc_mode(const power_pc_t* ppc)
 
 static void ppc_apply_mode(power_pc_t* ppc)
 {
-  auto& interpreter = ppc->system->GetInterpreter();
+  interpreter_t* const interpreter = ppc->system->GetInterpreter();
 
   switch (ppc->mode)
   {
   case CoreMode::Interpreter:  // Switching from JIT to interpreter
-    ppc->cpu_core_base = &interpreter;
+    ppc->cpu_core_base = &interpreter->base;
     break;
 
   case CoreMode::JIT:  // Switching from interpreter to JIT.
@@ -449,7 +449,7 @@ static void ppc_apply_mode(power_pc_t* ppc)
     ppc->cpu_core_base = ppc->system->GetJitInterface().GetCore();
     if (!ppc->cpu_core_base)  // Has a chance to not get a working JIT core if one isn't active on
                               // host
-      ppc->cpu_core_base = &interpreter;
+      ppc->cpu_core_base = &interpreter->base;
     break;
   }
 }

@@ -308,7 +308,7 @@ bool CachedInterpreter::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
   js.numFloatingPointInst = 0;
   js.curBlock = b;
 
-  auto& interpreter = m_system.GetInterpreter();
+  interpreter_t* const interpreter = m_system.GetInterpreter();
   power_pc_t* const power_pc = m_system.GetPowerPC();
 
   for (u32 i = 0; i < code_block.m_num_instructions; i++)
@@ -340,7 +340,7 @@ bool CachedInterpreter::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
           (!op.canEndBlock && ShouldHandleFPExceptionForInstruction(&op)))
       {
         const InterpretAndCheckExceptionsOperands operands = {
-            {interpreter, Interpreter::GetInterpreterOp(op.inst), js.compilerPC, op.inst},
+            {interpreter, interp_get_op(op.inst), js.compilerPC, op.inst},
             power_pc,
             js.downcountAmount};
         Write(op.canEndBlock ? CallbackCast(InterpretAndCheckExceptions<true>) :
@@ -349,8 +349,8 @@ bool CachedInterpreter::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
       }
       else
       {
-        const InterpretOperands operands = {interpreter, Interpreter::GetInterpreterOp(op.inst),
-                                            js.compilerPC, op.inst};
+        const InterpretOperands operands = {interpreter, interp_get_op(op.inst), js.compilerPC,
+                                            op.inst};
         Write(op.canEndBlock ? CallbackCast(Interpret<true>) : CallbackCast(Interpret<false>),
               operands);
       }

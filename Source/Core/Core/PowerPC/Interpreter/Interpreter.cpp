@@ -45,80 +45,87 @@ bool IsPairedSingleInstruction(UGeckoInstruction inst)
 // Paired single instructions are illegal to execute if HID2.PSE is not set.
 // It's also illegal to execute psq_l, psq_lu, psq_st, and psq_stu if HID2.PSE is enabled,
 // but HID2.LSQE is not set.
-bool Interpreter::IsInvalidPairedSingleExecution(UGeckoInstruction inst)
+static bool IsInvalidPairedSingleExecution(const PowerPC::PowerPCState& ppc_state,
+                                           UGeckoInstruction inst)
 {
-  if (!HID2(m_ppc_state).PSE && IsPairedSingleInstruction(inst))
+  if (!HID2(ppc_state).PSE && IsPairedSingleInstruction(inst))
     return true;
 
-  return HID2(m_ppc_state).PSE && !HID2(m_ppc_state).LSQE &&
+  return HID2(ppc_state).PSE && !HID2(ppc_state).LSQE &&
          IsPairedSingleQuantizedNonIndexedInstruction(inst);
 }
 
-void Interpreter::UpdatePC()
+static void interp_update_pc(interpreter_t* interpreter)
 {
-  m_last_pc = m_ppc_state.pc;
-  m_ppc_state.pc = m_ppc_state.npc;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  interpreter->last_pc = ppc_state.pc;
+  ppc_state.pc = ppc_state.npc;
 }
 
-Interpreter::Interpreter(Core::System& system, PowerPC::PowerPCState& ppc_state, mmu_t& mmu,
-                         PPCSymbolDB& ppc_symbol_db)
-    : cpu_core_t{CPU_CORE_INTERPRETER}, m_system(system), m_ppc_state(ppc_state), m_mmu(mmu),
-      m_ppc_symbol_db(ppc_symbol_db)
+void interp_construct(interpreter_t* interpreter, Core::System* system,
+                      PowerPC::PowerPCState* ppc_state, mmu_t* mmu, PPCSymbolDB* ppc_symbol_db)
+{
+  interpreter->base.kind = CPU_CORE_INTERPRETER;
+  interpreter->system = system;
+  interpreter->ppc_state = ppc_state;
+  interpreter->mmu = mmu;
+  interpreter->ppc_symbol_db = ppc_symbol_db;
+  interpreter->prev_inst.hex = 0;
+  interpreter->last_pc = 0;
+  interpreter->end_block = false;
+}
+
+void interp_init(interpreter_t* interpreter)
+{
+  interpreter->end_block = false;
+}
+
+void interp_shutdown(interpreter_t* interpreter)
 {
 }
 
-Interpreter::~Interpreter() = default;
-
-void Interpreter::Init()
-{
-  m_end_block = false;
-}
-
-void Interpreter::Shutdown()
-{
-}
-
-bool Interpreter::HandleFunctionHooking(u32 address)
+static bool interp_handle_function_hooking(interpreter_t* interpreter, u32 address)
 {
   const auto result =
-      HLE::TryReplaceFunction(m_ppc_symbol_db, address, PowerPC::CoreMode::Interpreter);
+      HLE::TryReplaceFunction(*interpreter->ppc_symbol_db, address, PowerPC::CoreMode::Interpreter);
   if (!result)
     return false;
 
-  HLEFunction(*this, result.hook_index);
+  interp_hle_function(interpreter, result.hook_index);
 
   return result.type != HLE::HookType::Start;
 }
 
-int Interpreter::SingleStepInner()
+int interp_single_step_inner(interpreter_t* interpreter)
 {
-  if (HandleFunctionHooking(m_ppc_state.pc))
+  if (interp_handle_function_hooking(interpreter, interpreter->ppc_state->pc))
   {
-    UpdatePC();
-    // TODO: Does it make sense to use m_prev_inst here?
+    interp_update_pc(interpreter);
+    // TODO: Does it make sense to use prev_inst here?
     // It seems like we should use the num_cycles for the instruction at PC instead
-    // (m_prev_inst has not yet been updated)
-    return PPCTables::GetOpInfo(m_prev_inst, m_ppc_state.pc)->num_cycles;
+    // (prev_inst has not yet been updated)
+    return PPCTables::GetOpInfo(interpreter->prev_inst, interpreter->ppc_state->pc)->num_cycles;
   }
 
-  m_ppc_state.npc = m_ppc_state.pc + sizeof(UGeckoInstruction);
-  m_prev_inst.hex = mmu_read_opcode(&m_mmu, m_ppc_state.pc);
+  interpreter->ppc_state->npc = interpreter->ppc_state->pc + sizeof(UGeckoInstruction);
+  interpreter->prev_inst.hex = mmu_read_opcode(interpreter->mmu, interpreter->ppc_state->pc);
 
-  const GekkoOPInfo* opinfo = PPCTables::GetOpInfo(m_prev_inst, m_ppc_state.pc);
+  const GekkoOPInfo* opinfo =
+      PPCTables::GetOpInfo(interpreter->prev_inst, interpreter->ppc_state->pc);
 
-  if (m_prev_inst.hex != 0)
+  if (interpreter->prev_inst.hex != 0)
   {
-    if (IsInvalidPairedSingleExecution(m_prev_inst))
+    if (IsInvalidPairedSingleExecution(*interpreter->ppc_state, interpreter->prev_inst))
     {
-      GenerateProgramException(m_ppc_state, ProgramExceptionCause::IllegalInstruction);
-      CheckExceptions();
+      GenerateProgramException(*interpreter->ppc_state, ProgramExceptionCause::IllegalInstruction);
+      interp_check_exceptions(interpreter);
     }
-    else if (m_ppc_state.msr.FP)
+    else if (interpreter->ppc_state->msr.FP)
     {
-      RunInterpreterOp(*this, m_prev_inst);
-      if ((m_ppc_state.Exceptions & EXCEPTION_DSI) != 0)
+      interp_run_op(interpreter, interpreter->prev_inst);
+      if ((interpreter->ppc_state->Exceptions & EXCEPTION_DSI) != 0)
       {
-        CheckExceptions();
+        interp_check_exceptions(interpreter);
       }
     }
     else
@@ -126,15 +133,15 @@ int Interpreter::SingleStepInner()
       // check if we have to generate a FPU unavailable exception or a program exception.
       if ((opinfo->flags & FL_USE_FPU) != 0)
       {
-        m_ppc_state.Exceptions |= EXCEPTION_FPU_UNAVAILABLE;
-        CheckExceptions();
+        interpreter->ppc_state->Exceptions |= EXCEPTION_FPU_UNAVAILABLE;
+        interp_check_exceptions(interpreter);
       }
       else
       {
-        RunInterpreterOp(*this, m_prev_inst);
-        if ((m_ppc_state.Exceptions & EXCEPTION_DSI) != 0)
+        interp_run_op(interpreter, interpreter->prev_inst);
+        if ((interpreter->ppc_state->Exceptions & EXCEPTION_DSI) != 0)
         {
-          CheckExceptions();
+          interp_check_exceptions(interpreter);
         }
       }
     }
@@ -142,42 +149,44 @@ int Interpreter::SingleStepInner()
   else
   {
     // Memory exception on instruction fetch
-    CheckExceptions();
+    interp_check_exceptions(interpreter);
   }
 
-  UpdatePC();
+  interp_update_pc(interpreter);
 
   PowerPC::UpdatePerformanceMonitor(opinfo->num_cycles, (opinfo->flags & FL_LOADSTORE) != 0,
-                                    (opinfo->flags & FL_USE_FPU) != 0, m_ppc_state);
+                                    (opinfo->flags & FL_USE_FPU) != 0, *interpreter->ppc_state);
   return opinfo->num_cycles;
 }
 
-void Interpreter::SingleStep()
+void interp_single_step(interpreter_t* interpreter)
 {
-  auto& core_timing = m_system.GetCoreTiming();
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  auto& core_timing = interpreter->system->GetCoreTiming();
   auto& core_timing_globals = core_timing.globals;
 
   // Declare start of new slice
   ct_advance(&core_timing);
 
-  SingleStepInner();
+  interp_single_step_inner(interpreter);
 
   // The interpreter ignores instruction timing information outside the 'fast runloop'.
   core_timing_globals.slice_length = 1;
-  m_ppc_state.downcount = 0;
+  ppc_state.downcount = 0;
 
-  if (m_ppc_state.Exceptions != 0)
+  if (ppc_state.Exceptions != 0)
   {
-    ppc_check_exceptions(m_system.GetPowerPC());
-    m_ppc_state.pc = m_ppc_state.npc;
+    ppc_check_exceptions(interpreter->system->GetPowerPC());
+    ppc_state.pc = ppc_state.npc;
   }
 }
 
 // FastRun - inspired by GCemu (to imitate the JIT so that they can be compared).
-void Interpreter::Run()
+void interp_run(interpreter_t* interpreter)
 {
-  auto& core_timing = m_system.GetCoreTiming();
-  cpu_manager_t* const cpu = &m_system.GetCPU();
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  auto& core_timing = interpreter->system->GetCoreTiming();
+  cpu_manager_t* const cpu = &interpreter->system->GetCPU();
   while (cpu_state(cpu) == CPU_STATE_RUNNING)
   {
     // CoreTiming Advance() ends the previous slice and declares the start of the next
@@ -185,28 +194,28 @@ void Interpreter::Run()
     // advance into slice 0 to get a correct slice length before executing any cycles.
     ct_advance(&core_timing);
 
-    while (m_ppc_state.downcount > 0)
+    while (ppc_state.downcount > 0)
     {
       int cycles = 0;
-      m_end_block = false;
-      while (!m_end_block)
-        cycles += SingleStepInner();
-      m_ppc_state.downcount -= cycles;
+      interpreter->end_block = false;
+      while (!interpreter->end_block)
+        cycles += interp_single_step_inner(interpreter);
+      ppc_state.downcount -= cycles;
     }
   }
 }
 
-void Interpreter::unknown_instruction(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_unknown_instruction(interpreter_t* interpreter, UGeckoInstruction inst)
 {
   ASSERT(Core::IsCPUThread());
-  auto& system = interpreter.m_system;
+  auto& system = (*interpreter->system);
 
-  const u32 last_pc = interpreter.m_last_pc;
+  const u32 last_pc = interpreter->last_pc;
   const u32 opcode = mmu_host_read_u32(last_pc);
   NOTICE_LOG(POWERPC, "Last PC = %08x : %08x", last_pc, opcode);
   Dolphin_Debugger::PrintCallstack(Common::Log::LogType::POWERPC, Common::Log::LogLevel::LNOTICE);
 
-  const auto& ppc_state = interpreter.m_ppc_state;
+  const PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   NOTICE_LOG(POWERPC,
              "\nIntCPU: Unknown instruction %08x at PC = %08x  last_PC = %08x  LR = %08x\n",
              inst.hex, ppc_state.pc, last_pc, LR(ppc_state));
@@ -223,18 +232,18 @@ void Interpreter::unknown_instruction(Interpreter& interpreter, UGeckoInstructio
     cpu_break(&system.GetCPU());
 }
 
-void Interpreter::ClearCache()
+void interp_clear_cache(interpreter_t* interpreter)
 {
   // Do nothing.
 }
 
-void Interpreter::CheckExceptions()
+void interp_check_exceptions(interpreter_t* interpreter)
 {
-  ppc_check_exceptions(m_system.GetPowerPC());
-  m_end_block = true;
+  ppc_check_exceptions(interpreter->system->GetPowerPC());
+  interpreter->end_block = true;
 }
 
-const char* Interpreter::GetName() const
+const char* interp_name(const interpreter_t* interpreter)
 {
 #ifdef _ARCH_64
   return "Interpreter64";

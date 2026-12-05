@@ -11,7 +11,7 @@
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/System.h"
 
-void Interpreter::Helper_UpdateCR0(PowerPC::PowerPCState& ppc_state, u32 value)
+void interp_helper_update_cr0(PowerPC::PowerPCState& ppc_state, u32 value)
 {
   const s64 sign_extended = s64{s32(value)};
   u64 cr_val = u64(sign_extended);
@@ -30,69 +30,69 @@ void Interpreter::Helper_UpdateCR0(PowerPC::PowerPCState& ppc_state, u32 value)
   ppc_state.cr.fields[0] = cr_val;
 }
 
-u32 Interpreter::Helper_Carry(u32 value1, u32 value2)
+u32 interp_helper_carry(u32 value1, u32 value2)
 {
   return value2 > (~value1);
 }
 
-void Interpreter::addi(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_addi(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   if (inst.RA)
     ppc_state.gpr[inst.RD] = ppc_state.gpr[inst.RA] + u32(inst.SIMM_16);
   else
     ppc_state.gpr[inst.RD] = u32(inst.SIMM_16);
 }
 
-void Interpreter::addic(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_addic(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ppc_state.gpr[inst.RA];
   const u32 imm = u32(s32{inst.SIMM_16});
 
   ppc_state.gpr[inst.RD] = a + imm;
-  ppc_state.SetCarry(Helper_Carry(a, imm));
+  ppc_state.SetCarry(interp_helper_carry(a, imm));
 }
 
-void Interpreter::addic_rc(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_addic_rc(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  addic(interpreter, inst);
-  auto& ppc_state = interpreter.m_ppc_state;
-  Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RD]);
+  interp_addic(interpreter, inst);
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RD]);
 }
 
-void Interpreter::addis(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_addis(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   if (inst.RA)
     ppc_state.gpr[inst.RD] = ppc_state.gpr[inst.RA] + u32(inst.SIMM_16 << 16);
   else
     ppc_state.gpr[inst.RD] = u32(inst.SIMM_16 << 16);
 }
 
-void Interpreter::andi_rc(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_andi_rc(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] & inst.UIMM;
-  Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+  interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::andis_rc(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_andis_rc(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] & (u32{inst.UIMM} << 16);
-  Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+  interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-template <typename T>
-void Interpreter::Helper_IntCompare(PowerPC::PowerPCState& ppc_state, UGeckoInstruction inst, T a,
-                                    T b)
+/* The compare's CR field: less, greater or equal, and summary overflow */
+static inline void interp_set_compare_field(PowerPC::PowerPCState& ppc_state,
+                                            UGeckoInstruction inst, bool less, bool greater)
 {
   u32 cr_field;
 
-  if (a < b)
+  if (less)
     cr_field = PowerPC::CR_LT;
-  else if (a > b)
+  else if (greater)
     cr_field = PowerPC::CR_GT;
   else
     cr_field = PowerPC::CR_EQ;
@@ -103,52 +103,64 @@ void Interpreter::Helper_IntCompare(PowerPC::PowerPCState& ppc_state, UGeckoInst
   ppc_state.cr.SetField(inst.CRFD, cr_field);
 }
 
-void Interpreter::cmpi(Interpreter& interpreter, UGeckoInstruction inst)
+static inline void interp_helper_int_compare_signed(PowerPC::PowerPCState& ppc_state,
+                                                    UGeckoInstruction inst, s32 a, s32 b)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  interp_set_compare_field(ppc_state, inst, a<b, a> b);
+}
+
+static inline void interp_helper_int_compare_unsigned(PowerPC::PowerPCState& ppc_state,
+                                                      UGeckoInstruction inst, u32 a, u32 b)
+{
+  interp_set_compare_field(ppc_state, inst, a<b, a> b);
+}
+
+void interp_cmpi(interpreter_t* interpreter, UGeckoInstruction inst)
+{
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const s32 a = static_cast<s32>(ppc_state.gpr[inst.RA]);
   const s32 b = inst.SIMM_16;
-  Helper_IntCompare(ppc_state, inst, a, b);
+  interp_helper_int_compare_signed(ppc_state, inst, a, b);
 }
 
-void Interpreter::cmpli(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_cmpli(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ppc_state.gpr[inst.RA];
   const u32 b = inst.UIMM;
-  Helper_IntCompare(ppc_state, inst, a, b);
+  interp_helper_int_compare_unsigned(ppc_state, inst, a, b);
 }
 
-void Interpreter::mulli(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_mulli(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RD] = u32(s32(ppc_state.gpr[inst.RA]) * inst.SIMM_16);
 }
 
-void Interpreter::ori(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ori(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] | inst.UIMM;
 }
 
-void Interpreter::oris(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_oris(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] | (u32{inst.UIMM} << 16);
 }
 
-void Interpreter::subfic(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_subfic(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const s32 a = s32(ppc_state.gpr[inst.RA]);
   const s32 immediate = inst.SIMM_16;
   ppc_state.gpr[inst.RD] = u32(immediate - a);
-  ppc_state.SetCarry((a == 0) || (Helper_Carry(0 - u32(a), u32(immediate))));
+  ppc_state.SetCarry((a == 0) || (interp_helper_carry(0 - u32(a), u32(immediate))));
 }
 
-void Interpreter::twi(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_twi(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const s32 a = s32(ppc_state.gpr[inst.RA]);
   const s32 b = inst.SIMM_16;
   const u32 TO = inst.TO;
@@ -159,173 +171,173 @@ void Interpreter::twi(Interpreter& interpreter, UGeckoInstruction inst)
       (u32(a) < u32(b) && (TO & 0x02) != 0) || (u32(a) > u32(b) && (TO & 0x01) != 0))
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::Trap);
-    ppc_check_exceptions(interpreter.m_system.GetPowerPC());
-    interpreter.m_end_block = true;  // Dunno about this
+    ppc_check_exceptions(interpreter->system->GetPowerPC());
+    interpreter->end_block = true;  // Dunno about this
   }
 }
 
-void Interpreter::xori(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_xori(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] ^ inst.UIMM;
 }
 
-void Interpreter::xoris(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_xoris(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] ^ (u32{inst.UIMM} << 16);
 }
 
-void Interpreter::rlwimix(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_rlwimix(interpreter_t* interpreter, UGeckoInstruction inst)
 {
   const u32 mask = MakeRotationMask(inst.MB, inst.ME);
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] =
       (ppc_state.gpr[inst.RA] & ~mask) | (std::rotl(ppc_state.gpr[inst.RS], inst.SH) & mask);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::rlwinmx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_rlwinmx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
   const u32 mask = MakeRotationMask(inst.MB, inst.ME);
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = std::rotl(ppc_state.gpr[inst.RS], inst.SH) & mask;
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::rlwnmx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_rlwnmx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
   const u32 mask = MakeRotationMask(inst.MB, inst.ME);
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = std::rotl(ppc_state.gpr[inst.RS], ppc_state.gpr[inst.RB] & 0x1F) & mask;
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::andx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_andx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] & ppc_state.gpr[inst.RB];
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::andcx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_andcx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] & ~ppc_state.gpr[inst.RB];
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::cmp(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_cmp(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const s32 a = static_cast<s32>(ppc_state.gpr[inst.RA]);
   const s32 b = static_cast<s32>(ppc_state.gpr[inst.RB]);
-  Helper_IntCompare(ppc_state, inst, a, b);
+  interp_helper_int_compare_signed(ppc_state, inst, a, b);
 }
 
-void Interpreter::cmpl(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_cmpl(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ppc_state.gpr[inst.RA];
   const u32 b = ppc_state.gpr[inst.RB];
-  Helper_IntCompare(ppc_state, inst, a, b);
+  interp_helper_int_compare_unsigned(ppc_state, inst, a, b);
 }
 
-void Interpreter::cntlzwx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_cntlzwx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = u32(std::countl_zero(ppc_state.gpr[inst.RS]));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::eqvx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_eqvx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ~(ppc_state.gpr[inst.RS] ^ ppc_state.gpr[inst.RB]);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::extsbx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_extsbx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = u32(s32(s8(ppc_state.gpr[inst.RS])));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::extshx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_extshx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = u32(s32(s16(ppc_state.gpr[inst.RS])));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::nandx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_nandx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ~(ppc_state.gpr[inst.RS] & ppc_state.gpr[inst.RB]);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::norx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_norx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ~(ppc_state.gpr[inst.RS] | ppc_state.gpr[inst.RB]);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::orx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_orx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] | ppc_state.gpr[inst.RB];
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::orcx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_orcx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] | (~ppc_state.gpr[inst.RB]);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::slwx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_slwx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 amount = ppc_state.gpr[inst.RB];
   ppc_state.gpr[inst.RA] = (amount & 0x20) != 0 ? 0 : ppc_state.gpr[inst.RS] << (amount & 0x1f);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::srawx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_srawx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 rb = ppc_state.gpr[inst.RB];
 
   if ((rb & 0x20) != 0)
@@ -351,35 +363,35 @@ void Interpreter::srawx(Interpreter& interpreter, UGeckoInstruction inst)
   }
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::srawix(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_srawix(interpreter_t* interpreter, UGeckoInstruction inst)
 {
   const u32 amount = inst.SH;
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const s32 rrs = s32(ppc_state.gpr[inst.RS]);
 
   ppc_state.gpr[inst.RA] = u32(rrs >> amount);
   ppc_state.SetCarry(rrs < 0 && amount > 0 && (u32(rrs) << (32 - amount)) != 0);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::srwx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_srwx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 amount = ppc_state.gpr[inst.RB];
   ppc_state.gpr[inst.RA] = (amount & 0x20) != 0 ? 0 : (ppc_state.gpr[inst.RS] >> (amount & 0x1f));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
-void Interpreter::tw(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_tw(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const s32 a = s32(ppc_state.gpr[inst.RA]);
   const s32 b = s32(ppc_state.gpr[inst.RB]);
   const u32 TO = inst.TO;
@@ -390,18 +402,18 @@ void Interpreter::tw(Interpreter& interpreter, UGeckoInstruction inst)
       ((u32(a) < u32(b)) && (TO & 0x02) != 0) || ((u32(a) > u32(b)) && (TO & 0x01) != 0))
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::Trap);
-    ppc_check_exceptions(interpreter.m_system.GetPowerPC());
-    interpreter.m_end_block = true;  // Dunno about this
+    ppc_check_exceptions(interpreter->system->GetPowerPC());
+    interpreter->end_block = true;  // Dunno about this
   }
 }
 
-void Interpreter::xorx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_xorx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] ^ ppc_state.gpr[inst.RB];
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RA]);
 }
 
 static bool HasAddOverflowed(u32 x, u32 y, u32 result)
@@ -411,9 +423,9 @@ static bool HasAddOverflowed(u32 x, u32 y, u32 result)
   return (((x ^ result) & (y ^ result)) >> 31) != 0;
 }
 
-void Interpreter::addx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_addx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ppc_state.gpr[inst.RA];
   const u32 b = ppc_state.gpr[inst.RB];
   const u32 result = a + b;
@@ -424,82 +436,83 @@ void Interpreter::addx(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.SetXER_OV(HasAddOverflowed(a, b, result));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, result);
+    interp_helper_update_cr0(ppc_state, result);
 }
 
-void Interpreter::addcx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_addcx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ppc_state.gpr[inst.RA];
   const u32 b = ppc_state.gpr[inst.RB];
   const u32 result = a + b;
 
   ppc_state.gpr[inst.RD] = result;
-  ppc_state.SetCarry(Helper_Carry(a, b));
+  ppc_state.SetCarry(interp_helper_carry(a, b));
 
   if (inst.OE)
     ppc_state.SetXER_OV(HasAddOverflowed(a, b, result));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, result);
+    interp_helper_update_cr0(ppc_state, result);
 }
 
-void Interpreter::addex(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_addex(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 carry = ppc_state.GetCarry();
   const u32 a = ppc_state.gpr[inst.RA];
   const u32 b = ppc_state.gpr[inst.RB];
   const u32 result = a + b + carry;
 
   ppc_state.gpr[inst.RD] = result;
-  ppc_state.SetCarry(Helper_Carry(a, b) || (carry != 0 && Helper_Carry(a + b, carry)));
+  ppc_state.SetCarry(interp_helper_carry(a, b) ||
+                     (carry != 0 && interp_helper_carry(a + b, carry)));
 
   if (inst.OE)
     ppc_state.SetXER_OV(HasAddOverflowed(a, b, result));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, result);
+    interp_helper_update_cr0(ppc_state, result);
 }
 
-void Interpreter::addmex(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_addmex(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 carry = ppc_state.GetCarry();
   const u32 a = ppc_state.gpr[inst.RA];
   const u32 b = 0xFFFFFFFF;
   const u32 result = a + b + carry;
 
   ppc_state.gpr[inst.RD] = result;
-  ppc_state.SetCarry(Helper_Carry(a, carry - 1));
+  ppc_state.SetCarry(interp_helper_carry(a, carry - 1));
 
   if (inst.OE)
     ppc_state.SetXER_OV(HasAddOverflowed(a, b, result));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, result);
+    interp_helper_update_cr0(ppc_state, result);
 }
 
-void Interpreter::addzex(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_addzex(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 carry = ppc_state.GetCarry();
   const u32 a = ppc_state.gpr[inst.RA];
   const u32 result = a + carry;
 
   ppc_state.gpr[inst.RD] = result;
-  ppc_state.SetCarry(Helper_Carry(a, carry));
+  ppc_state.SetCarry(interp_helper_carry(a, carry));
 
   if (inst.OE)
     ppc_state.SetXER_OV(HasAddOverflowed(a, 0, result));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, result);
+    interp_helper_update_cr0(ppc_state, result);
 }
 
-void Interpreter::divwx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_divwx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto a = s32(ppc_state.gpr[inst.RA]);
   const auto b = s32(ppc_state.gpr[inst.RB]);
   const bool overflow = b == 0 || (static_cast<u32>(a) == 0x80000000 && b == -1);
@@ -520,12 +533,12 @@ void Interpreter::divwx(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.SetXER_OV(overflow);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RD]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RD]);
 }
 
-void Interpreter::divwux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_divwux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ppc_state.gpr[inst.RA];
   const u32 b = ppc_state.gpr[inst.RB];
   const bool overflow = b == 0;
@@ -543,12 +556,12 @@ void Interpreter::divwux(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.SetXER_OV(overflow);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RD]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RD]);
 }
 
-void Interpreter::mulhwx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_mulhwx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const s64 a = static_cast<s32>(ppc_state.gpr[inst.RA]);
   const s64 b = static_cast<s32>(ppc_state.gpr[inst.RB]);
   const u32 d = static_cast<u32>((a * b) >> 32);
@@ -556,12 +569,12 @@ void Interpreter::mulhwx(Interpreter& interpreter, UGeckoInstruction inst)
   ppc_state.gpr[inst.RD] = d;
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, d);
+    interp_helper_update_cr0(ppc_state, d);
 }
 
-void Interpreter::mulhwux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_mulhwux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u64 a = ppc_state.gpr[inst.RA];
   const u64 b = ppc_state.gpr[inst.RB];
   const u32 d = static_cast<u32>((a * b) >> 32);
@@ -569,12 +582,12 @@ void Interpreter::mulhwux(Interpreter& interpreter, UGeckoInstruction inst)
   ppc_state.gpr[inst.RD] = d;
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, d);
+    interp_helper_update_cr0(ppc_state, d);
 }
 
-void Interpreter::mullwx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_mullwx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const s64 a = static_cast<s32>(ppc_state.gpr[inst.RA]);
   const s64 b = static_cast<s32>(ppc_state.gpr[inst.RB]);
   const s64 result = a * b;
@@ -585,12 +598,12 @@ void Interpreter::mullwx(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.SetXER_OV(result < -0x80000000LL || result > 0x7FFFFFFFLL);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RD]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RD]);
 }
 
-void Interpreter::negx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_negx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ppc_state.gpr[inst.RA];
 
   ppc_state.gpr[inst.RD] = (~a) + 1;
@@ -599,12 +612,12 @@ void Interpreter::negx(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.SetXER_OV(a == 0x80000000);
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, ppc_state.gpr[inst.RD]);
+    interp_helper_update_cr0(ppc_state, ppc_state.gpr[inst.RD]);
 }
 
-void Interpreter::subfx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_subfx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ~ppc_state.gpr[inst.RA];
   const u32 b = ppc_state.gpr[inst.RB];
   const u32 result = a + b + 1;
@@ -615,77 +628,77 @@ void Interpreter::subfx(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.SetXER_OV(HasAddOverflowed(a, b, result));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, result);
+    interp_helper_update_cr0(ppc_state, result);
 }
 
-void Interpreter::subfcx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_subfcx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ~ppc_state.gpr[inst.RA];
   const u32 b = ppc_state.gpr[inst.RB];
   const u32 result = a + b + 1;
 
   ppc_state.gpr[inst.RD] = result;
-  ppc_state.SetCarry(a == 0xFFFFFFFF || Helper_Carry(b, a + 1));
+  ppc_state.SetCarry(a == 0xFFFFFFFF || interp_helper_carry(b, a + 1));
 
   if (inst.OE)
     ppc_state.SetXER_OV(HasAddOverflowed(a, b, result));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, result);
+    interp_helper_update_cr0(ppc_state, result);
 }
 
-void Interpreter::subfex(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_subfex(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ~ppc_state.gpr[inst.RA];
   const u32 b = ppc_state.gpr[inst.RB];
   const u32 carry = ppc_state.GetCarry();
   const u32 result = a + b + carry;
 
   ppc_state.gpr[inst.RD] = result;
-  ppc_state.SetCarry(Helper_Carry(a, b) || Helper_Carry(a + b, carry));
+  ppc_state.SetCarry(interp_helper_carry(a, b) || interp_helper_carry(a + b, carry));
 
   if (inst.OE)
     ppc_state.SetXER_OV(HasAddOverflowed(a, b, result));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, result);
+    interp_helper_update_cr0(ppc_state, result);
 }
 
 // sub from minus one
-void Interpreter::subfmex(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_subfmex(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ~ppc_state.gpr[inst.RA];
   const u32 b = 0xFFFFFFFF;
   const u32 carry = ppc_state.GetCarry();
   const u32 result = a + b + carry;
 
   ppc_state.gpr[inst.RD] = result;
-  ppc_state.SetCarry(Helper_Carry(a, carry - 1));
+  ppc_state.SetCarry(interp_helper_carry(a, carry - 1));
 
   if (inst.OE)
     ppc_state.SetXER_OV(HasAddOverflowed(a, b, result));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, result);
+    interp_helper_update_cr0(ppc_state, result);
 }
 
 // sub from zero
-void Interpreter::subfzex(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_subfzex(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 a = ~ppc_state.gpr[inst.RA];
   const u32 carry = ppc_state.GetCarry();
   const u32 result = a + carry;
 
   ppc_state.gpr[inst.RD] = result;
-  ppc_state.SetCarry(Helper_Carry(a, carry));
+  ppc_state.SetCarry(interp_helper_carry(a, carry));
 
   if (inst.OE)
     ppc_state.SetXER_OV(HasAddOverflowed(a, 0, result));
 
   if (inst.Rc)
-    Helper_UpdateCR0(ppc_state, result);
+    interp_helper_update_cr0(ppc_state, result);
 }

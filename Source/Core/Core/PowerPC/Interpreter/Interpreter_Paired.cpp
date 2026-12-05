@@ -10,9 +10,9 @@
 #include "Core/PowerPC/PowerPC.h"
 
 // These "binary instructions" do not alter FPSCR.
-void Interpreter::ps_sel(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_sel(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
   const auto& c = ppc_state.ps[inst.FC];
@@ -24,9 +24,9 @@ void Interpreter::ps_sel(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_neg(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_neg(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& b = ppc_state.ps[inst.FB];
 
   ppc_state.ps[inst.FD].SetBoth(b.PS0AsU64() ^ (UINT64_C(1) << 63),
@@ -36,18 +36,18 @@ void Interpreter::ps_neg(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_mr(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_mr(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   ppc_state.ps[inst.FD] = ppc_state.ps[inst.FB];
 
   if (inst.Rc)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_nabs(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_nabs(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& b = ppc_state.ps[inst.FB];
 
   ppc_state.ps[inst.FD].SetBoth(b.PS0AsU64() | (UINT64_C(1) << 63),
@@ -57,9 +57,9 @@ void Interpreter::ps_nabs(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_abs(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_abs(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& b = ppc_state.ps[inst.FB];
 
   ppc_state.ps[inst.FD].SetBoth(b.PS0AsU64() & ~(UINT64_C(1) << 63),
@@ -70,9 +70,9 @@ void Interpreter::ps_abs(Interpreter& interpreter, UGeckoInstruction inst)
 }
 
 // These are just moves, double is OK.
-void Interpreter::ps_merge00(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_merge00(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
@@ -82,9 +82,9 @@ void Interpreter::ps_merge00(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_merge01(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_merge01(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
@@ -94,9 +94,9 @@ void Interpreter::ps_merge01(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_merge10(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_merge10(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
@@ -106,9 +106,9 @@ void Interpreter::ps_merge10(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_merge11(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_merge11(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
@@ -119,9 +119,9 @@ void Interpreter::ps_merge11(Interpreter& interpreter, UGeckoInstruction inst)
 }
 
 // From here on, the real deal.
-void Interpreter::ps_div(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_div(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
@@ -137,10 +137,10 @@ void Interpreter::ps_div(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_res(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_res(interpreter_t* interpreter, UGeckoInstruction inst)
 {
   // this code is based on the real hardware tests
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const double a = ppc_state.ps[inst.FB].PS0AsDouble();
   const double b = ppc_state.ps[inst.FB].PS1AsDouble();
 
@@ -166,9 +166,9 @@ void Interpreter::ps_res(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_rsqrte(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_rsqrte(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const double ps0 = ppc_state.ps[inst.FB].PS0AsDouble();
   const double ps1 = ppc_state.ps[inst.FB].PS1AsDouble();
 
@@ -200,9 +200,9 @@ void Interpreter::ps_rsqrte(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_sub(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_sub(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
@@ -218,9 +218,9 @@ void Interpreter::ps_sub(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_add(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_add(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
@@ -236,9 +236,9 @@ void Interpreter::ps_add(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_mul(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_mul(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& c = ppc_state.ps[inst.FC];
 
@@ -255,9 +255,9 @@ void Interpreter::ps_mul(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_msub(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_msub(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
   const auto& c = ppc_state.ps[inst.FC];
@@ -276,9 +276,9 @@ void Interpreter::ps_msub(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_madd(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_madd(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
   const auto& c = ppc_state.ps[inst.FC];
@@ -297,9 +297,9 @@ void Interpreter::ps_madd(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_nmsub(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_nmsub(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
   const auto& c = ppc_state.ps[inst.FC];
@@ -321,9 +321,9 @@ void Interpreter::ps_nmsub(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_nmadd(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_nmadd(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
   const auto& c = ppc_state.ps[inst.FC];
@@ -345,9 +345,9 @@ void Interpreter::ps_nmadd(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_sum0(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_sum0(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
   const auto& c = ppc_state.ps[inst.FC];
@@ -363,9 +363,9 @@ void Interpreter::ps_sum0(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_sum1(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_sum1(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
   const auto& c = ppc_state.ps[inst.FC];
@@ -381,9 +381,9 @@ void Interpreter::ps_sum1(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_muls0(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_muls0(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& c = ppc_state.ps[inst.FC];
 
@@ -398,9 +398,9 @@ void Interpreter::ps_muls0(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_muls1(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_muls1(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& c = ppc_state.ps[inst.FC];
 
@@ -415,9 +415,9 @@ void Interpreter::ps_muls1(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_madds0(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_madds0(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
   const auto& c = ppc_state.ps[inst.FC];
@@ -436,9 +436,9 @@ void Interpreter::ps_madds0(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_madds1(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_madds1(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
   const auto& c = ppc_state.ps[inst.FC];
@@ -457,38 +457,38 @@ void Interpreter::ps_madds1(Interpreter& interpreter, UGeckoInstruction inst)
     ppc_state.UpdateCR1();
 }
 
-void Interpreter::ps_cmpu0(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_cmpu0(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
-  Helper_FloatCompareUnordered(ppc_state, inst, a.PS0AsDouble(), b.PS0AsDouble());
+  interp_helper_float_compare_unordered(ppc_state, inst, a.PS0AsDouble(), b.PS0AsDouble());
 }
 
-void Interpreter::ps_cmpo0(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_cmpo0(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
-  Helper_FloatCompareOrdered(ppc_state, inst, a.PS0AsDouble(), b.PS0AsDouble());
+  interp_helper_float_compare_ordered(ppc_state, inst, a.PS0AsDouble(), b.PS0AsDouble());
 }
 
-void Interpreter::ps_cmpu1(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_cmpu1(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
-  Helper_FloatCompareUnordered(ppc_state, inst, a.PS1AsDouble(), b.PS1AsDouble());
+  interp_helper_float_compare_unordered(ppc_state, inst, a.PS1AsDouble(), b.PS1AsDouble());
 }
 
-void Interpreter::ps_cmpo1(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ps_cmpo1(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const auto& a = ppc_state.ps[inst.FA];
   const auto& b = ppc_state.ps[inst.FB];
 
-  Helper_FloatCompareOrdered(ppc_state, inst, a.PS1AsDouble(), b.PS1AsDouble());
+  interp_helper_float_compare_ordered(ppc_state, inst, a.PS1AsDouble(), b.PS1AsDouble());
 }

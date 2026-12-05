@@ -298,9 +298,9 @@ static void Helper_Dequantize(mmu_t& mmu, PowerPC::PowerPCState* ppcs, u32 addr,
   ppcs->ps[instRD].SetBoth(ps0, ps1);
 }
 
-void Interpreter::psq_l(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_psq_l(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   if (HID2(ppc_state).LSQE == 0)
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::IllegalInstruction);
@@ -308,12 +308,12 @@ void Interpreter::psq_l(Interpreter& interpreter, UGeckoInstruction inst)
   }
 
   const u32 EA = inst.RA ? (ppc_state.gpr[inst.RA] + u32(inst.SIMM_12)) : u32(inst.SIMM_12);
-  Helper_Dequantize(interpreter.m_mmu, &ppc_state, EA, inst.I, inst.RD, inst.W);
+  Helper_Dequantize((*interpreter->mmu), &ppc_state, EA, inst.I, inst.RD, inst.W);
 }
 
-void Interpreter::psq_lu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_psq_lu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   if (HID2(ppc_state).LSQE == 0)
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::IllegalInstruction);
@@ -321,7 +321,7 @@ void Interpreter::psq_lu(Interpreter& interpreter, UGeckoInstruction inst)
   }
 
   const u32 EA = ppc_state.gpr[inst.RA] + u32(inst.SIMM_12);
-  Helper_Dequantize(interpreter.m_mmu, &ppc_state, EA, inst.I, inst.RD, inst.W);
+  Helper_Dequantize((*interpreter->mmu), &ppc_state, EA, inst.I, inst.RD, inst.W);
 
   if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
   {
@@ -331,9 +331,9 @@ void Interpreter::psq_lu(Interpreter& interpreter, UGeckoInstruction inst)
   ppc_state.gpr[inst.RA] = EA;
 }
 
-void Interpreter::psq_st(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_psq_st(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   if (HID2(ppc_state).LSQE == 0)
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::IllegalInstruction);
@@ -341,12 +341,12 @@ void Interpreter::psq_st(Interpreter& interpreter, UGeckoInstruction inst)
   }
 
   const u32 EA = inst.RA ? (ppc_state.gpr[inst.RA] + u32(inst.SIMM_12)) : u32(inst.SIMM_12);
-  Helper_Quantize(interpreter.m_mmu, &ppc_state, EA, inst.I, inst.RS, inst.W);
+  Helper_Quantize((*interpreter->mmu), &ppc_state, EA, inst.I, inst.RS, inst.W);
 }
 
-void Interpreter::psq_stu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_psq_stu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   if (HID2(ppc_state).LSQE == 0)
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::IllegalInstruction);
@@ -354,7 +354,7 @@ void Interpreter::psq_stu(Interpreter& interpreter, UGeckoInstruction inst)
   }
 
   const u32 EA = ppc_state.gpr[inst.RA] + u32(inst.SIMM_12);
-  Helper_Quantize(interpreter.m_mmu, &ppc_state, EA, inst.I, inst.RS, inst.W);
+  Helper_Quantize((*interpreter->mmu), &ppc_state, EA, inst.I, inst.RS, inst.W);
 
   if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
   {
@@ -364,27 +364,27 @@ void Interpreter::psq_stu(Interpreter& interpreter, UGeckoInstruction inst)
   ppc_state.gpr[inst.RA] = EA;
 }
 
-void Interpreter::psq_lx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_psq_lx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 EA =
       inst.RA ? (ppc_state.gpr[inst.RA] + ppc_state.gpr[inst.RB]) : ppc_state.gpr[inst.RB];
-  Helper_Dequantize(interpreter.m_mmu, &ppc_state, EA, inst.Ix, inst.RD, inst.Wx);
+  Helper_Dequantize((*interpreter->mmu), &ppc_state, EA, inst.Ix, inst.RD, inst.Wx);
 }
 
-void Interpreter::psq_stx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_psq_stx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 EA =
       inst.RA ? (ppc_state.gpr[inst.RA] + ppc_state.gpr[inst.RB]) : ppc_state.gpr[inst.RB];
-  Helper_Quantize(interpreter.m_mmu, &ppc_state, EA, inst.Ix, inst.RS, inst.Wx);
+  Helper_Quantize((*interpreter->mmu), &ppc_state, EA, inst.Ix, inst.RS, inst.Wx);
 }
 
-void Interpreter::psq_lux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_psq_lux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 EA = ppc_state.gpr[inst.RA] + ppc_state.gpr[inst.RB];
-  Helper_Dequantize(interpreter.m_mmu, &ppc_state, EA, inst.Ix, inst.RD, inst.Wx);
+  Helper_Dequantize((*interpreter->mmu), &ppc_state, EA, inst.Ix, inst.RD, inst.Wx);
 
   if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
   {
@@ -394,11 +394,11 @@ void Interpreter::psq_lux(Interpreter& interpreter, UGeckoInstruction inst)
   ppc_state.gpr[inst.RA] = EA;
 }
 
-void Interpreter::psq_stux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_psq_stux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 EA = ppc_state.gpr[inst.RA] + ppc_state.gpr[inst.RB];
-  Helper_Quantize(interpreter.m_mmu, &ppc_state, EA, inst.Ix, inst.RS, inst.Wx);
+  Helper_Quantize((*interpreter->mmu), &ppc_state, EA, inst.Ix, inst.RS, inst.Wx);
 
   if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
   {

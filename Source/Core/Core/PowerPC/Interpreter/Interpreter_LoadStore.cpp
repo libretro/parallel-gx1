@@ -38,20 +38,20 @@ static u32 Helper_Get_EA_UX(const PowerPC::PowerPCState& ppcs, const UGeckoInstr
   return (ppcs.gpr[inst.RA] + ppcs.gpr[inst.RB]);
 }
 
-void Interpreter::lbz(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lbz(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  const u32 temp = mmu_read_u8(&interpreter.m_mmu, Helper_Get_EA(ppc_state, inst));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  const u32 temp = mmu_read_u8(interpreter->mmu, Helper_Get_EA(ppc_state, inst));
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
     ppc_state.gpr[inst.RD] = temp;
 }
 
-void Interpreter::lbzu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lbzu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
-  const u32 temp = mmu_read_u8(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u8(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -60,9 +60,9 @@ void Interpreter::lbzu(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lfd(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lfd(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -71,15 +71,15 @@ void Interpreter::lfd(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  const u64 temp = mmu_read_u64(&interpreter.m_mmu, address);
+  const u64 temp = mmu_read_u64(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
     ppc_state.ps[inst.FD].SetPS0(temp);
 }
 
-void Interpreter::lfdu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lfdu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -88,7 +88,7 @@ void Interpreter::lfdu(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  const u64 temp = mmu_read_u64(&interpreter.m_mmu, address);
+  const u64 temp = mmu_read_u64(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -97,9 +97,9 @@ void Interpreter::lfdu(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lfdux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lfdux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -108,7 +108,7 @@ void Interpreter::lfdux(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  const u64 temp = mmu_read_u64(&interpreter.m_mmu, address);
+  const u64 temp = mmu_read_u64(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -117,9 +117,9 @@ void Interpreter::lfdux(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lfdx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lfdx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -128,15 +128,15 @@ void Interpreter::lfdx(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  const u64 temp = mmu_read_u64(&interpreter.m_mmu, address);
+  const u64 temp = mmu_read_u64(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
     ppc_state.ps[inst.FD].SetPS0(temp);
 }
 
-void Interpreter::lfs(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lfs(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -145,7 +145,7 @@ void Interpreter::lfs(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  const u32 temp = mmu_read_u32(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u32(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -154,9 +154,9 @@ void Interpreter::lfs(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lfsu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lfsu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -165,7 +165,7 @@ void Interpreter::lfsu(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  const u32 temp = mmu_read_u32(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u32(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -175,9 +175,9 @@ void Interpreter::lfsu(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lfsux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lfsux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -186,7 +186,7 @@ void Interpreter::lfsux(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  const u32 temp = mmu_read_u32(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u32(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -196,9 +196,9 @@ void Interpreter::lfsux(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lfsx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lfsx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -207,7 +207,7 @@ void Interpreter::lfsx(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  const u32 temp = mmu_read_u32(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u32(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -216,10 +216,10 @@ void Interpreter::lfsx(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lha(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lha(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  const u32 temp = u32(s32(s16(mmu_read_u16(&interpreter.m_mmu, Helper_Get_EA(ppc_state, inst)))));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  const u32 temp = u32(s32(s16(mmu_read_u16(interpreter->mmu, Helper_Get_EA(ppc_state, inst)))));
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -227,11 +227,11 @@ void Interpreter::lha(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lhau(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lhau(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
-  const u32 temp = u32(s32(s16(mmu_read_u16(&interpreter.m_mmu, address))));
+  const u32 temp = u32(s32(s16(mmu_read_u16(interpreter->mmu, address))));
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -240,10 +240,10 @@ void Interpreter::lhau(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lhz(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lhz(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  const u32 temp = mmu_read_u16(&interpreter.m_mmu, Helper_Get_EA(ppc_state, inst));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  const u32 temp = mmu_read_u16(interpreter->mmu, Helper_Get_EA(ppc_state, inst));
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -251,11 +251,11 @@ void Interpreter::lhz(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lhzu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lhzu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
-  const u32 temp = mmu_read_u16(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u16(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -265,9 +265,9 @@ void Interpreter::lhzu(Interpreter& interpreter, UGeckoInstruction inst)
 }
 
 // FIXME: lmw should do a total rollback if a DSI occurs
-void Interpreter::lmw(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lmw(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   u32 address = Helper_Get_EA(ppc_state, inst);
 
   if ((address & 0b11) != 0 || ppc_state.msr.LE)
@@ -278,7 +278,7 @@ void Interpreter::lmw(Interpreter& interpreter, UGeckoInstruction inst)
 
   for (u32 i = inst.RD; i <= 31; i++, address += 4)
   {
-    const u32 temp_reg = mmu_read_u32(&interpreter.m_mmu, address);
+    const u32 temp_reg = mmu_read_u32(interpreter->mmu, address);
 
     if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
     {
@@ -294,9 +294,9 @@ void Interpreter::lmw(Interpreter& interpreter, UGeckoInstruction inst)
 }
 
 // FIXME: stmw should do a total rollback if a DSI occurs
-void Interpreter::stmw(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stmw(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   u32 address = Helper_Get_EA(ppc_state, inst);
 
   if ((address & 0b11) != 0 || ppc_state.msr.LE)
@@ -307,7 +307,7 @@ void Interpreter::stmw(Interpreter& interpreter, UGeckoInstruction inst)
 
   for (u32 i = inst.RS; i <= 31; i++, address += 4)
   {
-    mmu_write_u32(&interpreter.m_mmu, ppc_state.gpr[i], address);
+    mmu_write_u32(interpreter->mmu, ppc_state.gpr[i], address);
     if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
     {
       PanicAlert("DSI exception in stmw");
@@ -317,11 +317,11 @@ void Interpreter::stmw(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lwz(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lwz(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA(ppc_state, inst);
-  const u32 temp = mmu_read_u32(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u32(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -329,11 +329,11 @@ void Interpreter::lwz(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lwzu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lwzu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
-  const u32 temp = mmu_read_u32(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u32(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -342,27 +342,27 @@ void Interpreter::lwzu(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::stb(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stb(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  mmu_write_u8(&interpreter.m_mmu, ppc_state.gpr[inst.RS], Helper_Get_EA(ppc_state, inst));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  mmu_write_u8(interpreter->mmu, ppc_state.gpr[inst.RS], Helper_Get_EA(ppc_state, inst));
 }
 
-void Interpreter::stbu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stbu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
 
-  mmu_write_u8(&interpreter.m_mmu, ppc_state.gpr[inst.RS], address);
+  mmu_write_u8(interpreter->mmu, ppc_state.gpr[inst.RS], address);
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
     ppc_state.gpr[inst.RA] = address;
   }
 }
 
-void Interpreter::stfd(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stfd(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -371,12 +371,12 @@ void Interpreter::stfd(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_write_u64(&interpreter.m_mmu, ppc_state.ps[inst.FS].PS0AsU64(), address);
+  mmu_write_u64(interpreter->mmu, ppc_state.ps[inst.FS].PS0AsU64(), address);
 }
 
-void Interpreter::stfdu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stfdu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -385,16 +385,16 @@ void Interpreter::stfdu(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_write_u64(&interpreter.m_mmu, ppc_state.ps[inst.FS].PS0AsU64(), address);
+  mmu_write_u64(interpreter->mmu, ppc_state.ps[inst.FS].PS0AsU64(), address);
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
     ppc_state.gpr[inst.RA] = address;
   }
 }
 
-void Interpreter::stfs(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stfs(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -403,12 +403,12 @@ void Interpreter::stfs(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_write_u32(&interpreter.m_mmu, ConvertToSingle(ppc_state.ps[inst.FS].PS0AsU64()), address);
+  mmu_write_u32(interpreter->mmu, ConvertToSingle(ppc_state.ps[inst.FS].PS0AsU64()), address);
 }
 
-void Interpreter::stfsu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stfsu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -417,73 +417,73 @@ void Interpreter::stfsu(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_write_u32(&interpreter.m_mmu, ConvertToSingle(ppc_state.ps[inst.FS].PS0AsU64()), address);
+  mmu_write_u32(interpreter->mmu, ConvertToSingle(ppc_state.ps[inst.FS].PS0AsU64()), address);
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
     ppc_state.gpr[inst.RA] = address;
   }
 }
 
-void Interpreter::sth(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_sth(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  mmu_write_u16(&interpreter.m_mmu, ppc_state.gpr[inst.RS], Helper_Get_EA(ppc_state, inst));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  mmu_write_u16(interpreter->mmu, ppc_state.gpr[inst.RS], Helper_Get_EA(ppc_state, inst));
 }
 
-void Interpreter::sthu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_sthu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
 
-  mmu_write_u16(&interpreter.m_mmu, ppc_state.gpr[inst.RS], address);
+  mmu_write_u16(interpreter->mmu, ppc_state.gpr[inst.RS], address);
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
     ppc_state.gpr[inst.RA] = address;
   }
 }
 
-void Interpreter::stw(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stw(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  mmu_write_u32(&interpreter.m_mmu, ppc_state.gpr[inst.RS], Helper_Get_EA(ppc_state, inst));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  mmu_write_u32(interpreter->mmu, ppc_state.gpr[inst.RS], Helper_Get_EA(ppc_state, inst));
 }
 
-void Interpreter::stwu(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stwu(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_U(ppc_state, inst);
 
-  mmu_write_u32(&interpreter.m_mmu, ppc_state.gpr[inst.RS], address);
+  mmu_write_u32(interpreter->mmu, ppc_state.gpr[inst.RS], address);
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
     ppc_state.gpr[inst.RA] = address;
   }
 }
 
-void Interpreter::dcba(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_dcba(interpreter_t* interpreter, UGeckoInstruction inst)
 {
   ASSERT_MSG(POWERPC, 0, "dcba - Not implemented - not a Gekko instruction");
 }
 
-void Interpreter::dcbf(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_dcbf(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
   if (!ppc_state.m_enable_dcache)
   {
     // Invalidate the JIT cache here as a heuristic to compensate for
     // the lack of precise L1 icache emulation in the JIT. (Portable software
     // should use icbi consistently, but games aren't portable.)
-    interpreter.m_system.GetJitInterface().InvalidateICacheLine(address);
+    interpreter->system->GetJitInterface().InvalidateICacheLine(address);
     return;
   }
 
-  mmu_flush_dcache_line(&interpreter.m_mmu, address);
+  mmu_flush_dcache_line(interpreter->mmu, address);
 }
 
-void Interpreter::dcbi(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_dcbi(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   if (ppc_state.msr.PR)
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::PrivilegedInstruction);
@@ -496,44 +496,44 @@ void Interpreter::dcbi(Interpreter& interpreter, UGeckoInstruction inst)
     // Invalidate the JIT cache here as a heuristic to compensate for
     // the lack of precise L1 icache emulation in the JIT. (Portable software
     // should use icbi consistently, but games aren't portable.)
-    interpreter.m_system.GetJitInterface().InvalidateICacheLine(address);
+    interpreter->system->GetJitInterface().InvalidateICacheLine(address);
     return;
   }
 
-  mmu_invalidate_dcache_line(&interpreter.m_mmu, address);
+  mmu_invalidate_dcache_line(interpreter->mmu, address);
 }
 
-void Interpreter::dcbst(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_dcbst(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
   if (!ppc_state.m_enable_dcache)
   {
     // Invalidate the JIT cache here as a heuristic to compensate for
     // the lack of precise L1 icache emulation in the JIT. (Portable software
     // should use icbi consistently, but games aren't portable.)
-    interpreter.m_system.GetJitInterface().InvalidateICacheLine(address);
+    interpreter->system->GetJitInterface().InvalidateICacheLine(address);
     return;
   }
 
-  mmu_store_dcache_line(&interpreter.m_mmu, address);
+  mmu_store_dcache_line(interpreter->mmu, address);
 }
 
 // These instructions hint that it might be optimal to prefetch the specified cache line into the
 // data cache. But the CPU is never guaranteed to do this fetch, and in practice it's not more
 // performant to emulate it.
 
-void Interpreter::dcbt(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_dcbt(interpreter_t* interpreter, UGeckoInstruction inst)
 {
 }
 
-void Interpreter::dcbtst(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_dcbtst(interpreter_t* interpreter, UGeckoInstruction inst)
 {
 }
 
-void Interpreter::dcbz(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_dcbz(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 dcbz_addr = Helper_Get_EA_X(ppc_state, inst);
 
   if (!HID0(ppc_state).DCE)
@@ -553,12 +553,12 @@ void Interpreter::dcbz(Interpreter& interpreter, UGeckoInstruction inst)
     }
   }
 
-  mmu_clear_dcache_line(&interpreter.m_mmu, dcbz_addr & (~31));
+  mmu_clear_dcache_line(interpreter->mmu, dcbz_addr & (~31));
 }
 
-void Interpreter::dcbz_l(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_dcbz_l(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   if (!HID2(ppc_state).LCE)
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::IllegalInstruction);
@@ -573,14 +573,14 @@ void Interpreter::dcbz_l(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_clear_dcache_line(&interpreter.m_mmu, address & (~31));
+  mmu_clear_dcache_line(interpreter->mmu, address & (~31));
 }
 
 // eciwx/ecowx technically should access the specified device
 // We just do it instantly from ppc...and hey, it works! :D
-void Interpreter::eciwx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_eciwx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 EA = Helper_Get_EA_X(ppc_state, inst);
 
   if ((ppc_state.spr[SPR_EAR] & 0x80000000) == 0)
@@ -595,12 +595,12 @@ void Interpreter::eciwx(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  ppc_state.gpr[inst.RD] = mmu_read_u32(&interpreter.m_mmu, EA);
+  ppc_state.gpr[inst.RD] = mmu_read_u32(interpreter->mmu, EA);
 }
 
-void Interpreter::ecowx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_ecowx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 EA = Helper_Get_EA_X(ppc_state, inst);
 
   if ((ppc_state.spr[SPR_EAR] & 0x80000000) == 0)
@@ -615,10 +615,10 @@ void Interpreter::ecowx(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_write_u32(&interpreter.m_mmu, ppc_state.gpr[inst.RS], EA);
+  mmu_write_u32(interpreter->mmu, ppc_state.gpr[inst.RS], EA);
 }
 
-void Interpreter::eieio(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_eieio(interpreter_t* interpreter, UGeckoInstruction inst)
 {
   // Basically ensures that loads/stores before this instruction
   // have completed (in order) before executing the next op.
@@ -626,21 +626,21 @@ void Interpreter::eieio(Interpreter& interpreter, UGeckoInstruction inst)
   // But (at least in interpreter) we do everything realtime anyways.
 }
 
-void Interpreter::icbi(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_icbi(interpreter_t* interpreter, UGeckoInstruction inst)
 {
   // TODO: Raise DSI if translation fails (except for direct-store segments).
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
-  auto& memory = interpreter.m_system.GetMemory();
-  auto& jit_interface = interpreter.m_system.GetJitInterface();
+  auto& memory = interpreter->system->GetMemory();
+  auto& jit_interface = interpreter->system->GetJitInterface();
   ppc_state.iCache.Invalidate(memory, jit_interface, address);
 }
 
-void Interpreter::lbzux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lbzux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
-  const u32 temp = mmu_read_u8(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u8(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -649,10 +649,10 @@ void Interpreter::lbzux(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lbzx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lbzx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  const u32 temp = mmu_read_u8(&interpreter.m_mmu, Helper_Get_EA_X(ppc_state, inst));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  const u32 temp = mmu_read_u8(interpreter->mmu, Helper_Get_EA_X(ppc_state, inst));
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -660,11 +660,11 @@ void Interpreter::lbzx(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lhaux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lhaux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
-  const s32 temp = s32{s16(mmu_read_u16(&interpreter.m_mmu, address))};
+  const s32 temp = s32{s16(mmu_read_u16(interpreter->mmu, address))};
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -673,10 +673,10 @@ void Interpreter::lhaux(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lhax(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lhax(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  const s32 temp = s32{s16(mmu_read_u16(&interpreter.m_mmu, Helper_Get_EA_X(ppc_state, inst)))};
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  const s32 temp = s32{s16(mmu_read_u16(interpreter->mmu, Helper_Get_EA_X(ppc_state, inst)))};
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -684,11 +684,10 @@ void Interpreter::lhax(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lhbrx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lhbrx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  const u32 temp =
-      Common::swap16(mmu_read_u16(&interpreter.m_mmu, Helper_Get_EA_X(ppc_state, inst)));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  const u32 temp = Common::swap16(mmu_read_u16(interpreter->mmu, Helper_Get_EA_X(ppc_state, inst)));
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -696,11 +695,11 @@ void Interpreter::lhbrx(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lhzux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lhzux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
-  const u32 temp = mmu_read_u16(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u16(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -709,10 +708,10 @@ void Interpreter::lhzux(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lhzx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lhzx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  const u32 temp = mmu_read_u16(&interpreter.m_mmu, Helper_Get_EA_X(ppc_state, inst));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  const u32 temp = mmu_read_u16(interpreter->mmu, Helper_Get_EA_X(ppc_state, inst));
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -721,9 +720,9 @@ void Interpreter::lhzx(Interpreter& interpreter, UGeckoInstruction inst)
 }
 
 // FIXME: Should rollback if a DSI occurs
-void Interpreter::lswx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lswx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   u32 EA = Helper_Get_EA_X(ppc_state, inst);
 
   if (ppc_state.msr.LE)
@@ -741,7 +740,7 @@ void Interpreter::lswx(Interpreter& interpreter, UGeckoInstruction inst)
     if ((n & 0b11) == 0)
       ppc_state.gpr[reg] = 0;
 
-    const u32 temp_value = mmu_read_u8(&interpreter.m_mmu, EA) << (24 - offset);
+    const u32 temp_value = mmu_read_u8(interpreter->mmu, EA) << (24 - offset);
     // Not64 (Homebrew N64 Emulator for Wii) triggers the following case.
     if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
     {
@@ -754,11 +753,10 @@ void Interpreter::lswx(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lwbrx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lwbrx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  const u32 temp =
-      Common::swap32(mmu_read_u32(&interpreter.m_mmu, Helper_Get_EA_X(ppc_state, inst)));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  const u32 temp = Common::swap32(mmu_read_u32(interpreter->mmu, Helper_Get_EA_X(ppc_state, inst)));
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -766,11 +764,11 @@ void Interpreter::lwbrx(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lwzux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lwzux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
-  const u32 temp = mmu_read_u32(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u32(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -779,11 +777,11 @@ void Interpreter::lwzux(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::lwzx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lwzx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
-  const u32 temp = mmu_read_u32(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u32(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -791,27 +789,27 @@ void Interpreter::lwzx(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::stbux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stbux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
 
-  mmu_write_u8(&interpreter.m_mmu, ppc_state.gpr[inst.RS], address);
+  mmu_write_u8(interpreter->mmu, ppc_state.gpr[inst.RS], address);
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
     ppc_state.gpr[inst.RA] = address;
   }
 }
 
-void Interpreter::stbx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stbx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  mmu_write_u8(&interpreter.m_mmu, ppc_state.gpr[inst.RS], Helper_Get_EA_X(ppc_state, inst));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  mmu_write_u8(interpreter->mmu, ppc_state.gpr[inst.RS], Helper_Get_EA_X(ppc_state, inst));
 }
 
-void Interpreter::stfdux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stfdux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -820,16 +818,16 @@ void Interpreter::stfdux(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_write_u64(&interpreter.m_mmu, ppc_state.ps[inst.FS].PS0AsU64(), address);
+  mmu_write_u64(interpreter->mmu, ppc_state.ps[inst.FS].PS0AsU64(), address);
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
     ppc_state.gpr[inst.RA] = address;
   }
 }
 
-void Interpreter::stfdx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stfdx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -838,13 +836,13 @@ void Interpreter::stfdx(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_write_u64(&interpreter.m_mmu, ppc_state.ps[inst.FS].PS0AsU64(), address);
+  mmu_write_u64(interpreter->mmu, ppc_state.ps[inst.FS].PS0AsU64(), address);
 }
 
 // Stores Floating points into Integers indeXed
-void Interpreter::stfiwx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stfiwx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -853,12 +851,12 @@ void Interpreter::stfiwx(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_write_u32(&interpreter.m_mmu, ppc_state.ps[inst.FS].PS0AsU32(), address);
+  mmu_write_u32(interpreter->mmu, ppc_state.ps[inst.FS].PS0AsU32(), address);
 }
 
-void Interpreter::stfsux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stfsux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -867,16 +865,16 @@ void Interpreter::stfsux(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_write_u32(&interpreter.m_mmu, ConvertToSingle(ppc_state.ps[inst.FS].PS0AsU64()), address);
+  mmu_write_u32(interpreter->mmu, ConvertToSingle(ppc_state.ps[inst.FS].PS0AsU64()), address);
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
     ppc_state.gpr[inst.RA] = address;
   }
 }
 
-void Interpreter::stfsx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stfsx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -885,38 +883,38 @@ void Interpreter::stfsx(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  mmu_write_u32(&interpreter.m_mmu, ConvertToSingle(ppc_state.ps[inst.FS].PS0AsU64()), address);
+  mmu_write_u32(interpreter->mmu, ConvertToSingle(ppc_state.ps[inst.FS].PS0AsU64()), address);
 }
 
-void Interpreter::sthbrx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_sthbrx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  mmu_write_u16_swap(&interpreter.m_mmu, ppc_state.gpr[inst.RS], Helper_Get_EA_X(ppc_state, inst));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  mmu_write_u16_swap(interpreter->mmu, ppc_state.gpr[inst.RS], Helper_Get_EA_X(ppc_state, inst));
 }
 
-void Interpreter::sthux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_sthux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
 
-  mmu_write_u16(&interpreter.m_mmu, ppc_state.gpr[inst.RS], address);
+  mmu_write_u16(interpreter->mmu, ppc_state.gpr[inst.RS], address);
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
     ppc_state.gpr[inst.RA] = address;
   }
 }
 
-void Interpreter::sthx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_sthx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
-  mmu_write_u16(&interpreter.m_mmu, ppc_state.gpr[inst.RS], Helper_Get_EA_X(ppc_state, inst));
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
+  mmu_write_u16(interpreter->mmu, ppc_state.gpr[inst.RS], Helper_Get_EA_X(ppc_state, inst));
 }
 
 // lswi - bizarro string instruction
 // FIXME: Should rollback if a DSI occurs
-void Interpreter::lswi(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lswi(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   u32 EA = 0;
   if (inst.RA != 0)
     EA = ppc_state.gpr[inst.RA];
@@ -942,7 +940,7 @@ void Interpreter::lswi(Interpreter& interpreter, UGeckoInstruction inst)
       ppc_state.gpr[r] = 0;
     }
 
-    const u32 temp_value = mmu_read_u8(&interpreter.m_mmu, EA) << (24 - i);
+    const u32 temp_value = mmu_read_u8(interpreter->mmu, EA) << (24 - i);
     if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
     {
       PanicAlert("DSI exception in lsw.");
@@ -959,9 +957,9 @@ void Interpreter::lswi(Interpreter& interpreter, UGeckoInstruction inst)
   }
 }
 
-void Interpreter::stswi(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stswi(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   u32 EA = 0;
   if (inst.RA != 0)
     EA = ppc_state.gpr[inst.RA];
@@ -972,12 +970,12 @@ void Interpreter::stswi(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  Helper_StoreString(interpreter, EA, inst.NB == 0 ? 32 : inst.NB, inst.RS);
+  interp_helper_store_string(interpreter, EA, inst.NB == 0 ? 32 : inst.NB, inst.RS);
 }
 
-void Interpreter::stswx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stswx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 EA = Helper_Get_EA_X(ppc_state, inst);
 
   if (ppc_state.msr.LE)
@@ -986,10 +984,10 @@ void Interpreter::stswx(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  Helper_StoreString(interpreter, EA, u8(ppc_state.xer_stringctrl), inst.RS);
+  interp_helper_store_string(interpreter, EA, u8(ppc_state.xer_stringctrl), inst.RS);
 }
 
-void Interpreter::Helper_StoreString(Interpreter& interpreter, const u32 EA, u32 n, u32 r)
+void interp_helper_store_string(interpreter_t* interpreter, const u32 EA, u32 n, u32 r)
 {
   // Helper for stswi/stswx, the oddball store string instructions.
   //
@@ -999,7 +997,7 @@ void Interpreter::Helper_StoreString(Interpreter& interpreter, const u32 EA, u32
   //
   // TODO: How should DSI exceptions in the middle of the instruction be handled?
 
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
 
   const u32 misalignment_bytes = EA & 3;
   const u32 misalignment_bits = misalignment_bytes * 8;
@@ -1009,7 +1007,7 @@ void Interpreter::Helper_StoreString(Interpreter& interpreter, const u32 EA, u32
   if (misalignment_bytes != 0)
   {
     // Handle misalignment at start
-    current_value = mmu_read_u32(&interpreter.m_mmu, current_address);
+    current_value = mmu_read_u32(interpreter->mmu, current_address);
     if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
       return;
     current_value <<= misalignment_bits;
@@ -1020,7 +1018,7 @@ void Interpreter::Helper_StoreString(Interpreter& interpreter, const u32 EA, u32
   while (n >= 4)
   {
     current_value |= ppc_state.gpr[r];
-    mmu_write_u32(&interpreter.m_mmu, static_cast<u32>(current_value >> misalignment_bits),
+    mmu_write_u32(interpreter->mmu, static_cast<u32>(current_value >> misalignment_bits),
                   current_address);
     if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
       return;
@@ -1044,27 +1042,27 @@ void Interpreter::Helper_StoreString(Interpreter& interpreter, const u32 EA, u32
       current_value >>= (misalignment_bytes - n) * 8;
     }
     current_value &= 0xFFFF'FFFF'0000'0000;
-    current_value |= (mmu_read_u32(&interpreter.m_mmu, current_address) << (n * 8)) & 0xFFFF'FFFF;
+    current_value |= (mmu_read_u32(interpreter->mmu, current_address) << (n * 8)) & 0xFFFF'FFFF;
     if ((ppc_state.Exceptions & EXCEPTION_DSI) != 0)
       return;
-    mmu_write_u32(&interpreter.m_mmu, static_cast<u32>(current_value >> (n * 8)), current_address);
+    mmu_write_u32(interpreter->mmu, static_cast<u32>(current_value >> (n * 8)), current_address);
   }
 }
 
-void Interpreter::stwbrx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stwbrx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
 
-  mmu_write_u32_swap(&interpreter.m_mmu, ppc_state.gpr[inst.RS], address);
+  mmu_write_u32_swap(interpreter->mmu, ppc_state.gpr[inst.RS], address);
 }
 
 // The following two instructions are for SMP communications. On a single
 // CPU, they cannot fail unless an interrupt happens in between.
 
-void Interpreter::lwarx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_lwarx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -1073,7 +1071,7 @@ void Interpreter::lwarx(Interpreter& interpreter, UGeckoInstruction inst)
     return;
   }
 
-  const u32 temp = mmu_read_u32(&interpreter.m_mmu, address);
+  const u32 temp = mmu_read_u32(interpreter->mmu, address);
 
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
@@ -1084,9 +1082,9 @@ void Interpreter::lwarx(Interpreter& interpreter, UGeckoInstruction inst)
 }
 
 // Stores Word Conditional indeXed
-void Interpreter::stwcxd(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stwcxd(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
 
   if ((address & 0b11) != 0)
@@ -1099,7 +1097,7 @@ void Interpreter::stwcxd(Interpreter& interpreter, UGeckoInstruction inst)
   {
     if (address == ppc_state.reserve_address)
     {
-      mmu_write_u32(&interpreter.m_mmu, ppc_state.gpr[inst.RS], address);
+      mmu_write_u32(interpreter->mmu, ppc_state.gpr[inst.RS], address);
       if (!(ppc_state.Exceptions & EXCEPTION_DSI))
       {
         ppc_state.reserve = false;
@@ -1112,34 +1110,34 @@ void Interpreter::stwcxd(Interpreter& interpreter, UGeckoInstruction inst)
   ppc_state.cr.SetField(0, ppc_state.GetXER_SO());
 }
 
-void Interpreter::stwux(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stwux(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_UX(ppc_state, inst);
 
-  mmu_write_u32(&interpreter.m_mmu, ppc_state.gpr[inst.RS], address);
+  mmu_write_u32(interpreter->mmu, ppc_state.gpr[inst.RS], address);
   if (!(ppc_state.Exceptions & EXCEPTION_DSI))
   {
     ppc_state.gpr[inst.RA] = address;
   }
 }
 
-void Interpreter::stwx(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_stwx(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
 
-  mmu_write_u32(&interpreter.m_mmu, ppc_state.gpr[inst.RS], address);
+  mmu_write_u32(interpreter->mmu, ppc_state.gpr[inst.RS], address);
 }
 
-void Interpreter::sync(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_sync(interpreter_t* interpreter, UGeckoInstruction inst)
 {
   // ignored
 }
 
-void Interpreter::tlbie(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_tlbie(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   if (ppc_state.msr.PR)
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::PrivilegedInstruction);
@@ -1149,12 +1147,12 @@ void Interpreter::tlbie(Interpreter& interpreter, UGeckoInstruction inst)
   // Invalidate TLB entry
   const u32 address = ppc_state.gpr[inst.RB];
 
-  mmu_invalidate_tlb_entry(&interpreter.m_mmu, address);
+  mmu_invalidate_tlb_entry(interpreter->mmu, address);
 }
 
-void Interpreter::tlbsync(Interpreter& interpreter, UGeckoInstruction inst)
+void interp_tlbsync(interpreter_t* interpreter, UGeckoInstruction inst)
 {
-  auto& ppc_state = interpreter.m_ppc_state;
+  PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   if (ppc_state.msr.PR)
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::PrivilegedInstruction);

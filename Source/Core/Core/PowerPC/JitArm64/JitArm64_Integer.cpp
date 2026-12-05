@@ -1184,7 +1184,7 @@ void JitArm64::subfex(UGeckoInstruction inst)
     }
     }
 
-    const bool must_have_carry = Interpreter::Helper_Carry(~i, j);
+    const bool must_have_carry = interp_helper_carry(~i, j);
     const bool might_have_carry = is_all_ones;
 
     if (must_have_carry)
@@ -1324,7 +1324,7 @@ void JitArm64::subfzex(UGeckoInstruction inst)
     const u32 imm = ~gpr.GetImm(a);
     const u32 carry = js.carryFlag == CarryFlag::ConstantTrue;
     gpr.SetImmediate(d, imm + carry);
-    ComputeCarry(Interpreter::Helper_Carry(imm, carry));
+    ComputeCarry(interp_helper_carry(imm, carry));
   }
   else if (gpr.IsImm(a, 0) && js.carryFlag == CarryFlag::InHostCarry)
   {
@@ -1492,7 +1492,7 @@ void JitArm64::addex(UGeckoInstruction inst)
     }
     }
 
-    const bool must_have_carry = Interpreter::Helper_Carry(i, j);
+    const bool must_have_carry = interp_helper_carry(i, j);
     const bool might_have_carry = is_all_ones;
 
     if (must_have_carry)
