@@ -105,7 +105,14 @@ struct System::Impl
     gp_fifo_t gp;
     explicit OwnedGPFifo(System& system) { gp_fifo_construct(&gp, &system); }
   } m_gp_fifo;
-  HSP::HSPManager m_hsp;
+  struct OwnedHSP
+  {
+    hsp_t hsp = {};
+    ~OwnedHSP() { hsp_destroy(&hsp); }
+    OwnedHSP() = default;
+    OwnedHSP(const OwnedHSP&) = delete;
+    OwnedHSP& operator=(const OwnedHSP&) = delete;
+  } m_hsp;
   IOS::HLE::USB::InfinityBase m_infinity_base;
   IOS::HLE::USB::SkylanderPortal m_skylander_portal;
   IOS::WiiIPC m_wii_ipc;
@@ -238,9 +245,9 @@ gp_fifo_t& System::GetGPFifo() const
   return m_impl->m_gp_fifo.gp;
 }
 
-HSP::HSPManager& System::GetHSP() const
+hsp_t& System::GetHSP() const
 {
-  return m_impl->m_hsp;
+  return m_impl->m_hsp.hsp;
 }
 
 Interpreter& System::GetInterpreter() const

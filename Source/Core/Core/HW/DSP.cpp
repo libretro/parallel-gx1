@@ -540,10 +540,10 @@ static void dspi_do_aram_dma(dsp_interface_t* dspi)
       u8* mm_ptr = memory.GetPointerForRange(dma->mm_addr, dspi_aram_dma_count(dspi));
       if (mm_ptr != NULL)
       {
-        HSP::HSPManager& hsp = system.GetHSP();
+        hsp_t* const hsp = &system.GetHSP();
         while (dspi_aram_dma_count(dspi))
         {
-          hsp.Read(dma->ar_addr, mm_ptr);
+          hsp_read(hsp, dma->ar_addr, mm_ptr);
 
           dma->mm_addr += HSP::TRANSFER_SIZE;
           dma->ar_addr += HSP::TRANSFER_SIZE;
@@ -586,10 +586,10 @@ static void dspi_do_aram_dma(dsp_interface_t* dspi)
       u8* mm_ptr = memory.GetPointerForRange(dma->mm_addr, dspi_aram_dma_count(dspi));
       if (mm_ptr != NULL)
       {
-        HSP::HSPManager& hsp = system.GetHSP();
+        hsp_t* const hsp = &system.GetHSP();
         while (dspi_aram_dma_count(dspi))
         {
-          hsp.Write(dma->ar_addr, mm_ptr);
+          hsp_write(hsp, dma->ar_addr, mm_ptr);
 
           dma->mm_addr += HSP::TRANSFER_SIZE;
           dma->ar_addr += HSP::TRANSFER_SIZE;

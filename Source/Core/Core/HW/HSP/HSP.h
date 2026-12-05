@@ -3,35 +3,30 @@
 
 #pragma once
 
+/* The high speed port: the device on it, read and written a transfer at a time by ARAM DMA past
+ * ARAM's end. A plain struct and functions on it, as everything here is to be; the devices stay
+ * C++ (HSP_Device.h). */
+
 #include "Common/CommonTypes.h"
 #include "Core/HW/HSP/HSP_Device.h"
 
 class PointerWrap;
 
-namespace HSP
+typedef struct hsp
 {
-class HSPManager
-{
-public:
-  HSPManager();
-  HSPManager(const HSPManager& other) = delete;
-  HSPManager(HSPManager&& other) = delete;
-  HSPManager& operator=(const HSPManager& other) = delete;
-  HSPManager& operator=(HSPManager&& other) = delete;
-  ~HSPManager();
+  /* made by hsp_set_device, deleted when replaced or at shutdown */
+  HSP::IHSPDevice* device;
+} hsp_t;
 
-  void Init();
-  void Shutdown();
+/* Gone with the system, the device too */
+void hsp_destroy(hsp_t* hsp);
 
-  void Read(u32 address, u8* data);
-  void Write(u32 address, const u8* data);
+void hsp_init(hsp_t* hsp);
+void hsp_shutdown(hsp_t* hsp);
+void hsp_do_state(hsp_t* hsp, PointerWrap& p);
 
-  void DoState(PointerWrap& p);
+/* HSP::TRANSFER_SIZE bytes at @address */
+void hsp_read(hsp_t* hsp, u32 address, u8* data);
+void hsp_write(hsp_t* hsp, u32 address, const u8* data);
 
-  void SetDevice(HSPDeviceType device);
-
-private:
-  // the device on the port, made by SetDevice and deleted when replaced or at Shutdown
-  IHSPDevice* m_device = nullptr;
-};
-}  // namespace HSP
+void hsp_set_device(hsp_t* hsp, HSP::HSPDeviceType device);

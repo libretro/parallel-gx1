@@ -3,71 +3,65 @@
 
 #include "Core/HW/HSP/HSP.h"
 
-#include <memory>
-
-#include <cstdio>
+#include <stdio.h>
 
 #include "Common/ChunkFile.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/HW/HSP/HSP_Device.h"
 
-namespace HSP
+void hsp_destroy(hsp_t* hsp)
 {
-HSPManager::HSPManager() = default;
-HSPManager::~HSPManager()
-{
-  delete m_device;
+  delete hsp->device;
 }
 
-void HSPManager::Init()
+void hsp_init(hsp_t* hsp)
 {
-  SetDevice(Config::Get(Config::MAIN_HSP_DEVICE));
+  hsp_set_device(hsp, Config::Get(Config::MAIN_HSP_DEVICE));
 }
 
-void HSPManager::Shutdown()
+void hsp_shutdown(hsp_t* hsp)
 {
-  delete m_device;
-  m_device = nullptr;
+  delete hsp->device;
+  hsp->device = NULL;
 }
 
-void HSPManager::Read(u32 address, u8* data)
+void hsp_read(hsp_t* hsp, u32 address, u8* data)
 {
   DEBUG_LOG(HSP, "HSP read from 0x%08x", address);
 
-  m_device->Read(address, data);
+  hsp->device->Read(address, data);
 }
 
-void HSPManager::Write(u32 address, const u8* data)
+void hsp_write(hsp_t* hsp, u32 address, const u8* data)
 {
 #if defined(_DEBUG) || defined(DEBUGFAST)
-  char bytes[TRANSFER_SIZE * 3];
-  for (std::size_t i = 0; i < TRANSFER_SIZE; i++)
+  char bytes[HSP::TRANSFER_SIZE * 3];
+  size_t i;
+  for (i = 0; i < HSP::TRANSFER_SIZE; i++)
     snprintf(bytes + i * 3, sizeof(bytes) - i * 3, i ? " %02x" : "%02x", data[i]);
   DEBUG_LOG(HSP, "HSP write to 0x%08x: %s", address, bytes);
 #endif
 
-  m_device->Write(address, data);
+  hsp->device->Write(address, data);
 }
 
-void HSPManager::DoState(PointerWrap& p)
+void hsp_do_state(hsp_t* hsp, PointerWrap& p)
 {
-  const HSPDeviceType current_type = m_device->GetDeviceType();
-  auto state_type = current_type;
+  const HSP::HSPDeviceType current_type = hsp->device->GetDeviceType();
+  HSP::HSPDeviceType state_type = current_type;
   p.Do(state_type);
 
   // If the type doesn't match, switch to the right device type
   if (state_type != current_type)
-    SetDevice(state_type);
+    hsp_set_device(hsp, state_type);
 
-  m_device->DoState(p);
+  hsp->device->DoState(p);
 }
 
-void HSPManager::SetDevice(const HSPDeviceType device)
+void hsp_set_device(hsp_t* hsp, HSP::HSPDeviceType device)
 {
   // the new one is made before the old one goes
-  IHSPDevice* const old_device = m_device;
-  m_device = HSPDevice_Create(device);
+  HSP::IHSPDevice* const old_device = hsp->device;
+  hsp->device = HSP::HSPDevice_Create(device);
   delete old_device;
 }
-
-}  // namespace HSP

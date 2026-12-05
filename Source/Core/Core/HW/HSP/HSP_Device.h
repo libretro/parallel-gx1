@@ -26,7 +26,7 @@ public:
 
   virtual HSPDeviceType GetDeviceType() const = 0;
 
-  // Note: DSPManager::RegisterMMIO ensures addresses are 32 byte aligned.
+  // Note: dspi_register_mmio ensures addresses are 32 byte aligned.
 
   // data is TRANSFER_SIZE bytes, lent for the call
   virtual void Read(u32 address, u8* data) = 0;

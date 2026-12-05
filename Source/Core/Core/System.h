@@ -44,10 +44,7 @@ namespace IOS::HLE
 class EmulationKernel;
 class USBScanner;
 }  // namespace IOS::HLE
-namespace HSP
-{
-class HSPManager;
-}
+typedef struct hsp hsp_t;
 namespace IOS
 {
 class WiiIPC;
@@ -133,7 +130,7 @@ public:
   FifoPlayer& GetFifoPlayer() const;
   geometry_shader_manager_t& GetGeometryShaderManager() const;
   gp_fifo_t& GetGPFifo() const;
-  HSP::HSPManager& GetHSP() const;
+  hsp_t& GetHSP() const;
   Interpreter& GetInterpreter() const;
   JitInterface& GetJitInterface() const;
   IOS::HLE::USB::SkylanderPortal& GetSkylanderPortal() const;

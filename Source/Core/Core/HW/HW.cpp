@@ -40,7 +40,7 @@ void Init(Core::System& system, const Sram* override_sram)
   si_init(&system.GetSerialInterface());
   pi_init(&system.GetProcessorInterface());
   system.GetExpansionInterface().Init(override_sram);  // Needs to be initialized before Memory
-  system.GetHSP().Init();
+  hsp_init(&system.GetHSP());
   system.GetMemory().Init();
   mi_init(&system.GetMemoryInterface());
   dspi_init(&system.GetDSP(), Config::Get(Config::MAIN_DSP_HLE));
@@ -70,7 +70,7 @@ void Shutdown(Core::System& system)
   dspi_shutdown(&system.GetDSP());
   mi_init(&system.GetMemoryInterface());
   system.GetMemory().Shutdown();
-  system.GetHSP().Shutdown();
+  hsp_shutdown(&system.GetHSP());
   system.GetExpansionInterface().Shutdown();
   si_shutdown(&system.GetSerialInterface());
 
@@ -99,7 +99,7 @@ void DoState(Core::System& system, PointerWrap& p)
   p.DoMarker("ExpansionInterface");
   ai_do_state(&system.GetAudioInterface(), p);
   p.DoMarker("AudioInterface");
-  system.GetHSP().DoState(p);
+  hsp_do_state(&system.GetHSP(), p);
   p.DoMarker("HSP");
 
   if (system.IsWii())
