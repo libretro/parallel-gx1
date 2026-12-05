@@ -244,7 +244,14 @@ struct System::Impl
     OwnedInterpreter(const OwnedInterpreter&) = delete;
     OwnedInterpreter& operator=(const OwnedInterpreter&) = delete;
   } m_interpreter;
-  JitInterface m_jit_interface;
+  struct OwnedJitInterface
+  {
+    jit_interface_t jiti;
+    explicit OwnedJitInterface(System& system) { jiti_construct(&jiti, &system); }
+    ~OwnedJitInterface() { jiti_destroy(&jiti); }
+    OwnedJitInterface(const OwnedJitInterface&) = delete;
+    OwnedJitInterface& operator=(const OwnedJitInterface&) = delete;
+  } m_jit_interface;
   VideoCommon::CustomResourceManager m_custom_resource_manager;
   FifoPlayer m_fifo_player;
 };
@@ -349,9 +356,9 @@ interpreter_t* System::GetInterpreter() const
   return &m_impl->m_interpreter.interpreter;
 }
 
-JitInterface& System::GetJitInterface() const
+jit_interface_t* System::GetJitInterface() const
 {
-  return m_impl->m_jit_interface;
+  return &m_impl->m_jit_interface.jiti;
 }
 
 sky_portal_t* System::GetSkylanderPortal() const

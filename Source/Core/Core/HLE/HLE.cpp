@@ -125,7 +125,7 @@ void Patch(Core::System& system, u32 addr, std::string_view func_name)
 {
   auto& ppc_state = system.GetPPCState();
   auto& memory = system.GetMemory();
-  auto& jit_interface = system.GetJitInterface();
+  jit_interface_t* const jit_interface = system.GetJitInterface();
   for (u32 i = 1; i < ARRAY_SIZE(os_patches); ++i)
   {
     if (os_patches[i].name == func_name)
@@ -169,7 +169,7 @@ void PatchFunctions(Core::System& system)
   power_pc_t* const power_pc = system.GetPowerPC();
   auto& ppc_state = power_pc->ppc_state;
   auto& memory = system.GetMemory();
-  auto& jit_interface = system.GetJitInterface();
+  jit_interface_t* const jit_interface = system.GetJitInterface();
   auto& ppc_symbol_db = power_pc->symbol_db;
 
   // Remove all hooks that aren't fixed address hooks
@@ -299,7 +299,7 @@ u32 UnPatch(Core::System& system, std::string_view patch_name)
   power_pc_t* const power_pc = system.GetPowerPC();
   auto& ppc_state = power_pc->ppc_state;
   auto& memory = system.GetMemory();
-  auto& jit_interface = system.GetJitInterface();
+  jit_interface_t* const jit_interface = system.GetJitInterface();
 
   if (patch->flags == HookFlag::Fixed)
   {

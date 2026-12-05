@@ -781,7 +781,7 @@ void Jit64::WriteExternalExceptionExit()
 void Jit64::Run()
 {
   ProtectStack();
-  m_system.GetJitInterface().UpdateMembase();
+  jiti_update_membase(m_system.GetJitInterface());
 
   CompiledCode pExecAddr = (CompiledCode)asm_routines.enter_code;
   pExecAddr();
@@ -792,7 +792,7 @@ void Jit64::Run()
 void Jit64::SingleStep()
 {
   ProtectStack();
-  m_system.GetJitInterface().UpdateMembase();
+  jiti_update_membase(m_system.GetJitInterface());
 
   CompiledCode pExecAddr = (CompiledCode)asm_routines.enter_code;
   pExecAddr();
@@ -836,7 +836,7 @@ void Jit64::Jit(u32 em_address, bool clear_cache_and_retry_on_failure)
     m_ppc_state.npc = nextPC;
     m_ppc_state.Exceptions |= EXCEPTION_ISI;
     ppc_check_exceptions(m_system.GetPowerPC());
-    m_system.GetJitInterface().UpdateMembase();
+    jiti_update_membase(m_system.GetJitInterface());
     WARN_LOG(POWERPC, "ISI exception at %#010x", nextPC);
     return;
   }
@@ -954,8 +954,8 @@ bool Jit64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
       const u8* target = GetCodePtr();
       MOV(32, PPCSTATE(pc), Imm32(js.blockStart));
       ABI_PushRegistersAndAdjustStack({}, 0);
-      ABI_CallFunctionPC(JitInterface::CompileExceptionCheckFromJIT, &m_system.GetJitInterface(),
-                         static_cast<u32>(JitInterface::ExceptionType::PairedQuantize));
+      ABI_CallFunctionPC(jiti_compile_exception_check, m_system.GetJitInterface(),
+                         static_cast<u32>(JITI_EXCEPTION_PAIRED_QUANTIZE));
       ABI_PopRegistersAndAdjustStack({}, 0);
       JMP(asm_routines.dispatcher_no_check);
       SwitchToNearCode();
@@ -1287,8 +1287,8 @@ void Jit64::IntializeSpeculativeConstants()
         target = GetCodePtr();
         MOV(32, PPCSTATE(pc), Imm32(js.blockStart));
         ABI_PushRegistersAndAdjustStack({}, 0);
-        ABI_CallFunctionPC(JitInterface::CompileExceptionCheckFromJIT, &m_system.GetJitInterface(),
-                           static_cast<u32>(JitInterface::ExceptionType::SpeculativeConstants));
+        ABI_CallFunctionPC(jiti_compile_exception_check, m_system.GetJitInterface(),
+                           static_cast<u32>(JITI_EXCEPTION_SPECULATIVE_CONSTANTS));
         ABI_PopRegistersAndAdjustStack({}, 0);
         JMP(asm_routines.dispatcher_no_check);
         SwitchToNearCode();

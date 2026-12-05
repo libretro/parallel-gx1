@@ -9,7 +9,7 @@
 
 typedef struct geometry_shader_manager geometry_shader_manager_t;
 typedef struct interpreter interpreter_t;
-class JitInterface;
+typedef struct jit_interface jit_interface_t;
 typedef struct pixel_shader_manager pixel_shader_manager_t;
 typedef struct sram sram_t;
 typedef struct vertex_shader_manager vertex_shader_manager_t;
@@ -108,7 +108,7 @@ public:
   gp_fifo_t& GetGPFifo() const;
   hsp_t& GetHSP() const;
   interpreter_t* GetInterpreter() const;
-  JitInterface& GetJitInterface() const;
+  jit_interface_t* GetJitInterface() const;
   sky_portal_t* GetSkylanderPortal() const;
   infinity_base_t* GetInfinityBase() const;
   wii_ipc_t& GetWiiIPC() const;

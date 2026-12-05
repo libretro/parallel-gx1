@@ -264,7 +264,7 @@ void ppc_do_state(power_pc_t* ppc, PointerWrap& p)
   // SystemTimers::DecrementerSet();
   // SystemTimers::TimeBaseSet();
 
-  ppc->system->GetJitInterface().DoState(p);
+  jiti_do_state(ppc->system->GetJitInterface(), p);
 }
 
 static void ppc_reset_registers(power_pc_t* ppc)
@@ -344,12 +344,12 @@ static void ppc_initialize_cpu_core(power_pc_t* ppc, CPUCore cpu_core)
     break;
 
   default:
-    ppc->cpu_core_base = ppc->system->GetJitInterface().InitJitCore(cpu_core);
+    ppc->cpu_core_base = jiti_init_core(ppc->system->GetJitInterface(), cpu_core);
     if (!ppc->cpu_core_base)  // Handle Situations where JIT core isn't available
     {
       WARN_LOG(POWERPC, "CPU core %d not available. Falling back to default.",
                static_cast<int>(cpu_core));
-      ppc->cpu_core_base = ppc->system->GetJitInterface().InitJitCore(DefaultCPUCore());
+      ppc->cpu_core_base = jiti_init_core(ppc->system->GetJitInterface(), DefaultCPUCore());
     }
     break;
   }
@@ -424,7 +424,7 @@ void ppc_shutdown(power_pc_t* ppc)
 {
   CPUThreadConfigCallback::RemoveConfigChangedCallback(ppc->registered_config_callback_id);
   ppc_inject_external_cpu_core(ppc, nullptr);
-  ppc->system->GetJitInterface().Shutdown();
+  jiti_shutdown(ppc->system->GetJitInterface());
   interp_shutdown(ppc->system->GetInterpreter());
   ppc->cpu_core_base = nullptr;
 }
@@ -446,7 +446,7 @@ static void ppc_apply_mode(power_pc_t* ppc)
 
   case CoreMode::JIT:  // Switching from interpreter to JIT.
     // Don't really need to do much. It'll work, the cache will refill itself.
-    ppc->cpu_core_base = ppc->system->GetJitInterface().GetCore();
+    ppc->cpu_core_base = jiti_core(ppc->system->GetJitInterface());
     if (!ppc->cpu_core_base)  // Has a chance to not get a working JIT core if one isn't active on
                               // host
       ppc->cpu_core_base = &interpreter->base;
@@ -688,5 +688,5 @@ void ppc_msr_updated(power_pc_t* ppc)
   if (ppc->ppc_state.msr.DR && ppc->ppc_state.pagetable_update_pending)
     mmu_page_table_updated(&ppc->system->GetMMU());
 
-  ppc->system->GetJitInterface().UpdateMembase();
+  jiti_update_membase(ppc->system->GetJitInterface());
 }

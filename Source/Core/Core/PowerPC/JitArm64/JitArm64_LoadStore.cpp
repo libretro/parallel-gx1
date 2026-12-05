@@ -840,13 +840,12 @@ void JitArm64::dcbx(UGeckoInstruction inst)
   // For efficiency, effective_addr and loop_counter are already in W1 and W2 respectively
   if (make_loop)
   {
-    ABI_CallFunction(&JitInterface::InvalidateICacheLinesFromJIT, &m_system.GetJitInterface(),
-                     effective_addr, loop_counter);
+    ABI_CallFunction(&jiti_invalidate_icache_lines, m_system.GetJitInterface(), effective_addr,
+                     loop_counter);
   }
   else
   {
-    ABI_CallFunction(&JitInterface::InvalidateICacheLineFromJIT, &m_system.GetJitInterface(),
-                     effective_addr);
+    ABI_CallFunction(&jiti_invalidate_icache_line, m_system.GetJitInterface(), effective_addr);
   }
 
   m_float_emit.ABI_PopRegisters(fprs_to_push, EncodeRegTo64(WA));

@@ -213,7 +213,7 @@ void mmu_do_state(mmu_t* mmu, PointerWrap& p, bool sr_changed)
   // than we had when the savestate was created, which could be a problem for TAS determinism.
   if (p.IsReadMode())
   {
-    if (!mmu->system->GetJitInterface().WantsPageTableMappings())
+    if (!jiti_wants_page_table_mappings(mmu->system->GetJitInterface()))
     {
       // Clear page table mappings if we have any.
       mmu_do_page_table(p, &mmu->page_table);
@@ -1358,7 +1358,7 @@ static void mmu_reload_page_table(mmu_t* mmu)
   mmu->page_table.size = 0;
   mmu->temp_page_table = old_table;
 
-  if (mmu->system->GetJitInterface().WantsPageTableMappings())
+  if (jiti_wants_page_table_mappings(mmu->system->GetJitInterface()))
     mmu_page_table_updated_from(mmu, mmu->temp_page_table.data, mmu->temp_page_table.size);
   else
     mem_remove_all_page_table_mappings(mmu->memory);
@@ -1367,9 +1367,9 @@ static void mmu_reload_page_table(mmu_t* mmu)
 void mmu_page_table_updated(mmu_t* mmu)
 {
   mmu->ppc_state->pagetable_update_pending = false;
-  mmu->system->GetJitInterface().RestoreFastmemAccesses();
+  jiti_restore_fastmem_accesses(mmu->system->GetJitInterface());
 
-  if (!mmu->system->GetJitInterface().WantsPageTableMappings())
+  if (!jiti_wants_page_table_mappings(mmu->system->GetJitInterface()))
   {
     // If the JIT has no use for page table mappings, setting them up would be a waste of time.
     mmu_clear_page_table(mmu);
@@ -2070,7 +2070,7 @@ void mmu_dbat_updated(mmu_t* mmu, bool flush)
 
   // IsOptimizable*Address and dcbz depends on the BAT mapping, so we need a flush here.
   if (flush)
-    mmu->system->GetJitInterface().ClearSafe();
+    jiti_clear_safe(mmu->system->GetJitInterface());
 }
 
 void mmu_ibat_updated(mmu_t* mmu, bool flush)
@@ -2087,7 +2087,7 @@ void mmu_ibat_updated(mmu_t* mmu, bool flush)
     mmu_update_fake_mmu_bat(mmu, mmu->ibat_table, 0x70000000);
   }
   if (flush)
-    mmu->system->GetJitInterface().ClearSafe();
+    jiti_clear_safe(mmu->system->GetJitInterface());
 }
 
 // Translate effective address using BAT or PAT.  Returns 0 if the address cannot be translated.

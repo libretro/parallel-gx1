@@ -80,10 +80,10 @@ void Cache::Reset()
   memset(modified, 0, sizeof(modified));
 }
 
-void InstructionCache::Reset(JitInterface& jit_interface)
+void InstructionCache::Reset(jit_interface_t* jit_interface)
 {
   Cache::Reset();
-  jit_interface.SuspendAll();
+  jiti_suspend_all(jit_interface);
 }
 
 Cache::~Cache()
@@ -400,7 +400,8 @@ u32 InstructionCache::PeekInstruction(memory_manager_t& memory,
   return Common::swap32(value);
 }
 
-void InstructionCache::Invalidate(memory_manager_t& memory, JitInterface& jit_interface, u32 addr)
+void InstructionCache::Invalidate(memory_manager_t& memory, jit_interface_t* jit_interface,
+                                  u32 addr)
 {
   // Per the 750cl manual, section 3.4.1.5 Instruction Cache Enabling/Disabling (page 137)
   // and section 3.4.2.6 Instruction Cache Block Invalidate (icbi) (page 140), the icbi
@@ -425,7 +426,7 @@ void InstructionCache::Invalidate(memory_manager_t& memory, JitInterface& jit_in
   modified[set] = 0;
 
   // Also tell the JIT that the corresponding address has been invalidated
-  jit_interface.InvalidateICacheLine(addr);
+  jiti_invalidate_icache_line(jit_interface, addr);
 }
 
 void InstructionCache::RefreshConfig()

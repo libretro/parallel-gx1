@@ -360,13 +360,12 @@ void Jit64::dcbx(UGeckoInstruction inst)
   ABI_PushRegistersAndAdjustStack(registersInUse, 0);
   if (make_loop)
   {
-    ABI_CallFunctionPRR(JitInterface::InvalidateICacheLinesFromJIT, &m_system.GetJitInterface(),
-                        effective_address, loop_counter);
+    ABI_CallFunctionPRR(jiti_invalidate_icache_lines, m_system.GetJitInterface(), effective_address,
+                        loop_counter);
   }
   else
   {
-    ABI_CallFunctionPR(JitInterface::InvalidateICacheLineFromJIT, &m_system.GetJitInterface(),
-                       effective_address);
+    ABI_CallFunctionPR(jiti_invalidate_icache_line, m_system.GetJitInterface(), effective_address);
   }
   ABI_PopRegistersAndAdjustStack(registersInUse, 0);
   asm_routines.ResetStack(*this);

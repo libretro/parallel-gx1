@@ -97,7 +97,7 @@ static void gp_fifo_check_gather_pipe(gp_fifo_t* gp)
   {
     gp_fifo_update_gather_pipe(gp);
     /* where slow FIFO writes are, for the JIT to check after them */
-    gp->system->GetJitInterface().CompileExceptionCheck(JitInterface::ExceptionType::FIFOWrite);
+    jiti_compile_exception_check(gp->system->GetJitInterface(), JITI_EXCEPTION_FIFO_WRITE);
   }
 }
 

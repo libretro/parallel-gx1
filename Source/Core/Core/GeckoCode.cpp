@@ -222,7 +222,7 @@ static Installation InstallCodeHandlerLocked()
   // Invalidate the icache and any asm codes
   auto& ppc_state = Core::System::GetInstance().GetPPCState();
   auto& memory = Core::System::GetInstance().GetMemory();
-  auto& jit_interface = Core::System::GetInstance().GetJitInterface();
+  jit_interface_t* const jit_interface = Core::System::GetInstance().GetJitInterface();
   for (u32 j = 0; j < (INSTALLER_END_ADDRESS - INSTALLER_BASE_ADDRESS); j += 32)
   {
     ppc_state.iCache.Invalidate(memory, jit_interface, INSTALLER_BASE_ADDRESS + j);

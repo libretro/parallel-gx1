@@ -63,7 +63,7 @@ static LONG NTAPI Handler(PEXCEPTION_POINTERS pPtrs)
     uintptr_t fault_address = (uintptr_t)pPtrs->ExceptionRecord->ExceptionInformation[1];
     SContext* ctx = pPtrs->ContextRecord;
 
-    if (Core::System::GetInstance().GetJitInterface().HandleFault(fault_address, ctx))
+    if (jiti_handle_fault(Core::System::GetInstance().GetJitInterface(), fault_address, ctx))
     {
       return EXCEPTION_CONTINUE_EXECUTION;
     }
@@ -75,7 +75,7 @@ static LONG NTAPI Handler(PEXCEPTION_POINTERS pPtrs)
   }
 
   case EXCEPTION_STACK_OVERFLOW:
-    if (Core::System::GetInstance().GetJitInterface().HandleStackFault())
+    if (jiti_handle_stack_fault(Core::System::GetInstance().GetJitInterface()))
       return EXCEPTION_CONTINUE_EXECUTION;
     else
       return EXCEPTION_CONTINUE_SEARCH;
@@ -195,8 +195,8 @@ static void ExceptionThread(void* data)
 
     thread_state64_t* state = (thread_state64_t*)msg_in.old_state;
 
-    bool ok =
-        Core::System::GetInstance().GetJitInterface().HandleFault((uintptr_t)msg_in.code[1], state);
+    bool ok = jiti_handle_fault(Core::System::GetInstance().GetJitInterface(),
+                                (uintptr_t)msg_in.code[1], state);
 
     // Set up the reply.
     msg_out.Head.msgh_bits = MACH_MSGH_BITS(MACH_MSGH_BITS_REMOTE(msg_in.Head.msgh_bits), 0);
@@ -295,7 +295,7 @@ static void sigsegv_handler(int sig, siginfo_t* info, void* raw_context)
 #else
   SContext* const ctx = &context->uc_mcontext;
 #endif
-  if (Core::System::GetInstance().GetJitInterface().HandleFault(bad_address, ctx))
+  if (jiti_handle_fault(Core::System::GetInstance().GetJitInterface(), bad_address, ctx))
     return;
 
   // If JIT didn't handle the signal, restore the original handler and invoke it.

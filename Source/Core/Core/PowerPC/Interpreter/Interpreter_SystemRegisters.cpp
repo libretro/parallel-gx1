@@ -360,7 +360,7 @@ void interp_mtspr(interpreter_t* interpreter, UGeckoInstruction inst)
       INFO_LOG(POWERPC, "Flush Instruction Cache! ICE=%u", HID0(ppc_state).ICE.Value());
       // this is rather slow
       // most games do it only once during initialization
-      auto& jit_interface = interpreter->system->GetJitInterface();
+      jit_interface_t* const jit_interface = interpreter->system->GetJitInterface();
       ppc_state.iCache.Reset(jit_interface);
     }
   }

@@ -35,7 +35,7 @@ void GeckoCodeHandlerICacheFlush()
 {
   auto& system = Core::System::GetInstance();
   auto& ppc_state = system.GetPPCState();
-  auto& jit_interface = system.GetJitInterface();
+  jit_interface_t* const jit_interface = system.GetJitInterface();
 
   // Work around the codehandler not properly invalidating the icache, but
   // only the first few frames.

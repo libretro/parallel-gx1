@@ -26,16 +26,20 @@
 #include "Core/PowerPC/JitArm64/Jit.h"
 #endif
 
-JitInterface::JitInterface(Core::System& system) : m_system(system)
+static void jiti_destroy_jit(jit_interface_t* jiti);
+
+void jiti_construct(jit_interface_t* jiti, Core::System* system)
 {
+  jiti->jit = nullptr;
+  jiti->system = system;
 }
 
-JitInterface::~JitInterface()
+void jiti_destroy(jit_interface_t* jiti)
 {
-  DestroyJit();
+  jiti_destroy_jit(jiti);
 }
 
-void JitInterface::DoState(PointerWrap& p)
+void jiti_do_state(jit_interface_t* jiti, PointerWrap& p)
 {
   /* A loaded state may hold other code: the blocks are suspended, not thrown away, and each is
    * taken back where a fetch of its code gives what it was made from, the fetches made as a
@@ -43,90 +47,90 @@ void JitInterface::DoState(PointerWrap& p)
    * compiled from the state, and nothing of what was compiled before it shows. A frontend that
    * runs ahead or rolls back loads a state a frame old every frame, and nearly all of the
    * code is the same. */
-  if (m_jit && p.IsReadMode())
-    m_jit->GetBlockCache()->SuspendAll(true);
+  if (jiti->jit && p.IsReadMode())
+    jiti->jit->GetBlockCache()->SuspendAll(true);
 }
 
-cpu_core_t* JitInterface::InitJitCore(PowerPC::CPUCore core)
+cpu_core_t* jiti_init_core(jit_interface_t* jiti, PowerPC::CPUCore core)
 {
-  DestroyJit();
+  jiti_destroy_jit(jiti);
   switch (core)
   {
 #ifdef _M_X86_64
   case PowerPC::CPUCore::JIT64:
-    m_jit = new Jit64(m_system);
+    jiti->jit = new Jit64(*jiti->system);
     break;
 #endif
 #ifdef _M_ARM_64
   case PowerPC::CPUCore::JITARM64:
-    m_jit = new JitArm64(m_system);
+    jiti->jit = new JitArm64(*jiti->system);
     break;
 #endif
   case PowerPC::CPUCore::CachedInterpreter:
-    m_jit = new CachedInterpreter(m_system);
+    jiti->jit = new CachedInterpreter(*jiti->system);
     break;
 
   default:
     // Under this case the caller overrides the CPU core to the default and logs that
     // it performed the override.
-    DestroyJit();
+    jiti_destroy_jit(jiti);
     return nullptr;
   }
-  cpu_core_init(m_jit);
-  return m_jit;
+  cpu_core_init(jiti->jit);
+  return jiti->jit;
 }
 
-cpu_core_t* JitInterface::GetCore() const
+cpu_core_t* jiti_core(const jit_interface_t* jiti)
 {
-  return m_jit;
+  return jiti->jit;
 }
 
 /* Destroyed as the JIT it is */
-void JitInterface::DestroyJit()
+static void jiti_destroy_jit(jit_interface_t* jiti)
 {
-  switch (m_jit ? m_jit->kind : CPU_CORE_INTERPRETER)
+  switch (jiti->jit ? jiti->jit->kind : CPU_CORE_INTERPRETER)
   {
 #ifdef _M_X86_64
   case CPU_CORE_JIT64:
-    delete static_cast<Jit64*>(m_jit);
+    delete static_cast<Jit64*>(jiti->jit);
     break;
 #endif
 #ifdef _M_ARM_64
   case CPU_CORE_JITARM64:
-    delete static_cast<JitArm64*>(m_jit);
+    delete static_cast<JitArm64*>(jiti->jit);
     break;
 #endif
   case CPU_CORE_CACHED_INTERPRETER:
-    delete static_cast<CachedInterpreter*>(m_jit);
+    delete static_cast<CachedInterpreter*>(jiti->jit);
     break;
   default:
     break;
   }
-  m_jit = nullptr;
+  jiti->jit = nullptr;
 }
 
 #ifndef _ARCH_32
-bool JitInterface::WantsPageTableMappings() const
+bool jiti_wants_page_table_mappings(const jit_interface_t* jiti)
 {
-  if (!m_jit)
+  if (!jiti->jit)
     return false;
 
-  return m_jit->WantsPageTableMappings();
+  return jiti->jit->WantsPageTableMappings();
 }
 #endif
 
-void JitInterface::UpdateMembase()
+void jiti_update_membase(jit_interface_t* jiti)
 {
-  if (!m_jit)
+  if (!jiti->jit)
     return;
 
-  auto& ppc_state = m_system.GetPPCState();
-  auto& memory = m_system.GetMemory();
+  auto& ppc_state = jiti->system->GetPPCState();
+  auto& memory = jiti->system->GetMemory();
 #ifdef _M_ARM_64
   // JitArm64 is currently using the no fastmem arena code path even when only fastmem is off.
-  const bool fastmem_arena = m_jit->jo.fastmem;
+  const bool fastmem_arena = jiti->jit->jo.fastmem;
 #else
-  const bool fastmem_arena = m_jit->jo.fastmem_arena;
+  const bool fastmem_arena = jiti->jit->jo.fastmem_arena;
 #endif
   if (ppc_state.msr.DR)
   {
@@ -138,69 +142,69 @@ void JitInterface::UpdateMembase()
   }
 }
 
-bool JitInterface::HandleFault(uintptr_t access_address, SContext* ctx)
+bool jiti_handle_fault(jit_interface_t* jiti, uintptr_t access_address, SContext* ctx)
 {
   // Prevent nullptr dereference on a crash with no JIT present
-  if (!m_jit)
+  if (!jiti->jit)
   {
     return false;
   }
 
-  return m_jit->HandleFault(access_address, ctx);
+  return jiti->jit->HandleFault(access_address, ctx);
 }
 
-void JitInterface::RestoreFastmemAccesses()
+void jiti_restore_fastmem_accesses(jit_interface_t* jiti)
 {
-  if (m_jit)
-    m_jit->RestoreFastmemAccesses();
+  if (jiti->jit)
+    jiti->jit->RestoreFastmemAccesses();
 }
 
-bool JitInterface::HandleStackFault()
+bool jiti_handle_stack_fault(jit_interface_t* jiti)
 {
-  if (!m_jit)
+  if (!jiti->jit)
   {
     return false;
   }
 
-  return m_jit->HandleStackFault();
+  return jiti->jit->HandleStackFault();
 }
 
-void JitInterface::ClearCache()
+void jiti_clear_cache(jit_interface_t* jiti)
 {
-  if (m_jit)
-    cpu_core_clear_cache(m_jit);
+  if (jiti->jit)
+    cpu_core_clear_cache(jiti->jit);
 }
 
-void JitInterface::ClearSafe()
+void jiti_clear_safe(jit_interface_t* jiti)
 {
-  if (m_jit)
-    m_jit->GetBlockCache()->Clear();
+  if (jiti->jit)
+    jiti->jit->GetBlockCache()->Clear();
 }
 
-void JitInterface::SuspendAll()
+void jiti_suspend_all(jit_interface_t* jiti)
 {
   /* As on a loaded state: each block is taken back where the fetches of its code give what it
    * was made from, made as a compile would make them. The game is the one that ran before, so
    * what profiling found of its code stays, and a compile makes what it made before the
    * flush. A game can flush its instruction cache frame after frame, with the code the same
    * each time. */
-  if (m_jit)
-    m_jit->GetBlockCache()->SuspendAll(false);
+  if (jiti->jit)
+    jiti->jit->GetBlockCache()->SuspendAll(false);
 }
 
-void JitInterface::InvalidateICache(u32 address, u32 size, bool forced)
+void jiti_invalidate_icache(jit_interface_t* jiti, u32 address, u32 size, bool forced)
 {
-  if (m_jit)
-    m_jit->GetBlockCache()->InvalidateICache(address, size, forced);
+  if (jiti->jit)
+    jiti->jit->GetBlockCache()->InvalidateICache(address, size, forced);
 }
 
-void JitInterface::InvalidateICacheLine(u32 address)
+void jiti_invalidate_icache_line(jit_interface_t* jiti, u32 address)
 {
-  if (m_jit)
-    m_jit->GetBlockCache()->InvalidateICacheLine(address);
+  if (jiti->jit)
+    jiti->jit->GetBlockCache()->InvalidateICacheLine(address);
 }
 
-void JitInterface::InvalidateICacheLines(u32 address, u32 count)
+void jiti_invalidate_icache_lines(jit_interface_t* jiti, u32 address, u32 count)
 {
   // This corresponds to a PPC code loop that:
   // - calls some form of dcb* instruction on 'address'
@@ -209,47 +213,37 @@ void JitInterface::InvalidateICacheLines(u32 address, u32 count)
   // - jumps back to the dcb* instruction if 'count' != 0
   // with an extra optimization for the case of a single cache line invalidation
   if (count == 1)
-    InvalidateICacheLine(address);
+    jiti_invalidate_icache_line(jiti, address);
   else if (count == 0 || count >= static_cast<u32>(0x1'0000'0000 / 32))
-    InvalidateICache(address & ~0x1f, 0xffffffff, false);
+    jiti_invalidate_icache(jiti, address & ~0x1f, 0xffffffff, false);
   else
-    InvalidateICache(address & ~0x1f, 32 * count, false);
+    jiti_invalidate_icache(jiti, address & ~0x1f, 32 * count, false);
 }
 
-void JitInterface::InvalidateICacheLineFromJIT(JitInterface& jit_interface, u32 address)
+void jiti_compile_exception_check(jit_interface_t* jiti, enum jiti_exception_type type)
 {
-  jit_interface.InvalidateICacheLine(address);
-}
-
-void JitInterface::InvalidateICacheLinesFromJIT(JitInterface& jit_interface, u32 address, u32 count)
-{
-  jit_interface.InvalidateICacheLines(address, count);
-}
-
-void JitInterface::CompileExceptionCheck(ExceptionType type)
-{
-  if (!m_jit)
+  if (!jiti->jit)
     return;
 
   address_set_t* exception_addresses = nullptr;
 
   switch (type)
   {
-  case ExceptionType::FIFOWrite:
-    exception_addresses = &m_jit->js.fifoWriteAddresses;
+  case JITI_EXCEPTION_FIFO_WRITE:
+    exception_addresses = &jiti->jit->js.fifoWriteAddresses;
     break;
-  case ExceptionType::PairedQuantize:
-    exception_addresses = &m_jit->js.pairedQuantizeAddresses;
+  case JITI_EXCEPTION_PAIRED_QUANTIZE:
+    exception_addresses = &jiti->jit->js.pairedQuantizeAddresses;
     break;
-  case ExceptionType::SpeculativeConstants:
-    exception_addresses = &m_jit->js.noSpeculativeConstantsAddresses;
+  case JITI_EXCEPTION_SPECULATIVE_CONSTANTS:
+    exception_addresses = &jiti->jit->js.noSpeculativeConstantsAddresses;
     break;
   }
 
-  auto& ppc_state = m_system.GetPPCState();
+  auto& ppc_state = jiti->system->GetPPCState();
   if (ppc_state.pc != 0 && !address_set_contains(exception_addresses, ppc_state.pc))
   {
-    if (type == ExceptionType::FIFOWrite)
+    if (type == JITI_EXCEPTION_FIFO_WRITE)
     {
       ASSERT(Core::IsCPUThread());
 
@@ -263,20 +257,15 @@ void JitInterface::CompileExceptionCheck(ExceptionType type)
 
     // Invalidate the JIT block so that it gets recompiled with the external exception check
     // included.
-    m_jit->GetBlockCache()->InvalidateICache(ppc_state.pc, 4, true);
+    jiti->jit->GetBlockCache()->InvalidateICache(ppc_state.pc, 4, true);
   }
 }
 
-void JitInterface::CompileExceptionCheckFromJIT(JitInterface& jit_interface, ExceptionType type)
+void jiti_shutdown(jit_interface_t* jiti)
 {
-  jit_interface.CompileExceptionCheck(type);
-}
-
-void JitInterface::Shutdown()
-{
-  if (m_jit)
+  if (jiti->jit)
   {
-    cpu_core_shutdown(m_jit);
-    DestroyJit();
+    cpu_core_shutdown(jiti->jit);
+    jiti_destroy_jit(jiti);
   }
 }

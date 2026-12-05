@@ -6,7 +6,7 @@
 #include "Common/CommonTypes.h"
 #include "Common/Config/Config.h"
 
-class JitInterface;
+typedef struct jit_interface jit_interface_t;
 typedef struct memory_manager memory_manager_t;
 class PointerWrap;
 namespace PowerPC
@@ -85,9 +85,9 @@ struct InstructionCache : public Cache
   // What ReadInstruction would give, with the cache left as it is
   u32 PeekInstruction(memory_manager_t& memory, const PowerPC::PowerPCState& ppc_state,
                       u32 addr) const;
-  void Invalidate(memory_manager_t& memory, JitInterface& jit_interface, u32 addr);
+  void Invalidate(memory_manager_t& memory, jit_interface_t* jit_interface, u32 addr);
   void Init(memory_manager_t& memory);
-  void Reset(JitInterface& jit_interface);
+  void Reset(jit_interface_t* jit_interface);
   void RefreshConfig();
 };
 }  // namespace PowerPC

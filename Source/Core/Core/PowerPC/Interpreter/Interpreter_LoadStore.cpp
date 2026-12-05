@@ -474,7 +474,7 @@ void interp_dcbf(interpreter_t* interpreter, UGeckoInstruction inst)
     // Invalidate the JIT cache here as a heuristic to compensate for
     // the lack of precise L1 icache emulation in the JIT. (Portable software
     // should use icbi consistently, but games aren't portable.)
-    interpreter->system->GetJitInterface().InvalidateICacheLine(address);
+    jiti_invalidate_icache_line(interpreter->system->GetJitInterface(), address);
     return;
   }
 
@@ -496,7 +496,7 @@ void interp_dcbi(interpreter_t* interpreter, UGeckoInstruction inst)
     // Invalidate the JIT cache here as a heuristic to compensate for
     // the lack of precise L1 icache emulation in the JIT. (Portable software
     // should use icbi consistently, but games aren't portable.)
-    interpreter->system->GetJitInterface().InvalidateICacheLine(address);
+    jiti_invalidate_icache_line(interpreter->system->GetJitInterface(), address);
     return;
   }
 
@@ -512,7 +512,7 @@ void interp_dcbst(interpreter_t* interpreter, UGeckoInstruction inst)
     // Invalidate the JIT cache here as a heuristic to compensate for
     // the lack of precise L1 icache emulation in the JIT. (Portable software
     // should use icbi consistently, but games aren't portable.)
-    interpreter->system->GetJitInterface().InvalidateICacheLine(address);
+    jiti_invalidate_icache_line(interpreter->system->GetJitInterface(), address);
     return;
   }
 
@@ -632,7 +632,7 @@ void interp_icbi(interpreter_t* interpreter, UGeckoInstruction inst)
   PowerPC::PowerPCState& ppc_state = *interpreter->ppc_state;
   const u32 address = Helper_Get_EA_X(ppc_state, inst);
   auto& memory = interpreter->system->GetMemory();
-  auto& jit_interface = interpreter->system->GetJitInterface();
+  jit_interface_t* const jit_interface = interpreter->system->GetJitInterface();
   ppc_state.iCache.Invalidate(memory, jit_interface, address);
 }
 

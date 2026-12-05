@@ -401,8 +401,8 @@ void JitArm64::IntializeSpeculativeConstants()
         fail = GetCodePtr();
         MOVI2R(DISPATCHER_PC, js.blockStart);
         STR(IndexType::Unsigned, DISPATCHER_PC, PPC_REG, PPCSTATE_OFF(pc));
-        ABI_CallFunction(&JitInterface::CompileExceptionCheckFromJIT, &m_system.GetJitInterface(),
-                         static_cast<u32>(JitInterface::ExceptionType::SpeculativeConstants));
+        ABI_CallFunction(&jiti_compile_exception_check, m_system.GetJitInterface(),
+                         static_cast<u32>(JITI_EXCEPTION_SPECULATIVE_CONSTANTS));
         B(dispatcher_no_check);
         SwitchToNearCode();
       }
@@ -918,7 +918,7 @@ void JitArm64::DumpCode(const u8* start, const u8* end)
 void JitArm64::Run()
 {
   ProtectStack();
-  m_system.GetJitInterface().UpdateMembase();
+  jiti_update_membase(m_system.GetJitInterface());
 
   CompiledCode pExecAddr = (CompiledCode)enter_code;
   pExecAddr();
@@ -929,7 +929,7 @@ void JitArm64::Run()
 void JitArm64::SingleStep()
 {
   ProtectStack();
-  m_system.GetJitInterface().UpdateMembase();
+  jiti_update_membase(m_system.GetJitInterface());
 
   CompiledCode pExecAddr = (CompiledCode)enter_code;
   pExecAddr();
@@ -971,7 +971,7 @@ void JitArm64::Jit(u32 em_address, bool clear_cache_and_retry_on_failure)
     m_ppc_state.npc = nextPC;
     m_ppc_state.Exceptions |= EXCEPTION_ISI;
     ppc_check_exceptions(m_system.GetPowerPC());
-    m_system.GetJitInterface().UpdateMembase();
+    jiti_update_membase(m_system.GetJitInterface());
     WARN_LOG(POWERPC, "ISI exception at %#010x", nextPC);
     return;
   }
@@ -1107,8 +1107,8 @@ bool JitArm64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
       SetJumpTarget(fail);
       MOVI2R(DISPATCHER_PC, js.blockStart);
       STR(IndexType::Unsigned, DISPATCHER_PC, PPC_REG, PPCSTATE_OFF(pc));
-      ABI_CallFunction(&JitInterface::CompileExceptionCheckFromJIT, &m_system.GetJitInterface(),
-                       static_cast<u32>(JitInterface::ExceptionType::PairedQuantize));
+      ABI_CallFunction(&jiti_compile_exception_check, m_system.GetJitInterface(),
+                       static_cast<u32>(JITI_EXCEPTION_PAIRED_QUANTIZE));
       B(dispatcher_no_check);
       SwitchToNearCode();
       SetJumpTarget(no_fail);
