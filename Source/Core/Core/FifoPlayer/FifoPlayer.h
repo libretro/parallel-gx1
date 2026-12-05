@@ -15,9 +15,6 @@
 #include "VideoCommon/CPMemory.h"
 #include "VideoCommon/OpcodeDecoding.h"
 
-class FifoDataFile;
-struct MemoryUpdate;
-
 namespace Core
 {
 class System;
@@ -99,7 +96,7 @@ typedef struct fifo_player
 
   Config::ConfigChangedCallbackID config_changed_callback_id;
 
-  FifoDataFile* file;  // owned
+  fifo_data_file_t* file;  // owned
 
   analyzed_frame_info_t* frame_info;  // one per frame of file
   u32 frame_info_count;
@@ -116,6 +113,9 @@ void fifop_close(fifo_player_t* fp);
 cpu_core_t* fifop_cpu_core(fifo_player_t* fp);
 
 bool fifop_is_running_with_fake_vi_updates(const fifo_player_t* fp);
+
+/* Tells why a log did not load, for emulated RAM of mem1_size and mem2_size */
+void fifop_alert_load_error(const fdf_status_t* status, u32 mem1_size, u32 mem2_size);
 
 /* The CPU core's calls */
 void fifop_core_init(fifo_player_t* fp);

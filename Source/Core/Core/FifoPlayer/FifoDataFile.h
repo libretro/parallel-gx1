@@ -1,115 +1,116 @@
-// Copyright 2011 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2011 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef CORE_FIFOPLAYER_FIFO_DATA_FILE_H
+#define CORE_FIFOPLAYER_FIFO_DATA_FILE_H
 
-#include <memory>
-#include <string>
+#include <stddef.h>
+#include <stdint.h>
 
-#include "Common/CommonTypes.h"
-#include "Core/ConfigManager.h"
-#include "VideoCommon/XFMemory.h"
+#include <boolean.h>
 
-/* The data of frames and memory updates is lent from the file's block, which the
- * FifoDataFile keeps: nothing is copied out of it to play. */
-struct MemoryUpdate
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define FDF_BP_MEM_SIZE 256
+#define FDF_CP_MEM_SIZE 256
+#define FDF_XF_MEM_SIZE 4096
+#define FDF_XF_REGS_SIZE 88
+#define FDF_TEX_MEM_SIZE (1024 * 1024)
+
+/* A FIFO log (.dff). The data of its frames and memory updates is lent from the file, read
+ * whole and kept: nothing is copied out of it to play. */
+
+enum fdf_memory_update_type
 {
-  enum class Type : u8
-  {
-    TextureMap = 0x01,
-    XFData = 0x02,
-    VertexStream = 0x04,
-    TMEM = 0x08,
-  };
-
-  u32 fifoPosition;
-  u32 address;
-  const u8* data;
-  u32 dataSize;
-  Type type;
+   FDF_UPDATE_TEXTURE_MAP   = 0x01,
+   FDF_UPDATE_XF_DATA       = 0x02,
+   FDF_UPDATE_VERTEX_STREAM = 0x04,
+   FDF_UPDATE_TMEM          = 0x08
 };
 
-struct FifoFrameInfo
+typedef struct fdf_memory_update
 {
-  const u8* fifoData;
-  u32 fifoDataSize;
+   uint32_t fifo_position;
+   uint32_t address;
+   const uint8_t *data;
+   uint32_t data_size;
+   uint8_t type; /* enum fdf_memory_update_type */
+} fdf_memory_update_t;
 
-  u32 fifoStart;
-  u32 fifoEnd;
+typedef struct fdf_frame
+{
+   const uint8_t *fifo_data;
+   uint32_t fifo_data_size;
+   uint32_t fifo_start;
+   uint32_t fifo_end;
+   /* sorted by fifo_position */
+   const fdf_memory_update_t *memory_updates;
+   uint32_t num_memory_updates;
+} fdf_frame_t;
 
-  // Must be sorted by fifoPosition
-  const MemoryUpdate* memoryUpdates;
-  u32 numMemoryUpdates;
+typedef struct fifo_data_file
+{
+   uint32_t bp_mem[FDF_BP_MEM_SIZE];
+   uint32_t cp_mem[FDF_CP_MEM_SIZE];
+   uint32_t xf_mem[FDF_XF_MEM_SIZE];
+   uint32_t xf_regs[FDF_XF_REGS_SIZE];
+   /* the RAM sizes it was made with */
+   uint32_t mem1_size;
+   uint32_t mem2_size;
+   char game_id[9]; /* NUL-terminated; the default ID where the log has none */
+
+   uint32_t flags;
+   uint32_t version;
+
+   /* the whole file, read once: what the frames and the texture memory lend */
+   uint8_t *file;
+   const uint8_t *tex_mem; /* FDF_TEX_MEM_SIZE octets at most, tex_mem_size of them */
+   uint32_t tex_mem_size;
+   /* the frames, then every frame's memory updates, in one block */
+   fdf_frame_t *frames;
+   uint32_t num_frames;
+} fifo_data_file_t;
+
+enum fdf_error
+{
+   FDF_OK = 0,
+   FDF_ERROR_OPEN,
+   FDF_ERROR_EMPTY,
+   FDF_ERROR_READ,         /* short, out of bounds, or out of memory */
+   FDF_ERROR_MAGIC,        /* got the file's magic, expected FDF_FILE_ID */
+   FDF_ERROR_VERSION,      /* got the file's minimum loader version, expected the player's */
+   FDF_ERROR_MEMORY_SIZE   /* the file's RAM sizes are not the emulated ones */
 };
 
-struct RFILE;
-
-class FifoDataFile
+/* Why a load failed, and the values that tell it */
+typedef struct fdf_status
 {
-public:
-  enum
-  {
-    BP_MEM_SIZE = 256,
-    CP_MEM_SIZE = 256,
-    XF_MEM_SIZE = 4096,
-    XF_REGS_SIZE = 88,
-    TEX_MEM_SIZE = 1024 * 1024,
-  };
-  static_assert((XF_MEM_SIZE + XF_REGS_SIZE) * sizeof(u32) == sizeof(XFMemory));
+   enum fdf_error error;
+   uint32_t got;
+   uint32_t expected;
+   /* FDF_ERROR_MEMORY_SIZE: the RAM sizes the log was made with */
+   uint32_t mem1_size;
+   uint32_t mem2_size;
+} fdf_status_t;
 
-  FifoDataFile();
-  ~FifoDataFile();
+#define FDF_FILE_ID 0x0d01f1f0
+#define FDF_VERSION_NUMBER 6
 
-  FifoDataFile(const FifoDataFile&) = delete;
-  FifoDataFile& operator=(const FifoDataFile&) = delete;
+/* The log's header alone: its flags, version, game ID and RAM sizes; NULL on failure. */
+fifo_data_file_t *fdf_load_header(const char *path, fdf_status_t *status);
+/* The whole log, for RAM of mem1_size and mem2_size; NULL on failure. */
+fifo_data_file_t *fdf_load(const char *path, uint32_t mem1_size, uint32_t mem2_size,
+      fdf_status_t *status);
+/* NULL is let be */
+void fdf_free(fifo_data_file_t *file);
 
-  bool GetIsWii() const;
-  bool HasBrokenEFBCopies() const;
-  static bool ShouldGenerateFakeVIUpdates();
+bool fdf_is_wii(const fifo_data_file_t *file);
+bool fdf_has_broken_efb_copies(const fifo_data_file_t *file);
 
-  u32* GetBPMem() { return m_BPMem; }
-  u32* GetCPMem() { return m_CPMem; }
-  u32* GetXFMem() { return m_XFMem; }
-  u32* GetXFRegs() { return m_XFRegs; }
-  /* the file's texture memory, lent: TEX_MEM_SIZE bytes at most, GetTexMemSize of them */
-  const u8* GetTexMem() const { return m_tex_mem; }
-  u32 GetTexMemSize() const { return m_tex_mem_size; }
-  u32 GetRamSizeReal() { return m_ram_size_real; }
-  u32 GetExRamSizeReal() { return m_exram_size_real; }
-  const std::string& GetGameId() const { return m_game_id; }
+#ifdef __cplusplus
+}
+#endif
 
-  const FifoFrameInfo& GetFrame(u32 frame) const { return m_frames[frame]; }
-  u32 GetFrameCount() const { return m_num_frames; }
-
-  // Freed with delete
-  static FifoDataFile* Load(const char* filename, bool flagsOnly);
-
-private:
-  enum
-  {
-    FLAG_IS_WII = 1
-  };
-
-  bool GetFlag(u32 flag) const;
-  static FifoDataFile* LoadFrom(RFILE* file, bool flagsOnly);
-
-  u32 m_BPMem[BP_MEM_SIZE]{};
-  u32 m_CPMem[CP_MEM_SIZE]{};
-  u32 m_XFMem[XF_MEM_SIZE]{};
-  u32 m_XFRegs[XF_REGS_SIZE]{};
-  u32 m_ram_size_real = 0;
-  u32 m_exram_size_real = 0;
-
-  std::string m_game_id = std::string{DEFAULT_GAME_ID};
-
-  u32 m_Flags = 0;
-  u32 m_Version = 0;
-
-  /* the whole file, read once: what the frames and the texture memory lend */
-  u8* m_file = nullptr;
-  const u8* m_tex_mem = nullptr;
-  u32 m_tex_mem_size = 0;
-  /* the frames, then every frame's memory updates, in one block */
-  FifoFrameInfo* m_frames = nullptr;
-  u32 m_num_frames = 0;
-};
+#endif

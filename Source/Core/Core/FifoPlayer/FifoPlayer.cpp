@@ -31,6 +31,7 @@
 #include "VideoCommon/OpcodeDecoding.h"
 #include "VideoCommon/VertexLoaderBase.h"
 #include "VideoCommon/VideoCommon.h"
+#include "VideoCommon/XFMemory.h"
 
 // We need to include TextureDecoder.h for the texMem array.
 // TODO: Move texMem somewhere else so this isn't an issue.
@@ -122,7 +123,7 @@ static u32 AnalyzeCommand(fifo_playback_analyzer_t* analyzer, const u8* data, u3
 }
 
 /* frame_info holds one zeroed entry per frame of file */
-static void AnalyzeFrames(FifoDataFile* file, analyzed_frame_info_t* frame_info)
+static void AnalyzeFrames(fifo_data_file_t* file, analyzed_frame_info_t* frame_info)
 {
   fifo_playback_analyzer_t analyzer;
   u32 frame_no;
@@ -131,20 +132,20 @@ static void AnalyzeFrames(FifoDataFile* file, analyzed_frame_info_t* frame_info)
   analyzer.end_of_primitives = false;
   analyzer.efb_copy = false;
   analyzer.was_primitive = false;
-  new (&analyzer.cpmem) CPState(file->GetCPMem());
+  new (&analyzer.cpmem) CPState(file->cp_mem);
 
-  for (frame_no = 0; frame_no < file->GetFrameCount(); frame_no++)
+  for (frame_no = 0; frame_no < file->num_frames; frame_no++)
   {
-    const FifoFrameInfo& frame = file->GetFrame(frame_no);
+    const fdf_frame_t& frame = file->frames[frame_no];
     analyzed_frame_info_t* const analyzed = &frame_info[frame_no];
     u32 offset = 0;
     u32 part_start = 0;
     CPState cpmem;
 
-    while (offset < frame.fifoDataSize)
+    while (offset < frame.fifo_data_size)
     {
       const u32 cmd_size =
-          AnalyzeCommand(&analyzer, &frame.fifoData[offset], frame.fifoDataSize - offset);
+          AnalyzeCommand(&analyzer, &frame.fifo_data[offset], frame.fifo_data_size - offset);
 
       if (analyzer.start_of_primitives)
       {
@@ -173,22 +174,57 @@ static void AnalyzeFrames(FifoDataFile* file, analyzed_frame_info_t* frame_info)
     }
 
     /* a frame ends with an EFB copy, which brought part_start to its end */
-    ASSERT(part_start == frame.fifoDataSize);
-    ASSERT(offset == frame.fifoDataSize);
+    ASSERT(part_start == frame.fifo_data_size);
+    ASSERT(offset == frame.fifo_data_size);
   }
 }
 
+static_assert((FDF_XF_MEM_SIZE + FDF_XF_REGS_SIZE) * sizeof(u32) == sizeof(XFMemory),
+              "a FIFO log's XF memory and registers are the XFMemory");
+
 bool IsPlayingBackFifologWithBrokenEFBCopies = false;
+
+void fifop_alert_load_error(const fdf_status_t* status, u32 mem1_size, u32 mem2_size)
+{
+  switch (status->error)
+  {
+  case FDF_ERROR_EMPTY:
+    CriticalAlert("DFF file size is 0; corrupt/incomplete file?");
+    break;
+  case FDF_ERROR_READ:
+    CriticalAlert("Failed to read DFF file.");
+    break;
+  case FDF_ERROR_MAGIC:
+    CriticalAlert("DFF file magic number is incorrect: got %08x, expected %08x", status->got,
+                  status->expected);
+    break;
+  case FDF_ERROR_VERSION:
+    CriticalAlert(
+        "The DFF's minimum loader version (%u) exceeds the version of this FIFO Player (%u)",
+        status->got, status->expected);
+    break;
+  case FDF_ERROR_MEMORY_SIZE:
+    CriticalAlert("Emulated memory size mismatch!\n"
+                  "Current: MEM1 %08X (%u MiB), MEM2 %08X (%u MiB)\n"
+                  "DFF: MEM1 %08X (%u MiB), MEM2 %08X (%u MiB)",
+                  mem1_size, mem1_size / 0x100000, mem2_size, mem2_size / 0x100000,
+                  status->mem1_size, status->mem1_size / 0x100000, status->mem2_size,
+                  status->mem2_size / 0x100000);
+    break;
+  default:
+    break;
+  }
+}
 
 static void fifop_free_frame_info(fifo_player_t* fp);
 static cpu_state_t fifop_advance_frame(fifo_player_t* fp);
 static void fifop_refresh_config(fifo_player_t* fp);
-static void fifop_write_frame(fifo_player_t* fp, const FifoFrameInfo& frame,
+static void fifop_write_frame(fifo_player_t* fp, const fdf_frame_t& frame,
                               const analyzed_frame_info_t& info);
 static void fifop_write_frame_part(fifo_player_t* fp, const FramePart& part, u32* next_mem_update,
-                                   const FifoFrameInfo& frame);
+                                   const fdf_frame_t& frame);
 static void fifop_write_all_memory_updates(fifo_player_t* fp);
-static void fifop_write_memory(fifo_player_t* fp, const MemoryUpdate& memUpdate);
+static void fifop_write_memory(fifo_player_t* fp, const fdf_memory_update_t& memUpdate);
 static void fifop_write_fifo(fifo_player_t* fp, const u8* data, u32 start, u32 end);
 static void fifop_setup_fifo(fifo_player_t* fp);
 static void fifop_clear_efb(fifo_player_t* fp);
@@ -233,7 +269,7 @@ void fifop_construct(fifo_player_t* fp, Core::System* system)
 void fifop_destroy(fifo_player_t* fp)
 {
   Config::RemoveConfigChangedCallback(fp->config_changed_callback_id);
-  delete fp->file;
+  fdf_free(fp->file);
   fifop_free_frame_info(fp);
 }
 
@@ -250,24 +286,30 @@ bool fifop_open(fifo_player_t* fp, const char* filename)
 {
   fifop_close(fp);
 
-  fp->file = FifoDataFile::Load(filename, false);
+  {
+    auto& memory = fp->system->GetMemory();
+    fdf_status_t status;
+    fp->file = fdf_load(filename, memory.ram_size_real, memory.exram_size_real, &status);
+    if (!fp->file)
+      fifop_alert_load_error(&status, memory.ram_size_real, memory.exram_size_real);
+  }
 
   if (fp->file)
   {
     fifop_free_frame_info(fp);
-    const u32 frame_count = fp->file->GetFrameCount();
+    const u32 frame_count = fp->file->num_frames;
     fp->frame_info = static_cast<analyzed_frame_info_t*>(
         std::calloc(frame_count ? frame_count : 1, sizeof(analyzed_frame_info_t)));
     if (!fp->frame_info)
     {
-      delete fp->file;
+      fdf_free(fp->file);
       fp->file = nullptr;
       return false;
     }
     fp->frame_info_count = frame_count;
     AnalyzeFrames(fp->file, fp->frame_info);
 
-    fp->frame_range_end = fp->file->GetFrameCount() - 1;
+    fp->frame_range_end = fp->file->num_frames - 1;
   }
 
   return (fp->file != nullptr);
@@ -275,7 +317,7 @@ bool fifop_open(fifo_player_t* fp, const char* filename)
 
 void fifop_close(fifo_player_t* fp)
 {
-  delete fp->file;
+  fdf_free(fp->file);
   fp->file = nullptr;
 
   fp->frame_range_start = 0;
@@ -284,7 +326,7 @@ void fifop_close(fifo_player_t* fp)
 
 void fifop_core_init(fifo_player_t* fp)
 {
-  IsPlayingBackFifologWithBrokenEFBCopies = fp->file->HasBrokenEFBCopies();
+  IsPlayingBackFifologWithBrokenEFBCopies = fdf_has_broken_efb_copies(fp->file);
   // Without this call, we deadlock in initialization in dual core, as the FIFO is disabled and
   // thus fifop_clear_efb(fp)'s call to fifop_wait_for_gpu_inactive(fp) never returns
   cpu_set_stepping(&fp->system->GetCPU(), false);
@@ -351,7 +393,7 @@ static cpu_state_t fifop_advance_frame(fifo_player_t* fp)
   if (fp->early_memory_updates && fp->current_frame == fp->frame_range_start)
     fifop_write_all_memory_updates(fp);
 
-  fifop_write_frame(fp, fp->file->GetFrame(fp->current_frame), fp->frame_info[fp->current_frame]);
+  fifop_write_frame(fp, fp->file->frames[fp->current_frame], fp->frame_info[fp->current_frame]);
 
   ++fp->current_frame;
   return CPU_STATE_RUNNING;
@@ -359,7 +401,7 @@ static cpu_state_t fifop_advance_frame(fifo_player_t* fp)
 
 cpu_core_t* fifop_cpu_core(fifo_player_t* fp)
 {
-  if (!fp->file || fp->file->GetFrameCount() == 0)
+  if (!fp->file || fp->file->num_frames == 0)
     return nullptr;
 
   return &fp->base;
@@ -373,15 +415,15 @@ static void fifop_refresh_config(fifo_player_t* fp)
 
 bool fifop_is_running_with_fake_vi_updates(const fifo_player_t* fp)
 {
-  if (!fp->file || fp->file->GetFrameCount() == 0)
+  if (!fp->file || fp->file->num_frames == 0)
   {
     return false;
   }
 
-  return fp->file->ShouldGenerateFakeVIUpdates();
+  return true;
 }
 
-static void fifop_write_frame(fifo_player_t* fp, const FifoFrameInfo& frame,
+static void fifop_write_frame(fifo_player_t* fp, const fdf_frame_t& frame,
                               const analyzed_frame_info_t& info)
 {
   // Core timing information
@@ -390,7 +432,7 @@ static void fifop_write_frame(fifo_player_t* fp, const FifoFrameInfo& frame,
                          vi_target_refresh_rate_denominator(vi) /
                          vi_target_refresh_rate_numerator(vi);
   fp->elapsed_cycles = 0;
-  fp->frame_fifo_size = frame.fifoDataSize;
+  fp->frame_fifo_size = frame.fifo_data_size;
 
   u32 memory_update = 0;
   u32 object_num = 0;
@@ -398,7 +440,7 @@ static void fifop_write_frame(fifo_player_t* fp, const FifoFrameInfo& frame,
   // Skip all memory updates if early memory updates are enabled, as we already wrote them
   if (fp->early_memory_updates)
   {
-    memory_update = frame.numMemoryUpdates;
+    memory_update = frame.num_memory_updates;
   }
 
   for (size_t p = 0; p < info.part_count; p++)
@@ -427,23 +469,23 @@ static void fifop_write_frame(fifo_player_t* fp, const FifoFrameInfo& frame,
 }
 
 static void fifop_write_frame_part(fifo_player_t* fp, const FramePart& part, u32* next_mem_update,
-                                   const FifoFrameInfo& frame)
+                                   const fdf_frame_t& frame)
 {
-  const u8* const data = frame.fifoData;
+  const u8* const data = frame.fifo_data;
 
   u32 data_start = part.m_start;
   const u32 data_end = part.m_end;
 
-  while (*next_mem_update < frame.numMemoryUpdates && data_start < data_end)
+  while (*next_mem_update < frame.num_memory_updates && data_start < data_end)
   {
-    const MemoryUpdate& memUpdate = frame.memoryUpdates[*next_mem_update];
+    const fdf_memory_update_t& memUpdate = frame.memory_updates[*next_mem_update];
 
-    if (memUpdate.fifoPosition < data_end)
+    if (memUpdate.fifo_position < data_end)
     {
-      if (data_start < memUpdate.fifoPosition)
+      if (data_start < memUpdate.fifo_position)
       {
-        fifop_write_fifo(fp, data, data_start, memUpdate.fifoPosition);
-        data_start = memUpdate.fifoPosition;
+        fifop_write_fifo(fp, data, data_start, memUpdate.fifo_position);
+        data_start = memUpdate.fifo_position;
       }
 
       fifop_write_memory(fp, memUpdate);
@@ -465,15 +507,15 @@ static void fifop_write_all_memory_updates(fifo_player_t* fp)
 {
   ASSERT(fp->file);
 
-  for (u32 frameNum = 0; frameNum < fp->file->GetFrameCount(); ++frameNum)
+  for (u32 frameNum = 0; frameNum < fp->file->num_frames; ++frameNum)
   {
-    const FifoFrameInfo& frame = fp->file->GetFrame(frameNum);
-    for (u32 i = 0; i < frame.numMemoryUpdates; ++i)
-      fifop_write_memory(fp, frame.memoryUpdates[i]);
+    const fdf_frame_t& frame = fp->file->frames[frameNum];
+    for (u32 i = 0; i < frame.num_memory_updates; ++i)
+      fifop_write_memory(fp, frame.memory_updates[i]);
   }
 }
 
-static void fifop_write_memory(fifo_player_t* fp, const MemoryUpdate& memUpdate)
+static void fifop_write_memory(fifo_player_t* fp, const fdf_memory_update_t& memUpdate)
 {
   auto& memory = fp->system->GetMemory();
   u8* mem = nullptr;
@@ -483,7 +525,7 @@ static void fifop_write_memory(fifo_player_t* fp, const MemoryUpdate& memUpdate)
   else
     mem = &memory.ram[memUpdate.address & memory.ram_mask];
 
-  std::memcpy(mem, memUpdate.data, memUpdate.dataSize);
+  std::memcpy(mem, memUpdate.data, memUpdate.data_size);
 }
 
 static void fifop_write_fifo(fifo_player_t* fp, const u8* data, u32 start, u32 end)
@@ -530,16 +572,16 @@ static void fifop_setup_fifo(fifo_player_t* fp)
   fifop_write_cp(fp, CP_CTRL_REGISTER, 0);   // disable read, BP, interrupts
   fifop_write_cp(fp, CP_CLEAR_REGISTER, 7);  // clear overflow, underflow, metrics
 
-  const FifoFrameInfo& frame = fp->file->GetFrame(fp->current_frame);
+  const fdf_frame_t& frame = fp->file->frames[fp->current_frame];
 
   // Set fifo bounds
-  fifop_write_cp(fp, CP_FIFO_BASE_LO, frame.fifoStart);
-  fifop_write_cp(fp, CP_FIFO_BASE_HI, frame.fifoStart >> 16);
-  fifop_write_cp(fp, CP_FIFO_END_LO, frame.fifoEnd);
-  fifop_write_cp(fp, CP_FIFO_END_HI, frame.fifoEnd >> 16);
+  fifop_write_cp(fp, CP_FIFO_BASE_LO, frame.fifo_start);
+  fifop_write_cp(fp, CP_FIFO_BASE_HI, frame.fifo_start >> 16);
+  fifop_write_cp(fp, CP_FIFO_END_LO, frame.fifo_end);
+  fifop_write_cp(fp, CP_FIFO_END_HI, frame.fifo_end >> 16);
 
   // Set watermarks, high at 75%, low at 0%
-  u32 hi_watermark = (frame.fifoEnd - frame.fifoStart) * 3 / 4;
+  u32 hi_watermark = (frame.fifo_end - frame.fifo_start) * 3 / 4;
   fifop_write_cp(fp, CP_FIFO_HI_WATERMARK_LO, hi_watermark);
   fifop_write_cp(fp, CP_FIFO_HI_WATERMARK_HI, hi_watermark >> 16);
   fifop_write_cp(fp, CP_FIFO_LO_WATERMARK_LO, 0);
@@ -548,19 +590,19 @@ static void fifop_setup_fifo(fifo_player_t* fp)
   // Set R/W pointers to fifo start
   fifop_write_cp(fp, CP_FIFO_RW_DISTANCE_LO, 0);
   fifop_write_cp(fp, CP_FIFO_RW_DISTANCE_HI, 0);
-  fifop_write_cp(fp, CP_FIFO_WRITE_POINTER_LO, frame.fifoStart);
-  fifop_write_cp(fp, CP_FIFO_WRITE_POINTER_HI, frame.fifoStart >> 16);
-  fifop_write_cp(fp, CP_FIFO_READ_POINTER_LO, frame.fifoStart);
-  fifop_write_cp(fp, CP_FIFO_READ_POINTER_HI, frame.fifoStart >> 16);
+  fifop_write_cp(fp, CP_FIFO_WRITE_POINTER_LO, frame.fifo_start);
+  fifop_write_cp(fp, CP_FIFO_WRITE_POINTER_HI, frame.fifo_start >> 16);
+  fifop_write_cp(fp, CP_FIFO_READ_POINTER_LO, frame.fifo_start);
+  fifop_write_cp(fp, CP_FIFO_READ_POINTER_HI, frame.fifo_start >> 16);
 
   // Set fifo bounds
-  fifop_write_pi(fp, PI_FIFO_BASE, frame.fifoStart);
-  fifop_write_pi(fp, PI_FIFO_END, frame.fifoEnd);
+  fifop_write_pi(fp, PI_FIFO_BASE, frame.fifo_start);
+  fifop_write_pi(fp, PI_FIFO_END, frame.fifo_end);
 
   // Set write pointer
-  fifop_write_pi(fp, PI_FIFO_WPTR, frame.fifoStart);
+  fifop_write_pi(fp, PI_FIFO_WPTR, frame.fifo_start);
   fifop_flush_wgp(fp);
-  fifop_write_pi(fp, PI_FIFO_WPTR, frame.fifoStart);
+  fifop_write_pi(fp, PI_FIFO_WPTR, frame.fifo_start);
 
   fifop_write_cp(fp, CP_CTRL_REGISTER, 17);  // enable read & GP link
 }
@@ -598,10 +640,10 @@ static void fifop_clear_efb(fifo_player_t* fp)
   // Restore existing data - this only works at the start of the fifolog.
   // In practice most fifologs probably explicitly specify the size each time, but this is still
   // probably a good idea.
-  fifop_load_bp_reg(fp, BPMEM_EFB_TL, fp->file->GetBPMem()[BPMEM_EFB_TL]);
-  fifop_load_bp_reg(fp, BPMEM_EFB_WH, fp->file->GetBPMem()[BPMEM_EFB_WH]);
-  fifop_load_bp_reg(fp, BPMEM_EFB_STRIDE, fp->file->GetBPMem()[BPMEM_EFB_STRIDE]);
-  fifop_load_bp_reg(fp, BPMEM_EFB_ADDR, fp->file->GetBPMem()[BPMEM_EFB_ADDR]);
+  fifop_load_bp_reg(fp, BPMEM_EFB_TL, fp->file->bp_mem[BPMEM_EFB_TL]);
+  fifop_load_bp_reg(fp, BPMEM_EFB_WH, fp->file->bp_mem[BPMEM_EFB_WH]);
+  fifop_load_bp_reg(fp, BPMEM_EFB_STRIDE, fp->file->bp_mem[BPMEM_EFB_STRIDE]);
+  fifop_load_bp_reg(fp, BPMEM_EFB_ADDR, fp->file->bp_mem[BPMEM_EFB_ADDR]);
   // Wait for the EFB copy to finish.  That way, the EFB copy (which will be performed at a later
   // time) won't clobber any memory updates.
   fifop_flush_wgp(fp);
@@ -622,7 +664,7 @@ static void fifop_load_memory(fifo_player_t* fp)
   ppc_state.spr[SPR_DBAT0L] = 0x00000002;
   ppc_state.spr[SPR_DBAT1U] = 0xc0001fff;
   ppc_state.spr[SPR_DBAT1L] = 0x0000002a;
-  if (fp->file->GetIsWii())
+  if (fdf_is_wii(fp->file))
   {
     ppc_state.spr[SPR_IBAT4U] = 0x90001fff;
     ppc_state.spr[SPR_IBAT4L] = 0x10000002;
@@ -648,14 +690,14 @@ static void fifop_load_memory(fifo_player_t* fp)
 
 static void fifop_load_registers(fifo_player_t* fp)
 {
-  const u32* regs = fp->file->GetBPMem();
-  for (int i = 0; i < FifoDataFile::BP_MEM_SIZE; ++i)
+  const u32* regs = fp->file->bp_mem;
+  for (int i = 0; i < FDF_BP_MEM_SIZE; ++i)
   {
     if (ShouldLoadBP(i))
       fifop_load_bp_reg(fp, i, regs[i]);
   }
 
-  regs = fp->file->GetCPMem();
+  regs = fp->file->cp_mem;
   fifop_load_cp_reg(fp, MATINDEX_A, regs[MATINDEX_A]);
   fifop_load_cp_reg(fp, MATINDEX_B, regs[MATINDEX_B]);
   fifop_load_cp_reg(fp, VCD_LO, regs[VCD_LO]);
@@ -674,12 +716,12 @@ static void fifop_load_registers(fifo_player_t* fp)
     fifop_load_cp_reg(fp, ARRAY_STRIDE + i, regs[ARRAY_STRIDE + i]);
   }
 
-  regs = fp->file->GetXFMem();
-  for (int i = 0; i < FifoDataFile::XF_MEM_SIZE; i += 16)
+  regs = fp->file->xf_mem;
+  for (int i = 0; i < FDF_XF_MEM_SIZE; i += 16)
     fifop_load_xf_mem16(fp, i, &regs[i]);
 
-  regs = fp->file->GetXFRegs();
-  for (int i = 0; i < FifoDataFile::XF_REGS_SIZE; ++i)
+  regs = fp->file->xf_regs;
+  for (int i = 0; i < FDF_XF_REGS_SIZE; ++i)
   {
     if (ShouldLoadXF(i))
       fifop_load_xf_reg(fp, i, regs[i]);
@@ -688,13 +730,12 @@ static void fifop_load_registers(fifo_player_t* fp)
 
 static void fifop_load_texture_memory(fifo_player_t* fp)
 {
-  static_assert(static_cast<size_t>(TMEM_SIZE) == static_cast<size_t>(FifoDataFile::TEX_MEM_SIZE),
-                "TMEM_SIZE matches the size of texture memory in FifoDataFile");
+  static_assert(static_cast<size_t>(TMEM_SIZE) == static_cast<size_t>(FDF_TEX_MEM_SIZE),
+                "TMEM_SIZE matches the size of texture memory in a FIFO log");
   /* what the file has of it, the rest zero */
-  if (fp->file->GetTexMemSize())
-    std::memcpy(s_tex_mem, fp->file->GetTexMem(), fp->file->GetTexMemSize());
-  std::memset(s_tex_mem + fp->file->GetTexMemSize(), 0,
-              FifoDataFile::TEX_MEM_SIZE - fp->file->GetTexMemSize());
+  if (fp->file->tex_mem_size)
+    std::memcpy(s_tex_mem, fp->file->tex_mem, fp->file->tex_mem_size);
+  std::memset(s_tex_mem + fp->file->tex_mem_size, 0, FDF_TEX_MEM_SIZE - fp->file->tex_mem_size);
 }
 
 static void fifop_write_cp(fifo_player_t* fp, u32 address, u16 value)

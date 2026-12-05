@@ -36,6 +36,7 @@
 #include "VideoCommon/VideoCommon.h"
 #include "VideoCommon/VideoConfig.h"
 #include "VideoCommon/VideoEvents.h"
+#include "VideoCommon/XFMemory.h"
 #include "VideoCommon/XFStateManager.h"
 
 using namespace BPFunctions;

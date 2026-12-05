@@ -404,6 +404,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Core/HW/GBAVFile.c \
 	$(CORE_DIR)/Source/Core/Core/HW/Sram.c \
 	$(CORE_DIR)/Source/Core/Core/HW/StreamADPCM.c \
+	$(CORE_DIR)/Source/Core/Core/FifoPlayer/FifoDataFile.c \
 	$(CORE_DIR)/Source/Core/Core/IOS/USB/Emulated/InfinityBase.c \
 	$(CORE_DIR)/Source/Core/Core/IOS/USB/Emulated/Skylanders/SkylanderCrypto.c \
 	$(CORE_DIR)/Source/Core/Core/IOS/USB/Emulated/Skylanders/SkylanderFigure.c \
@@ -669,7 +670,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Core/DSP/Interpreter/DSPIntMultiplier.cpp \
 	$(CORE_DIR)/Source/Core/Core/DSP/Interpreter/DSPIntTables.cpp \
 	$(CORE_DIR)/Source/Core/Core/DSPEmulator.cpp \
-	$(CORE_DIR)/Source/Core/Core/FifoPlayer/FifoDataFile.cpp \
 	$(CORE_DIR)/Source/Core/Core/FifoPlayer/FifoPlayer.cpp \
 	$(CORE_DIR)/Source/Core/Core/GeckoCode.cpp \
 	$(CORE_DIR)/Source/Core/Core/GeckoCodeConfig.cpp \

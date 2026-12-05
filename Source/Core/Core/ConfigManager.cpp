@@ -29,6 +29,7 @@
 #include "Core/ConfigLoaders/GameConfigLoader.h"
 #include "Core/Core.h"
 #include "Core/FifoPlayer/FifoDataFile.h"
+#include "Core/FifoPlayer/FifoPlayer.h"
 #include "Core/HLE/HLE.h"
 #include "Core/HW/DVD/DVDInterface.h"
 #include "Core/HW/EXI/EXI_Device.h"
@@ -415,24 +416,33 @@ struct SetGameMetadata
 
   bool operator()(const BootParameters::DFF& dff) const
   {
-    FifoDataFile* const dff_file = FifoDataFile::Load(dff.dff_path, true);
+    fdf_status_t status;
+    fifo_data_file_t* const dff_file = fdf_load_header(dff.dff_path, &status);
     if (!dff_file)
+    {
+      fifop_alert_load_error(&status, 0, 0);
       return false;
+    }
+
+    // Force settings to match those used when the DFF was created. This only works because it is
+    // read here, before HW::Init(), and again in full to play.
+    Config::SetCurrent(Config::MAIN_RAM_OVERRIDE_ENABLE, true);
+    Config::SetCurrent(Config::MAIN_MEM1_SIZE, dff_file->mem1_size);
+    Config::SetCurrent(Config::MAIN_MEM2_SIZE, dff_file->mem2_size);
 
     *region = DiscIO::Region::NTSC_U;
-    system.SetIsWii(dff_file->GetIsWii());
+    system.SetIsWii(fdf_is_wii(dff_file));
 
-    const std::string& game_id = dff_file->GetGameId();
-    if (game_id == DEFAULT_GAME_ID)
+    if (DEFAULT_GAME_ID == dff_file->game_id)
     {
       Host_TitleChanged();
     }
     else
     {
-      config->SetRunningGameMetadata(game_id);
+      config->SetRunningGameMetadata(std::string(dff_file->game_id));
     }
 
-    delete dff_file;
+    fdf_free(dff_file);
     return true;
   }
 
