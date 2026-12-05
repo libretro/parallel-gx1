@@ -9,8 +9,8 @@
 #include "Common/CommonTypes.h"
 #include "Common/FileUtil.h"
 #include "Common/Hash.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/Swap.h"
 #include "Core/Core.h"
 #include "Core/HW/DSP.h"
@@ -66,9 +66,8 @@ bool AXUCode::LoadResamplingCoefficients(bool require_same_checksum, u32 desired
     if (File::GetSize(filename) != raw_coeffs_size)
       continue;
 
-    File::IOFile fp(filename, "rb");
     // read in place: the table is used only once marked loaded
-    fp.ReadBytes(m_coeffs, raw_coeffs_size);
+    rfile_read_first(filename.c_str(), m_coeffs, raw_coeffs_size);
 
     u32 checksum = common_hash_adler32(reinterpret_cast<const u8*>(m_coeffs), raw_coeffs_size);
     if (require_same_checksum && checksum != desired_checksum)

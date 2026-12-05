@@ -14,8 +14,8 @@
 #include "Common/CommonTypes.h"
 #include "Common/Event.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/Thread.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/Core.h"
@@ -82,22 +82,28 @@ void DSPLLE::DSPThread(void* data)
 
 static bool LoadDSPRom(u16* rom, const std::string& filename, u32 size_in_bytes)
 {
-  File::IOFile file(filename, "rb");
+  RFILE* const file = rfile_open(filename.c_str(), "rb");
   if (!file)
     return false;
 
-  if (file.GetSize() != size_in_bytes)
+  const u64 size = rfile_size(file);
+  if (size != size_in_bytes)
   {
-    ERROR_LOG(DSPLLE, "%s has a wrong size (%" PRIu64 ", expected %u)", filename.c_str(),
-              (u64)file.GetSize(), size_in_bytes);
+    ERROR_LOG(DSPLLE, "%s has a wrong size (%" PRIu64 ", expected %u)", filename.c_str(), size,
+              size_in_bytes);
+    rfile_close(file);
     return false;
   }
 
   // swapped from the mapping where the file has one, else in place
-  const u8* map = file.GetMappedPtr();
+  const u8* map = filestream_get_mapped_ptr(file, nullptr);
+  bool ok = true;
   if (map)
     std::memcpy(rom, map, size_in_bytes);
-  else if (!file.ReadBytes(rom, size_in_bytes))
+  else
+    ok = rfile_read(file, rom, size_in_bytes);
+  rfile_close(file);
+  if (!ok)
     return false;
   for (u32 i = 0; i < size_in_bytes / 2; ++i)
     rom[i] = Common::swap16(rom[i]);

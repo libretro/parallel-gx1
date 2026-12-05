@@ -8,8 +8,8 @@
 
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 
 namespace Memcard
 {
@@ -18,12 +18,14 @@ bool GCIFile::LoadHeader()
   if (!HasFilename())
     return false;
 
-  File::IOFile save_file(m_filename, "rb");
+  RFILE* const save_file = rfile_open(m_filename, "rb");
   if (!save_file)
     return false;
 
   INFO_LOG(EXPANSIONINTERFACE, "Reading header from disk for %s", m_filename);
-  if (!save_file.ReadBytes(&m_gci_header, sizeof(m_gci_header)))
+  const bool read = rfile_read(save_file, &m_gci_header, sizeof(m_gci_header));
+  rfile_close(save_file);
+  if (!read)
   {
     ERROR_LOG(EXPANSIONINTERFACE, "Failed to read header for %s", m_filename);
     return false;
@@ -46,7 +48,7 @@ bool GCIFile::LoadSaveBlocks(GCMBlock* pool)
   if (!HasFilename())
     return false;
 
-  File::IOFile save_file(m_filename, "rb");
+  RFILE* const save_file = rfile_open(m_filename, "rb");
   if (!save_file)
     return false;
 
@@ -54,7 +56,7 @@ bool GCIFile::LoadSaveBlocks(GCMBlock* pool)
   const u16 num_blocks = m_gci_header.m_block_count;
 
   const u32 size = num_blocks * BLOCK_SIZE;
-  const u64 file_size = save_file.GetSize();
+  const u64 file_size = rfile_size(save_file);
   if (file_size != size + DENTRY_SIZE)
   {
     ERROR_LOG(EXPANSIONINTERFACE,
@@ -62,22 +64,25 @@ bool GCIFile::LoadSaveBlocks(GCMBlock* pool)
               ") does not "
               "match the size recorded in the header (%#x)",
               m_filename, (u64)file_size, size + DENTRY_SIZE);
+    rfile_close(save_file);
     return false;
   }
 
-  save_file.Seek(DENTRY_SIZE, File::SeekOrigin::Begin);
+  rfile_seek(save_file, DENTRY_SIZE, RETRO_VFS_SEEK_POSITION_START);
   for (u32 i = 0; i < num_blocks; i++)
   {
     GCMBlock* const block = SaveBlock(pool, i);
     // a block past the ones it uses is read and dropped
-    const bool ok = block ? save_file.ReadBytes(block, BLOCK_SIZE) :
-                            save_file.Seek(BLOCK_SIZE, File::SeekOrigin::Current);
+    const bool ok = block ? rfile_read(save_file, block, BLOCK_SIZE) :
+                            rfile_seek(save_file, BLOCK_SIZE, RETRO_VFS_SEEK_POSITION_CURRENT);
     if (!ok)
     {
       ERROR_LOG(EXPANSIONINTERFACE, "Failed to read data from GCI file %s", m_filename);
+      rfile_close(save_file);
       return false;
     }
   }
+  rfile_close(save_file);
   m_num_save_blocks = num_blocks;
   return true;
 }

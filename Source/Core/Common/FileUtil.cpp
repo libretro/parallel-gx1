@@ -18,7 +18,6 @@
 #ifdef ANDROID
 #include "Common/Assert.h"
 #endif
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 
 namespace File
@@ -165,7 +164,7 @@ bool CopyRegularFile(std::string_view source_path, std::string_view destination_
 bool CreateEmptyFile(const std::string& filename)
 {
   DEBUG_LOG(COMMON, "CreateEmptyFile: %s", filename.c_str());
-  if (!File::IOFile(filename, "wb"))
+  if (!filestream_write_file(filename.c_str(), "", 0))
   {
     ERROR_LOG(COMMON, "CreateEmptyFile: failed %s", filename.c_str());
     return false;
@@ -491,12 +490,12 @@ std::string JoinPath(const std::string& directory, const std::string& path)
   return joined + path;
 }
 
-LineReader::LineReader(const std::string& filename) : m_file(filename, "rb")
+LineReader::LineReader(const std::string& filename) : m_file(rfile_open(filename.c_str(), "rb"))
 {
-  u64 size;
+  int64_t size = 0;
   if (!m_file)
     return;
-  m_map = reinterpret_cast<const char*>(m_file.GetMappedPtr(&size));
+  m_map = reinterpret_cast<const char*>(filestream_get_mapped_ptr(m_file, &size));
   if (m_map)
   {
     m_size = size_t(size);
@@ -505,11 +504,15 @@ LineReader::LineReader(const std::string& filename) : m_file(filename, "rb")
   m_window_size = 64 * 1024;
   m_window = static_cast<char*>(std::malloc(m_window_size));
   if (!m_window)
-    m_file.Close();
+  {
+    rfile_close(m_file);
+    m_file = nullptr;
+  }
 }
 
 LineReader::~LineReader()
 {
+  rfile_close(m_file);
   std::free(m_window);
 }
 
@@ -519,7 +522,7 @@ bool LineReader::Next(const char** text, size_t* length)
   const char* nl;
   size_t len;
 
-  if (!m_file.IsOpen())
+  if (!m_file)
     return false;
 
   for (;;)
@@ -546,12 +549,11 @@ bool LineReader::Next(const char** text, size_t* length)
       m_window_size *= 2;
     }
     {
-      size_t got = 0;
-      m_file.ReadArray(m_window + m_size, m_window_size - m_size, &got);
-      m_file.ClearError();
-      if (!got)
+      const int64_t got = filestream_read(m_file, m_window + m_size, s64(m_window_size - m_size));
+      if (got <= 0)
         m_eof = true;
-      m_size += got;
+      else
+        m_size += size_t(got);
     }
   }
 
@@ -591,20 +593,25 @@ bool WriteStringToFile(const std::string& filename, std::string_view str)
 
 bool ReadFileToString(const std::string& filename, std::string& str)
 {
-  File::IOFile file(filename, "rb");
-  u64 size;
+  RFILE* const file = rfile_open(filename.c_str(), "rb");
+  int64_t size = 0;
   const u8* map;
+  bool ok = true;
 
   if (!file)
     return false;
-  map = file.GetMappedPtr(&size);
+  map = filestream_get_mapped_ptr(file, &size);
   if (map)
   {
-    str.assign(reinterpret_cast<const char*>(map), size);
-    return true;
+    str.assign(reinterpret_cast<const char*>(map), size_t(size));
   }
-  str.resize(file.GetSize());
-  return file.ReadArray(str.data(), str.size());
+  else
+  {
+    str.resize(size_t(rfile_size(file)));
+    ok = rfile_read(file, str.data(), str.size());
+  }
+  rfile_close(file);
+  return ok;
 }
 
 }  // namespace File

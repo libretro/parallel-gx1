@@ -9,8 +9,8 @@
 #include <memory>
 #include <string>
 
-#include "Common/IOFile.h"
 #include "Common/MsgHandler.h"
+#include "Common/RFile.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/ConfigManager.h"
 #include "Core/HW/Memmap.h"
@@ -110,24 +110,29 @@ static bool InFile(u64 offset, u64 size, u64 file_size)
 
 FifoDataFile* FifoDataFile::Load(const char* filename, bool flagsOnly)
 {
-  File::IOFile file;
-  file.Open(filename, "rb");
+  RFILE* const file = rfile_open(filename, "rb");
   if (!file)
     return nullptr;
+  FifoDataFile* const data_file = LoadFrom(file, flagsOnly);
+  rfile_close(file);
+  return data_file;
+}
 
+FifoDataFile* FifoDataFile::LoadFrom(RFILE* file, bool flagsOnly)
+{
   auto panic_failed_to_read = [] {
     CriticalAlert("Failed to read DFF file.");
     return nullptr;
   };
 
-  if (file.GetSize() == 0)
+  if (rfile_size(file) == 0)
   {
     CriticalAlert("DFF file size is 0; corrupt/incomplete file?");
     return nullptr;
   }
 
   FileHeader header;
-  if (!file.ReadBytes(&header, sizeof(header)))
+  if (!rfile_read(file, &header, sizeof(header)))
     return panic_failed_to_read();
 
   if (header.fileId != FILE_ID)
@@ -204,10 +209,10 @@ FifoDataFile* FifoDataFile::Load(const char* filename, bool flagsOnly)
   }
 
   /* the rest comes from the whole file, read once: frames and updates lend from it */
-  const u64 file_size = file.GetSize();
+  const u64 file_size = rfile_size(file);
   dataFile->m_file = static_cast<u8*>(malloc(file_size ? static_cast<size_t>(file_size) : 1));
-  if (!dataFile->m_file || !file.Seek(0, File::SeekOrigin::Begin) ||
-      !file.ReadBytes(dataFile->m_file, static_cast<size_t>(file_size)))
+  if (!dataFile->m_file || !rfile_seek(file, 0, RETRO_VFS_SEEK_POSITION_START) ||
+      !rfile_read(file, dataFile->m_file, static_cast<size_t>(file_size)))
   {
     {
       delete dataFile;

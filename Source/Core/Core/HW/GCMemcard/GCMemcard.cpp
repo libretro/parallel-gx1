@@ -11,8 +11,8 @@
 #include "Common/Assert.h"
 #include "Common/BitUtils.h"
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
 #include "Common/MsgHandler.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Common/Swap.h"
 
@@ -77,15 +77,16 @@ GCMemcard::GCMemcard()
 GCMemcardErrorCode GCMemcard::Open(const std::string& filename)
 {
   GCMemcardErrorCode error_code;
-  File::IOFile file(filename, "rb");
-  if (!file.IsOpen())
+  RFILE* const file = rfile_open(filename.c_str(), "rb");
+  if (!file)
   {
     error_code.Set(GCMemcardValidityIssues::FAILED_TO_OPEN);
+    rfile_close(file);
     return error_code;
   }
 
   // check if the filesize is a valid memory card size
-  const u64 filesize = file.GetSize();
+  const u64 filesize = rfile_size(file);
   const u64 filesize_megabits = BytesToMegabits(filesize);
   const u16 valid_megabits[6] = {
       MBIT_SIZE_MEMORY_CARD_59,  MBIT_SIZE_MEMORY_CARD_123,  MBIT_SIZE_MEMORY_CARD_251,
@@ -101,20 +102,22 @@ GCMemcardErrorCode GCMemcard::Open(const std::string& filename)
   if (size_index == ARRAY_SIZE(valid_megabits))
   {
     error_code.Set(GCMemcardValidityIssues::INVALID_CARD_SIZE);
+    rfile_close(file);
     return error_code;
   }
 
   const u16 card_size_mbits = static_cast<u16>(filesize_megabits);
 
   // read the entire card into memory
-  file.Seek(0, File::SeekOrigin::Begin);
-  if (!file.ReadBytes(&m_header_block, BLOCK_SIZE) ||
-      !file.ReadBytes(&m_directory_blocks[0], BLOCK_SIZE) ||
-      !file.ReadBytes(&m_directory_blocks[1], BLOCK_SIZE) ||
-      !file.ReadBytes(&m_bat_blocks[0], BLOCK_SIZE) ||
-      !file.ReadBytes(&m_bat_blocks[1], BLOCK_SIZE))
+  rfile_seek(file, 0, RETRO_VFS_SEEK_POSITION_START);
+  if (!rfile_read(file, &m_header_block, BLOCK_SIZE) ||
+      !rfile_read(file, &m_directory_blocks[0], BLOCK_SIZE) ||
+      !rfile_read(file, &m_directory_blocks[1], BLOCK_SIZE) ||
+      !rfile_read(file, &m_bat_blocks[0], BLOCK_SIZE) ||
+      !rfile_read(file, &m_bat_blocks[1], BLOCK_SIZE))
   {
     error_code.Set(GCMemcardValidityIssues::IO_ERROR);
+    rfile_close(file);
     return error_code;
   }
 
@@ -127,20 +130,22 @@ GCMemcardErrorCode GCMemcard::Open(const std::string& filename)
   if (!m_data_blocks)
   {
     error_code.Set(GCMemcardValidityIssues::IO_ERROR);
+    rfile_close(file);
     return error_code;
   }
   m_data_block_count = user_data_blocks;
   for (u16 i = 0; i < user_data_blocks; ++i)
   {
     GCMBlock& block = m_data_blocks[i];
-    if (!file.ReadArray(block.m_block, BLOCK_SIZE))
+    if (!rfile_read(file, block.m_block, BLOCK_SIZE))
     {
       error_code.Set(GCMemcardValidityIssues::IO_ERROR);
+      rfile_close(file);
       return error_code;
     }
   }
 
-  file.Close();
+  rfile_close(file);
 
   m_size_blocks = card_size_blocks;
   m_size_mb = card_size_mbits;

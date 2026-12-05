@@ -6,10 +6,18 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+
+struct RFILE;
 
 namespace File
 {
+enum class SeekOrigin
+{
+  Begin,
+  Current,
+  End,
+};
+
 enum class AccessMode
 {
   Read,

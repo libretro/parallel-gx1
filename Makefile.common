@@ -384,6 +384,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Common/FrameClock.c \
 	$(CORE_DIR)/Source/Core/Common/ParallelFor.c \
 	$(CORE_DIR)/Source/Core/Common/PathList.c \
+	$(CORE_DIR)/Source/Core/Common/RFile.c \
 	$(CORE_DIR)/Source/Core/Common/Hash.c \
 	$(CORE_DIR)/Source/Core/Common/IniData.c \
 	$(CORE_DIR)/Source/Core/Common/HttpService.c \
@@ -418,7 +419,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Common/HttpRequest.cpp \
 	$(CORE_DIR)/Source/Core/Common/Image.cpp \
 	$(CORE_DIR)/Source/Core/Common/IniFile.cpp \
-	$(CORE_DIR)/Source/Core/Common/IOFile.cpp \
 	$(CORE_DIR)/Source/Core/Common/JitRegister.cpp \
 	$(CORE_DIR)/Source/Core/Common/Logging/LogManager.cpp \
 	$(CORE_DIR)/Source/Core/Common/Matrix.cpp \

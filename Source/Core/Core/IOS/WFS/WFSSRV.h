@@ -6,7 +6,7 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 #include "Core/IOS/Device.h"
 #include "Core/IOS/IOS.h"
 #include "DiscIO/Volume.h"
@@ -88,7 +88,7 @@ private:
     std::string path;
     int mode = 0;
     size_t position = 0;
-    File::IOFile file;
+    RFILE* file = nullptr;
 
     bool Open();
   };

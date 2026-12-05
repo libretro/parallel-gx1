@@ -10,7 +10,7 @@
 
 #include "Common/Event.h"
 #include "Common/Flag.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 #include "Core/HW/GCMemcard/GCMemcard.h"
 #include "Core/HW/GCMemcard/GCMemcardBase.h"
 
@@ -61,7 +61,7 @@ private:
   // changes. Under LockFlush.
   void ApplyChanges();
   // Flush thread: writes the marked blocks, a run of them at a time, or the whole card.
-  bool WriteChanges(File::IOFile& file, bool whole);
+  bool WriteChanges(RFILE* file, bool whole);
 
   bool IsAddressInBounds(u32 address, u32 length) const
   {

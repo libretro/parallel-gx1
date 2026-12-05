@@ -10,8 +10,8 @@
 #include <vector>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
 #include "Common/PathList.h"
+#include "Common/RFile.h"
 #include "Core/IOS/IOSC.h"
 #include "DiscIO/Blob.h"
 #include "DiscIO/Enums.h"
@@ -24,11 +24,6 @@ namespace Core
 {
 class System;
 }  // namespace Core
-
-namespace File
-{
-class IOFile;
-}
 
 namespace IOS::HLE::FS
 {
@@ -198,7 +193,7 @@ protected:
   u8* MutableBytes();
 
 private:
-  File::IOFile m_file;
+  RFILE* m_file = nullptr;
   u8* m_mutable = nullptr;
   bool m_owned = false;
 };

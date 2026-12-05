@@ -9,8 +9,8 @@
 #include "Common/CommonPaths.h"
 #include "Common/CommonTypes.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Core/SysConf.h"
 
 namespace IOS::HLE
@@ -20,13 +20,15 @@ void BackUpBTInfoSection(const SysConf* sysconf)
   const std::string filename = File::GetUserPath(D_CONFIG_IDX) + DIR_SEP WII_BTDINF_BACKUP;
   if (File::Exists(filename))
     return;
-  File::IOFile backup(filename, "wb");
-
+  /* created even without the section, as a marker that the backup was made */
   const SysConf::Entry* btdinf = sysconf->GetEntry("BT.DINF");
   if (!btdinf)
+  {
+    filestream_write_file(filename.c_str(), "", 0);
     return;
+  }
 
-  if (!backup.WriteBytes(btdinf->bytes, btdinf->size))
+  if (!filestream_write_file(filename.c_str(), btdinf->bytes, btdinf->size))
     ERROR_LOG(IOS_WIIMOTE, "Failed to back up BT.DINF section");
 }
 
@@ -34,12 +36,14 @@ void RestoreBTInfoSection(SysConf* sysconf)
 {
   const std::string filename = File::GetUserPath(D_CONFIG_IDX) + DIR_SEP WII_BTDINF_BACKUP;
   {
-    File::IOFile backup(filename, "rb");
+    RFILE* const backup = rfile_open(filename.c_str(), "rb");
     if (!backup)
       return;
     SysConf::Entry* const section =
         sysconf->GetOrAddEntry("BT.DINF", SysConf::Entry::Type::BigArray);
-    if (!section || !backup.ReadBytes(section->bytes, section->size))
+    const bool read = section && rfile_read(backup, section->bytes, section->size);
+    rfile_close(backup);
+    if (!read)
     {
       ERROR_LOG(IOS_WIIMOTE, "Failed to read backed up BT.DINF section");
       return;

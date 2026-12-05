@@ -4,7 +4,6 @@
 #include "Common/PcapFile.h"
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
 #include "Common/Timer.h"
 
 namespace Common
@@ -41,10 +40,12 @@ struct PCAPRecordHeader
 
 }  // namespace
 
-bool PCAP::Open(const char* path, LinkType link_type, File::SharedAccess sh)
+bool PCAP::Open(const char* path, LinkType link_type)
 {
   PCAPHeader hdr;
-  if (!m_fp.Open(path, "wb", sh))
+  Close();
+  m_fp = rfile_open(path, "wb");
+  if (!m_fp)
     return false;
   hdr.magic_number = PCAP_MAGIC;
   hdr.version_major = PCAP_VERSION_MAJOR;
@@ -53,17 +54,17 @@ bool PCAP::Open(const char* path, LinkType link_type, File::SharedAccess sh)
   hdr.ts_accuracy = 0;
   hdr.capture_length = PCAP_CAPTURE_LENGTH;
   hdr.data_link_type = static_cast<u32>(link_type);
-  m_fp.WriteBytes(&hdr, sizeof(hdr));
+  rfile_write(m_fp, &hdr, sizeof(hdr));
   return true;
 }
 
-// Not thread-safe, concurrency between multiple calls to IOFile::WriteBytes.
+// Not thread-safe: concurrent calls interleave their writes.
 void PCAP::AddPacket(const u8* bytes, size_t size)
 {
   const u64 now_us = Common::Timer::WallClockUs();
   PCAPRecordHeader rec_hdr = {(u32)(now_us / 1000000), (u32)(now_us % 1000000), (u32)size,
                               (u32)size};
-  m_fp.WriteBytes(&rec_hdr, sizeof(rec_hdr));
-  m_fp.WriteBytes(bytes, size);
+  rfile_write(m_fp, &rec_hdr, sizeof(rec_hdr));
+  rfile_write(m_fp, bytes, size);
 }
 }  // namespace Common

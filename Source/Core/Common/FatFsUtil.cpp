@@ -18,8 +18,8 @@
 #include <retro_atomic.h>
 #include "Common/Align.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/ScopeGuard.h"
 #include "Common/StringUtil.h"
 #include "Common/TimeUtil.h"
@@ -63,17 +63,17 @@ static Common::FatFsCallbacks* s_callbacks;
 
 namespace
 {
-int SDCardDiskRead(File::IOFile* image, u8 pdrv, u8* buff, u32 sector, unsigned int count)
+int SDCardDiskRead(RFILE* image, u8 pdrv, u8* buff, u32 sector, unsigned int count)
 {
   const u64 offset = static_cast<u64>(sector) * SECTOR_SIZE;
-  if (!image->Seek(offset, File::SeekOrigin::Begin))
+  if (!rfile_seek(image, s64(offset), RETRO_VFS_SEEK_POSITION_START))
   {
     ERROR_LOG(COMMON, "SD image seek failed (offset=%" PRIu64 ")", (u64)offset);
     return RES_ERROR;
   }
 
   const size_t size = static_cast<size_t>(count) * SECTOR_SIZE;
-  if (!image->ReadBytes(buff, size))
+  if (!rfile_read(image, buff, size))
   {
     ERROR_LOG(COMMON, "SD image read failed (offset=%" PRIu64 ", size=%" PRIu64 ")", (u64)offset,
               (u64)size);
@@ -83,17 +83,17 @@ int SDCardDiskRead(File::IOFile* image, u8 pdrv, u8* buff, u32 sector, unsigned 
   return RES_OK;
 }
 
-int SDCardDiskWrite(File::IOFile* image, u8 pdrv, const u8* buff, u32 sector, unsigned int count)
+int SDCardDiskWrite(RFILE* image, u8 pdrv, const u8* buff, u32 sector, unsigned int count)
 {
   const u64 offset = static_cast<u64>(sector) * SECTOR_SIZE;
-  if (!image->Seek(offset, File::SeekOrigin::Begin))
+  if (!rfile_seek(image, s64(offset), RETRO_VFS_SEEK_POSITION_START))
   {
     ERROR_LOG(COMMON, "SD image seek failed (offset=%" PRIu64 ")", (u64)offset);
     return RES_ERROR;
   }
 
   const size_t size = static_cast<size_t>(count) * SECTOR_SIZE;
-  if (!image->WriteBytes(buff, size))
+  if (!rfile_write(image, buff, size))
   {
     ERROR_LOG(COMMON, "SD image write failed (offset=%" PRIu64 ", size=%" PRIu64 ")", (u64)offset,
               (u64)size);
@@ -103,14 +103,14 @@ int SDCardDiskWrite(File::IOFile* image, u8 pdrv, const u8* buff, u32 sector, un
   return RES_OK;
 }
 
-int SDCardDiskIOCtl(File::IOFile* image, u8 pdrv, u8 cmd, void* buff)
+int SDCardDiskIOCtl(RFILE* image, u8 pdrv, u8 cmd, void* buff)
 {
   switch (cmd)
   {
   case CTRL_SYNC:
     return RES_OK;
   case GET_SECTOR_COUNT:
-    *static_cast<LBA_t*>(buff) = image->GetSize() / SECTOR_SIZE;
+    *static_cast<LBA_t*>(buff) = rfile_size(image) / SECTOR_SIZE;
     return RES_OK;
   default:
     WARN_LOG(COMMON, "Unexpected SD image ioctl %u", (unsigned)cmd);
@@ -185,7 +185,7 @@ public:
     return GetSystemTimeFAT();
   }
 
-  File::IOFile* m_image = nullptr;
+  RFILE* m_image = nullptr;
   bool m_deterministic = false;
 };
 }  // namespace
@@ -351,88 +351,100 @@ static u64 GetSize(const File::FSTEntry& entry)
   return size;
 }
 
+// Closes *image, once: false where the close failed
+static bool CloseImage(RFILE** image)
+{
+  const bool closed = rfile_close(*image);
+  *image = nullptr;
+  return closed;
+}
+
+// The file entry describes, open in src, copied into the SD image
+static bool PackFile(RFILE* src, const File::FSTEntry& entry, std::vector<u8>& tmp_buffer)
+{
+  FIL dst{};
+  const auto open_error_code = f_open(&dst, entry.virtualName.c_str(), FA_CREATE_ALWAYS | FA_WRITE);
+  if (open_error_code != FR_OK)
+  {
+    ERROR_LOG(COMMON, "Failed to open file %s in SD image: %s", entry.physicalName.c_str(),
+              FatFsErrorToString(open_error_code));
+    return false;
+  }
+
+  const u64 src_size = rfile_size(src);
+  if (src_size != entry.size)
+  {
+    ERROR_LOG(COMMON,
+              "File at %s does not match previously read filesize (%" PRIu64 " != %" PRIu64 ")",
+              entry.physicalName.c_str(), (u64)entry.size, (u64)src_size);
+    return false;
+  }
+
+  if (entry.size >= GibibytesToBytes(4))
+  {
+    ERROR_LOG(COMMON, "File at %s is too large to fit into FAT (%" PRIu64 " >= 4GiB)",
+              entry.physicalName.c_str(), (u64)entry.size);
+    return false;
+  }
+
+  u64 size = entry.size;
+  while (size > 0)
+  {
+    u32 chunk_size = static_cast<u32>(size < tmp_buffer.size() ? size : u64(tmp_buffer.size()));
+    if (!rfile_read(src, tmp_buffer.data(), chunk_size))
+    {
+      ERROR_LOG(COMMON, "Failed to read data from file at %s", entry.physicalName.c_str());
+      return false;
+    }
+
+    u32 written_size;
+    const auto write_error_code = f_write(&dst, tmp_buffer.data(), chunk_size, &written_size);
+    if (write_error_code != FR_OK)
+    {
+      ERROR_LOG(COMMON, "Failed to write file %s to SD image: %s", entry.physicalName.c_str(),
+                FatFsErrorToString(write_error_code));
+      return false;
+    }
+
+    if (written_size != chunk_size)
+    {
+      ERROR_LOG(COMMON, "Failed to write bytes of file %s to SD image (%u != %u)",
+                entry.physicalName.c_str(), written_size, chunk_size);
+      return false;
+    }
+
+    size -= chunk_size;
+  }
+
+  const auto close_error_code = f_close(&dst);
+  if (close_error_code != FR_OK)
+  {
+    ERROR_LOG(COMMON, "Failed to close file %s in SD image: %s", entry.physicalName.c_str(),
+              FatFsErrorToString(close_error_code));
+    return false;
+  }
+
+  return true;
+}
+
 static bool Pack(const File::FSTEntry& entry, bool is_root, std::vector<u8>& tmp_buffer)
 {
   if (!entry.isDirectory)
   {
-    File::IOFile src(entry.physicalName, "rb");
+    RFILE* const src = rfile_open(entry.physicalName.c_str(), "rb");
     if (!src)
     {
       ERROR_LOG(COMMON, "Failed to open file %s", entry.physicalName.c_str());
       return false;
     }
 
-    FIL dst{};
-    const auto open_error_code =
-        f_open(&dst, entry.virtualName.c_str(), FA_CREATE_ALWAYS | FA_WRITE);
-    if (open_error_code != FR_OK)
-    {
-      ERROR_LOG(COMMON, "Failed to open file %s in SD image: %s", entry.physicalName.c_str(),
-                FatFsErrorToString(open_error_code));
-      return false;
-    }
-
-    const size_t src_size = src.GetSize();
-    if (src.GetSize() != entry.size)
-    {
-      ERROR_LOG(COMMON,
-                "File at %s does not match previously read filesize (%" PRIu64 " != %" PRIu64 ")",
-                entry.physicalName.c_str(), (u64)entry.size, (u64)src_size);
-      return false;
-    }
-
-    if (entry.size >= GibibytesToBytes(4))
-    {
-      ERROR_LOG(COMMON, "File at %s is too large to fit into FAT (%" PRIu64 " >= 4GiB)",
-                entry.physicalName.c_str(), (u64)entry.size);
-      return false;
-    }
-
-    u64 size = entry.size;
-    while (size > 0)
-    {
-      u32 chunk_size =
-          static_cast<u32>(size < tmp_buffer.size() ? size : u64(tmp_buffer.size()));
-      if (!src.ReadBytes(tmp_buffer.data(), chunk_size))
-      {
-        ERROR_LOG(COMMON, "Failed to read data from file at %s", entry.physicalName.c_str());
-        return false;
-      }
-
-      u32 written_size;
-      const auto write_error_code = f_write(&dst, tmp_buffer.data(), chunk_size, &written_size);
-      if (write_error_code != FR_OK)
-      {
-        ERROR_LOG(COMMON, "Failed to write file %s to SD image: %s", entry.physicalName.c_str(),
-                  FatFsErrorToString(write_error_code));
-        return false;
-      }
-
-      if (written_size != chunk_size)
-      {
-        ERROR_LOG(COMMON, "Failed to write bytes of file %s to SD image (%u != %u)",
-                  entry.physicalName.c_str(), written_size, chunk_size);
-        return false;
-      }
-
-      size -= chunk_size;
-    }
-
-    const auto close_error_code = f_close(&dst);
-    if (close_error_code != FR_OK)
-    {
-      ERROR_LOG(COMMON, "Failed to close file %s in SD image: %s", entry.physicalName.c_str(),
-                FatFsErrorToString(close_error_code));
-      return false;
-    }
-
-    if (!src.Close())
+    const bool packed = PackFile(src, entry, tmp_buffer);
+    if (!rfile_close(src) && packed)
     {
       ERROR_LOG(COMMON, "Failed to close file %s", entry.physicalName.c_str());
       return false;
     }
-
-    return true;
+    return packed;
   }
 
   if (!is_root)
@@ -513,23 +525,22 @@ bool SyncSDFolderToSDImage()
   s_callbacks = &callbacks;
   Common::ScopeGuard callbacks_guard{[] { s_callbacks = nullptr; }};
 
-  File::IOFile image;
-  callbacks.m_image = &image;
-
   const std::string temp_image_path = File::GetTempFilenameForAtomicWrite(image_path);
-  if (!image.Open(temp_image_path, "w+b"))
+  RFILE* image = rfile_open(temp_image_path.c_str(), "w+b");
+  if (!image)
   {
     ERROR_LOG(COMMON, "Failed to create or overwrite SD image at %s", image_path.c_str());
     return false;
   }
+  callbacks.m_image = image;
 
   // delete temp file in failure case
   Common::ScopeGuard image_delete_guard{[&] {
-    image.Close();
+    CloseImage(&image);
     File::Delete(temp_image_path);
   }};
 
-  if (!image.Resize(size))
+  if (!rfile_truncate(image, size))
   {
     ERROR_LOG(COMMON, "Failed to allocate %" PRIu64 " bytes for SD image at %s", (u64)size,
               image_path.c_str());
@@ -572,7 +583,7 @@ bool SyncSDFolderToSDImage()
 
   unmount_guard.Exit();  // unmount before closing the image
 
-  if (!image.Close())
+  if (!CloseImage(&image))
   {
     ERROR_LOG(COMMON, "Failed to close SD image at %s", temp_image_path.c_str());
     return false;
@@ -592,6 +603,40 @@ bool SyncSDFolderToSDImage()
   return true;
 }
 
+// The rest of src, a file in the SD image, copied into dst, the host file at path
+static bool UnpackFile(FIL* src, RFILE* dst, const std::string& path, std::vector<u8>& tmp_buffer)
+{
+  u32 size = f_size(src);
+  while (size > 0)
+  {
+    u32 chunk_size = size < tmp_buffer.size() ? size : static_cast<u32>(tmp_buffer.size());
+    u32 read_size;
+    const auto read_error_code = f_read(src, tmp_buffer.data(), chunk_size, &read_size);
+    if (read_error_code != FR_OK)
+    {
+      ERROR_LOG(COMMON, "Failed to read from file %s in SD image: %s", path.c_str(),
+                FatFsErrorToString(read_error_code));
+      return false;
+    }
+
+    if (read_size != chunk_size)
+    {
+      ERROR_LOG(COMMON, "Failed to read bytes of file %s in SD image (%u != %u)", path.c_str(),
+                read_size, chunk_size);
+      return false;
+    }
+
+    if (!rfile_write(dst, tmp_buffer.data(), chunk_size))
+    {
+      ERROR_LOG(COMMON, "Failed to write to file %s", path.c_str());
+      return false;
+    }
+
+    size -= chunk_size;
+  }
+  return true;
+}
+
 static bool Unpack(const std::string& path, bool is_directory, const char* name,
                    std::vector<u8>& tmp_buffer)
 {
@@ -606,47 +651,20 @@ static bool Unpack(const std::string& path, bool is_directory, const char* name,
       return false;
     }
 
-    File::IOFile dst(path, "wb");
+    RFILE* const dst = rfile_open(path.c_str(), "wb");
     if (!dst)
     {
       ERROR_LOG(COMMON, "Failed to open file %s", path.c_str());
       return false;
     }
-
-    u32 size = f_size(&src);
-    while (size > 0)
-    {
-      u32 chunk_size = size < tmp_buffer.size() ? size : static_cast<u32>(tmp_buffer.size());
-      u32 read_size;
-      const auto read_error_code = f_read(&src, tmp_buffer.data(), chunk_size, &read_size);
-      if (read_error_code != FR_OK)
-      {
-        ERROR_LOG(COMMON, "Failed to read from file %s in SD image: %s", path.c_str(),
-                  FatFsErrorToString(read_error_code));
-        return false;
-      }
-
-      if (read_size != chunk_size)
-      {
-        ERROR_LOG(COMMON, "Failed to read bytes of file %s in SD image (%u != %u)", path.c_str(),
-                  read_size, chunk_size);
-        return false;
-      }
-
-      if (!dst.WriteBytes(tmp_buffer.data(), chunk_size))
-      {
-        ERROR_LOG(COMMON, "Failed to write to file %s", path.c_str());
-        return false;
-      }
-
-      size -= chunk_size;
-    }
-
-    if (!dst.Close())
+    const bool copied = UnpackFile(&src, dst, path, tmp_buffer);
+    if (!rfile_close(dst) && copied)
     {
       ERROR_LOG(COMMON, "Failed to close file %s", path.c_str());
       return false;
     }
+    if (!copied)
+      return false;
 
     const auto close_error_code = f_close(&src);
     if (close_error_code != FR_OK)
@@ -763,18 +781,18 @@ bool SyncSDImageToSDFolder()
   INFO_LOG(COMMON, "Starting SD card conversion from file %s to folder %s", image_path.c_str(),
            target_dir.c_str());
 
-  File::IOFile image;
-  callbacks.m_image = &image;
-
   // this shouldn't matter since we're not modifying the SD image here, but initialize it to
   // something consistent just in case
   callbacks.m_deterministic = true;
 
-  if (!image.Open(image_path, "r+b"))
+  RFILE* image = rfile_open(image_path.c_str(), "r+b");
+  if (!image)
   {
     ERROR_LOG(COMMON, "Failed to open SD image at %s", image_path.c_str());
     return false;
   }
+  callbacks.m_image = image;
+  Common::ScopeGuard image_close_guard{[&] { CloseImage(&image); }};
 
   FATFS fs{};
   const auto mount_error_code = f_mount(&fs, "", 0);
@@ -821,7 +839,7 @@ bool SyncSDImageToSDFolder()
     File::DeleteDirRecursively(backup_target_dir_without_slash);
 
   // even if this fails the conversion has already succeeded, so we still return true
-  if (!image.Close())
+  if (!CloseImage(&image))
     ERROR_LOG(COMMON, "Failed to close SD image %s", image_path.c_str());
 
   INFO_LOG(COMMON, "Successfully unpacked SD image %s to %s", image_path.c_str(),

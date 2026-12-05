@@ -10,7 +10,7 @@
 #include <type_traits>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 #include "Common/Version.h"
 
 #include <streams/file_stream.h>
@@ -67,26 +67,20 @@ public:
     {
       // Entries are walked where they lie in the mapped file and values handed to the
       // reader from there, copied only when misaligned for V or when the file is not mapped.
-      File::IOFile in(filename, "rb");
-      u64 size = 0;
-      const u8* map = in.GetMappedPtr(&size);
-      u8* owned = nullptr;
-      if (in && !map && (size = in.GetSize()) != 0 &&
-          (owned = static_cast<u8*>(std::malloc(size_t(size)))) != nullptr &&
-          in.ReadBytes(owned, size_t(size)))
+      rfile_loan_t in;
+      if (rfile_loan_begin(&in, filename.c_str()) && in.size >= sizeof(Header) &&
+          !std::memcmp(&m_header, in.data, sizeof(Header)))
       {
-        map = owned;
+        valid_end = ReadEntries(in.data, in.size, reader);
       }
-      if (map && size >= sizeof(Header) && !std::memcmp(&m_header, map, sizeof(Header)))
-        valid_end = ReadEntries(map, size, reader);
-      std::free(owned);
+      rfile_loan_end(&in);
     }
 
     if (valid_end)
     {
       // appends go after the last whole entry
-      m_file.Open(filename, "r+b");
-      if (m_file.IsOpen() && m_file.Seek(valid_end, File::SeekOrigin::Begin))
+      m_file = rfile_open(filename.c_str(), "r+b");
+      if (rfile_seek(m_file, s64(valid_end), RETRO_VFS_SEEK_POSITION_START))
         return m_num_entries;
       m_num_entries = 0;
     }
@@ -94,7 +88,7 @@ public:
     // failed to open file for reading or bad header
     // close and recreate file
     Close();
-    m_file.Open(filename, "wb");
+    m_file = rfile_open(filename.c_str(), "wb");
     WriteHeader();
     return 0;
   }
@@ -146,27 +140,28 @@ public:
   void Sync()
   {
     size_t i;
-    if (m_append_size && m_file.IsOpen())
-      m_file.WriteBytes(m_append_buffer, m_append_size);
-    for (i = 0; i < m_borrowed_count && m_file.IsOpen(); i++)
+    if (m_append_size && m_file)
+      rfile_write(m_file, m_append_buffer, m_append_size);
+    for (i = 0; i < m_borrowed_count && m_file; i++)
     {
       const Borrowed& b = m_borrowed[i];
-      m_file.WriteBytes(&b.value_size, sizeof(u32));
-      m_file.WriteBytes(&b.key, sizeof(K));
+      rfile_write(m_file, &b.value_size, sizeof(u32));
+      rfile_write(m_file, &b.key, sizeof(K));
       if (b.value_size)
-        m_file.WriteBytes(b.value, size_t(b.value_size) * sizeof(V));
-      m_file.WriteBytes(&b.entry_number, sizeof(u32));
+        rfile_write(m_file, b.value, size_t(b.value_size) * sizeof(V));
+      rfile_write(m_file, &b.entry_number, sizeof(u32));
     }
     m_append_size = 0;
     m_borrowed_count = 0;
-    m_file.Flush();
+    rfile_flush(m_file);
   }
   void Close()
   {
-    if (m_file.IsOpen())
+    if (m_file)
     {
       Sync();
-      m_file.Close();
+      rfile_close(m_file);
+      m_file = nullptr;
     }
     m_append_size = 0;
     m_borrowed_count = 0;
@@ -178,7 +173,7 @@ public:
   {
     const size_t entry_bytes = sizeof(u32) + sizeof(K) + max_values * sizeof(V) + sizeof(u32);
 
-    if (!m_file.IsOpen() || m_borrowed_count)
+    if (!m_file || m_borrowed_count)
       return nullptr;
     if (m_append_capacity - m_append_size < entry_bytes)
     {
@@ -214,7 +209,7 @@ public:
   // rest of these), not both, so its entries are written in the order they came.
   void AppendBorrowed(const K& key, const V* value, u32 value_size)
   {
-    if (!m_file.IsOpen() || m_append_size)
+    if (!m_file || m_append_size)
       return;
     if (m_borrowed_count == m_borrowed_capacity)
     {
@@ -295,7 +290,7 @@ private:
     return pos;
   }
 
-  void WriteHeader() { m_file.WriteArray(&m_header, 1); }
+  void WriteHeader() { rfile_write(m_file, &m_header, sizeof(m_header)); }
   struct Header
   {
     void Init()
@@ -321,7 +316,7 @@ private:
     u32 entry_number;
   };
 
-  File::IOFile m_file;
+  RFILE* m_file = nullptr;
   Borrowed* m_borrowed = nullptr;
   size_t m_borrowed_count = 0;
   size_t m_borrowed_capacity = 0;

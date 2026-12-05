@@ -42,8 +42,8 @@
 
 #include "Common/CommonFuncs.h"
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 
 #ifndef _WIN32
 #include <unistd.h>  // for unlink()
@@ -172,12 +172,12 @@ static void fat_init(u8* fat)
   WriteData<u32>(fat + 8, 0x0fffffff);  // End of cluster chain for root dir
 }
 
-static bool write_sector(File::IOFile& file, const u8* sector)
+static bool write_sector(RFILE* file, const u8* sector)
 {
-  return file.WriteBytes(sector, BYTES_PER_SECTOR);
+  return rfile_write(file, sector, BYTES_PER_SECTOR);
 }
 
-static bool write_empty(File::IOFile& file, std::size_t count)
+static bool write_empty(RFILE* file, std::size_t count)
 {
   static constexpr u8 empty[64 * 1024] = {};
 
@@ -186,7 +186,7 @@ static bool write_empty(File::IOFile& file, std::size_t count)
   {
     const std::size_t len = count < sizeof(empty) ? count : sizeof(empty);
 
-    if (!file.WriteBytes(empty, len))
+    if (!rfile_write(file, empty, len))
       return false;
 
     count -= len;
@@ -214,7 +214,7 @@ bool SDCardCreate(u64 disk_size /*in MB*/, const std::string& filename)
   boot_sector_init(s_boot_sector, s_fsinfo_sector, disk_size, nullptr);
   fat_init(s_fat_head);
 
-  File::IOFile file(filename, "wb");
+  RFILE* const file = rfile_open(filename.c_str(), "wb");
   if (!file)
   {
     ERROR_LOG(COMMON, "Could not create file '%s', aborting...", filename.c_str());
@@ -275,9 +275,11 @@ bool SDCardCreate(u64 disk_size /*in MB*/, const std::string& filename)
   if (!write_empty(file, sectors_per_disk - RESERVED_SECTORS - 2 * sectors_per_fat))
     goto FailWrite;
 
+  rfile_close(file);
   return true;
 
 FailWrite:
+  rfile_close(file);
   ERROR_LOG(COMMON, "Could not write to '%s', aborting...", filename.c_str());
   if (unlink(filename.c_str()) < 0)
     ERROR_LOG(COMMON, "unlink(%s) failed: %s", filename.c_str(), LastStrerrorString().c_str());

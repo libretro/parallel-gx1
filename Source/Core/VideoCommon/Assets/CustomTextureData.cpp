@@ -11,9 +11,9 @@
 #include <utility>
 
 #include "Common/Align.h"
-#include "Common/IOFile.h"
 #include "Common/Image.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "VideoCommon/VideoConfig.h"
 
 namespace
@@ -257,17 +257,17 @@ static void ConvertTexture_R8G8B8(VideoCommon::CustomTextureData::ArraySlice::Le
   level->data = std::move(new_data);
 }
 
-static bool ParseDDSHeader(File::IOFile& file, DDSLoadInfo* info)
+static bool ParseDDSHeader(RFILE* file, DDSLoadInfo* info)
 {
   // Exit as early as possible for non-DDS textures, since all extensions are currently
   // passed through this function.
   u32 magic;
-  if (!file.ReadBytes(&magic, sizeof(magic)) || magic != DDS_MAGIC)
+  if (!rfile_read(file, &magic, sizeof(magic)) || magic != DDS_MAGIC)
     return false;
 
   DDS_HEADER header;
   size_t header_size = sizeof(header);
-  if (!file.ReadBytes(&header, header_size) || header.dwSize < header_size)
+  if (!rfile_read(file, &header, header_size) || header.dwSize < header_size)
     return false;
 
   // Required fields.
@@ -308,7 +308,7 @@ static bool ParseDDSHeader(File::IOFile& file, DDSLoadInfo* info)
     if (header.ddspf.dwFourCC == MAKEFOURCC('D', 'X', '1', '0'))
     {
       DDS_HEADER_DXT10 dxt10_header;
-      if (!file.ReadBytes(&dxt10_header, sizeof(dxt10_header)))
+      if (!rfile_read(file, &dxt10_header, sizeof(dxt10_header)))
         return false;
 
       info->array_size = dxt10_header.arraySize;
@@ -451,16 +451,15 @@ static bool ParseDDSHeader(File::IOFile& file, DDSLoadInfo* info)
 
   // Check for truncated or corrupted files.
   info->first_mip_offset = sizeof(magic) + header_size;
-  if (info->first_mip_offset >= file.GetSize())
+  if (info->first_mip_offset >= rfile_size(file))
     return false;
 
   return true;
 }
 
-static bool ReadMipLevel(VideoCommon::CustomTextureData::ArraySlice::Level* level,
-                         File::IOFile& file, const std::string& filename, u32 mip_level,
-                         const DDSLoadInfo& info, u32 width, u32 height, u32 row_length,
-                         size_t size)
+static bool ReadMipLevel(VideoCommon::CustomTextureData::ArraySlice::Level* level, RFILE* file,
+                         const std::string& filename, u32 mip_level, const DDSLoadInfo& info,
+                         u32 width, u32 height, u32 row_length, size_t size)
 {
   // D3D11 cannot handle block compressed textures where the first mip level is
   // not a multiple of the block size.
@@ -480,7 +479,7 @@ static bool ReadMipLevel(VideoCommon::CustomTextureData::ArraySlice::Level* leve
   level->format = info.format;
   level->row_length = row_length;
   level->data.reset(size);
-  if (!file.ReadBytes(level->data.data(), level->data.size()))
+  if (!rfile_read(file, level->data.data(), level->data.size()))
     return false;
 
   // Apply conversion function for uncompressed textures.
@@ -515,18 +514,14 @@ CustomTextureData::ArraySlice* CustomTextureData::AddSlice()
   return slice;
 }
 
-bool LoadDDSTexture(CustomTextureData* texture, const std::string& filename)
+// The texture of the DDS file open in file, at filename
+static bool LoadDDSTextureFrom(CustomTextureData* texture, RFILE* file, const std::string& filename)
 {
-  File::IOFile file;
-  file.Open(filename, "rb");
-  if (!file.IsOpen())
-    return false;
-
   DDSLoadInfo info;
   if (!ParseDDSHeader(file, &info))
     return false;
 
-  if (!file.Seek(info.first_mip_offset, File::SeekOrigin::Begin))
+  if (!rfile_seek(file, s64(info.first_mip_offset), RETRO_VFS_SEEK_POSITION_START))
     return false;
 
   for (u32 arr_i = 0; arr_i < info.array_size; arr_i++)
@@ -571,21 +566,30 @@ bool LoadDDSTexture(CustomTextureData* texture, const std::string& filename)
   return true;
 }
 
+bool LoadDDSTexture(CustomTextureData* texture, const std::string& filename)
+{
+  RFILE* const file = rfile_open(filename.c_str(), "rb");
+  if (!file)
+    return false;
+  const bool loaded = LoadDDSTextureFrom(texture, file, filename);
+  rfile_close(file);
+  return loaded;
+}
+
 bool LoadDDSTexture(CustomTextureData::ArraySlice::Level* level, const std::string& filename,
                     u32 mip_level)
 {
   // Only loading a single mip level.
-  File::IOFile file;
-  file.Open(filename, "rb");
-  if (!file.IsOpen())
+  RFILE* const file = rfile_open(filename.c_str(), "rb");
+  if (!file)
     return false;
 
   DDSLoadInfo info;
-  if (!ParseDDSHeader(file, &info))
-    return false;
-
-  return ReadMipLevel(level, file, filename, mip_level, info, info.width, info.height,
-                      info.first_mip_row_length, info.first_mip_size);
+  const bool loaded = ParseDDSHeader(file, &info) &&
+                      ReadMipLevel(level, file, filename, mip_level, info, info.width, info.height,
+                                   info.first_mip_row_length, info.first_mip_size);
+  rfile_close(file);
+  return loaded;
 }
 
 bool LoadPNGTexture(CustomTextureData::ArraySlice::Level* level, const std::string& filename)
@@ -593,12 +597,11 @@ bool LoadPNGTexture(CustomTextureData::ArraySlice::Level* level, const std::stri
   if (!level) [[unlikely]]
     return false;
 
-  File::IOFile file;
-  file.Open(filename, "rb");
-  Common::UniqueBuffer<u8> buffer(file.GetSize());
-  file.ReadBytes(buffer.data(), file.GetSize());
-
-  return LoadPNGTexture(level, buffer.data(), buffer.size());
+  rfile_loan_t file;
+  rfile_loan_begin(&file, filename.c_str());
+  const bool loaded = LoadPNGTexture(level, file.data, size_t(file.size));
+  rfile_loan_end(&file);
+  return loaded;
 }
 
 bool LoadPNGTexture(CustomTextureData::ArraySlice::Level* level, const u8* buffer, size_t size)

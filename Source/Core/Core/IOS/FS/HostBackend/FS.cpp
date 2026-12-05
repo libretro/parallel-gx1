@@ -252,19 +252,20 @@ void FileSystem::ResetFst()
 void FileSystem::LoadFst()
 {
   char fst_path[HOST_PATH_SIZE];
-  File::IOFile file{BuildFstFilePath(fst_path, sizeof(fst_path), false) ? fst_path : "", "rb"};
+  RFILE* const file =
+      BuildFstFilePath(fst_path, sizeof(fst_path), false) ? rfile_open(fst_path, "rb") : nullptr;
   // Existing filesystems will not have a FST. This is not a problem,
   // as the rest of FileSystem will use sane defaults.
   if (!file)
     return;
 
   // Each child is parsed in place in its parent's list, not copied up into it
-  const auto parse_entry = [&file](const auto& parse, size_t depth, FstEntry* result) -> bool {
+  const auto parse_entry = [file](const auto& parse, size_t depth, FstEntry* result) -> bool {
     if (depth > MaxPathDepth)
       return false;
 
     SerializedFstEntry entry;
-    if (!file.ReadArray(&entry, 1))
+    if (!rfile_read(file, &entry, sizeof(entry)))
       return false;
 
     SetFstName(result->name, entry.name, strnlen(entry.name, ARRAY_SIZE(entry.name)));
@@ -280,7 +281,9 @@ void FileSystem::LoadFst()
   };
 
   FstEntry root_entry = {};
-  if (!parse_entry(parse_entry, 0, &root_entry))
+  const bool parsed = parse_entry(parse_entry, 0, &root_entry);
+  rfile_close(file);
+  if (!parsed)
   {
     ERROR_LOG(IOS_FS, "Failed to parse FST: at least one of the entries was invalid");
     FreeFstChildren(&root_entry);
@@ -331,8 +334,8 @@ void FileSystem::SaveFst()
   }
   {
     // This temporary file must be closed before it can be renamed.
-    File::IOFile file{temp_path, "wb"};
-    const bool ok = file.WriteArray(to_write, entry_count);
+    const bool ok =
+        filestream_write_file(temp_path, to_write, s64(entry_count * sizeof(SerializedFstEntry)));
     std::free(to_write);
     if (!ok)
     {

@@ -6,7 +6,6 @@
 #include <cstring>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
 #include "Common/PcapFile.h"
 
 namespace DSP

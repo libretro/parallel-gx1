@@ -15,11 +15,6 @@
 #include "Core/HW/EXI/EXI_DeviceIPL.h"
 #include "Core/HW/Sram.h"
 
-namespace File
-{
-class IOFile;
-}
-
 namespace ExpansionInterface
 {
 enum class Slot : int;

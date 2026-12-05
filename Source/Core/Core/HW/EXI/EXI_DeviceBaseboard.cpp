@@ -13,8 +13,8 @@
 #include "Common/Buffer.h"
 #include "Common/CommonTypes.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 
 #include "Core/ConfigManager.h"
@@ -52,14 +52,14 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system, EXIDevic
   std::string backup_filename =
       File::GetUserPath(D_TRIUSER_IDX) + "tribackup_" + SConfig::GetInstance().GetGameID() + ".bin";
 
-  m_backup = File::IOFile(backup_filename, "rb+");
-  if (!m_backup.IsOpen())
+  m_backup = rfile_open(backup_filename.c_str(), "rb+");
+  if (!m_backup)
   {
-    m_backup = File::IOFile(backup_filename, "wb+");
+    m_backup = rfile_open(backup_filename.c_str(), "wb+");
   }
 
   // Some games share the same ID Client/Server
-  if (!m_backup.IsGood())
+  if (!m_backup)
   {
     PanicAlert("Failed to open %s\nFile might be in use.", backup_filename.c_str());
 
@@ -69,7 +69,7 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system, EXIDevic
         StringFromFormat("%stribackup_tmp_%d%s.bin", File::GetUserPath(D_TRIUSER_IDX).c_str(),
                          rand(), SConfig::GetInstance().GetGameID().c_str());
 
-    m_backup = File::IOFile(backup_filename, "wb+");
+    m_backup = rfile_open(backup_filename.c_str(), "wb+");
   }
 
   // Virtua Striker 4 and Gekitou Pro Yakyuu need a higher FIRM version
@@ -77,11 +77,11 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system, EXIDevic
   if (AMMediaboard::GetGameType() == AMMediaboard::VirtuaStriker4 ||
       AMMediaboard::GetGameType() == AMMediaboard::GekitouProYakyuu)
   {
-    const u64 backup_size = m_backup.GetSize();
+    const u64 backup_size = rfile_size(m_backup);
     if (backup_size >= 0x20C + 0x1F4)
     {
       Common::UniqueBuffer<u8> data(backup_size);
-      m_backup.ReadBytes(data.data(), data.size());
+      rfile_read(m_backup, data.data(), data.size());
 
       // Set FIRM version
       Common::BitCastPtr<u16>(data.data() + 0x12) = 0x1703;
@@ -91,15 +91,16 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system, EXIDevic
       Common::BitCastPtr<u16>(data.data() + 0x0A) = Common::swap16(CheckSum(&data[0xC], 0x1F4));
       Common::BitCastPtr<u16>(data.data() + 0x20A) = Common::swap16(CheckSum(&data[0x20C], 0x1F4));
 
-      m_backup.Seek(0, File::SeekOrigin::Begin);
-      m_backup.WriteBytes(data.data(), data.size());
-      m_backup.Flush();
+      rfile_seek(m_backup, 0, RETRO_VFS_SEEK_POSITION_START);
+      rfile_write(m_backup, data.data(), data.size());
+      rfile_flush(m_backup);
     }
   }
 }
 
 CEXIBaseboard::~CEXIBaseboard()
 {
+  rfile_close(m_backup);
 }
 
 void CEXIBaseboard::SetCS(int cs)
@@ -142,9 +143,9 @@ void CEXIBaseboard::DMAWrite(u32 addr, u32 size)
   }
   NOTICE_LOG(SP1, "AM-BB: COMMAND: Backup DMA Write: %08x %x", addr, size);
 
-  m_backup.Seek(m_backup_offset, File::SeekOrigin::Begin);
-  m_backup.WriteBytes(span_data, size);
-  m_backup.Flush();
+  rfile_seek(m_backup, m_backup_offset, RETRO_VFS_SEEK_POSITION_START);
+  rfile_write(m_backup, span_data, size);
+  rfile_flush(m_backup);
 }
 
 void CEXIBaseboard::DMARead(u32 addr, u32 size)
@@ -162,8 +163,8 @@ void CEXIBaseboard::DMARead(u32 addr, u32 size)
   }
   NOTICE_LOG(SP1, "AM-BB: COMMAND: Backup DMA Read: %08x %x", addr, size);
 
-  m_backup.Seek(m_backup_offset, File::SeekOrigin::Begin);
-  m_backup.ReadBytes(span_data, size);
+  rfile_seek(m_backup, m_backup_offset, RETRO_VFS_SEEK_POSITION_START);
+  rfile_read(m_backup, span_data, size);
 }
 
 void CEXIBaseboard::TransferByte(u8& byte)
@@ -203,14 +204,14 @@ void CEXIBaseboard::TransferByte(u8& byte)
     case BackupOffsetSet:
       m_backup_offset = (m_command[1] << 8) | m_command[2];
       DEBUG_LOG(SP1, "AM-BB: COMMAND: BackupOffsetSet:%04x", (unsigned)m_backup_offset);
-      m_backup.Seek(m_backup_offset, File::SeekOrigin::Begin);
+      rfile_seek(m_backup, m_backup_offset, RETRO_VFS_SEEK_POSITION_START);
       byte = 0x01;
       break;
     case BackupWrite:
       DEBUG_LOG(SP1, "AM-BB: COMMAND: BackupWrite:%04x-%02x", (unsigned)m_backup_offset,
                 (unsigned)m_command[1]);
-      m_backup.WriteBytes(&m_command[1], 1);
-      m_backup.Flush();
+      rfile_write(m_backup, &m_command[1], 1);
+      rfile_flush(m_backup);
       byte = 0x01;
       break;
     case BackupRead:
@@ -274,7 +275,7 @@ void CEXIBaseboard::TransferByte(u8& byte)
     {
     // 1 byte out
     case BackupRead:
-      m_backup.ReadBytes(&byte, 1);
+      rfile_read(m_backup, &byte, 1);
       break;
     case DMAOffsetLengthSet:
       byte = 0x01;

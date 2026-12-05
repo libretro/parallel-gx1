@@ -4,7 +4,7 @@
 #pragma once
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 #include "Core/HW/EXI/EXI_Device.h"
 
 namespace Core
@@ -54,7 +54,7 @@ private:
   u32 m_backup_dma_length = 0;
   u8 m_command[4]{};
   u16 m_backup_offset = 0;
-  File::IOFile m_backup;
+  RFILE* m_backup = nullptr;
 
 protected:
   void TransferByte(u8& byte);

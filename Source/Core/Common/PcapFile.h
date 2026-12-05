@@ -11,7 +11,7 @@
 #include <cstddef>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 
 namespace Common
 {
@@ -24,14 +24,22 @@ public:
     User = 147,    // Reserved for internal use
   };
 
-  bool Open(const char* path, LinkType link_type,
-            File::SharedAccess sh = File::SharedAccess::Default);
-  void Close() { m_fp.Close(); }
-  bool IsOpen() const { return m_fp.IsOpen(); }
+  PCAP() = default;
+  PCAP(const PCAP&) = delete;
+  PCAP& operator=(const PCAP&) = delete;
+  ~PCAP() { Close(); }
+
+  bool Open(const char* path, LinkType link_type);
+  void Close()
+  {
+    rfile_close(m_fp);
+    m_fp = nullptr;
+  }
+  bool IsOpen() const { return m_fp != nullptr; }
 
   void AddPacket(const u8* bytes, size_t size);
 
 private:
-  File::IOFile m_fp;
+  RFILE* m_fp = nullptr;
 };
 }  // namespace Common

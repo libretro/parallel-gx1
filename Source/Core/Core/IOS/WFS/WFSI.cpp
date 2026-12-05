@@ -15,8 +15,8 @@
 
 #include "Common/CommonTypes.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Core/HW/Memmap.h"
 #include "Core/IOS/ES/ES.h"
@@ -145,13 +145,14 @@ void WFSIDevice::ExtractFile(void* user, const char* filename, const u8* bytes, 
 
   const std::string path = WFS::NativePath(device->m_base_extract_path + '/' + filename);
   File::CreateFullPath(path);
-  File::IOFile f(path, "wb");
+  RFILE* const f = rfile_open(path.c_str(), "wb");
   if (!f)
   {
     ERROR_LOG(IOS_WFS, "Could not extract %s to %s", filename, path.c_str());
     return;
   }
-  f.WriteBytes(bytes, size);
+  rfile_write(f, bytes, size);
+  rfile_close(f);
 }
 
 WFSIDevice::WFSIDevice(EmulationKernel& ios, const char* device_name)
@@ -382,10 +383,9 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
     }
     }
 
-    File::IOFile tmd_file(WFS::NativePath(tmd_path), "wb");
     size_t tmd_size;
     const u8* const tmd_bytes = m_tmd.GetBytes(&tmd_size);
-    tmd_file.WriteBytes(tmd_bytes, tmd_size);
+    filestream_write_file(WFS::NativePath(tmd_path).c_str(), tmd_bytes, s64(tmd_size));
     break;
   }
 
@@ -575,7 +575,7 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
     INFO_LOG(IOS_WFS, "IOCTL_WFSI_LOAD_DOL: loading %s at address %08x (size %u)", path.c_str(),
              dol_addr, max_dol_size);
 
-    File::IOFile fp(WFS::NativePath(path), "rb");
+    RFILE* const fp = rfile_open(WFS::NativePath(path).c_str(), "rb");
     if (!fp)
     {
       WARN_LOG(IOS_WFS, "IOCTL_WFSI_LOAD_DOL: no such file or directory: %s", path.c_str());
@@ -583,7 +583,7 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
       break;
     }
 
-    const auto real_dol_size = static_cast<u32>(fp.GetSize());
+    const auto real_dol_size = static_cast<u32>(rfile_size(fp));
     if (dol_addr == 0)
     {
       // Write the expected size to the size parameter, in the input.
@@ -595,11 +595,13 @@ IPCReply WFSIDevice::IOCtl(const IOCtlRequest& request)
       // the DOL is read into emulated memory, or not at all
       if (!dol)
       {
+        rfile_close(fp);
         return_error_code = WFS_EINVAL;
         break;
       }
-      fp.ReadBytes(dol, max_dol_size);
+      filestream_read(fp, dol, max_dol_size);
     }
+    rfile_close(fp);
     mem_write_u32(&memory, real_dol_size, request.buffer_out);
     break;
   }
@@ -639,13 +641,14 @@ u32 WFSIDevice::GetTmd(u16 group_id, u32 title_id, u64 subtitle_id, u32 address,
   const std::string path = StringFromFormat("/vol/%s/title/%s/%s/meta/%016" PRIx64 ".tmd",
                                             m_device_name.c_str(), GroupIdStr(group_id).c_str(),
                                             TitleIdStr(title_id).c_str(), (u64)subtitle_id);
-  File::IOFile fp(WFS::NativePath(path), "rb");
+  RFILE* const fp = rfile_open(WFS::NativePath(path).c_str(), "rb");
   if (!fp)
   {
     WARN_LOG(IOS_WFS, "GetTmd: no such file or directory: %s", path.c_str());
     return WFS_ENOENT;
   }
-  *size = static_cast<u32>(fp.GetSize());
+  *size = static_cast<u32>(rfile_size(fp));
+  u32 result = IPC_SUCCESS;
   if (address)
   {
     auto& system = GetSystem();
@@ -653,10 +656,12 @@ u32 WFSIDevice::GetTmd(u16 group_id, u32 title_id, u64 subtitle_id, u32 address,
     u8* const tmd = mem_get_pointer_for_range(&memory, address, *size);
     // the TMD is read into emulated memory, or not at all
     if (!tmd)
-      return WFS_EINVAL;
-    fp.ReadBytes(tmd, *size);
+      result = WFS_EINVAL;
+    else
+      rfile_read(fp, tmd, *size);
   }
-  return IPC_SUCCESS;
+  rfile_close(fp);
+  return result;
 }
 
 static s32 DeleteTemporaryFiles(const char* device_name, u64 title_id)

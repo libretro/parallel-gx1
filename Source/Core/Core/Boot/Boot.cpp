@@ -19,9 +19,9 @@
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
 #include "Common/Hash.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 
 #include "Core/Boot/DolReader.h"
@@ -470,15 +470,15 @@ bool CBoot::Load_BS2(Core::System& system, const char* boot_rom_filename)
   u8* data;
   size_t data_size;
   {
-    File::IOFile file(boot_rom_filename, "rb");
+    RFILE* const file = rfile_open(boot_rom_filename, "rb");
     if (!file)
       return false;
 
-    data_size = static_cast<size_t>(std::min<u64>(file.GetSize(), max_ipl_size));
+    data_size = static_cast<size_t>(std::min<u64>(rfile_size(file), max_ipl_size));
     data = static_cast<u8*>(std::malloc(data_size ? data_size : 1));
-    if (!data)
-      return false;
-    if (!file.ReadArray(data, data_size))
+    const bool read = data && rfile_read(file, data, data_size);
+    rfile_close(file);
+    if (!read)
     {
       std::free(data);
       return false;
@@ -739,23 +739,25 @@ bool CBoot::BootUp(Core::System& system, BootParameters* boot)
 }
 
 BootExecutableReader::BootExecutableReader(BootExecutableKind kind, const char* file_name)
-    : executable_kind(kind), m_file(file_name, "rb")
+    : executable_kind(kind), m_file(rfile_open(file_name, "rb"))
 {
-  u64 size = 0;
-  const u8* map = m_file.GetMappedPtr(&size);
+  int64_t mapped = 0;
+  u64 size;
+  const u8* map = filestream_get_mapped_ptr(m_file, &mapped);
   if (map)
   {
     m_bytes = map;
-    m_size = size_t(size);
+    m_size = size_t(mapped);
     return;
   }
-  size = m_file.GetSize();
+  size = rfile_size(m_file);
   if (!size || !(m_mutable = static_cast<u8*>(std::malloc(size_t(size)))))
     return;
   m_owned = true;
-  if (!m_file.ReadBytes(m_mutable, size_t(size)))
+  if (!rfile_read(m_file, m_mutable, size_t(size)))
     size = 0;
-  m_file.Close();
+  rfile_close(m_file);
+  m_file = nullptr;
   m_bytes = m_mutable;
   m_size = size_t(size);
 }
@@ -771,6 +773,7 @@ BootExecutableReader::~BootExecutableReader()
 {
   if (m_owned)
     std::free(m_mutable);
+  rfile_close(m_file);
 }
 
 u32 BootExecutableReader::GetEntryPoint() const
@@ -832,7 +835,8 @@ u8* BootExecutableReader::MutableBytes()
     std::memcpy(m_mutable, m_bytes, m_size);
     m_owned = true;
     m_bytes = m_mutable;
-    m_file.Close();
+    rfile_close(m_file);
+    m_file = nullptr;
   }
   return m_mutable;
 }

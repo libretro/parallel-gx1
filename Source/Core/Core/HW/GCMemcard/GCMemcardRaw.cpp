@@ -11,13 +11,13 @@
 
 #include <cstdio>
 
-#include "Common/FrameClock.h"
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
+#include "Common/FrameClock.h"
 #include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Common/Thread.h"
 #include "Common/Timer.h"
@@ -37,17 +37,20 @@
 MemoryCard::MemoryCard(std::string filename, ExpansionInterface::Slot card_slot, u16 size_mbits)
     : MemoryCardBase(card_slot, size_mbits), m_filename(std::move(filename))
 {
-  File::IOFile file(m_filename, "rb");
+  RFILE* const file = rfile_open(m_filename.c_str(), "rb");
   if (file)
   {
     // Measure size of the existing memcard file.
-    m_memory_card_size = (u32)file.GetSize();
+    m_memory_card_size = (u32)rfile_size(file);
     m_nintendo_card_id = m_memory_card_size / SIZE_TO_Mb;
     m_memcard_data = static_cast<u8*>(std::malloc(size_t(m_memory_card_size) * 2));
 
     INFO_LOG(EXPANSIONINTERFACE, "Reading memory card %s", m_filename.c_str());
-    size_t got = 0;
-    file.ReadArray(&m_memcard_data[0], m_memory_card_size, &got);
+    int64_t got =
+        m_memory_card_size ? filestream_read(file, &m_memcard_data[0], m_memory_card_size) : 0;
+    rfile_close(file);
+    if (got < 0)
+      got = 0;
     if (got < m_memory_card_size)
       memset(&m_memcard_data[got], 0xFF, m_memory_card_size - got);
   }
@@ -182,14 +185,14 @@ void MemoryCard::ApplyChanges()
   }
 }
 
-bool MemoryCard::WriteChanges(File::IOFile& file, bool whole)
+bool MemoryCard::WriteChanges(RFILE* file, bool whole)
 {
   u32 block = 0;
 
   // a block stays marked until it is written
   if (whole)
   {
-    if (!file.WriteBytes(&m_flush_buffer[0], m_memory_card_size))
+    if (!rfile_write(file, &m_flush_buffer[0], m_memory_card_size))
       return false;
     std::memset(m_flush_dirty, 0, sizeof(m_flush_dirty));
     return true;
@@ -213,8 +216,8 @@ bool MemoryCard::WriteChanges(File::IOFile& file, bool whole)
     const u32 end_offset = end * Memcard::BLOCK_SIZE;
     const u32 length =
         (end_offset < m_memory_card_size ? end_offset : m_memory_card_size) - offset;
-    if (!file.Seek(offset, File::SeekOrigin::Begin) ||
-        !file.WriteBytes(&m_flush_buffer[offset], length))
+    if (!rfile_seek(file, offset, RETRO_VFS_SEEK_POSITION_START) ||
+        !rfile_write(file, &m_flush_buffer[offset], length))
     {
       return false;
     }
@@ -256,8 +259,8 @@ void MemoryCard::FlushThread()
     // Opening the file is purposefully done each iteration to ensure the
     // file doesn't disappear out from under us after the first check.
     // Only the blocks that changed are written over a card of the right size.
-    File::IOFile file(m_filename, "r+b");
-    bool whole = !file || file.GetSize() != m_memory_card_size ||
+    RFILE* file = rfile_open(m_filename.c_str(), "r+b");
+    bool whole = !file || rfile_size(file) != m_memory_card_size ||
                  m_memory_card_size > MAX_BLOCKS * Memcard::BLOCK_SIZE;
 
     if (!file)
@@ -268,7 +271,7 @@ void MemoryCard::FlushThread()
       {
         File::CreateFullPath(dir);
       }
-      file.Open(m_filename, "wb");
+      file = rfile_open(m_filename.c_str(), "wb");
     }
 
     // Note - file may have changed above, after ctor
@@ -291,6 +294,7 @@ void MemoryCard::FlushThread()
     if (!WriteChanges(file, whole))
       m_dirty.Set();
     UnlockFlush();
+    rfile_close(file);
 
     if (do_exit)
       return;

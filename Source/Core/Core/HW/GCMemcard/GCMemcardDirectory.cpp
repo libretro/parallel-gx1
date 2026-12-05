@@ -16,7 +16,6 @@
 
 #include <cstdio>
 
-#include "Common/FrameClock.h"
 #include "Common/Assert.h"
 #include "Common/ChunkFile.h"
 #include "Common/CommonPaths.h"
@@ -24,7 +23,8 @@
 #include "Common/Config/Config.h"
 #include "Common/FileSearch.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
+#include "Common/FrameClock.h"
+#include "Common/RFile.h"
 
 #include <compat/strl.h>
 #include <encodings/shiftjis.h>
@@ -180,7 +180,7 @@ GCMemcardDirectory::GCMemcardDirectory(std::string directory, ExpansionInterface
 
   // Use existing header data if available
   {
-    File::IOFile((directory + MC_HDR), "rb").ReadBytes(&m_hdr, Memcard::BLOCK_SIZE);
+    rfile_read_first((directory + MC_HDR).c_str(), &m_hdr, Memcard::BLOCK_SIZE);
   }
 
   const bool current_game_only = Config::Get(Config::SESSION_GCI_FOLDER_CURRENT_GAME_ONLY);

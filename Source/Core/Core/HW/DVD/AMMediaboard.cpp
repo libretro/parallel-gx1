@@ -16,8 +16,8 @@
 #include "Common/CommonPaths.h"
 #include "Common/CommonTypes.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/ScopeGuard.h"
 #include "Common/StringUtil.h"
 
@@ -150,11 +150,11 @@ static u32 s_gcam_key_a = 0;
 static u32 s_gcam_key_b = 0;
 static u32 s_gcam_key_c = 0;
 
-static File::IOFile s_netcfg;
-static File::IOFile s_netctrl;
-static File::IOFile s_extra;
-static File::IOFile s_backup;
-static File::IOFile s_dimm;
+static RFILE* s_netcfg;
+static RFILE* s_netctrl;
+static RFILE* s_extra;
+static RFILE* s_backup;
+static RFILE* s_dimm;
 
 static DiscIO::BlobReader* s_dimm_disc;  // owned
 
@@ -433,14 +433,12 @@ void InitKeys(u32 key_a, u32 key_b, u32 key_c)
   s_gcam_key_c = key_c;
 }
 
-static File::IOFile OpenOrCreateFile(const std::string& filename)
+// The file at *file, closed first, is the one opened
+static void OpenOrCreateFile(RFILE** file, const std::string& filename)
 {
-  // Try opening for read/write first
-  if (File::Exists(filename))
-    return File::IOFile(filename, "rb+");
-
-  // Create new file
-  return File::IOFile(filename, "wb+");
+  rfile_close(*file);
+  // Try opening for read/write first, else create new file
+  *file = rfile_open(filename.c_str(), File::Exists(filename) ? "rb+" : "wb+");
 }
 
 static void TestHwPhase2Callback(Core::System& system, u64 userdata, s64 cycles_late)
@@ -495,41 +493,42 @@ void Init()
 
   const std::string base_path = File::GetUserPath(D_TRIUSER_IDX);
 
-  s_netcfg = OpenOrCreateFile(base_path + "trinetcfg.bin");
-  s_netctrl = OpenOrCreateFile(base_path + "trinetctrl.bin");
-  s_extra = OpenOrCreateFile(base_path + "triextra.bin");
-  s_dimm = OpenOrCreateFile(base_path + "tridimm_" + SConfig::GetInstance().GetGameID() + ".bin");
-  s_backup = OpenOrCreateFile(base_path + "backup_" + SConfig::GetInstance().GetGameID() + ".bin");
+  OpenOrCreateFile(&s_netcfg, base_path + "trinetcfg.bin");
+  OpenOrCreateFile(&s_netctrl, base_path + "trinetctrl.bin");
+  OpenOrCreateFile(&s_extra, base_path + "triextra.bin");
+  OpenOrCreateFile(&s_dimm, base_path + "tridimm_" + SConfig::GetInstance().GetGameID() + ".bin");
+  OpenOrCreateFile(&s_backup, base_path + "backup_" + SConfig::GetInstance().GetGameID() + ".bin");
 
-  if (!s_netcfg.IsOpen())
+  if (!s_netcfg)
     PanicAlert("Failed to open/create: %s", (base_path + "trinetcfg.bin").c_str());
-  if (!s_netctrl.IsOpen())
+  if (!s_netctrl)
     PanicAlert("Failed to open/create: %s", (base_path + "trinetctrl.bin").c_str());
-  if (!s_extra.IsOpen())
+  if (!s_extra)
     PanicAlert("Failed to open/create: %s", (base_path + "triextra.bin").c_str());
-  if (!s_dimm.IsOpen())
+  if (!s_dimm)
     PanicAlert("Failed to open/create: %s", (base_path + "tridimm.bin").c_str());
-  if (!s_backup.IsOpen())
+  if (!s_backup)
     PanicAlert("Failed to open/create: %s", (base_path + "backup.bin").c_str());
 
   // SegaBoot is firmware, but older installations keep it alongside other Triforce data.
   const std::string system_sega_boot_filename =
       File::GetSysDirectory() + TRI_SYS_DIR DIR_SEP "segaboot.gcm";
   const std::string legacy_sega_boot_filename = base_path + "segaboot.gcm";
-  File::IOFile sega_boot(system_sega_boot_filename, "rb");
-  if (!sega_boot.IsOpen())
-    sega_boot.Open(legacy_sega_boot_filename, "rb");
+  RFILE* sega_boot = rfile_open(system_sega_boot_filename.c_str(), "rb");
+  if (!sega_boot)
+    sega_boot = rfile_open(legacy_sega_boot_filename.c_str(), "rb");
 
-  if (!sega_boot.IsOpen())
+  if (!sega_boot)
   {
     PanicAlert("Failed to read segaboot.gcm, which is required for test menus. Tried %s and %s",
                system_sega_boot_filename.c_str(), legacy_sega_boot_filename.c_str());
     return;
   }
 
-  const u64 boot_size = sega_boot.GetSize();
+  const u64 boot_size = rfile_size(sega_boot);
   const u64 length = boot_size < sizeof(s_firmware) ? boot_size : u64(sizeof(s_firmware));
-  sega_boot.ReadBytes(s_firmware, length);
+  rfile_read(sega_boot, s_firmware, length);
+  rfile_close(sega_boot);
 
   s_test_menu = true;
 }
@@ -1401,16 +1400,16 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
     s_game_modified_ip_address = parse_result.first.ip_address;
 }
 
-static void FileWriteData(memory_manager_t& memory, File::IOFile* file, u32 seek_pos, u32 address,
+static void FileWriteData(memory_manager_t& memory, RFILE* file, u32 seek_pos, u32 address,
                           std::size_t length)
 {
   size_t span_size;
   u8* const span_data = mem_get_pointer_and_size(&memory, address, &span_size);
   if (length <= span_size)
   {
-    file->Seek(seek_pos, File::SeekOrigin::Begin);
-    file->WriteBytes(span_data, length);
-    file->Flush();
+    rfile_seek(file, seek_pos, RETRO_VFS_SEEK_POSITION_START);
+    rfile_write(file, span_data, length);
+    rfile_flush(file);
   }
   else
   {
@@ -1420,15 +1419,15 @@ static void FileWriteData(memory_manager_t& memory, File::IOFile* file, u32 seek
   }
 }
 
-static void FileReadData(memory_manager_t& memory, File::IOFile* file, u32 seek_pos, u32 address,
+static void FileReadData(memory_manager_t& memory, RFILE* file, u32 seek_pos, u32 address,
                          std::size_t length)
 {
   size_t span_size;
   u8* const span_data = mem_get_pointer_and_size(&memory, address, &span_size);
   if (length <= span_size)
   {
-    file->Seek(seek_pos, File::SeekOrigin::Begin);
-    file->ReadBytes(span_data, length);
+    rfile_seek(file, seek_pos, RETRO_VFS_SEEK_POSITION_START);
+    rfile_read(file, span_data, length);
   }
   else
   {
@@ -1561,34 +1560,34 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
     // Network configuration
     if (offset == 0x00000000 && length == 0x80)
     {
-      FileReadData(memory, &s_netcfg, 0, address, length);
+      FileReadData(memory, s_netcfg, 0, address, length);
       return 0;
     }
 
     // Media crc check on/off
     if (offset == DIMMExtraSettings && length == 0x20)
     {
-      FileReadData(memory, &s_extra, 0, address, length);
+      FileReadData(memory, s_extra, 0, address, length);
       return 0;
     }
 
     // DIMM memory (8MB)
     if (offset >= DIMMMemory && offset < 0x1F800000)
     {
-      FileReadData(memory, &s_dimm, offset - DIMMMemory, address, length);
+      FileReadData(memory, s_dimm, offset - DIMMMemory, address, length);
       return 0;
     }
 
     // DIMM memory (8MB)
     if (offset >= DIMMMemory2 && offset < 0xFF800000)
     {
-      FileReadData(memory, &s_dimm, offset - DIMMMemory2, address, length);
+      FileReadData(memory, s_dimm, offset - DIMMMemory2, address, length);
       return 0;
     }
 
     if (offset == NetworkControl && length == 0x20)
     {
-      FileReadData(memory, &s_netctrl, 0, address, length);
+      FileReadData(memory, s_netctrl, 0, address, length);
       return 0;
     }
 
@@ -1610,10 +1609,10 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
         s_netconfig_read_pending = false;
 
         u8 config[0x80] = {};
-        if (s_netcfg.IsOpen())
+        if (s_netcfg)
         {
-          s_netcfg.Seek(0, File::SeekOrigin::Begin);
-          s_netcfg.ReadBytes(config, sizeof(config));
+          rfile_seek(s_netcfg, 0, RETRO_VFS_SEEK_POSITION_START);
+          rfile_read(s_netcfg, config, sizeof(config));
         }
 
         // config[0] is used as a menu table index. Entry 0 is NULL,
@@ -1965,28 +1964,28 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
     // Network configuration
     if (offset == 0x00000000 && length == 0x80)
     {
-      FileWriteData(memory, &s_netcfg, 0, address, length);
+      FileWriteData(memory, s_netcfg, 0, address, length);
       return 0;
     }
 
     // media crc check on/off
     if (offset == DIMMExtraSettings && length == 0x20)
     {
-      FileWriteData(memory, &s_extra, 0, address, length);
+      FileWriteData(memory, s_extra, 0, address, length);
       return 0;
     }
 
     // Backup memory (8MB)
     if (offset >= BackupMemory && offset < 0x00800000)
     {
-      FileWriteData(memory, &s_backup, 0, address, length);
+      FileWriteData(memory, s_backup, 0, address, length);
       return 0;
     }
 
     // DIMM memory (8MB)
     if (offset >= DIMMMemory && offset < 0x1F800000)
     {
-      FileWriteData(memory, &s_dimm, offset - DIMMMemory, address, length);
+      FileWriteData(memory, s_dimm, offset - DIMMMemory, address, length);
       return 0;
     }
 
@@ -2001,13 +2000,13 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
     // DIMM memory (8MB)
     if (offset >= DIMMMemory2 && offset < 0xFF800000)
     {
-      FileWriteData(memory, &s_dimm, offset - DIMMMemory2, address, length);
+      FileWriteData(memory, s_dimm, offset - DIMMMemory2, address, length);
       return 0;
     }
 
     if (offset == NetworkControl && length == 0x20)
     {
-      FileWriteData(memory, &s_netctrl, 0, address, length);
+      FileWriteData(memory, s_netctrl, 0, address, length);
       return 0;
     }
 
@@ -2125,11 +2124,11 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
       // Persist network config to trinetcfg.bin for SET IP ADDRESS.
       // The DMA Write (0x80 bytes) arrives before the corresponding command (0x0204),
       // so we detect it here by size and non-zero status byte.
-      if (length == 0x80 && mem_read_u8(&memory, address) != 0 && s_netcfg.IsOpen())
+      if (length == 0x80 && mem_read_u8(&memory, address) != 0 && s_netcfg)
       {
         DEBUG_LOG(AMMEDIABOARD, "GC-AM: NetConfig persist to trinetcfg.bin (status=%u)",
                   (unsigned)mem_read_u8(&memory, address));
-        FileWriteData(memory, &s_netcfg, 0, address, length);
+        FileWriteData(memory, s_netcfg, 0, address, length);
       }
 
       DEBUG_LOG(AMMEDIABOARD, "GC-AM: Write MediaBoard (%08x,%08x)", offset, length);
@@ -2399,11 +2398,16 @@ static void CloseAllSockets()
 
 void Shutdown()
 {
-  s_netcfg.Close();
-  s_netctrl.Close();
-  s_extra.Close();
-  s_backup.Close();
-  s_dimm.Close();
+  rfile_close(s_netcfg);
+  s_netcfg = nullptr;
+  rfile_close(s_netctrl);
+  s_netctrl = nullptr;
+  rfile_close(s_extra);
+  s_extra = nullptr;
+  rfile_close(s_backup);
+  s_backup = nullptr;
+  rfile_close(s_dimm);
+  s_dimm = nullptr;
 
   DiscIO::DestroyBlobReader(s_dimm_disc);
   s_dimm_disc = nullptr;

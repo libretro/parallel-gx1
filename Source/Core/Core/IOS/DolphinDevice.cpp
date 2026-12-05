@@ -8,7 +8,7 @@
 
 #include "Common/CommonPaths.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 #include "Common/SettingsHandler.h"
 #include "Common/Timer.h"
 #include "Common/Version.h"
@@ -119,13 +119,9 @@ IPCReply GetRealProductCode(Core::System& system, const IOCtlVRequest& request)
 
   const std::string backup_file_path = File::GetUserPath(D_BACKUP_IDX) + DIR_SEP + WII_SETTING;
 
-  File::IOFile file(backup_file_path, "rb");
-  if (!file)
-    return IPCReply(IPC_ENOENT);
-
   settings_buffer_t data;
 
-  if (!file.ReadBytes(data, sizeof(data)))
+  if (!rfile_read_first(backup_file_path.c_str(), data, sizeof(data)))
     return IPCReply(IPC_ENOENT);
 
   settings_reader_t settings_reader;

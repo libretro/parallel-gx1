@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 
 // User directory indices for GetUserPath
 enum
@@ -209,11 +209,11 @@ public:
   ~LineReader();
   LineReader(const LineReader&) = delete;
   LineReader& operator=(const LineReader&) = delete;
-  bool IsOpen() const { return m_file.IsOpen(); }
+  bool IsOpen() const { return m_file != nullptr; }
   bool Next(const char** text, size_t* length);
 
 private:
-  IOFile m_file;
+  RFILE* m_file;
   const char* m_map = nullptr;
   char* m_window = nullptr;  // malloc'd, when the file is not mapped
   size_t m_window_size = 0;

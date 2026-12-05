@@ -7,8 +7,8 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
 #include "Common/NandPaths.h"
+#include "Common/RFile.h"
 
 #include "Core/HW/GCMemcard/GCMemcard.h"
 
@@ -66,21 +66,18 @@ bool HasSameIdentity(const DEntry& lhs, const DEntry& rhs)
 
 bool WriteGCISavefile(const std::string& filename, const Savefile& savefile)
 {
-  File::IOFile file(filename, "wb");
+  RFILE* const file = rfile_open(filename.c_str(), "wb");
   if (!file)
     return false;
 
-  if (!file.WriteBytes(&savefile.dir_entry, DENTRY_SIZE))
-    return false;
-
-  for (u16 i = 0; i < savefile.block_count; i++)
+  bool ok = rfile_write(file, &savefile.dir_entry, DENTRY_SIZE);
+  for (u16 i = 0; ok && i < savefile.block_count; i++)
   {
     const GCMBlock& block = savefile.blocks[i];
-    if (!file.WriteBytes(block.m_block, ARRAY_SIZE(block.m_block)))
-      return false;
+    ok = rfile_write(file, block.m_block, ARRAY_SIZE(block.m_block));
   }
 
-  return file.IsGood();
+  return rfile_close(file) && ok;
 }
 
 std::string GenerateFilename(const DEntry& entry)

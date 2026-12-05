@@ -10,7 +10,7 @@
 #endif
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 
 class PointerWrap;
 
@@ -331,7 +331,7 @@ private:
   /// accesses to it are strongly ordered like on the Wii.
   struct HostFile
   {
-    File::IOFile file;
+    RFILE* file = nullptr;
     char host_path[HOST_PATH_SIZE] = {};
     u32 refs = 0;
   };
@@ -340,7 +340,7 @@ private:
     NUM_HANDLES = 16
   };
   Handle* AssignFreeHandle();
-  File::IOFile* GetHostFile(const Handle* handle);
+  RFILE* GetHostFile(const Handle* handle);
   void CloseHandle(Handle* handle);
   void CloseAllHandles();
   Handle* GetHandleFromFd(Fd fd);

@@ -14,9 +14,9 @@
 #include "Common/CommonTypes.h"
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/MemoryUtil.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Common/Swap.h"
 #include "Common/Timer.h"
@@ -167,12 +167,14 @@ bool CEXIIPL::LoadFileToIPL(const std::string& filename, u32 offset)
   if (offset >= ROM_SIZE)
     return false;
 
-  File::IOFile stream(filename, "rb");
-  if (!stream)
+  RFILE* const file = rfile_open(filename.c_str(), "rb");
+  if (!file)
     return false;
 
-  const u64 filesize = stream.GetSize();
-  if (!stream.ReadBytes(&m_rom[offset], MIN((u64)filesize, (u64)(ROM_SIZE - offset))))
+  const u64 filesize = rfile_size(file);
+  const bool read = rfile_read(file, &m_rom[offset], MIN((u64)filesize, (u64)(ROM_SIZE - offset)));
+  rfile_close(file);
+  if (!read)
     return false;
 
   m_fonts_loaded = true;
@@ -215,8 +217,8 @@ void CEXIIPL::LoadFontFile(const std::string& filename, u32 offset)
     ipl_rom_path = FindIPLDump(File::GetSysDirectory() + GC_SYS_DIR);
 
   // If the user has an IPL dump, load the font from it
-  File::IOFile stream(ipl_rom_path, "rb");
-  if (!stream)
+  RFILE* const file = rfile_open(ipl_rom_path.c_str(), "rb");
+  if (!file)
   {
     // No IPL dump available, load bundled font instead
     LoadFileToIPL(filename, offset);
@@ -230,7 +232,10 @@ void CEXIIPL::LoadFontFile(const std::string& filename, u32 offset)
   INFO_LOG(BOOT, "Found IPL dump, loading %s font from %s",
            (offset == 0x1aff00) ? "Shift JIS" : "Windows-1252", ipl_rom_path.c_str());
 
-  if (!stream.Seek(offset, File::SeekOrigin::Begin) || !stream.ReadBytes(&m_rom[offset], fontsize))
+  const bool read = rfile_seek(file, offset, RETRO_VFS_SEEK_POSITION_START) &&
+                    rfile_read(file, &m_rom[offset], fontsize);
+  rfile_close(file);
+  if (!read)
   {
     WARN_LOG(BOOT, "Failed to read font from IPL dump.");
     return;

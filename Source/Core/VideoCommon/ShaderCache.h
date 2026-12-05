@@ -11,8 +11,8 @@
 #include <utility>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
 #include "Common/LinearDiskCache.h"
+#include "Common/RFile.h"
 
 #include "VideoCommon/AbstractPipeline.h"
 #include "VideoCommon/AbstractShader.h"
@@ -271,12 +271,12 @@ private:
   // GX Pipeline Caches: each uid's AbstractPipeline, owned here, and whether it is compiling
   uid_table m_gx_pipeline_cache;
   uid_table m_gx_uber_pipeline_cache;
-  File::IOFile m_gx_pipeline_uid_cache_file;
+  RFILE* m_gx_pipeline_uid_cache_file = nullptr;
   uid_array m_pending_gx_pipeline_uids; /* SerializedGXPipelineUid */
   /* The ubershader pipelines a game drew with, as for the specialized
    * ones: compiled while the game boots next time, so a hybrid draw
    * finds its ubershader ready instead of building it on the spot. */
-  File::IOFile m_gx_uber_pipeline_uid_cache_file;
+  RFILE* m_gx_uber_pipeline_uid_cache_file = nullptr;
   uid_array m_pending_gx_uber_pipeline_uids; /* SerializedGXUberPipelineUid */
   /* those already in the file or written to it this session */
   uid_table m_recorded_uber_pipeline_uids;

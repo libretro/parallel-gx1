@@ -7,7 +7,7 @@
 
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 
 #include "Core/Config/MainSettings.h"
 #include "Core/ConfigManager.h"
@@ -188,8 +188,8 @@ void exi_shutdown(exi_t* exi)
 
   if (!exi->using_overridden_sram)
   {
-    File::IOFile file(SConfig::GetInstance().m_strSRAM, "wb");
-    file.WriteArray(&exi->system->GetSRAM(), 1);
+    filestream_write_file(SConfig::GetInstance().m_strSRAM.c_str(), &exi->system->GetSRAM(),
+                          sizeof(sram_t));
   }
 }
 

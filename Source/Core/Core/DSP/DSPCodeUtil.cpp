@@ -10,8 +10,8 @@
 
 #include "Common/CommonTypes.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/MsgHandler.h"
+#include "Common/RFile.h"
 #include "Common/Swap.h"
 
 #include "Core/DSP/DSPDisassembler.h"
@@ -45,7 +45,7 @@ bool DumpDSPCode(const u8* code_be, size_t size_in_bytes, u32 crc)
   const std::string binary_file = root_name + ".bin";
   const std::string text_file = root_name + ".txt";
 
-  if (!File::IOFile(binary_file, "wb").WriteBytes(code_be, size_in_bytes))
+  if (!filestream_write_file(binary_file.c_str(), code_be, size_in_bytes))
   {
     PanicAlert("Can't dump UCode to file '%s'!!", binary_file.c_str());
     return false;

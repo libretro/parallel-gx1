@@ -12,9 +12,9 @@
 
 #include "Common/CommonTypes.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/NandPaths.h"
+#include "Common/RFile.h"
 #include "Core/HW/Memmap.h"
 #include "Core/System.h"
 
@@ -36,6 +36,9 @@ WFSSRVDevice::WFSSRVDevice(EmulationKernel& ios, const char* device_name)
 
 WFSSRVDevice::~WFSSRVDevice()
 {
+  u16 i;
+  for (i = 0; i < MAX_FDS; i++)
+    rfile_close(m_fds[i].file);
   std::free(m_hanging);
 }
 
@@ -270,7 +273,7 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
       break;
     }
 
-    const u64 size = fd_obj->file.GetSize();
+    const u64 size = rfile_size(fd_obj->file);
     const u32 truncated_size = static_cast<u32>(size);
     INFO_LOG(IOS_WFS, "IOCTL_WFS_GET_SIZE(%u) -> %u", (unsigned)fd, truncated_size);
     if (size != truncated_size)
@@ -326,17 +329,17 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
       break;
     }
 
-    const u64 previous_position = fd_obj->file.Tell();
+    const u64 previous_position = rfile_tell(fd_obj->file);
     if (absolute)
     {
-      fd_obj->file.Seek(position, File::SeekOrigin::Begin);
+      rfile_seek(fd_obj->file, position, RETRO_VFS_SEEK_POSITION_START);
     }
-    size_t read_bytes;
-    fd_obj->file.ReadArray(dest, size, &read_bytes);
+    const int64_t got = filestream_read(fd_obj->file, dest, size);
+    const size_t read_bytes = got > 0 ? size_t(got) : 0;
     // TODO(wfs): Handle read errors.
     if (absolute)
     {
-      fd_obj->file.Seek(previous_position, File::SeekOrigin::Begin);
+      rfile_seek(fd_obj->file, s64(previous_position), RETRO_VFS_SEEK_POSITION_START);
     }
     else
     {
@@ -375,16 +378,16 @@ IPCReply WFSSRVDevice::IOCtl(const IOCtlRequest& request)
       break;
     }
 
-    const u64 previous_position = fd_obj->file.Tell();
+    const u64 previous_position = rfile_tell(fd_obj->file);
     if (absolute)
     {
-      fd_obj->file.Seek(position, File::SeekOrigin::Begin);
+      rfile_seek(fd_obj->file, position, RETRO_VFS_SEEK_POSITION_START);
     }
-    fd_obj->file.WriteArray(src, size);
+    rfile_write(fd_obj->file, src, size);
     // TODO(wfs): Handle write errors.
     if (absolute)
     {
-      fd_obj->file.Seek(previous_position, File::SeekOrigin::Begin);
+      rfile_seek(fd_obj->file, s64(previous_position), RETRO_VFS_SEEK_POSITION_START);
     }
     else
     {
@@ -515,7 +518,8 @@ void WFSSRVDevice::ReleaseFileDescriptor(u16 fd)
   while (m_fd_count && !m_fds[m_fd_count - 1].in_use)
   {
     FileDescriptor& last = m_fds[--m_fd_count];
-    last.file.Close();
+    rfile_close(last.file);
+    last.file = nullptr;
     last.path.clear();
   }
 }
@@ -542,6 +546,8 @@ bool WFSSRVDevice::FileDescriptor::Open()
     return false;
   }
 
-  return file.Open(WFS::NativePath(path), mode_string);
+  rfile_close(file);
+  file = rfile_open(WFS::NativePath(path).c_str(), mode_string);
+  return file != nullptr;
 }
 }  // namespace IOS::HLE

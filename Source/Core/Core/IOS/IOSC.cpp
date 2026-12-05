@@ -19,7 +19,7 @@
 #include "Common/Assert.h"
 #include "Common/ChunkFile.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Common/Swap.h"
 #include "Core/IOS/Device.h"
@@ -674,7 +674,7 @@ void IOSC::LoadDefaultEntries()
 
 void IOSC::LoadEntries()
 {
-  File::IOFile file{File::GetUserPath(D_WIIROOT_IDX) + "keys.bin", "rb"};
+  RFILE* const file = rfile_open((File::GetUserPath(D_WIIROOT_IDX) + "keys.bin").c_str(), "rb");
   if (!file)
   {
     WARN_LOG(IOS, "keys.bin could not be found. Default values will be used.");
@@ -682,7 +682,9 @@ void IOSC::LoadEntries()
   }
 
   BootMiiKeyDump dump;
-  if (!file.ReadBytes(&dump, sizeof(dump)))
+  const bool read = rfile_read(file, &dump, sizeof(dump));
+  rfile_close(file);
+  if (!read)
   {
     ERROR_LOG(IOS, "Failed to read from keys.bin.");
     return;

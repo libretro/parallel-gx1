@@ -17,9 +17,9 @@
 #include "Common/CommonTypes.h"
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/MathUtil.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 
 #include "Core/Config/MainSettings.h"
@@ -87,7 +87,7 @@ void Wiimote::Reset()
   {
     // Write out existing EEPROM
     INFO_LOG(WIIMOTE, "Wrote EEPROM for %s", GetName());
-    File::IOFile(eeprom_file, "wb").WriteBytes(m_eeprom.data, EEPROM_FREE_SIZE);
+    filestream_write_file(eeprom_file.c_str(), m_eeprom.data, EEPROM_FREE_SIZE);
 
     m_eeprom_dirty = false;
   }
@@ -96,7 +96,7 @@ void Wiimote::Reset()
   if (File::Exists(eeprom_file))
   {
     // Read existing EEPROM
-    File::IOFile(eeprom_file, "rb").ReadBytes(m_eeprom.data, EEPROM_FREE_SIZE);
+    rfile_read_first(eeprom_file.c_str(), m_eeprom.data, EEPROM_FREE_SIZE);
   }
   else
   {
@@ -149,7 +149,7 @@ void Wiimote::Reset()
     if (File::Exists(mii_file))
     {
       // Import from the existing mii.bin file, if present
-      File::IOFile(mii_file, "rb").ReadBytes(m_eeprom.mii_data_1, sizeof(m_eeprom.mii_data_1));
+      rfile_read_first(mii_file.c_str(), m_eeprom.mii_data_1, sizeof(m_eeprom.mii_data_1));
       memcpy(m_eeprom.mii_data_2, m_eeprom.mii_data_1, sizeof(m_eeprom.mii_data_1));
     }
   }

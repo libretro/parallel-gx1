@@ -6,9 +6,9 @@
 #include <cstring>
 
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
+#include "Common/RFile.h"
 
 namespace IOS::HLE::FS
 {
@@ -55,7 +55,7 @@ int FileSystem::OpenHostFile(const char* host_path)
   // All files are opened read/write. Actual access rights will be controlled per handle by the
   // read/write functions below
   HostFile& host_file = m_host_files[free_index];
-  while (!host_file.file.Open(host_path, "r+b"))
+  while (!(host_file.file = rfile_open(host_path, "r+b")))
   {
     const bool try_again =
         PanicYesNo("File \"%s\" could not be opened!\n"
@@ -86,15 +86,16 @@ void FileSystem::ReleaseHostFile(int index)
   // the last guest handle closes the host file
   if (--host_file.refs)
     return;
-  host_file.file.Close();
+  rfile_close(host_file.file);
+  host_file.file = nullptr;
   host_file.host_path[0] = '\0';
 }
 
-File::IOFile* FileSystem::GetHostFile(const Handle* handle)
+RFILE* FileSystem::GetHostFile(const Handle* handle)
 {
   if (handle->host_file < 0)
     return nullptr;
-  return &m_host_files[handle->host_file].file;
+  return m_host_files[handle->host_file].file;
 }
 
 void FileSystem::CloseHandle(Handle* handle)
@@ -165,14 +166,14 @@ ResultCode FileSystem::Close(Fd fd)
 ResultCode FileSystem::ReadBytesFromFile(Fd fd, u8* ptr, u32 count, u32* bytes_read)
 {
   Handle* handle = GetHandleFromFd(fd);
-  File::IOFile* const host_file = handle ? GetHostFile(handle) : nullptr;
-  if (!host_file || !host_file->IsOpen())
+  RFILE* const host_file = handle ? GetHostFile(handle) : nullptr;
+  if (!host_file)
     return ResultCode::Invalid;
 
   if ((u8(handle->mode) & u8(Mode::Read)) == 0)
     return ResultCode::AccessDenied;
 
-  const u32 file_size = static_cast<u32>(host_file->GetSize());
+  const u32 file_size = static_cast<u32>(rfile_size(host_file));
   // IOS has this check in the read request handler: a read stops at the end of the file. What is
   // left is counted from the offset, which a savestate can put past the end of a file since
   // shrunk, and a count near 4 GiB does not wrap past the end.
@@ -181,13 +182,11 @@ ResultCode FileSystem::ReadBytesFromFile(Fd fd, u8* ptr, u32 count, u32* bytes_r
     count = left;
 
   // File might be opened twice, need to seek before we read
-  host_file->Seek(handle->file_offset, File::SeekOrigin::Begin);
+  rfile_seek(host_file, handle->file_offset, RETRO_VFS_SEEK_POSITION_START);
 
   // count stops at the end of the file: a short read is an error
-  size_t actually_read = 0;
-  host_file->ReadArray(ptr, count, &actually_read);
-  host_file->ClearError();
-  if (actually_read != count)
+  const int64_t actually_read = filestream_read(host_file, ptr, count);
+  if (actually_read != s64(count))
     return ResultCode::AccessDenied;
 
   // IOS returns the number of bytes read and adds that value to the seek position,
@@ -200,16 +199,16 @@ ResultCode FileSystem::ReadBytesFromFile(Fd fd, u8* ptr, u32 count, u32* bytes_r
 ResultCode FileSystem::WriteBytesToFile(Fd fd, const u8* ptr, u32 count, u32* bytes_written)
 {
   Handle* handle = GetHandleFromFd(fd);
-  File::IOFile* const host_file = handle ? GetHostFile(handle) : nullptr;
-  if (!host_file || !host_file->IsOpen())
+  RFILE* const host_file = handle ? GetHostFile(handle) : nullptr;
+  if (!host_file)
     return ResultCode::Invalid;
 
   if ((u8(handle->mode) & u8(Mode::Write)) == 0)
     return ResultCode::AccessDenied;
 
   // File might be opened twice, need to seek before we read
-  host_file->Seek(handle->file_offset, File::SeekOrigin::Begin);
-  if (!host_file->WriteBytes(ptr, count))
+  rfile_seek(host_file, handle->file_offset, RETRO_VFS_SEEK_POSITION_START);
+  if (!rfile_write(host_file, ptr, count))
     return ResultCode::AccessDenied;
 
   handle->file_offset += count;
@@ -220,8 +219,8 @@ ResultCode FileSystem::WriteBytesToFile(Fd fd, const u8* ptr, u32 count, u32* by
 ResultCode FileSystem::SeekFile(Fd fd, u32 offset, SeekMode mode, u32* new_offset)
 {
   Handle* handle = GetHandleFromFd(fd);
-  File::IOFile* const host_file = handle ? GetHostFile(handle) : nullptr;
-  if (!host_file || !host_file->IsOpen())
+  RFILE* const host_file = handle ? GetHostFile(handle) : nullptr;
+  if (!host_file)
     return ResultCode::Invalid;
 
   u32 new_position = 0;
@@ -234,14 +233,14 @@ ResultCode FileSystem::SeekFile(Fd fd, u32 offset, SeekMode mode, u32* new_offse
     new_position = handle->file_offset + offset;
     break;
   case SeekMode::End:
-    new_position = host_file->GetSize() + offset;
+    new_position = rfile_size(host_file) + offset;
     break;
   default:
     return ResultCode::Invalid;
   }
 
   // This differs from POSIX behaviour which allows seeking past the end of the file.
-  if (host_file->GetSize() < new_position)
+  if (rfile_size(host_file) < new_position)
     return ResultCode::Invalid;
 
   handle->file_offset = new_position;
@@ -252,11 +251,11 @@ ResultCode FileSystem::SeekFile(Fd fd, u32 offset, SeekMode mode, u32* new_offse
 ResultCode FileSystem::GetFileStatus(Fd fd, FileStatus* out)
 {
   const Handle* handle = GetHandleFromFd(fd);
-  File::IOFile* const host_file = handle ? GetHostFile(handle) : nullptr;
-  if (!host_file || !host_file->IsOpen())
+  RFILE* const host_file = handle ? GetHostFile(handle) : nullptr;
+  if (!host_file)
     return ResultCode::Invalid;
 
-  out->size = host_file->GetSize();
+  out->size = rfile_size(host_file);
   out->offset = handle->file_offset;
   return ResultCode::Success;
 }

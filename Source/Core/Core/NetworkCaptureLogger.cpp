@@ -11,9 +11,9 @@
 #include <cstdio>
 
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Network.h"
 #include "Common/PcapFile.h"
+#include "Common/RFile.h"
 #include "Common/ScopeGuard.h"
 #include "Common/TimeUtil.h"
 #include "Core/Config/MainSettings.h"
@@ -59,7 +59,7 @@ void NetworkCaptureLogger::OpenPCAP()
     std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %Hh%Mm%Ss", &local_time);
   const std::string filepath =
       File::GetUserPath(D_DUMPSSL_IDX) + SConfig::GetInstance().GetGameID() + " " + stamp + ".pcap";
-  m_file.Open(filepath.c_str(), Common::PCAP::LinkType::Ethernet, File::SharedAccess::Read);
+  m_file.Open(filepath.c_str(), Common::PCAP::LinkType::Ethernet);
   retro_atomic_store_release_int(&m_file_state, PCAP_OPEN);
 }
 
@@ -107,7 +107,7 @@ static void AppendRawSSL(const char* suffix, const void* data, std::size_t lengt
 {
   const std::string filename =
       File::GetUserPath(D_DUMPSSL_IDX) + SConfig::GetInstance().GetGameID() + suffix;
-  File::IOFile(filename, "ab").WriteBytes(data, length);
+  rfile_append(filename.c_str(), data, length);
 }
 
 void NetworkCaptureLogger::LogSSLRead(const void* data, std::size_t length, s32 socket)

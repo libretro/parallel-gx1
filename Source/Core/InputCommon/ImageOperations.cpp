@@ -8,8 +8,8 @@
 #include <string>
 #include <vector>
 
-#include "Common/IOFile.h"
 #include "Common/Image.h"
+#include "Common/RFile.h"
 
 namespace InputCommon
 {
@@ -44,16 +44,15 @@ void CopyImageRegion(const ImagePixelData& src, ImagePixelData& dst, const Rect&
 
 bool LoadImage(const std::string& path, ImagePixelData* image)
 {
-  File::IOFile file;
-  if (!file.Open(path, "rb"))
-    return false;
-
-  Common::UniqueBuffer<u8> buffer(file.GetSize());
-  if (!file.ReadBytes(buffer.data(), file.GetSize()))
+  rfile_loan_t file;
+  if (!rfile_loan_begin(&file, path.c_str()))
     return false;
 
   Common::UniqueBuffer<u8> data;
-  if (!Common::LoadPNG(buffer.data(), buffer.size(), &data, &image->width, &image->height))
+  const bool loaded =
+      Common::LoadPNG(file.data, size_t(file.size), &data, &image->width, &image->height);
+  rfile_loan_end(&file);
+  if (!loaded)
     return false;
 
   image->pixels.resize(image->width * image->height);

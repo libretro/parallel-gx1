@@ -7,11 +7,6 @@
 #include "Core/Boot/Boot.h"
 #include "Core/Boot/ElfTypes.h"
 
-namespace File
-{
-class IOFile;
-}
-
 enum KnownElfTypes
 {
   KNOWNELF_PSP = 0,

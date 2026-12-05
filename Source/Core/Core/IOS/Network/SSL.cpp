@@ -12,9 +12,9 @@
 #include <retro_miscellaneous.h>
 
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
+#include "Common/RFile.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/Core.h"
 #include "Core/HW/Memmap.h"
@@ -284,8 +284,7 @@ static const u8 s_root_ca_hash[32] = {0xc5, 0xb0, 0xf8, 0xdf, 0xce, 0xc6, 0xb9, 
 
 /* name is appended to the session Wii root; data stays NULL and size 0
  * when the file is missing, unreadable or not the expected one */
-static bool LoadCertFile(File::FileLoan* cert, const char* name, const u8* correct_hash,
-                         bool silent)
+static bool LoadCertFile(rfile_loan_t* cert, const char* name, const u8* correct_hash, bool silent)
 {
   char path[PATH_MAX_LENGTH];
   u8 hash[32];
@@ -294,7 +293,7 @@ static bool LoadCertFile(File::FileLoan* cert, const char* name, const u8* corre
   std::snprintf(path, sizeof(path), "%s/%s", File::GetUserPath(D_SESSION_WIIROOT_IDX).c_str(),
                 name);
 
-  if (!File::LoanFile(cert, path))
+  if (!rfile_loan_begin(cert, path))
   {
     ERROR_LOG(IOS_SSL, "Failed to read %s", path);
     if (!silent)
@@ -320,7 +319,7 @@ static bool LoadCertFile(File::FileLoan* cert, const char* name, const u8* corre
                  "instructions on setting up Wii networking.",
                  path);
     }
-    File::EndLoan(cert);
+    rfile_loan_end(cert);
     return false;
   }
   return true;
@@ -446,7 +445,7 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
       if (der && Config::Get(Config::MAIN_NETWORK_SSL_DUMP_ROOT_CA))
       {
         std::string filename = File::GetUserPath(D_DUMPSSL_IDX) + ssl->hostname + "_rootca.der";
-        File::IOFile(filename, "wb").WriteBytes(der, BufferOutSize2);
+        filestream_write_file(filename.c_str(), der, BufferOutSize2);
       }
 
       WriteReturnValue(memory, ok ? SSL_OK : SSL_ERR_FAILED, BufferIn);
@@ -472,8 +471,8 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
     if (IsSSLIDValid(sslID))
     {
       WII_SSL* ssl = &_SSL[sslID];
-      File::FileLoan client_cert;
-      File::FileLoan client_key;
+      rfile_loan_t client_cert;
+      rfile_loan_t client_key;
       const bool have_cert =
           LoadCertFile(&client_cert, "clientca.pem", s_client_cert_hash, m_cert_error_shown);
       const bool have_key =
@@ -492,8 +491,8 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
         key_len =
             ToDER(client_key.data, size_t(client_key.size), ssl->clikey, sizeof(ssl->clikey));
       }
-      File::EndLoan(&client_cert);
-      File::EndLoan(&client_key);
+      rfile_loan_end(&client_cert);
+      rfile_loan_end(&client_key);
 
       // the key's members point into clikey, which stays until shutdown
       ssl->have_client_cert =
@@ -544,13 +543,13 @@ IPCReply NetSSLDevice::IOCtlV(const IOCtlVRequest& request)
     if (IsSSLIDValid(sslID))
     {
       WII_SSL* ssl = &_SSL[sslID];
-      File::FileLoan root_ca;
+      rfile_loan_t root_ca;
       bool ok = false;
       if (!LoadCertFile(&root_ca, "rootca.pem", s_root_ca_hash, m_cert_error_shown))
         m_cert_error_shown = true;
       else
         ok = AddRootCA(ssl, root_ca.data, size_t(root_ca.size));
-      File::EndLoan(&root_ca);
+      rfile_loan_end(&root_ca);
       WriteReturnValue(memory, ok ? SSL_OK : SSL_ERR_FAILED, BufferIn);
       INFO_LOG(IOS_SSL, "IOCTLV_NET_SSL_SETBUILTINROOTCA = %s", ok ? "true" : "false");
     }

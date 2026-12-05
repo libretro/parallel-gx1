@@ -42,6 +42,8 @@ struct FifoFrameInfo
   u32 numMemoryUpdates;
 };
 
+struct RFILE;
+
 class FifoDataFile
 {
 public:
@@ -89,6 +91,7 @@ private:
   };
 
   bool GetFlag(u32 flag) const;
+  static FifoDataFile* LoadFrom(RFILE* file, bool flagsOnly);
 
   u32 m_BPMem[BP_MEM_SIZE]{};
   u32 m_CPMem[CP_MEM_SIZE]{};

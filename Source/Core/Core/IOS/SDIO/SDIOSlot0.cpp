@@ -10,7 +10,6 @@
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/SDCardUtil.h"
 
@@ -39,6 +38,7 @@ SDIOSlot0Device::SDIOSlot0Device(EmulationKernel& ios, const char* device_name)
 SDIOSlot0Device::~SDIOSlot0Device()
 {
   CPUThreadConfigCallback::RemoveConfigChangedCallback(m_config_callback_id);
+  rfile_close(m_card);
 }
 
 void SDIOSlot0Device::RefreshConfig()
@@ -88,14 +88,15 @@ void SDIOSlot0Device::EventNotify()
 void SDIOSlot0Device::OpenInternal()
 {
   const std::string filename = File::GetUserPath(F_WIISDCARDIMAGE_IDX);
-  m_card.Open(filename, "r+b");
+  rfile_close(m_card);
+  m_card = rfile_open(filename.c_str(), "r+b");
   if (!m_card)
   {
     WARN_LOG(IOS_SD, "Failed to open SD Card image, trying to create a new 128 MB image...");
     if (Common::SDCardCreate(128, filename))
     {
       INFO_LOG(IOS_SD, "Successfully created %s", filename.c_str());
-      m_card.Open(filename, "r+b");
+      m_card = rfile_open(filename.c_str(), "r+b");
     }
     if (!m_card)
     {
@@ -117,7 +118,8 @@ IPCReply SDIOSlot0Device::Open(const OpenRequest& request)
 
 IPCReply SDIOSlot0Device::Close(u32 fd)
 {
-  m_card.Close();
+  rfile_close(m_card);
+  m_card = nullptr;
   m_block_length = 0;
   m_bus_width = 0;
 
@@ -290,12 +292,12 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
     const u32 size = req.bsize * req.blocks;
     const u64 address = GetAddressFromRequest(req.arg);
 
-    if (!m_card.Seek(address, File::SeekOrigin::Begin))
+    if (!rfile_seek(m_card, s64(address), RETRO_VFS_SEEK_POSITION_START))
       ERROR_LOG(IOS_SD, "Seek failed");
 
     // the blocks are read into emulated memory, or not at all
     u8* const dest = mem_get_pointer_for_range(&memory, req.addr, size);
-    if (dest && m_card.ReadBytes(dest, size))
+    if (dest && rfile_read(m_card, dest, size))
     {
       DEBUG_LOG(IOS_SD, "Outbuffer size %u got %u", rw_buffer_size, size);
     }
@@ -325,12 +327,12 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
       const u32 size = req.bsize * req.blocks;
       const u64 address = GetAddressFromRequest(req.arg);
 
-      if (!m_card.Seek(address, File::SeekOrigin::Begin))
+      if (!rfile_seek(m_card, s64(address), RETRO_VFS_SEEK_POSITION_START))
         ERROR_LOG(IOS_SD, "Seek failed");
 
       // the blocks are written from emulated memory, or not at all
       const u8* const src = mem_get_pointer_for_range(&memory, req.addr, size);
-      if (!src || !m_card.WriteBytes(src, size))
+      if (!src || !rfile_write(m_card, src, size))
       {
         ERROR_LOG(IOS_SD, "Write Failed");
         ret = RET_FAIL;
@@ -479,7 +481,7 @@ IPCReply SDIOSlot0Device::SendCommand(const IOCtlRequest& request)
 IPCReply SDIOSlot0Device::GetStatus(const IOCtlRequest& request)
 {
   // Since IOS does the SD initialization itself, we just say we're always initialized.
-  if (m_card.GetSize() <= SDSC_MAX_SIZE)
+  if (rfile_size(m_card) <= SDSC_MAX_SIZE)
   {
     // No further initialization required.
     m_status |= CARD_INITIALIZED;
@@ -556,7 +558,7 @@ u32 SDIOSlot0Device::GetOCRegister() const
 
 void SDIOSlot0Device::GetCSDv1(u32* csd) const
 {
-  u64 size = m_card.GetSize();
+  u64 size = rfile_size(m_card);
 
   // 512 bytes/sector. A 2GB card should only ever have to bump this up to 10
   u32 read_bl_len = 9;
@@ -644,7 +646,7 @@ void SDIOSlot0Device::GetCSDv1(u32* csd) const
 
 void SDIOSlot0Device::GetCSDv2(u32* csd) const
 {
-  const u64 size = m_card.GetSize();
+  const u64 size = rfile_size(m_card);
 
   if (size % (512 * 1024) != 0)
     WARN_LOG(IOS_SD, "SDHC Card size cannot be divided by 1024 * 512");

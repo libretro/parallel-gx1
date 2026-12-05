@@ -12,8 +12,8 @@
 #include <gfx/shaders/rslc.h>
 
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 
 #include "VideoCommon/ShaderGenCommon.h"
 #include "VideoCommon/ShaderArena.h"
@@ -149,11 +149,12 @@ bool CompileWithRslc(D3D_FEATURE_LEVEL feature_level, ShaderStage stage, ShaderC
   {
     const std::string path = VideoBackendBase::BadShaderFilename("rslc", num_failures++);
     File::CreateFullPath(path);
-    File::IOFile file(path, "wb");
-    file.WriteBytes(full, full_len);
-    file.WriteBytes("\n/* rslc: ", 10);
-    file.WriteBytes(err, strlen(err));
-    file.WriteBytes(" */\n", 4);
+    RFILE* const file = rfile_open(path.c_str(), "wb");
+    rfile_write(file, full, full_len);
+    rfile_write(file, "\n/* rslc: ", 10);
+    rfile_write(file, err, strlen(err));
+    rfile_write(file, " */\n", 4);
+    rfile_close(file);
   }
   return false;
 }

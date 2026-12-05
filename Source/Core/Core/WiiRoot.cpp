@@ -13,9 +13,9 @@
 #include "Common/CommonPaths.h"
 #include "Common/CommonTypes.h"
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/NandPaths.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Core/Boot/Boot.h"
 #include "Core/CommonTitles.h"
@@ -193,16 +193,18 @@ static bool CopySysmenuFilesToFS(FS::FileSystem* fs, char* host_path, size_t hos
     }
 
     // written into the NAND from the mapping where the host file has one
-    File::IOFile host_file{host_path, "rb"};
-    u64 size = 0;
-    const u8* data = host_file.GetMappedPtr(&size);
+    RFILE* const host_file = rfile_open(host_path, "rb");
+    int64_t mapped = 0;
+    const u8* data = filestream_get_mapped_ptr(host_file, &mapped);
+    u64 size = static_cast<u64>(mapped);
     u8* file_data = nullptr;
     if (!data)
     {
-      size = host_file.GetSize();
+      size = rfile_size(host_file);
       file_data = static_cast<u8*>(std::malloc(size ? size : 1));
-      if (!file_data || !host_file.ReadBytes(file_data, size))
+      if (!host_file || !file_data || !rfile_read(host_file, file_data, size))
       {
+        rfile_close(host_file);
         std::free(file_data);
         ok = false;
         continue;
@@ -214,6 +216,7 @@ static bool CopySysmenuFilesToFS(FS::FileSystem* fs, char* host_path, size_t hos
         fs->CreateAndOpenFile(IOS::SYSMENU_UID, IOS::SYSMENU_GID, nand_path, public_modes);
     if (!nand_file || !nand_file.Write(data, size))
       ok = false;
+    rfile_close(host_file);
     std::free(file_data);
   }
   retro_closedir(dir);

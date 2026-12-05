@@ -7,7 +7,7 @@
 
 #include <queues/retro_deque.h>
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 #include "Core/IOS/USB/Common.h"
 
 namespace IOS::HLE::USB
@@ -17,9 +17,13 @@ constexpr u8 INFINITY_BLOCK_SIZE = 0x10;
 
 struct InfinityFigure final
 {
+  InfinityFigure() = default;
+  InfinityFigure(const InfinityFigure&) = delete;
+  InfinityFigure& operator=(const InfinityFigure&) = delete;
+  ~InfinityFigure() { rfile_close(inf_file); }
   void Save();
 
-  File::IOFile inf_file;
+  RFILE* inf_file = nullptr;
   u8 data[INFINITY_NUM_BLOCKS * INFINITY_BLOCK_SIZE]{};
   bool present = false;
   u8 order_added = 255;
@@ -109,7 +113,8 @@ public:
   void GetNextAndScramble(u8 sequence, u8* reply_buf);
   // Returns Infinity Figure name based on data from in_file param
   // buf: INFINITY_NUM_BLOCKS * INFINITY_BLOCK_SIZE bytes
-  std::string LoadFigure(const u8* buf, File::IOFile in_file, FigureUIPosition position);
+  // takes in_file, closed with the figure
+  std::string LoadFigure(const u8* buf, RFILE* in_file, FigureUIPosition position);
   std::string FindFigure(u32 character) const;
 
 protected:

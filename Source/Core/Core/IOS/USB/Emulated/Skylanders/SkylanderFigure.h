@@ -6,7 +6,7 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 
 namespace IOS::HLE::USB
 {
@@ -58,7 +58,11 @@ class SkylanderFigure
 {
 public:
   SkylanderFigure(const std::string& file_path);
-  SkylanderFigure(File::IOFile file);
+  // takes file, closed with the figure
+  SkylanderFigure(RFILE* file);
+  ~SkylanderFigure();
+  SkylanderFigure(const SkylanderFigure&) = delete;
+  SkylanderFigure& operator=(const SkylanderFigure&) = delete;
   void Save();
   void Close();
   void GetBlock(u8 index, u8* dest) const;
@@ -73,7 +77,7 @@ private:
   // input: FIGURE_SIZE octets
   void Encrypt(const u8* input);
 
-  File::IOFile m_sky_file;
+  RFILE* m_sky_file = nullptr;
   u8 m_data[FIGURE_SIZE];
 };
 }  // namespace IOS::HLE::USB

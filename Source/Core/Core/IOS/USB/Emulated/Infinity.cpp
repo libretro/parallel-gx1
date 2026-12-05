@@ -579,7 +579,7 @@ void InfinityBase::WriteBlock(u8 fig_num, u8 block, const u8* to_write_buf, u8* 
   reply_buf[4] = GenerateChecksum(reply_buf, 4);
 }
 
-std::string InfinityBase::LoadFigure(const u8* buf, File::IOFile in_file, FigureUIPosition position)
+std::string InfinityBase::LoadFigure(const u8* buf, RFILE* in_file, FigureUIPosition position)
 {
   u8 order_added;
 
@@ -603,7 +603,8 @@ std::string InfinityBase::LoadFigure(const u8* buf, File::IOFile in_file, Figure
 
   InfinityFigure& figure = m_figures[static_cast<u8>(position)];
 
-  figure.inf_file = std::move(in_file);
+  rfile_close(figure.inf_file);
+  figure.inf_file = in_file;
   memcpy(figure.data, buf, sizeof(figure.data));
   figure.present = true;
   if (figure.order_added == 255)
@@ -812,7 +813,7 @@ void InfinityFigure::Save()
   if (!inf_file)
     return;
 
-  inf_file.Seek(0, File::SeekOrigin::Begin);
-  inf_file.WriteBytes(data, 0x40 * 0x05);
+  rfile_seek(inf_file, 0, RETRO_VFS_SEEK_POSITION_START);
+  rfile_write(inf_file, data, 0x40 * 0x05);
 }
 }  // namespace IOS::HLE::USB

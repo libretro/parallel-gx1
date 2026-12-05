@@ -188,6 +188,8 @@ ShaderCache::~ShaderCache()
   uid_array_free(&m_pending_gx_pipeline_uids);
   uid_array_free(&m_pending_gx_uber_pipeline_uids);
   uid_array_free(&m_unwritten_gx_pipelines);
+  rfile_close(m_gx_pipeline_uid_cache_file);
+  rfile_close(m_gx_uber_pipeline_uid_cache_file);
   while (m_work_chunks)
   {
     WorkChunk* next = m_work_chunks->next;
@@ -390,8 +392,7 @@ const AbstractPipeline* ShaderCache::GetUberPipelineForUid(const GXUberPipelineU
   GXUberPipelineUid key;
   /* every one a draw uses is recorded, to be built before the game
    * starts next time */
-  if (m_gx_uber_pipeline_uid_cache_file.IsOpen() &&
-      !uid_table_find(&m_recorded_uber_pipeline_uids, &uid))
+  if (m_gx_uber_pipeline_uid_cache_file && !uid_table_find(&m_recorded_uber_pipeline_uids, &uid))
     AppendGXUberPipelineUID(uid);
   UberPipelineKey(m_api_type, m_host_config, uid, &key, draw_state);
   const uid_table_value* const it = uid_table_find(&m_gx_uber_pipeline_cache, &key);
@@ -1216,20 +1217,22 @@ void ShaderCache::LoadPipelineUIDCache()
   constexpr size_t CACHE_HEADER_SIZE = sizeof(u32) + sizeof(u32);
   std::string filename =
       File::GetUserPath(D_CACHE_IDX) + SConfig::GetInstance().GetGameID() + ".uidcache";
-  if (m_gx_pipeline_uid_cache_file.Open(filename, "rb+"))
+  rfile_close(m_gx_pipeline_uid_cache_file);
+  m_gx_pipeline_uid_cache_file = rfile_open(filename.c_str(), "rb+");
+  if (m_gx_pipeline_uid_cache_file)
   {
     // If an existing case exists, validate the version before reading entries.
     u32 existing_magic;
     u32 existing_version;
     bool uid_file_valid = false;
-    if (m_gx_pipeline_uid_cache_file.ReadBytes(&existing_magic, sizeof(existing_magic)) &&
-        m_gx_pipeline_uid_cache_file.ReadBytes(&existing_version, sizeof(existing_version)) &&
+    if (rfile_read(m_gx_pipeline_uid_cache_file, &existing_magic, sizeof(existing_magic)) &&
+        rfile_read(m_gx_pipeline_uid_cache_file, &existing_version, sizeof(existing_version)) &&
         existing_magic == CACHE_FILE_MAGIC && existing_version == GX_PIPELINE_UID_VERSION)
     {
       // Ensure the expected size matches the actual size of the file. If it doesn't, it means
       // the cache file may be corrupted, and we should not proceed with loading potentially
       // garbage or invalid UIDs.
-      const u64 file_size = m_gx_pipeline_uid_cache_file.GetSize();
+      const u64 file_size = rfile_size(m_gx_pipeline_uid_cache_file);
       const size_t uid_count =
           static_cast<size_t>(file_size - CACHE_HEADER_SIZE) / sizeof(SerializedGXPipelineUid);
       const size_t expected_size = uid_count * sizeof(SerializedGXPipelineUid) + CACHE_HEADER_SIZE;
@@ -1239,7 +1242,7 @@ void ShaderCache::LoadPipelineUIDCache()
         for (size_t i = 0; i < uid_count; i++)
         {
           SerializedGXPipelineUid serialized_uid;
-          if (m_gx_pipeline_uid_cache_file.ReadBytes(&serialized_uid, sizeof(serialized_uid)))
+          if (rfile_read(m_gx_pipeline_uid_cache_file, &serialized_uid, sizeof(serialized_uid)))
           {
             // This just adds the pipeline to the map, it is compiled later.
             AddSerializedGXPipelineUID(serialized_uid);
@@ -1254,23 +1257,28 @@ void ShaderCache::LoadPipelineUIDCache()
 
       // We open the file for reading and writing, so we must seek to the end before writing.
       if (uid_file_valid)
-        uid_file_valid = m_gx_pipeline_uid_cache_file.Seek(expected_size, File::SeekOrigin::Begin);
+        uid_file_valid = rfile_seek(m_gx_pipeline_uid_cache_file, s64(expected_size),
+                                    RETRO_VFS_SEEK_POSITION_START);
     }
 
     // If the file is invalid, close it. We re-open and truncate it below.
     if (!uid_file_valid)
-      m_gx_pipeline_uid_cache_file.Close();
+    {
+      rfile_close(m_gx_pipeline_uid_cache_file);
+      m_gx_pipeline_uid_cache_file = nullptr;
+    }
   }
 
   // If the file is not open, it means it was either corrupted or didn't exist.
-  if (!m_gx_pipeline_uid_cache_file.IsOpen())
+  if (!m_gx_pipeline_uid_cache_file)
   {
-    if (m_gx_pipeline_uid_cache_file.Open(filename, "wb"))
+    m_gx_pipeline_uid_cache_file = rfile_open(filename.c_str(), "wb");
+    if (m_gx_pipeline_uid_cache_file)
     {
       // Write the version identifier.
-      m_gx_pipeline_uid_cache_file.WriteBytes(&CACHE_FILE_MAGIC, sizeof(GX_PIPELINE_UID_VERSION));
-      m_gx_pipeline_uid_cache_file.WriteBytes(&GX_PIPELINE_UID_VERSION,
-                                              sizeof(GX_PIPELINE_UID_VERSION));
+      rfile_write(m_gx_pipeline_uid_cache_file, &CACHE_FILE_MAGIC, sizeof(GX_PIPELINE_UID_VERSION));
+      rfile_write(m_gx_pipeline_uid_cache_file, &GX_PIPELINE_UID_VERSION,
+                  sizeof(GX_PIPELINE_UID_VERSION));
 
       // Write any current UIDs out to the file.
       // This way, if we load a UID cache where the data was incomplete (e.g. Dolphin crashed),
@@ -1290,25 +1298,26 @@ void ShaderCache::LoadPipelineUIDCache()
 void ShaderCache::ClosePipelineUIDCache()
 {
   // This is left as a method in case we need to append extra data to the file in the future.
-  if (m_gx_pipeline_uid_cache_file.IsOpen() && m_pending_gx_pipeline_uids.count &&
-      !m_gx_pipeline_uid_cache_file.WriteArray(
-          static_cast<const SerializedGXPipelineUid*>(uid_array_at(&m_pending_gx_pipeline_uids, 0)),
-          m_pending_gx_pipeline_uids.count))
+  if (m_gx_pipeline_uid_cache_file && m_pending_gx_pipeline_uids.count &&
+      !rfile_write(m_gx_pipeline_uid_cache_file, uid_array_at(&m_pending_gx_pipeline_uids, 0),
+                   m_pending_gx_pipeline_uids.count * sizeof(SerializedGXPipelineUid)))
   {
     WARN_LOG(VIDEO, "Writing pipeline UIDs to cache failed.");
   }
   uid_array_clear(&m_pending_gx_pipeline_uids);
-  if (m_gx_uber_pipeline_uid_cache_file.IsOpen() && m_pending_gx_uber_pipeline_uids.count &&
-      !m_gx_uber_pipeline_uid_cache_file.WriteArray(
-          static_cast<const SerializedGXUberPipelineUid*>(uid_array_at(&m_pending_gx_uber_pipeline_uids, 0)),
-          m_pending_gx_uber_pipeline_uids.count))
+  if (m_gx_uber_pipeline_uid_cache_file && m_pending_gx_uber_pipeline_uids.count &&
+      !rfile_write(m_gx_uber_pipeline_uid_cache_file,
+                   uid_array_at(&m_pending_gx_uber_pipeline_uids, 0),
+                   m_pending_gx_uber_pipeline_uids.count * sizeof(SerializedGXUberPipelineUid)))
   {
     WARN_LOG(VIDEO, "Writing ubershader pipeline UIDs to cache failed.");
   }
   uid_array_clear(&m_pending_gx_uber_pipeline_uids);
   uid_table_clear(&m_recorded_uber_pipeline_uids);
-  m_gx_uber_pipeline_uid_cache_file.Close();
-  m_gx_pipeline_uid_cache_file.Close();
+  rfile_close(m_gx_uber_pipeline_uid_cache_file);
+  m_gx_uber_pipeline_uid_cache_file = nullptr;
+  rfile_close(m_gx_pipeline_uid_cache_file);
+  m_gx_pipeline_uid_cache_file = nullptr;
 }
 
 void ShaderCache::LoadUberPipelineUIDCache()
@@ -1317,18 +1326,19 @@ void ShaderCache::LoadUberPipelineUIDCache()
   const u32 header_size = sizeof(u32) + sizeof(u32);
   const std::string filename =
       File::GetUserPath(D_CACHE_IDX) + SConfig::GetInstance().GetGameID() + ".uberuidcache";
-  File::IOFile& file = m_gx_uber_pipeline_uid_cache_file;
+  rfile_close(m_gx_uber_pipeline_uid_cache_file);
+  RFILE* file = rfile_open(filename.c_str(), "rb+");
   bool valid = false;
 
-  if (file.Open(filename, "rb+"))
+  if (file)
   {
     u32 existing_magic;
     u32 existing_version;
-    if (file.ReadBytes(&existing_magic, sizeof(existing_magic)) &&
-        file.ReadBytes(&existing_version, sizeof(existing_version)) && existing_magic == magic &&
+    if (rfile_read(file, &existing_magic, sizeof(existing_magic)) &&
+        rfile_read(file, &existing_version, sizeof(existing_version)) && existing_magic == magic &&
         existing_version == GX_PIPELINE_UID_VERSION)
     {
-      const u64 file_size = file.GetSize();
+      const u64 file_size = rfile_size(file);
       const u64 count = (file_size - header_size) / sizeof(SerializedGXUberPipelineUid);
       u64 i;
 
@@ -1337,7 +1347,7 @@ void ShaderCache::LoadUberPipelineUIDCache()
       {
         SerializedGXUberPipelineUid serialized_uid;
         GXUberPipelineUid real_uid;
-        if (!file.ReadBytes(&serialized_uid, sizeof(serialized_uid)))
+        if (!rfile_read(file, &serialized_uid, sizeof(serialized_uid)))
         {
           valid = false;
           break;
@@ -1353,16 +1363,20 @@ void ShaderCache::LoadUberPipelineUIDCache()
         uid_table_get(&m_recorded_uber_pipeline_uids, &real_uid);
       }
       if (valid)
-        valid = file.Seek(file_size, File::SeekOrigin::Begin);
+        valid = rfile_seek(file, s64(file_size), RETRO_VFS_SEEK_POSITION_START);
     }
     if (!valid)
-      file.Close();
+    {
+      rfile_close(file);
+      file = nullptr;
+    }
   }
-  if (!file.IsOpen() && file.Open(filename, "wb"))
+  if (!file && (file = rfile_open(filename.c_str(), "wb")) != nullptr)
   {
-    file.WriteBytes(&magic, sizeof(magic));
-    file.WriteBytes(&GX_PIPELINE_UID_VERSION, sizeof(GX_PIPELINE_UID_VERSION));
+    rfile_write(file, &magic, sizeof(magic));
+    rfile_write(file, &GX_PIPELINE_UID_VERSION, sizeof(GX_PIPELINE_UID_VERSION));
   }
+  m_gx_uber_pipeline_uid_cache_file = file;
   /* what a session adds is written when the cache closes: room enough
    * that adding is no allocation in the middle of a game */
   uid_array_reserve(&m_pending_gx_uber_pipeline_uids, 1024);
@@ -1374,7 +1388,7 @@ void ShaderCache::AppendGXUberPipelineUID(const GXUberPipelineUid& config)
 {
   SerializedGXUberPipelineUid disk_uid;
 
-  if (!m_gx_uber_pipeline_uid_cache_file.IsOpen())
+  if (!m_gx_uber_pipeline_uid_cache_file)
     return;
   SerializePipelineUid(config, disk_uid);
   uid_array_push(&m_pending_gx_uber_pipeline_uids, &disk_uid);
@@ -1408,7 +1422,7 @@ void ShaderCache::AddSerializedGXPipelineUID(const SerializedGXPipelineUid& uid)
 
 void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
 {
-  if (!m_gx_pipeline_uid_cache_file.IsOpen())
+  if (!m_gx_pipeline_uid_cache_file)
     return;
 
   SerializedGXPipelineUid disk_uid;

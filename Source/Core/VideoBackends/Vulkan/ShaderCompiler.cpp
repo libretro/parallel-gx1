@@ -12,8 +12,8 @@
 #include <gfx/shaders/rslc.h>
 
 #include "Common/FileUtil.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "VideoBackends/Vulkan/VulkanContext.h"
 #include "VideoCommon/DriverDetails.h"
 #include "VideoCommon/ShaderArena.h"
@@ -135,11 +135,12 @@ static void ReportFailure(const char* stage_name, const char* text, size_t len, 
 
   ERROR_LOG(VIDEO, "rslc could not compile a %s shader: %s", stage_name, err);
   File::CreateFullPath(path);
-  File::IOFile file(path, "wb");
-  file.WriteBytes(text, len);
-  file.WriteBytes("\n/* rslc: ", 10);
-  file.WriteBytes(err, strlen(err));
-  file.WriteBytes(" */\n", 4);
+  RFILE* const file = rfile_open(path.c_str(), "wb");
+  rfile_write(file, text, len);
+  rfile_write(file, "\n/* rslc: ", 10);
+  rfile_write(file, err, strlen(err));
+  rfile_write(file, " */\n", 4);
+  rfile_close(file);
 }
 
 bool Compile(ShaderStage stage, ShaderCode* source, ShaderBinary* spirv)

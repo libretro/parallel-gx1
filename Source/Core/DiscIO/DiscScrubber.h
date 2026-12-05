@@ -9,11 +9,6 @@
 
 #include "Common/CommonTypes.h"
 
-namespace File
-{
-class IOFile;
-}
-
 namespace DiscIO
 {
 class FileInfo;

@@ -14,8 +14,8 @@
 #include "Common/Assert.h"
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/HW/EXI/EXI.h"
@@ -122,16 +122,17 @@ void CEXIAgp::LoadRom()
 
 void CEXIAgp::LoadFileToROM(const char* filename)
 {
-  File::IOFile pStream(filename, "rb");
-  if (pStream)
+  RFILE* const file = rfile_open(filename, "rb");
+  if (file)
   {
-    u64 filesize = pStream.GetSize();
+    u64 filesize = rfile_size(file);
     m_rom_size = filesize & 0xFFFFFFFF;
     m_rom_mask = (m_rom_size - 1);
 
     ResizeBuffer(&m_rom, &m_rom_buffer_size, m_rom_size);
 
-    pStream.ReadBytes(m_rom, m_rom_buffer_size);
+    rfile_read(file, m_rom, m_rom_buffer_size);
+    rfile_close(file);
   }
   else
   {
@@ -143,15 +144,16 @@ void CEXIAgp::LoadFileToROM(const char* filename)
 void CEXIAgp::LoadFileToEEPROM(const char* filename)
 {
   // Technically one of EEPROM, Flash, SRAM, FRAM
-  File::IOFile pStream(filename, "rb");
-  if (pStream)
+  RFILE* const file = rfile_open(filename, "rb");
+  if (file)
   {
-    u64 filesize = pStream.GetSize();
+    u64 filesize = rfile_size(file);
     m_eeprom_size = filesize & 0xFFFFFFFF;
     m_eeprom_mask = (m_eeprom_size - 1);
 
     ResizeBuffer(&m_eeprom, &m_eeprom_buffer_size, m_eeprom_size);
-    pStream.ReadBytes(m_eeprom, m_eeprom_buffer_size);
+    rfile_read(file, m_eeprom, m_eeprom_buffer_size);
+    rfile_close(file);
     if ((m_eeprom_size == 512) || (m_eeprom_size == 8192))
     {
       // Handle endian read - could be done with byte access in 0xAE commands instead
@@ -179,8 +181,8 @@ void CEXIAgp::LoadFileToEEPROM(const char* filename)
 
 void CEXIAgp::SaveFileFromEEPROM(const char* filename)
 {
-  File::IOFile pStream(filename, "wb");
-  if (pStream)
+  RFILE* const file = rfile_open(filename, "wb");
+  if (file)
   {
     if ((m_eeprom_size == 512) || (m_eeprom_size == 8192))
     {
@@ -192,7 +194,7 @@ void CEXIAgp::SaveFileFromEEPROM(const char* filename)
         for (u32 indexb = 0; indexb < 8; indexb++)
           m_eeprom[index * 8 + (7 - indexb)] = (NewVal >> (indexb * 8)) & 0xFF;
       }
-      pStream.WriteBytes(m_eeprom, m_eeprom_size);
+      rfile_write(file, m_eeprom, m_eeprom_size);
       for (u32 index = 0; index < (m_eeprom_size / 8); index++)
       {
         u64 NewVal = 0;
@@ -203,8 +205,9 @@ void CEXIAgp::SaveFileFromEEPROM(const char* filename)
     }
     else
     {
-      pStream.WriteBytes(m_eeprom, m_eeprom_size);
+      rfile_write(file, m_eeprom, m_eeprom_size);
     }
+    rfile_close(file);
   }
 }
 

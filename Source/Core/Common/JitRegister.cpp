@@ -11,7 +11,7 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
+#include "Common/RFile.h"
 
 #ifdef _WIN32
 #include <process.h>
@@ -19,7 +19,7 @@
 #include <unistd.h>
 #endif
 
-static File::IOFile s_perf_map_file;
+static RFILE* s_perf_map_file;
 
 namespace Common::JitRegister
 {
@@ -32,15 +32,17 @@ void Init(const std::string& perf_dir)
     char filename[1024];
     snprintf(filename, sizeof(filename), "%s/perf-%d.map",
              perf_dir.empty() ? "/tmp" : perf_dir.c_str(), static_cast<int>(getpid()));
-    if (s_perf_map_file.Open(filename, "w"))
+    rfile_close(s_perf_map_file);
+    s_perf_map_file = rfile_open(filename, "w");
+    if (s_perf_map_file)
       s_is_enabled = true;
   }
 }
 
 void Shutdown()
 {
-  if (s_perf_map_file.IsOpen())
-    s_perf_map_file.Close();
+  rfile_close(s_perf_map_file);
+  s_perf_map_file = nullptr;
 
   s_is_enabled = false;
 }
@@ -68,7 +70,7 @@ static void RegisterV(const void* base_address, u32 code_size, const char* forma
   if (len > static_cast<int>(sizeof(entry)) - 2)
     len = static_cast<int>(sizeof(entry)) - 2;
   entry[len++] = '\n';
-  s_perf_map_file.WriteBytes(entry, len);
+  rfile_write(s_perf_map_file, entry, len);
 }
 
 void Register(const void* base_address, u32 code_size, const char* format, ...)

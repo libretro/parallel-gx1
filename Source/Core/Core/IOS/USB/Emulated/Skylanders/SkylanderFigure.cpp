@@ -12,8 +12,8 @@
 
 #include "Common/BitUtils.h"
 #include "Common/CommonTypes.h"
-#include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Core/IOS/USB/Emulated/Skylanders/Skylander.h"
 #include "Core/IOS/USB/Emulated/Skylanders/SkylanderCrypto.h"
@@ -24,7 +24,7 @@ namespace IOS::HLE::USB
 {
 SkylanderFigure::SkylanderFigure(const std::string& file_path)
 {
-  m_sky_file = File::IOFile(file_path, "w+b");
+  m_sky_file = rfile_open(file_path.c_str(), "w+b");
   std::memset(m_data, 0, sizeof(m_data));
 }
 // Generate a AES key without the block filled in
@@ -91,16 +91,19 @@ void SkylanderFigure::Encrypt(const u8* input)
 
   DEBUG_LOG(IOS_USB, "Encrypted skylander data: \n%s", HexDump(encrypted, FIGURE_SIZE).c_str());
 }
-SkylanderFigure::SkylanderFigure(File::IOFile file)
+SkylanderFigure::SkylanderFigure(RFILE* file) : m_sky_file(file)
 {
-  m_sky_file = std::move(file);
-  m_sky_file.Seek(0, File::SeekOrigin::Begin);
-  m_sky_file.ReadBytes(m_data, ARRAY_SIZE(m_data));
+  rfile_seek(m_sky_file, 0, RETRO_VFS_SEEK_POSITION_START);
+  rfile_read(m_sky_file, m_data, sizeof(m_data));
+}
+SkylanderFigure::~SkylanderFigure()
+{
+  rfile_close(m_sky_file);
 }
 void SkylanderFigure::Save()
 {
-  m_sky_file.Seek(0, File::SeekOrigin::Begin);
-  m_sky_file.WriteBytes(m_data, FIGURE_SIZE);
+  rfile_seek(m_sky_file, 0, RETRO_VFS_SEEK_POSITION_START);
+  rfile_write(m_sky_file, m_data, FIGURE_SIZE);
 }
 
 void SkylanderFigure::GetBlock(u8 index, u8* dest) const
@@ -324,7 +327,8 @@ void SkylanderFigure::DecryptFigure(u8* dest) const
 }
 void SkylanderFigure::Close()
 {
-  m_sky_file.Close();
+  rfile_close(m_sky_file);
+  m_sky_file = nullptr;
 }
 void SkylanderFigure::SetBlock(u8 block, const u8* buf)
 {
