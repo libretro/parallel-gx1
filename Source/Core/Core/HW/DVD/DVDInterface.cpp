@@ -114,6 +114,7 @@ void dvdi_construct(dvd_interface_t* dvdi, Core::System* system)
   dvdi->DICR.Hex = 0;
   dvdi->DIIMMBUF = 0;
   dvdi->DICFG.Hex = 0;
+  stream_adpcm_reset_filter(&dvdi->adpcm_decoder);
   dvdi->stream = false;
   dvdi->stop_at_track_end = false;
   dvdi->audio_position = 0;
@@ -203,7 +204,10 @@ void dvdi_do_state(dvd_interface_t* dvdi, PointerWrap& p)
 
   dvdi->system->GetDVDThread().DoState(p);
 
-  dvdi->adpcm_decoder.DoState(p);
+  p.Do(dvdi->adpcm_decoder.histl1);
+  p.Do(dvdi->adpcm_decoder.histl2);
+  p.Do(dvdi->adpcm_decoder.histr1);
+  p.Do(dvdi->adpcm_decoder.histr2);
 
   if (dvdi->system->IsTriforce())
   {
@@ -217,21 +221,21 @@ static size_t dvdi_process_dtk_samples(dvd_interface_t* dvdi, s16* target_sample
                                        size_t audio_size)
 {
   const size_t block_count_to_process =
-      std::min(target_block_count, audio_size / StreamADPCM::ONE_BLOCK_SIZE);
+      std::min(target_block_count, audio_size / STREAM_ADPCM_ONE_BLOCK_SIZE);
   size_t samples_processed = 0;
   size_t bytes_processed = 0;
   for (size_t i = 0; i < block_count_to_process; ++i)
   {
-    dvdi->adpcm_decoder.DecodeBlock(&target_samples[samples_processed * 2],
-                                    &audio_data[bytes_processed]);
-    for (size_t j = 0; j < StreamADPCM::SAMPLES_PER_BLOCK * 2; ++j)
+    stream_adpcm_decode_block(&dvdi->adpcm_decoder, &target_samples[samples_processed * 2],
+                              &audio_data[bytes_processed]);
+    for (size_t j = 0; j < STREAM_ADPCM_SAMPLES_PER_BLOCK * 2; ++j)
     {
       // TODO: Fix the mixer so it can accept non-byte-swapped samples.
       s16* sample = &target_samples[samples_processed * 2 + j];
       *sample = Common::swap16(*sample);
     }
-    samples_processed += StreamADPCM::SAMPLES_PER_BLOCK;
-    bytes_processed += StreamADPCM::ONE_BLOCK_SIZE;
+    samples_processed += STREAM_ADPCM_SAMPLES_PER_BLOCK;
+    bytes_processed += STREAM_ADPCM_ONE_BLOCK_SIZE;
   }
   return block_count_to_process;
 }
@@ -261,11 +265,11 @@ static u32 dvdi_advance_dtk(dvd_interface_t* dvdi, u32 maximum_blocks, u32* bloc
         break;
       }
 
-      dvdi->adpcm_decoder.ResetFilter();
+      stream_adpcm_reset_filter(&dvdi->adpcm_decoder);
     }
 
-    dvdi->audio_position += StreamADPCM::ONE_BLOCK_SIZE;
-    bytes_to_process += StreamADPCM::ONE_BLOCK_SIZE;
+    dvdi->audio_position += STREAM_ADPCM_ONE_BLOCK_SIZE;
+    bytes_to_process += STREAM_ADPCM_ONE_BLOCK_SIZE;
     *blocks_to_process += 1;
   }
 
@@ -287,7 +291,7 @@ static void dvdi_dtk_streaming_callback(dvd_interface_t* dvdi, DIInterruptType i
 
   // 3.5 ms of samples
   constexpr u32 MAX_POSSIBLE_BLOCKS = 6;
-  constexpr u32 MAX_POSSIBLE_SAMPLES = MAX_POSSIBLE_BLOCKS * StreamADPCM::SAMPLES_PER_BLOCK;
+  constexpr u32 MAX_POSSIBLE_SAMPLES = MAX_POSSIBLE_BLOCKS * STREAM_ADPCM_SAMPLES_PER_BLOCK;
   const u32 maximum_blocks = sample_rate_32khz ? 4 : 6;
   u64 read_offset = 0;
   u32 read_length = 0;
@@ -301,7 +305,7 @@ static void dvdi_dtk_streaming_callback(dvd_interface_t* dvdi, DIInterruptType i
     dvdi_process_dtk_samples(dvdi, temp_pcm, pending_blocks, audio_data, audio_size);
 
     field_audio_mix_be_rl(FIELD_AUDIO_STREAM, temp_pcm,
-                          pending_blocks * StreamADPCM::SAMPLES_PER_BLOCK);
+                          pending_blocks * STREAM_ADPCM_SAMPLES_PER_BLOCK);
 
     if (dvdi->stream && ai_is_playing(ai))
     {
@@ -322,7 +326,7 @@ static void dvdi_dtk_streaming_callback(dvd_interface_t* dvdi, DIInterruptType i
 
   // Read the next chunk of audio data asynchronously.
   s64 ticks_to_dtk = st_ticks_per_second(&dvdi->system->GetSystemTimers()) *
-                     s64(dvdi->pending_blocks) * StreamADPCM::SAMPLES_PER_BLOCK *
+                     s64(dvdi->pending_blocks) * STREAM_ADPCM_SAMPLES_PER_BLOCK *
                      sample_rate_divisor / FIELD_AUDIO_RATE_DIVIDEND;
   ticks_to_dtk -= cycles_late;
   if (read_length > 0)
@@ -1116,7 +1120,7 @@ void dvdi_execute_command(dvd_interface_t* dvdi, ReplyType reply_type)
           dvdi->current_start = dvdi->next_start;
           dvdi->current_length = dvdi->next_length;
           dvdi->audio_position = dvdi->current_start;
-          dvdi->adpcm_decoder.ResetFilter();
+          stream_adpcm_reset_filter(&dvdi->adpcm_decoder);
           dvdi->stream = true;
         }
       }

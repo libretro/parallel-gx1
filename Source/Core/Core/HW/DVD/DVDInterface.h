@@ -189,7 +189,7 @@ typedef struct dvd_interface
   u32 DIIMMBUF;
   DVD::UDICFG DICFG;
 
-  StreamADPCM::ADPCMDecoder adpcm_decoder;
+  stream_adpcm_t adpcm_decoder;
 
   /* DTK */
   bool stream;

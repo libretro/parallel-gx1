@@ -1,33 +1,37 @@
-// Copyright 2008 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2008 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// Adapted from in_cube by hcs & destop
+/* Adapted from in_cube by hcs & destop */
 
-#pragma once
+#ifndef CORE_HW_STREAM_ADPCM_H
+#define CORE_HW_STREAM_ADPCM_H
 
-#include "Common/CommonTypes.h"
+#include <stdint.h>
 
-class PointerWrap;
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-namespace StreamADPCM
+/* The disc's streamed audio: blocks of ADPCM, two channels */
+#define STREAM_ADPCM_ONE_BLOCK_SIZE 32
+#define STREAM_ADPCM_SAMPLES_PER_BLOCK 28
+
+/* The two channels' filter history; a state saves the four in this order */
+typedef struct stream_adpcm
 {
-enum
-{
-  ONE_BLOCK_SIZE = 32,
-  SAMPLES_PER_BLOCK = 28
-};
+   int32_t histl1;
+   int32_t histl2;
+   int32_t histr1;
+   int32_t histr2;
+} stream_adpcm_t;
 
-class ADPCMDecoder
-{
-public:
-  void ResetFilter();
-  void DoState(PointerWrap& p);
-  void DecodeBlock(s16* pcm, const u8* adpcm);
+void stream_adpcm_reset_filter(stream_adpcm_t *dec);
 
-private:
-  s32 m_histl1 = 0;
-  s32 m_histl2 = 0;
-  s32 m_histr1 = 0;
-  s32 m_histr2 = 0;
-};
-}  // namespace StreamADPCM
+/* STREAM_ADPCM_SAMPLES_PER_BLOCK stereo samples, interleaved, from one block */
+void stream_adpcm_decode_block(stream_adpcm_t *dec, int16_t *pcm, const uint8_t *adpcm);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
