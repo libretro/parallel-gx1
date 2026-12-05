@@ -89,7 +89,7 @@ void CEXIChannel::WriteStatus(Core::System& system, u32 val)
   if (device != nullptr)
     device->SetCS(m_status.CHIP_SELECT);
 
-  system.GetExpansionInterface().UpdateInterrupts();
+  exi_update_interrupts(&system.GetExpansionInterface());
 }
 
 void CEXIChannel::WriteControl(u32 val)
@@ -183,7 +183,7 @@ void CEXIChannel::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
 void CEXIChannel::SendTransferComplete()
 {
   m_status.TCINT = 1;
-  m_system.GetExpansionInterface().UpdateInterrupts();
+  exi_update_interrupts(&m_system.GetExpansionInterface());
 }
 
 void CEXIChannel::RemoveDevices()
@@ -231,7 +231,7 @@ void CEXIChannel::AddDevice(IEXIDevice* device, const int device_num, bool notif
     if (m_channel_id != 2)
     {
       m_status.EXTINT = 1;
-      m_system.GetExpansionInterface().UpdateInterrupts();
+      exi_update_interrupts(&m_system.GetExpansionInterface());
     }
   }
 }
@@ -321,8 +321,8 @@ void CEXIChannel::DoState(PointerWrap& p)
       EXIDevice_Destroy(m_ready_devices[device_index]);
       m_ready_devices[device_index] = EXIDevice_Create(
           m_system, EXIDeviceType::MemoryCardFolder, m_channel_id, m_memcard_header_data);
-      m_system.GetExpansionInterface().ChangeDevice(
-          m_channel_id, device_index, EXIDeviceType::MemoryCardFolder, CoreTiming::FromThread::CPU);
+      exi_change_device(&m_system.GetExpansionInterface(), m_channel_id, device_index,
+                        EXIDeviceType::MemoryCardFolder, CoreTiming::FromThread::CPU);
     }
   }
 }

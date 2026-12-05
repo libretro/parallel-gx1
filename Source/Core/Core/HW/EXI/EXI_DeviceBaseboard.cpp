@@ -44,7 +44,7 @@ void GenerateInterrupt(int flag)
   s_irq_timer = 0;
   s_irq_status = flag;
 
-  system.GetExpansionInterface().UpdateInterrupts();
+  exi_update_interrupts(&system.GetExpansionInterface());
 }
 
 CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system, EXIDeviceClass::Baseboard)

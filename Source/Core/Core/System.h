@@ -27,15 +27,12 @@ namespace CoreTiming
 class CoreTimingManager;
 }
 typedef struct dsp_interface dsp_interface_t;
+typedef struct exi exi_t;
 namespace DVD
 {
 class DVDInterface;
 class DVDThread;
 }  // namespace DVD
-namespace ExpansionInterface
-{
-class ExpansionInterfaceManager;
-}
 typedef struct fifo_manager fifo_manager_t;
 class FifoPlayer;
 typedef struct gp_fifo gp_fifo_t;
@@ -125,7 +122,7 @@ public:
   dsp_interface_t& GetDSP() const;
   DVD::DVDInterface& GetDVDInterface() const;
   DVD::DVDThread& GetDVDThread() const;
-  ExpansionInterface::ExpansionInterfaceManager& GetExpansionInterface() const;
+  exi_t& GetExpansionInterface() const;
   fifo_manager_t& GetFifo() const;
   FifoPlayer& GetFifoPlayer() const;
   geometry_shader_manager_t& GetGeometryShaderManager() const;

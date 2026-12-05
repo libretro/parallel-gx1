@@ -132,7 +132,8 @@ void CEXIMic::UpdateNextInterruptTicks()
 {
   int diff = (st_ticks_per_second(&m_system.GetSystemTimers()) / sample_rate) * buff_size_samples;
   next_int_ticks = m_system.GetCoreTiming().GetTicks() + diff;
-  m_system.GetExpansionInterface().ScheduleUpdateInterrupts(CoreTiming::FromThread::CPU, diff);
+  exi_schedule_update_interrupts(&m_system.GetExpansionInterface(),
+                                 CoreTiming::FromThread::CPU, diff);
 }
 
 bool CEXIMic::IsInterruptSet()

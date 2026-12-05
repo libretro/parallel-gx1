@@ -89,7 +89,14 @@ struct System::Impl
   } m_dsp;
   DVD::DVDInterface m_dvd_interface;
   DVD::DVDThread m_dvd_thread;
-  ExpansionInterface::ExpansionInterfaceManager m_expansion_interface;
+  struct OwnedEXI
+  {
+    exi_t exi;
+    explicit OwnedEXI(System& system) { exi_construct(&exi, &system); }
+    ~OwnedEXI() { exi_destroy(&exi); }
+    OwnedEXI(const OwnedEXI&) = delete;
+    OwnedEXI& operator=(const OwnedEXI&) = delete;
+  } m_expansion_interface;
   // made and gone where the other members are, in their order
   struct OwnedFifo
   {
@@ -220,9 +227,9 @@ DVD::DVDThread& System::GetDVDThread() const
   return m_impl->m_dvd_thread;
 }
 
-ExpansionInterface::ExpansionInterfaceManager& System::GetExpansionInterface() const
+exi_t& System::GetExpansionInterface() const
 {
-  return m_impl->m_expansion_interface;
+  return m_impl->m_expansion_interface.exi;
 }
 
 fifo_manager_t& System::GetFifo() const

@@ -3,7 +3,7 @@
 
 #include "Core/HW/EXI/EXI.h"
 
-#include <memory>
+#include <stddef.h>
 
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
@@ -25,23 +25,6 @@
 
 namespace ExpansionInterface
 {
-ExpansionInterfaceManager::ExpansionInterfaceManager(Core::System& system) : m_system(system)
-{
-}
-
-ExpansionInterfaceManager::~ExpansionInterfaceManager()
-{
-  for (CEXIChannel* channel : m_channels)
-    delete channel;
-}
-
-void ExpansionInterfaceManager::AddMemoryCard(Slot slot)
-{
-  const EXIDeviceType memorycard_device = Config::Get(Config::GetInfoForEXIDevice(slot));
-
-  m_channels[SlotToEXIChannel(slot)]->AddDevice(memorycard_device, SlotToEXIDevice(slot));
-}
-
 u8 SlotToEXIChannel(Slot slot)
 {
   switch (slot)
@@ -78,169 +61,197 @@ u8 SlotToEXIDevice(Slot slot)
   }
 }
 
-void ExpansionInterfaceManager::Init(const Sram* override_sram)
+}  // namespace ExpansionInterface
+
+using ExpansionInterface::CEXIChannel;
+using ExpansionInterface::CEXIMemoryCard;
+using ExpansionInterface::EXIDeviceType;
+using ExpansionInterface::IEXIDevice;
+using ExpansionInterface::MAX_EXI_CHANNELS;
+using ExpansionInterface::Slot;
+using ExpansionInterface::SlotToEXIChannel;
+using ExpansionInterface::SlotToEXIDevice;
+
+void exi_construct(exi_t* exi, Core::System* system)
 {
-  auto& sram = m_system.GetSRAM();
+  u32 i;
+  exi->system = system;
+  exi->event_type_change_device = NULL;
+  exi->event_type_update_interrupts = NULL;
+  for (i = 0; i < MAX_EXI_CHANNELS; i++)
+    exi->channels[i] = NULL;
+  exi->using_overridden_sram = false;
+}
+
+void exi_destroy(exi_t* exi)
+{
+  u32 i;
+  for (i = 0; i < MAX_EXI_CHANNELS; i++)
+    delete exi->channels[i];
+}
+
+static void exi_add_memory_card(exi_t* exi, Slot slot)
+{
+  const EXIDeviceType memorycard_device = Config::Get(Config::GetInfoForEXIDevice(slot));
+
+  exi->channels[SlotToEXIChannel(slot)]->AddDevice(memorycard_device, SlotToEXIDevice(slot));
+}
+
+static void exi_change_device_callback(Core::System& system, u64 userdata, s64 cycles_late)
+{
+  const u8 channel = (u8)(userdata >> 32);
+  const u8 type = (u8)(userdata >> 16);
+  const u8 num = (u8)userdata;
+
+  system.GetExpansionInterface().channels[channel]->AddDevice((EXIDeviceType)type, num);
+}
+
+static void exi_update_interrupts_callback(Core::System& system, u64 userdata, s64 cycles_late)
+{
+  exi_update_interrupts(&system.GetExpansionInterface());
+}
+
+void exi_init(exi_t* exi, const Sram* override_sram)
+{
+  Core::System& system = *exi->system;
+  Sram& sram = system.GetSRAM();
+  CoreTiming::CoreTimingManager& core_timing = system.GetCoreTiming();
+  EXIDeviceType sp1_device;
+
   if (override_sram)
   {
     sram = *override_sram;
-    m_using_overridden_sram = true;
+    exi->using_overridden_sram = true;
   }
   else
   {
     InitSRAM(&sram, SConfig::GetInstance().m_strSRAM);
-    m_using_overridden_sram = false;
+    exi->using_overridden_sram = false;
   }
 
-  auto& core_timing = m_system.GetCoreTiming();
   CEXIMemoryCard::Init(core_timing);
 
   {
     u16 size_mbits = Memcard::MBIT_SIZE_MEMORY_CARD_2043;
-    int size_override = Config::Get(Config::MAIN_MEMORY_CARD_SIZE);
-    if (size_override >= 0 && size_override <= 4)
-      size_mbits = Memcard::MBIT_SIZE_MEMORY_CARD_59 << size_override;
+    const int size_override = Config::Get(Config::MAIN_MEMORY_CARD_SIZE);
     const bool shift_jis =
         Config::ToGameCubeRegion(SConfig::GetInstance().m_region) == DiscIO::Region::NTSC_J;
     const CardFlashId& flash_id = sram.settings_ex.flash_id[Memcard::SLOT_A];
     const u32 rtc_bias = sram.settings.rtc_bias;
-    const u32 sram_language = static_cast<u32>(sram.settings.language);
+    const u32 sram_language = (u32)sram.settings.language;
     const u64 format_time =
         Common::Timer::GetLocalTimeSinceJan1970() - ExpansionInterface::CEXIIPL::GC_EPOCH;
+    u32 i;
 
-    for (u32 i = 0; i < MAX_EXI_CHANNELS; i++)
+    if (size_override >= 0 && size_override <= 4)
+      size_mbits = Memcard::MBIT_SIZE_MEMORY_CARD_59 << size_override;
+
+    for (i = 0; i < MAX_EXI_CHANNELS; i++)
     {
       Memcard::HeaderData header_data;
       Memcard::InitializeHeaderData(&header_data, flash_id, size_mbits, shift_jis, rtc_bias,
                                     sram_language, format_time + i);
-      m_channels[i] = new CEXIChannel(m_system, i, header_data);
+      exi->channels[i] = new CEXIChannel(system, i, header_data);
     }
   }
 
-  for (Slot slot : MEMCARD_SLOTS)
-    AddMemoryCard(slot);
+  exi_add_memory_card(exi, Slot::A);
+  exi_add_memory_card(exi, Slot::B);
 
-  m_channels[0]->AddDevice(EXIDeviceType::MaskROM, 1);
+  exi->channels[0]->AddDevice(EXIDeviceType::MaskROM, 1);
 
   // Automatically connect the Triforce Baseboard in Triforce mode
-  EXIDeviceType sp1_device = Config::Get(Config::MAIN_SERIAL_PORT_1);
-  if (m_system.IsTriforce())
-  {
+  sp1_device = Config::Get(Config::MAIN_SERIAL_PORT_1);
+  if (system.IsTriforce())
     sp1_device = EXIDeviceType::Baseboard;
-  }
 
-  m_channels[SlotToEXIChannel(Slot::SP1)]->AddDevice(sp1_device, SlotToEXIDevice(Slot::SP1));
-  m_channels[SlotToEXIChannel(Slot::SP2)]->AddDevice(Config::Get(Config::MAIN_SERIAL_PORT_2),
-                                                     SlotToEXIDevice(Slot::SP2));
+  exi->channels[SlotToEXIChannel(Slot::SP1)]->AddDevice(sp1_device, SlotToEXIDevice(Slot::SP1));
+  exi->channels[SlotToEXIChannel(Slot::SP2)]->AddDevice(Config::Get(Config::MAIN_SERIAL_PORT_2),
+                                                        SlotToEXIDevice(Slot::SP2));
 
-  m_event_type_change_device = core_timing.RegisterEvent("ChangeEXIDevice", ChangeDeviceCallback);
-  m_event_type_update_interrupts =
-      core_timing.RegisterEvent("EXIUpdateInterrupts", UpdateInterruptsCallback);
+  exi->event_type_change_device =
+      core_timing.RegisterEvent("ChangeEXIDevice", exi_change_device_callback);
+  exi->event_type_update_interrupts =
+      core_timing.RegisterEvent("EXIUpdateInterrupts", exi_update_interrupts_callback);
 }
 
-void ExpansionInterfaceManager::Shutdown()
+void exi_shutdown(exi_t* exi)
 {
-  for (CEXIChannel*& channel : m_channels)
+  u32 i;
+  for (i = 0; i < MAX_EXI_CHANNELS; i++)
   {
-    delete channel;
-    channel = nullptr;
+    delete exi->channels[i];
+    exi->channels[i] = NULL;
   }
 
   CEXIMemoryCard::Shutdown();
 
-  if (!m_using_overridden_sram)
+  if (!exi->using_overridden_sram)
   {
     File::IOFile file(SConfig::GetInstance().m_strSRAM, "wb");
-    auto& sram = m_system.GetSRAM();
-    file.WriteArray(&sram, 1);
+    file.WriteArray(&exi->system->GetSRAM(), 1);
   }
 }
 
-void ExpansionInterfaceManager::DoState(PointerWrap& p)
+void exi_do_state(exi_t* exi, PointerWrap& p)
 {
-  for (auto& channel : m_channels)
-    channel->DoState(p);
+  u32 i;
+  for (i = 0; i < MAX_EXI_CHANNELS; i++)
+    exi->channels[i]->DoState(p);
 }
 
-void ExpansionInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+void exi_register_mmio(exi_t* exi, MMIO::Mapping* mmio, u32 base)
 {
-  for (int i = 0; i < MAX_EXI_CHANNELS; ++i)
+  u32 i;
+  for (i = 0; i < MAX_EXI_CHANNELS; ++i)
   {
-    DEBUG_ASSERT(m_channels[i] != nullptr);
+    DEBUG_ASSERT(exi->channels[i] != NULL);
     // Each channel has 5 32 bit registers assigned to it. We offset the
     // base that we give to each channel for registration.
     //
     // Be careful: this means the base is no longer aligned on a page
     // boundary and using "base | FOO" is not valid!
-    m_channels[i]->RegisterMMIO(mmio, base + 5 * 4 * i);
+    exi->channels[i]->RegisterMMIO(mmio, base + 5 * 4 * i);
   }
 }
 
-void ExpansionInterfaceManager::ChangeDeviceCallback(Core::System& system, u64 userdata,
-                                                     s64 cycles_late)
-{
-  u8 channel = (u8)(userdata >> 32);
-  u8 type = (u8)(userdata >> 16);
-  u8 num = (u8)userdata;
-
-  system.GetExpansionInterface().m_channels[channel]->AddDevice(static_cast<EXIDeviceType>(type),
-                                                                num);
-}
-
-void ExpansionInterfaceManager::ChangeDevice(Slot slot, EXIDeviceType device_type,
-                                             CoreTiming::FromThread from_thread)
-{
-  ChangeDevice(SlotToEXIChannel(slot), SlotToEXIDevice(slot), device_type, from_thread);
-}
-
-void ExpansionInterfaceManager::ChangeDevice(u8 channel, u8 device_num, EXIDeviceType device_type,
-                                             CoreTiming::FromThread from_thread)
+void exi_change_device(exi_t* exi, u8 channel, u8 device_num, EXIDeviceType device_type,
+                       CoreTiming::FromThread from_thread)
 {
   // Let the hardware see no device for 1 second
-  auto& core_timing = m_system.GetCoreTiming();
-  core_timing.ScheduleEvent(0, m_event_type_change_device,
+  CoreTiming::CoreTimingManager& core_timing = exi->system->GetCoreTiming();
+  core_timing.ScheduleEvent(0, exi->event_type_change_device,
                             ((u64)channel << 32) | ((u64)EXIDeviceType::None << 16) | device_num,
                             from_thread);
   core_timing.ScheduleEvent(
-      st_ticks_per_second(&m_system.GetSystemTimers()), m_event_type_change_device,
+      st_ticks_per_second(&exi->system->GetSystemTimers()), exi->event_type_change_device,
       ((u64)channel << 32) | ((u64)device_type << 16) | device_num, from_thread);
 }
 
-CEXIChannel* ExpansionInterfaceManager::GetChannel(u32 index)
+IEXIDevice* exi_device(const exi_t* exi, Slot slot)
 {
-  return index < MAX_EXI_CHANNELS ? m_channels[index] : nullptr;
+  return exi->channels[SlotToEXIChannel(slot)]->GetDevice(1 << SlotToEXIDevice(slot));
 }
 
-IEXIDevice* ExpansionInterfaceManager::GetDevice(Slot slot)
+void exi_update_interrupts(exi_t* exi)
 {
-  return m_channels[SlotToEXIChannel(slot)]->GetDevice(1 << SlotToEXIDevice(slot));
-}
+  bool cause_int = false;
+  u32 i;
 
-void ExpansionInterfaceManager::UpdateInterrupts()
-{
   // Interrupts are mapped a bit strangely:
   // Channel 0 Device 0 generates interrupt on channel 0
   // Channel 0 Device 2 generates interrupt on channel 2
   // Channel 1 Device 0 generates interrupt on channel 1
-  m_channels[2]->SetEXIINT(m_channels[0]->GetDevice(4)->IsInterruptSet());
+  exi->channels[2]->SetEXIINT(exi->channels[0]->GetDevice(4)->IsInterruptSet());
 
-  bool causeInt = false;
-  for (auto& channel : m_channels)
-    causeInt |= channel->IsCausingInterrupt();
+  for (i = 0; i < MAX_EXI_CHANNELS; i++)
+    cause_int |= exi->channels[i]->IsCausingInterrupt();
 
-  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_EXI, causeInt);
+  pi_set_interrupt(&exi->system->GetProcessorInterface(), PI_INT_CAUSE_EXI, cause_int);
 }
 
-void ExpansionInterfaceManager::UpdateInterruptsCallback(Core::System& system, u64 userdata,
-                                                         s64 cycles_late)
+void exi_schedule_update_interrupts(exi_t* exi, CoreTiming::FromThread from, int cycles_late)
 {
-  system.GetExpansionInterface().UpdateInterrupts();
+  exi->system->GetCoreTiming().ScheduleEvent(cycles_late, exi->event_type_update_interrupts, 0,
+                                             from);
 }
-
-void ExpansionInterfaceManager::ScheduleUpdateInterrupts(CoreTiming::FromThread from,
-                                                         int cycles_late)
-{
-  m_system.GetCoreTiming().ScheduleEvent(cycles_late, m_event_type_update_interrupts, 0, from);
-}
-
-}  // namespace ExpansionInterface

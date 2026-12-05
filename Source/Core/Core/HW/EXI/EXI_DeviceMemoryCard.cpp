@@ -56,7 +56,7 @@ static Common::EnumMap<char, MAX_MEMCARD_SLOT> s_card_short_names{'A', 'B'};
 CEXIMemoryCard* CEXIMemoryCard::EventCompleteFindInstance(Core::System& system, u64 userdata)
 {
   Slot card_slot = static_cast<Slot>(userdata);
-  IEXIDevice* self = system.GetExpansionInterface().GetDevice(card_slot);
+  IEXIDevice* self = exi_device(&system.GetExpansionInterface(), card_slot);
   if (self != nullptr)
   {
     if (self->m_device_type == EXIDeviceType::MemoryCard ||
@@ -238,14 +238,14 @@ void CEXIMemoryCard::CmdDone()
   m_status &= ~MC_STATUS_BUSY;
 
   m_interrupt_set = true;
-  m_system.GetExpansionInterface().UpdateInterrupts();
+  exi_update_interrupts(&m_system.GetExpansionInterface());
 }
 
 void CEXIMemoryCard::TransferComplete()
 {
   // Transfer complete, send interrupt
-  m_system.GetExpansionInterface()
-      .GetChannel(ExpansionInterface::SlotToEXIChannel(m_card_slot))
+  exi_channel(&m_system.GetExpansionInterface(),
+              ExpansionInterface::SlotToEXIChannel(m_card_slot))
       ->SendTransferComplete();
 }
 

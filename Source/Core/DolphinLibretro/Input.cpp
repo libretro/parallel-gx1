@@ -2054,11 +2054,12 @@ void poll_microphone()
   else if(s_gc_mic_enabled)
   {
     // Poll GC mic
-    auto* exi_device = system.GetExpansionInterface().GetDevice(ExpansionInterface::Slot::B);
-    if (exi_device && Config::Get(Config::GetInfoForEXIDevice(ExpansionInterface::Slot::B))
+    ExpansionInterface::IEXIDevice* const mic =
+        exi_device(&system.GetExpansionInterface(), ExpansionInterface::Slot::B);
+    if (mic && Config::Get(Config::GetInfoForEXIDevice(ExpansionInterface::Slot::B))
       == ExpansionInterface::EXIDeviceType::Microphone)
     {
-      auto* gc_mic = static_cast<ExpansionInterface::CEXIMic*>(exi_device);
+      auto* gc_mic = static_cast<ExpansionInterface::CEXIMic*>(mic);
       gc_mic->PollLibretroMic();
     }
   }

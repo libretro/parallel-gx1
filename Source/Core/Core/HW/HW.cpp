@@ -39,7 +39,8 @@ void Init(Core::System& system, const Sram* override_sram)
   system.GetVideoInterface().Init();
   si_init(&system.GetSerialInterface());
   pi_init(&system.GetProcessorInterface());
-  system.GetExpansionInterface().Init(override_sram);  // Needs to be initialized before Memory
+  // Needs to be initialized before Memory
+  exi_init(&system.GetExpansionInterface(), override_sram);
   hsp_init(&system.GetHSP());
   system.GetMemory().Init();
   mi_init(&system.GetMemoryInterface());
@@ -71,7 +72,7 @@ void Shutdown(Core::System& system)
   mi_init(&system.GetMemoryInterface());
   system.GetMemory().Shutdown();
   hsp_shutdown(&system.GetHSP());
-  system.GetExpansionInterface().Shutdown();
+  exi_shutdown(&system.GetExpansionInterface());
   si_shutdown(&system.GetSerialInterface());
 
   system.GetCoreTiming().Shutdown();
@@ -95,7 +96,7 @@ void DoState(Core::System& system, PointerWrap& p)
   p.DoMarker("DVDInterface");
   gp_fifo_do_state(&system.GetGPFifo(), p);
   p.DoMarker("GPFifo");
-  system.GetExpansionInterface().DoState(p);
+  exi_do_state(&system.GetExpansionInterface(), p);
   p.DoMarker("ExpansionInterface");
   ai_do_state(&system.GetAudioInterface(), p);
   p.DoMarker("AudioInterface");

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <initializer_list>
+#include <stddef.h>
 
 #include "Common/CommonTypes.h"
 #include "Core/CoreTiming.h"
@@ -57,48 +58,6 @@ constexpr bool IsMemcardSlot(Slot slot)
 u8 SlotToEXIChannel(Slot slot);
 u8 SlotToEXIDevice(Slot slot);
 
-class ExpansionInterfaceManager
-{
-public:
-  explicit ExpansionInterfaceManager(Core::System& system);
-  ExpansionInterfaceManager(const ExpansionInterfaceManager&) = delete;
-  ExpansionInterfaceManager(ExpansionInterfaceManager&&) = delete;
-  ExpansionInterfaceManager& operator=(const ExpansionInterfaceManager&) = delete;
-  ExpansionInterfaceManager& operator=(ExpansionInterfaceManager&&) = delete;
-  ~ExpansionInterfaceManager();
-
-  void Init(const Sram* override_sram);
-  void Shutdown();
-  void DoState(PointerWrap& p);
-
-  void RegisterMMIO(MMIO::Mapping* mmio, u32 base);
-
-  void UpdateInterrupts();
-  void ScheduleUpdateInterrupts(CoreTiming::FromThread from, int cycles_late);
-
-  void ChangeDevice(Slot slot, EXIDeviceType device_type,
-                    CoreTiming::FromThread from_thread = CoreTiming::FromThread::NON_CPU);
-  void ChangeDevice(u8 channel, u8 device_num, EXIDeviceType device_type,
-                    CoreTiming::FromThread from_thread = CoreTiming::FromThread::NON_CPU);
-
-  CEXIChannel* GetChannel(u32 index);
-  IEXIDevice* GetDevice(Slot slot);
-
-private:
-  void AddMemoryCard(Slot slot);
-
-  static void ChangeDeviceCallback(Core::System& system, u64 userdata, s64 cycles_late);
-  static void UpdateInterruptsCallback(Core::System& system, u64 userdata, s64 cycles_late);
-
-  CoreTiming::EventType* m_event_type_change_device = nullptr;
-  CoreTiming::EventType* m_event_type_update_interrupts = nullptr;
-
-  CEXIChannel* m_channels[MAX_EXI_CHANNELS] = {};  // owned
-
-  bool m_using_overridden_sram = false;
-
-  Core::System& m_system;
-};
 // The slot's name, as messages print it.
 constexpr const char* SlotName(Slot slot)
 {
@@ -106,3 +65,42 @@ constexpr const char* SlotName(Slot slot)
   return static_cast<unsigned>(slot) < 4 ? names[static_cast<unsigned>(slot)] : "Invalid";
 }
 }  // namespace ExpansionInterface
+
+/* The expansion interface: its three channels, the devices on them made and changed, and their
+ * interrupts. A plain struct and functions on it, as everything here is to be; the channels and
+ * devices stay C++ (EXI_Channel.h, EXI_Device.h). */
+typedef struct exi
+{
+  Core::System* system;
+
+  CoreTiming::EventType* event_type_change_device;
+  CoreTiming::EventType* event_type_update_interrupts;
+
+  ExpansionInterface::CEXIChannel* channels[ExpansionInterface::MAX_EXI_CHANNELS]; /* owned */
+
+  bool using_overridden_sram;
+} exi_t;
+
+/* Made with the system; gone with it, the channels too */
+void exi_construct(exi_t* exi, Core::System* system);
+void exi_destroy(exi_t* exi);
+
+void exi_init(exi_t* exi, const Sram* override_sram);
+void exi_shutdown(exi_t* exi);
+void exi_do_state(exi_t* exi, PointerWrap& p);
+void exi_register_mmio(exi_t* exi, MMIO::Mapping* mmio, u32 base);
+
+void exi_update_interrupts(exi_t* exi);
+void exi_schedule_update_interrupts(exi_t* exi, CoreTiming::FromThread from, int cycles_late);
+
+/* No device seen on the channel for a second, then @device_type */
+void exi_change_device(exi_t* exi, u8 channel, u8 device_num,
+                       ExpansionInterface::EXIDeviceType device_type,
+                       CoreTiming::FromThread from_thread);
+
+static inline ExpansionInterface::CEXIChannel* exi_channel(const exi_t* exi, u32 index)
+{
+  return index < ExpansionInterface::MAX_EXI_CHANNELS ? exi->channels[index] : NULL;
+}
+
+ExpansionInterface::IEXIDevice* exi_device(const exi_t* exi, ExpansionInterface::Slot slot);
