@@ -305,11 +305,11 @@ bool CBoot::EmulatedBS2_GC(Core::System& system, const DiscIO::VolumeDisc& volum
     // No known game uses a size other than the default.
     if (streaming_size == 0)
       streaming_size = 10;
-    system.GetDVDInterface().AudioBufferConfig(true, streaming_size);
+    dvdi_audio_buffer_config(&system.GetDVDInterface(), true, streaming_size);
   }
   else
   {
-    system.GetDVDInterface().AudioBufferConfig(false, 0);
+    dvdi_audio_buffer_config(&system.GetDVDInterface(), false, 0);
   }
 
   const bool ntsc = DiscIO::IsNTSC(SConfig::GetInstance().m_region);

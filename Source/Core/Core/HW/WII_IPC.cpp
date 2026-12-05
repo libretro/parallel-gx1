@@ -239,7 +239,7 @@ static void wii_ipc_gpio_out_written(Core::System& system, const wii_ipc_t* ipc)
   if (ipc->gpio_out & (u32)GPIO::DO_EJECT)
   {
     INFO_LOG(WII_IPC, "Ejecting disc due to GPIO write");
-    system.GetDVDInterface().EjectDisc(DVD::EjectCause::Software);
+    dvdi_eject_disc(&system.GetDVDInterface(), DVD::EjectCause::Software);
   }
   // SENSOR_BAR is checked by WiimoteEmu::CameraLogic
   // TODO: AVE, SLOT_LED
@@ -260,7 +260,7 @@ static void wii_ipc_gpiob_dir_write(Core::System& system, uintptr_t ctx, u32 add
 
 static u32 wii_ipc_gpio_in_read(Core::System& system, uintptr_t ctx, u32 addr)
 {
-  return system.GetDVDInterface().IsDiscInside() ? (u32)GPIO::SLOT_IN : 0;
+  return dvdi_is_disc_inside(&system.GetDVDInterface()) ? (u32)GPIO::SLOT_IN : 0;
 }
 
 static void wii_ipc_gpio_out_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
@@ -287,7 +287,7 @@ static void wii_ipc_resets_write(Core::System& system, uintptr_t ctx, u32 addr, 
     // The GPIO *disables* spinning up the drive
     const bool spinup = !(ipc->gpio_out & (u32)GPIO::DI_SPIN);
     INFO_LOG(WII_IPC, "Resetting DI %s spinup", spinup ? "with" : "without");
-    system.GetDVDInterface().ResetDrive(spinup);
+    dvdi_reset_drive(&system.GetDVDInterface(), spinup);
   }
 }
 

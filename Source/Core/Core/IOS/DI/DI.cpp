@@ -215,8 +215,8 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
       return DIResult::SecurityError;
     }
     m_last_length = position;  // An actual mistake in IOS
-    system.GetDVDInterface().PerformDecryptingRead(position, length, request.buffer_out,
-                                                   m_current_partition, DVD::ReplyType::IOS);
+    dvdi_perform_decrypting_read(&system.GetDVDInterface(), position, length, request.buffer_out,
+                                 m_current_partition, DVD::ReplyType::IOS);
     return DIResult::Pending;
   }
   case DIIoctl::DVDLowWaitForCoverClose:
@@ -275,11 +275,11 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   }
   case DIIoctl::DVDLowMaskCoverInterrupt:
     INFO_LOG(IOS_DI, "DVDLowMaskCoverInterrupt");
-    system.GetDVDInterface().SetInterruptEnabled(DVD::DIInterruptType::CVRINT, false);
+    dvdi_set_interrupt_enabled(&system.GetDVDInterface(), DVD::DIInterruptType::CVRINT, false);
     return DIResult::Success;
   case DIIoctl::DVDLowClearCoverInterrupt:
     DEBUG_LOG(IOS_DI, "DVDLowClearCoverInterrupt");
-    system.GetDVDInterface().ClearInterrupt(DVD::DIInterruptType::CVRINT);
+    dvdi_clear_interrupt(&system.GetDVDInterface(), DVD::DIInterruptType::CVRINT);
     return DIResult::Success;
   case DIIoctl::DVDLowUnmaskStatusInterrupts:
     INFO_LOG(IOS_DI, "DVDLowUnmaskStatusInterrupts");
@@ -288,13 +288,13 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
   case DIIoctl::DVDLowGetCoverStatus:
   {
     // TODO: handle resetting case
-    const bool is_disc_inside = system.GetDVDInterface().IsDiscInside();
+    const bool is_disc_inside = dvdi_is_disc_inside(&system.GetDVDInterface());
     INFO_LOG(IOS_DI, "DVDLowGetCoverStatus: Disc %sInserted", is_disc_inside ? "" : "Not ");
     return WriteIfFits(request, is_disc_inside ? 2 : 1);
   }
   case DIIoctl::DVDLowUnmaskCoverInterrupt:
     INFO_LOG(IOS_DI, "DVDLowUnmaskCoverInterrupt");
-    system.GetDVDInterface().SetInterruptEnabled(DVD::DIInterruptType::CVRINT, true);
+    dvdi_set_interrupt_enabled(&system.GetDVDInterface(), DVD::DIInterruptType::CVRINT, true);
     return DIResult::Success;
   case DIIoctl::DVDLowReset:
   {
@@ -364,7 +364,7 @@ DIDevice::DIResult DIDevice::StartIOCtl(const IOCtlRequest& request)
           mmio->Write<u32>(system, ADDRESS_DIMAR, request.buffer_out);
           m_last_length = length;
           mmio->Write<u32>(system, ADDRESS_DILENGTH, length);
-          system.GetDVDInterface().ForceOutOfBoundsRead(DVD::ReplyType::IOS);
+          dvdi_force_out_of_bounds_read(&system.GetDVDInterface(), DVD::ReplyType::IOS);
           return DIResult::Pending;
         }
         else
@@ -580,7 +580,7 @@ DIDevice::DIResult DIDevice::StartDMATransfer(u32 command_length, const IOCtlReq
   m_last_length = command_length;
   mmio->Write<u32>(system, ADDRESS_DILENGTH, command_length);
 
-  system.GetDVDInterface().ExecuteCommand(DVD::ReplyType::IOS);
+  dvdi_execute_command(&system.GetDVDInterface(), DVD::ReplyType::IOS);
   // Reply will be posted when done by FinishIOCtl.
   return DIResult::Pending;
 }
@@ -597,7 +597,7 @@ DIDevice::DIResult DIDevice::StartImmediateTransfer(const IOCtlRequest& request,
   m_executing_command.m_copy_diimmbuf = write_to_buf;
 
   auto& system = GetSystem();
-  system.GetDVDInterface().ExecuteCommand(DVD::ReplyType::IOS);
+  dvdi_execute_command(&system.GetDVDInterface(), DVD::ReplyType::IOS);
   // Reply will be posted when done by FinishIOCtl.
   return DIResult::Pending;
 }
@@ -805,12 +805,12 @@ void DIDevice::ResetDIRegisters()
   // Clear transfer complete and error interrupts (normally r/z, but here we just directly write
   // zero)
   auto& di = GetSystem().GetDVDInterface();
-  di.ClearInterrupt(DVD::DIInterruptType::TCINT);
-  di.ClearInterrupt(DVD::DIInterruptType::DEINT);
+  dvdi_clear_interrupt(&di, DVD::DIInterruptType::TCINT);
+  dvdi_clear_interrupt(&di, DVD::DIInterruptType::DEINT);
   // Enable transfer complete and error interrupts, and disable cover interrupt
-  di.SetInterruptEnabled(DVD::DIInterruptType::TCINT, true);
-  di.SetInterruptEnabled(DVD::DIInterruptType::DEINT, true);
-  di.SetInterruptEnabled(DVD::DIInterruptType::CVRINT, false);
+  dvdi_set_interrupt_enabled(&di, DVD::DIInterruptType::TCINT, true);
+  dvdi_set_interrupt_enabled(&di, DVD::DIInterruptType::DEINT, true);
+  dvdi_set_interrupt_enabled(&di, DVD::DIInterruptType::CVRINT, false);
   // Close the current partition, if there is one
   ChangePartition(DiscIO::PARTITION_NONE);
 }

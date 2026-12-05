@@ -40,7 +40,7 @@ static void ReinitHardware(Core::System& system)
   // HACK However, resetting DI will reset the DTK config, which is set by the system menu
   // (and not by MIOS), causing games that use DTK to break.  Perhaps MIOS doesn't actually
   // reset DI fully, in such a way that the DTK config isn't cleared?
-  // system.GetDVDInterface().ResetDrive(true);
+  // dvdi_reset_drive(&system.GetDVDInterface(), true);
   system.GetPowerPC().Reset();
   Wiimote::ResetAllWiimotes();
   // Note: this is specific to Dolphin and is required because we initialised it in Wii mode.
@@ -104,7 +104,7 @@ bool Load(Core::System& system)
   mem_write_u32(&memory, 0x00000000, ADDRESS_INIT_SEMAPHORE);
   NOTICE_LOG(IOS, "IPL ready.");
   system.SetIsMIOS(true);
-  system.GetDVDInterface().UpdateRunningGameMetadata();
+  dvdi_update_running_game_metadata(&system.GetDVDInterface(), NULL);
   SConfig::OnTitleDirectlyBooted();
   return true;
 }

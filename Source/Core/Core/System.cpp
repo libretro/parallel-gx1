@@ -102,7 +102,14 @@ struct System::Impl
     OwnedDSP(const OwnedDSP&) = delete;
     OwnedDSP& operator=(const OwnedDSP&) = delete;
   } m_dsp;
-  DVD::DVDInterface m_dvd_interface;
+  struct OwnedDVDInterface
+  {
+    dvd_interface_t dvdi;
+    explicit OwnedDVDInterface(System& system) { dvdi_construct(&dvdi, &system); }
+    ~OwnedDVDInterface() { dvdi_destroy(&dvdi); }
+    OwnedDVDInterface(const OwnedDVDInterface&) = delete;
+    OwnedDVDInterface& operator=(const OwnedDVDInterface&) = delete;
+  } m_dvd_interface;
   DVD::DVDThread m_dvd_thread;
   struct OwnedEXI
   {
@@ -250,9 +257,9 @@ dsp_interface_t& System::GetDSP() const
   return m_impl->m_dsp.dspi;
 }
 
-DVD::DVDInterface& System::GetDVDInterface() const
+dvd_interface_t& System::GetDVDInterface() const
 {
-  return m_impl->m_dvd_interface;
+  return m_impl->m_dvd_interface.dvdi;
 }
 
 DVD::DVDThread& System::GetDVDThread() const

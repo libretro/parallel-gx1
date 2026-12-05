@@ -159,7 +159,7 @@ static void pi_reset_code_write(Core::System& system, uintptr_t ctx, u32 addr, u
   pi->reset_code = val;
   INFO_LOG(PROCESSORINTERFACE, "Wrote PI_RESET_CODE: %08x", pi->reset_code);
   if (!system.IsWii() && (~pi->reset_code & 0x4))
-    system.GetDVDInterface().ResetDrive(true);
+    dvdi_reset_drive(&system.GetDVDInterface(), true);
 }
 
 void pi_register_mmio(processor_interface_t* pi, MMIO::Mapping* mmio, u32 base)

@@ -404,13 +404,13 @@ BootParameters::DFF::~DFF()
 // The returned pointer must only be used while we are still booting,
 // because DVDThread can do whatever it wants to the disc after that.
 // Takes disc.
-static const DiscIO::VolumeDisc* SetDisc(DVD::DVDInterface& dvd_interface, DiscIO::VolumeDisc* disc,
+static const DiscIO::VolumeDisc* SetDisc(dvd_interface_t& dvd_interface, DiscIO::VolumeDisc* disc,
                                          const path_list_t* auto_disc_change_paths = nullptr)
 {
   // No list means no disc changes, as an empty one does.
   path_list_t none;
   path_list_init(&none);
-  dvd_interface.SetDisc(disc, auto_disc_change_paths ? auto_disc_change_paths : &none);
+  dvdi_set_disc(&dvd_interface, disc, auto_disc_change_paths ? auto_disc_change_paths : &none);
   return disc;
 }
 
@@ -437,7 +437,7 @@ bool CBoot::DVDReadDiscID(Core::System& system, const DiscIO::VolumeDisc& disc, 
 
   // Transition out of the DiscIdNotRead state (which the drive should be in at this point,
   // on the assumption that this is only used for the first read)
-  system.GetDVDInterface().SetDriveState(DVD::DriveState::ReadyNoReadsMade);
+  dvdi_set_drive_state(&system.GetDVDInterface(), DVD::DriveState::ReadyNoReadsMade);
   return true;
 }
 
@@ -567,7 +567,7 @@ bool CBoot::Load_BS2(Core::System& system, const char* boot_rom_filename)
   return true;
 }
 
-static void SetDefaultDisc(DVD::DVDInterface& dvd_interface)
+static void SetDefaultDisc(dvd_interface_t& dvd_interface)
 {
   const std::string default_iso = Config::Get(Config::MAIN_DEFAULT_ISO);
   if (!default_iso.empty())

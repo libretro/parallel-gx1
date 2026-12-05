@@ -168,14 +168,14 @@ void mem_init_mmio(memory_manager_t* mem, Core::System& system)
   pi_register_mmio(&system.GetProcessorInterface(), mem->mmio_mapping, 0x0C003000);
   mi_register_mmio(&system.GetMemoryInterface(), mem->mmio_mapping, 0x0C004000);
   dspi_register_mmio(&system.GetDSP(), mem->mmio_mapping, 0x0C005000);
-  system.GetDVDInterface().RegisterMMIO(mem->mmio_mapping, 0x0C006000, false);
+  dvdi_register_mmio(&system.GetDVDInterface(), mem->mmio_mapping, 0x0C006000, false);
   si_register_mmio(&system.GetSerialInterface(), mem->mmio_mapping, 0x0C006400);
   exi_register_mmio(&system.GetExpansionInterface(), mem->mmio_mapping, 0x0C006800);
   ai_register_mmio(&system.GetAudioInterface(), mem->mmio_mapping, 0x0C006C00);
   if (system.IsWii())
   {
     wii_ipc_register_mmio(&system.GetWiiIPC(), mem->mmio_mapping, 0x0D000000);
-    system.GetDVDInterface().RegisterMMIO(mem->mmio_mapping, 0x0D006000, true);
+    dvdi_register_mmio(&system.GetDVDInterface(), mem->mmio_mapping, 0x0D006000, true);
     si_register_mmio(&system.GetSerialInterface(), mem->mmio_mapping, 0x0D006400);
     exi_register_mmio(&system.GetExpansionInterface(), mem->mmio_mapping, 0x0D006800);
     ai_register_mmio(&system.GetAudioInterface(), mem->mmio_mapping, 0x0D006C00);

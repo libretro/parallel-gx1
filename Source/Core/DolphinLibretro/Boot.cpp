@@ -1197,9 +1197,9 @@ static void SetEjectStateOnCPU(void* context)
   auto& system = Core::System::GetInstance();
 
   if (*static_cast<const bool*>(context))
-    system.GetDVDInterface().EjectDisc(DVD::EjectCause::User);
+    dvdi_eject_disc(&system.GetDVDInterface(), DVD::EjectCause::User);
   else if (disk_index < disk_count)
-    system.GetDVDInterface().ChangeDisc(disk_paths[disk_index]);
+    dvdi_change_disc(&system.GetDVDInterface(), disk_paths[disk_index]);
 }
 
 static bool retro_set_eject_state(bool ejected)

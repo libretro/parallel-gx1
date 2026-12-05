@@ -455,8 +455,8 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
     const u8* data = m_disc->View(request.dvd_offset, request.length, request.partition);
     if (request.copy_to_ram)
       mem_copy_to_emu(&m_system.GetMemory(), request.output_address, data, request.length);
-    m_system.GetDVDInterface().FinishExecutingCommand(
-        request.reply_type, DVD::DIInterruptType::TCINT, cycles_late, data, request.length);
+    dvdi_finish_executing_command(&m_system.GetDVDInterface(), request.reply_type,
+                                  DVD::DIInterruptType::TCINT, cycles_late, data, request.length);
     return;
   }
 
@@ -500,7 +500,7 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
     PanicAlert("The disc could not be read (at %#" PRIx64 " - %#" PRIx64 ").",
                (u64)request.dvd_offset, (u64)(request.dvd_offset + request.length));
 
-    dvd_interface.SetDriveError(DVD::DriveError::ReadError);
+    dvdi_set_drive_error(&dvd_interface, DVD::DriveError::ReadError);
     interrupt = DVD::DIInterruptType::DEINT;
   }
   else
@@ -515,7 +515,8 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
   }
 
   // Notify the emulated software that the command has been executed
-  dvd_interface.FinishExecutingCommand(request.reply_type, interrupt, cycles_late, data, size);
+  dvdi_finish_executing_command(&dvd_interface, request.reply_type, interrupt, cycles_late, data,
+                                size);
 
   mpsc_stack_push(&m_free_results, &node->link);
 }

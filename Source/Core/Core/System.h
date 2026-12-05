@@ -23,9 +23,9 @@ typedef struct core_timing core_timing_t;
 typedef struct dsp_interface dsp_interface_t;
 typedef struct exi exi_t;
 typedef struct wii_ipc wii_ipc_t;
+typedef struct dvd_interface dvd_interface_t;
 namespace DVD
 {
-class DVDInterface;
 class DVDThread;
 }  // namespace DVD
 typedef struct fifo_manager fifo_manager_t;
@@ -105,7 +105,7 @@ public:
   core_timing_t& GetCoreTiming() const;
   command_processor_t& GetCommandProcessor() const;
   dsp_interface_t& GetDSP() const;
-  DVD::DVDInterface& GetDVDInterface() const;
+  dvd_interface_t& GetDVDInterface() const;
   DVD::DVDThread& GetDVDThread() const;
   exi_t& GetExpansionInterface() const;
   fifo_manager_t& GetFifo() const;
