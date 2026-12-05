@@ -23,46 +23,46 @@ namespace IOS::HLE
 {
 using namespace IOS::HLE::FS;
 
-static IPCReply GetFSReply(s32 return_value, SystemTimers::TimeBaseTick extra_tb_ticks = {})
+static IPCReply GetFSReply(s32 return_value, u64 extra_tb_ticks = 0)
 {
   return IPCReply{return_value, IPC_OVERHEAD_TICKS + extra_tb_ticks};
 }
 
 /// Duration of a superblock write (in timebase ticks).
-constexpr SystemTimers::TimeBaseTick GetSuperblockWriteTbTicks(int ios_version)
+constexpr u64 GetSuperblockWriteTbTicks(int ios_version)
 {
   if (ios_version == 28 || ios_version == 80)
-    return 3350000_tbticks;
+    return ST_TB_TICKS(3350000);
 
   if (ios_version < 28)
-    return 4100000_tbticks;
+    return ST_TB_TICKS(4100000);
 
-  return 3170000_tbticks;
+  return ST_TB_TICKS(3170000);
 }
 
 /// Duration of a file cluster write (in timebase ticks).
-constexpr SystemTimers::TimeBaseTick GetClusterWriteTbTicks(int ios_version)
+constexpr u64 GetClusterWriteTbTicks(int ios_version)
 {
   // Based on the time it takes to write two clusters (0x8000 bytes), divided by two.
   if (ios_version < 28)
-    return 370000_tbticks;
+    return ST_TB_TICKS(370000);
 
-  return 300000_tbticks;
+  return ST_TB_TICKS(300000);
 }
 
 /// Duration of a file cluster read (in timebase ticks).
-constexpr SystemTimers::TimeBaseTick GetClusterReadTbTicks(int ios_version)
+constexpr u64 GetClusterReadTbTicks(int ios_version)
 {
   if (ios_version == 28 || ios_version == 80)
-    return 125000_tbticks;
+    return ST_TB_TICKS(125000);
 
   if (ios_version < 28)
-    return 165000_tbticks;
+    return ST_TB_TICKS(165000);
 
-  return 115000_tbticks;
+  return ST_TB_TICKS(115000);
 }
 
-constexpr SystemTimers::TimeBaseTick GetFSModuleMemcpyTbTicks(int ios_version, u64 copy_size)
+constexpr u64 GetFSModuleMemcpyTbTicks(int ios_version, u64 copy_size)
 {
   // FS handles cached read/writes by doing a simple memcpy on an internal buffer.
   // The following equations were obtained by doing cached reads with various read sizes
@@ -72,14 +72,14 @@ constexpr SystemTimers::TimeBaseTick GetFSModuleMemcpyTbTicks(int ios_version, u
   // Older versions of IOS have a simplistic implementation of memcpy that does not optimize
   // large copies by copying 16 bytes or 32 bytes per chunk.
   if (ios_version < 28)
-    return SystemTimers::TimeBaseTick(1.0 * copy_size + 3.0);
+    return ST_TB_TICKS(1.0 * copy_size + 3.0);
 
-  return SystemTimers::TimeBaseTick(0.636 * copy_size + 150.0);
+  return ST_TB_TICKS(0.636 * copy_size + 150.0);
 }
 
-constexpr SystemTimers::TimeBaseTick GetFreeClusterCheckTbTicks()
+constexpr u64 GetFreeClusterCheckTbTicks()
 {
-  return 1000_tbticks;
+  return ST_TB_TICKS(1000);
 }
 
 constexpr size_t CLUSTER_DATA_SIZE = 0x4000;
@@ -237,7 +237,7 @@ enum class FileLookupMode
 // Note: lookups normally stop at the first non existing path (as the FST cannot be traversed
 // further when a directory doesn't exist). However for the sake of simplicity we assume that the
 // entire lookup succeeds because otherwise we'd need to check whether every path component exists.
-static SystemTimers::TimeBaseTick EstimateFileLookupTicks(const char* path, FileLookupMode mode)
+static u64 EstimateFileLookupTicks(const char* path, FileLookupMode mode)
 {
   size_t number_of_path_components = 0;
   size_t length = 0;
@@ -247,16 +247,16 @@ static SystemTimers::TimeBaseTick EstimateFileLookupTicks(const char* path, File
       number_of_path_components++;
   }
   if (number_of_path_components == 0)
-    return 0_tbticks;
+    return ST_TB_TICKS(0);
 
   // Paths that end with a slash are invalid and rejected early in FS.
   if (path[length - 1] == '/')
-    return 300_tbticks;
+    return ST_TB_TICKS(300);
 
   if (mode == FileLookupMode::Normal)
-    return SystemTimers::TimeBaseTick(680 * number_of_path_components);
+    return ST_TB_TICKS(680 * number_of_path_components);
 
-  return SystemTimers::TimeBaseTick(1000 + 340 * number_of_path_components);
+  return ST_TB_TICKS(1000 + 340 * number_of_path_components);
 }
 
 /// Get a reply with the correct timing for operations that modify the superblock.
@@ -266,7 +266,7 @@ static SystemTimers::TimeBaseTick EstimateFileLookupTicks(const char* path, File
 static IPCReply GetReplyForSuperblockOperation(int ios_version, ResultCode result)
 {
   const auto ticks =
-      result == ResultCode::Success ? GetSuperblockWriteTbTicks(ios_version) : 0_tbticks;
+      result == ResultCode::Success ? GetSuperblockWriteTbTicks(ios_version) : ST_TB_TICKS(0);
   return GetFSReply(ConvertResult(result), ticks);
 }
 

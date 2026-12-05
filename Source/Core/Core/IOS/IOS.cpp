@@ -528,12 +528,12 @@ static void FinishIOSBoot(Core::System& system, u64 ios_title_id)
   system.SetIOS(new EmulationKernel(system, ios_title_id));
 }
 
-static constexpr SystemTimers::TimeBaseTick GetIOSBootTicks(u32 version)
+static constexpr u64 GetIOSBootTicks(u32 version)
 {
   // Older IOS versions are monolithic so the main ELF is much larger and takes longer to load.
   if (version < 28)
-    return 16'000'000_tbticks;
-  return 2'600'000_tbticks;
+    return ST_TB_TICKS(16000000);
+  return ST_TB_TICKS(2600000);
 }
 
 // Similar to syscall 0x42 (ios_boot); this is used to change the current active IOS.
@@ -760,7 +760,7 @@ IPCReply EmulationKernel::OpenDevice(OpenRequest& request)
   if (new_fd < 0 || new_fd >= IPC_MAX_FDS)
   {
     ERROR_LOG(IOS, "Couldn't get a free fd, too many open files");
-    return IPCReply{IPC_EMAX, 5000_tbticks};
+    return IPCReply{IPC_EMAX, ST_TB_TICKS(5000)};
   }
   request.fd = new_fd;
 
@@ -794,7 +794,7 @@ IPCReply EmulationKernel::OpenDevice(OpenRequest& request)
       WARN_LOG(IOS, "Possible anti-piracy check for cIOS device %s", request.path);
     else
       ERROR_LOG(IOS, "Unknown device: %s", request.path);
-    return IPCReply{IPC_ENOENT, 3700_tbticks};
+    return IPCReply{IPC_ENOENT, ST_TB_TICKS(3700)};
   }
 
   IPCReply result = device->Open(request);
@@ -813,7 +813,7 @@ IPCReply EmulationKernel::OpenDevice(OpenRequest& request)
 IPCReply EmulationKernel::HandleIPCCommand(const Request& request)
 {
   if (request.command < IPC_CMD_OPEN || request.command > IPC_CMD_IOCTLV)
-    return IPCReply{IPC_EINVAL, 978_tbticks};
+    return IPCReply{IPC_EINVAL, ST_TB_TICKS(978)};
 
   if (request.command == IPC_CMD_OPEN)
   {
@@ -823,7 +823,7 @@ IPCReply EmulationKernel::HandleIPCCommand(const Request& request)
 
   Device* const device = GetDeviceByFileDescriptor(request.fd);
   if (!device)
-    return IPCReply{IPC_EINVAL, 550_tbticks};
+    return IPCReply{IPC_EINVAL, ST_TB_TICKS(550)};
 
   IPCReply ret = IPCReply::None();
 
@@ -853,7 +853,7 @@ IPCReply EmulationKernel::HandleIPCCommand(const Request& request)
     break;
   default:
     ASSERT_MSG(IOS, false, "Unexpected command: %#x", std::to_underlying(request.command));
-    ret = IPCReply{IPC_EINVAL, 978_tbticks};
+    ret = IPCReply{IPC_EINVAL, ST_TB_TICKS(978)};
     break;
   }
 
@@ -885,7 +885,7 @@ void EmulationKernel::EnqueueIPCRequest(u32 address)
   // Based on hardware tests, IOS takes between 5µs and 10µs to acknowledge an IPC request.
   // Console 1: 456 TB ticks before ACK
   // Console 2: 658 TB ticks before ACK
-  ct_schedule_event(&GetSystem().GetCoreTiming(), 500_tbticks, s_event_enqueue,
+  ct_schedule_event(&GetSystem().GetCoreTiming(), ST_TB_TICKS(500), s_event_enqueue,
                     address | ENQUEUE_REQUEST_FLAG, CT_FROM_CPU);
 }
 
@@ -1095,7 +1095,7 @@ void Shutdown(Core::System& system)
 // Because we currently don't emulate timing very accurately, we should not return
 // the minimum possible reply time (~960 ticks from the kernel or ~2700 from devices)
 // but an average value, otherwise we are going to be much too fast in most cases.
-IPCReply::IPCReply(s32 return_value_) : IPCReply(return_value_, 4000_tbticks)
+IPCReply::IPCReply(s32 return_value_) : IPCReply(return_value_, ST_TB_TICKS(4000))
 {
 }
 

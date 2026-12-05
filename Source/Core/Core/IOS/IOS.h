@@ -59,7 +59,7 @@ struct IPCReply
   bool has_reply;
 };
 
-constexpr SystemTimers::TimeBaseTick IPC_OVERHEAD_TICKS = 2700_tbticks;
+constexpr u64 IPC_OVERHEAD_TICKS = ST_TB_TICKS(2700);
 
 // Used to make it more convenient for functions to return timing information
 // without having to explicitly keep track of ticks in callers.

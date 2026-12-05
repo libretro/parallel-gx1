@@ -359,8 +359,8 @@ void wii_ipc_generate_ack(wii_ipc_t* ipc, u32 address)
             (ipc->ctrl & WII_IPC_CTRL_X1) ? 1u : 0u);
   // Based on a hardware test, the IPC interrupt takes approximately 100 TB ticks to fire
   // after Y2 is seen in the control register.
-  ct_schedule_event(&ipc->system->GetCoreTiming(), 100_tbticks, ipc->event_type_update_interrupts,
-                    0, CT_FROM_CPU);
+  ct_schedule_event(&ipc->system->GetCoreTiming(), ST_TB_TICKS(100),
+                    ipc->event_type_update_interrupts, 0, CT_FROM_CPU);
 }
 
 void wii_ipc_generate_reply(wii_ipc_t* ipc, u32 address)
@@ -372,6 +372,6 @@ void wii_ipc_generate_reply(wii_ipc_t* ipc, u32 address)
             (ipc->ctrl & WII_IPC_CTRL_X1) ? 1u : 0u);
   // Based on a hardware test, the IPC interrupt takes approximately 100 TB ticks to fire
   // after Y1 is seen in the control register.
-  ct_schedule_event(&ipc->system->GetCoreTiming(), 100_tbticks, ipc->event_type_update_interrupts,
-                    0, CT_FROM_CPU);
+  ct_schedule_event(&ipc->system->GetCoreTiming(), ST_TB_TICKS(100),
+                    ipc->event_type_update_interrupts, 0, CT_FROM_CPU);
 }

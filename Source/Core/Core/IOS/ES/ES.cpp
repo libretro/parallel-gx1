@@ -66,21 +66,21 @@ ct_event_type_t* s_finish_init_event;
 ct_event_type_t* s_reload_ios_for_ppc_launch_event;
 ct_event_type_t* s_bootstrap_ppc_for_launch_event;
 
-constexpr SystemTimers::TimeBaseTick GetESBootTicks(u32 ios_version)
+constexpr u64 GetESBootTicks(u32 ios_version)
 {
   if (ios_version < 28)
-    return 22'000'000_tbticks;
+    return ST_TB_TICKS(22000000);
 
   // Starting from IOS28, ES needs to load additional modules when it starts
   // since the main ELF only contains the kernel and core modules.
   if (ios_version < 57)
-    return 33'000'000_tbticks;
+    return ST_TB_TICKS(33000000);
 
   // These versions have extra modules that make them noticeably slower to load.
   if (ios_version == 57 || ios_version == 58 || ios_version == 59)
-    return 39'000'000_tbticks;
+    return ST_TB_TICKS(39000000);
 
-  return 37'000'000_tbticks;
+  return ST_TB_TICKS(37000000);
 }
 }  // namespace
 

@@ -38,16 +38,10 @@ enum
   TIMER_RATIO = 12
 };
 
-struct TimeBaseTick
-{
-  constexpr TimeBaseTick() = default;
-  constexpr explicit TimeBaseTick(u64 tb_ticks) : cpu_ticks(tb_ticks * TIMER_RATIO) {}
-  constexpr operator u64() const { return cpu_ticks; }
-
-  u64 cpu_ticks = 0;
-};
-
 }  // namespace SystemTimers
+
+/* Time base ticks, as the CPU clock ticks CoreTiming counts in */
+#define ST_TB_TICKS(tb_ticks) ((u64)(tb_ticks) * SystemTimers::TIMER_RATIO)
 
 /* The CPU's clock, and the events on CoreTiming that keep the decrementer, video, audio, DSP,
  * IOS and the patch engine going. A plain struct and functions on it, as everything here is
@@ -106,12 +100,3 @@ static inline s64 st_local_time_rtc_offset(const system_timers_t* st)
 {
   return st->localtime_rtc_offset;
 }
-
-inline namespace SystemTimersLiterals
-{
-/// Converts timebase ticks to clock ticks.
-constexpr SystemTimers::TimeBaseTick operator""_tbticks(unsigned long long value)
-{
-  return SystemTimers::TimeBaseTick(value);
-}
-}  // namespace SystemTimersLiterals
