@@ -278,17 +278,56 @@ u16 SDSP::ReadIFX(u16 address)
   return retval;
 }
 
+/* A DMA's bytes into or out of a DSP memory of words (a power of two) from the word at
+ * dsp_addr / 2, wrapping at its end as the DSP's own accesses do (they mask the address), instead
+ * of past it. */
+static void dsp_dma_to_dsp(u16* mem, u32 words, u16 dsp_addr, u32 addr, u32 size)
+{
+  u32 word = (u32)(dsp_addr / 2) & (words - 1);
+  while (size)
+  {
+    const u32 room = (words - word) * 2;
+    const u32 n = size < room ? size : room;
+    Host::DMAToDSP(mem + word, addr, n);
+    addr += n;
+    size -= n;
+    word = 0;
+  }
+}
+
+static void dsp_dma_from_dsp(const u16* mem, u32 words, u16 dsp_addr, u32 addr, u32 size)
+{
+  u32 word = (u32)(dsp_addr / 2) & (words - 1);
+  while (size)
+  {
+    const u32 room = (words - word) * 2;
+    const u32 n = size < room ? size : room;
+    Host::DMAFromDSP(mem + word, addr, n);
+    addr += n;
+    size -= n;
+    word = 0;
+  }
+}
+
+/* The DMA's bytes in the DSP memory, for the capture; NULL when they wrapped. */
+static const u8* dsp_dma_data(const u16* mem, u32 words, u16 dsp_addr, u32 size)
+{
+  if ((u32)dsp_addr + size > words * 2)
+    return NULL;
+  return (const u8*)mem + dsp_addr;
+}
+
 const u8* SDSP::IDMAIn(u16 dsp_addr, u32 addr, u32 size)
 {
   Common::UnWriteProtectMemory(iram, DSP_IRAM_BYTE_SIZE, false);
-  Host::DMAToDSP(iram + dsp_addr / 2, addr, size);
+  dsp_dma_to_dsp(iram, DSP_IRAM_SIZE, dsp_addr, addr, size);
   Common::WriteProtectMemory(iram, DSP_IRAM_BYTE_SIZE, false);
 
   Host::CodeLoaded(m_dsp_core, addr, size);
   NOTICE_LOG(DSPLLE, "*** Copy new UCode from %#010x to %#06x (crc: %#08x)", addr,
              (unsigned)dsp_addr, m_iram_crc);
 
-  return reinterpret_cast<const u8*>(iram) + dsp_addr;
+  return dsp_dma_data(iram, DSP_IRAM_SIZE, dsp_addr, size);
 }
 
 const u8* SDSP::IDMAOut(u16 dsp_addr, u32 addr, u32 size)
@@ -301,20 +340,20 @@ const u8* SDSP::IDMAOut(u16 dsp_addr, u32 addr, u32 size)
 // TODO: These should eat clock cycles.
 const u8* SDSP::DDMAIn(u16 dsp_addr, u32 addr, u32 size)
 {
-  Host::DMAToDSP(dram + dsp_addr / 2, addr, size);
+  dsp_dma_to_dsp(dram, DSP_DRAM_SIZE, dsp_addr, addr, size);
   DEBUG_LOG(DSPLLE, "*** ddma_in RAM (%#010x) -> DRAM_DSP (%#06x) : size (%#010x)", addr,
             (unsigned)(dsp_addr / 2), size);
 
-  return reinterpret_cast<const u8*>(dram) + dsp_addr;
+  return dsp_dma_data(dram, DSP_DRAM_SIZE, dsp_addr, size);
 }
 
 const u8* SDSP::DDMAOut(u16 dsp_addr, u32 addr, u32 size)
 {
-  Host::DMAFromDSP(dram + dsp_addr / 2, addr, size);
+  dsp_dma_from_dsp(dram, DSP_DRAM_SIZE, dsp_addr, addr, size);
   DEBUG_LOG(DSPLLE, "*** ddma_out DRAM_DSP (%#06x) -> RAM (%#010x) : size (%#010x)",
             (unsigned)(dsp_addr / 2), addr, size);
 
-  return reinterpret_cast<const u8*>(dram) + dsp_addr;
+  return dsp_dma_data(dram, DSP_DRAM_SIZE, dsp_addr, size);
 }
 
 void SDSP::DoDMA()
