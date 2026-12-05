@@ -134,13 +134,13 @@ CEXIIPL::CEXIIPL(Core::System& system) : IEXIDevice(system, EXIDeviceClass::IPL)
   auto& sram = system.GetSRAM();
 
   // Clear RTC
-  sram.rtc = 0;
+  sram_set_rtc(&sram, 0);
 
   // We Overwrite language selection here since it's possible on the GC to change the language as
   // you please
   sram.settings.language = Config::Get(Config::MAIN_GC_LANGUAGE);
   sram.settings.rtc_bias = 0;
-  FixSRAMChecksums(&sram);
+  sram_fix_checksums(&sram);
 }
 
 CEXIIPL::~CEXIIPL()
@@ -251,7 +251,7 @@ void CEXIIPL::SetCS(int cs)
 void CEXIIPL::UpdateRTC()
 {
   auto& sram = m_system.GetSRAM();
-  sram.rtc = GetEmulatedTime(m_system, GC_EPOCH);
+  sram_set_rtc(&sram, GetEmulatedTime(m_system, GC_EPOCH));
 }
 
 bool CEXIIPL::IsPresent() const
@@ -348,9 +348,9 @@ void CEXIIPL::TransferByte(u8& data)
       // TODO: Is this address wrapping correct? Needs a hardware test
       dev_addr %= SRAM_SIZE;
       if (m_command.is_write())
-        sram[dev_addr] = data;
+        sram_bytes(&sram)[dev_addr] = data;
       else
-        data = sram[dev_addr];
+        data = sram_bytes(&sram)[dev_addr];
     }
     else if (address >= UART_BASE && address < UART_BASE + UART_SIZE)
     {

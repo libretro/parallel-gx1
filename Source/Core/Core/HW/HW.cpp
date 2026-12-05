@@ -28,7 +28,7 @@
 
 namespace HW
 {
-void Init(Core::System& system, const Sram* override_sram)
+void Init(Core::System& system, const sram_t* override_sram)
 {
   ct_init(&system.GetCoreTiming());
   st_pre_init(&system.GetSystemTimers());

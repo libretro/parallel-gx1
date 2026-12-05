@@ -111,10 +111,10 @@ static void exi_update_interrupts_callback(Core::System& system, u64 userdata, s
   exi_update_interrupts(&system.GetExpansionInterface());
 }
 
-void exi_init(exi_t* exi, const Sram* override_sram)
+void exi_init(exi_t* exi, const sram_t* override_sram)
 {
   Core::System& system = *exi->system;
-  Sram& sram = system.GetSRAM();
+  sram_t& sram = system.GetSRAM();
   core_timing_t& core_timing = system.GetCoreTiming();
   EXIDeviceType sp1_device;
 
@@ -125,7 +125,7 @@ void exi_init(exi_t* exi, const Sram* override_sram)
   }
   else
   {
-    InitSRAM(&sram, SConfig::GetInstance().m_strSRAM);
+    sram_init(&sram, SConfig::GetInstance().m_strSRAM.c_str());
     exi->using_overridden_sram = false;
   }
 

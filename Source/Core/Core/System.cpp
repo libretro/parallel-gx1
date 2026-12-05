@@ -196,7 +196,7 @@ struct System::Impl
     OwnedSerialInterface(const OwnedSerialInterface&) = delete;
     OwnedSerialInterface& operator=(const OwnedSerialInterface&) = delete;
   } m_serial_interface;
-  Sram m_sram;
+  sram_t m_sram{};
   struct OwnedSystemTimers
   {
     system_timers_t st;
@@ -390,7 +390,7 @@ serial_interface_t& System::GetSerialInterface() const
   return m_impl->m_serial_interface.si;
 }
 
-Sram& System::GetSRAM() const
+sram_t& System::GetSRAM() const
 {
   return m_impl->m_sram;
 }

@@ -20,6 +20,11 @@ namespace File
 class IOFile;
 }
 
+namespace ExpansionInterface
+{
+enum class Slot : int;
+}
+
 namespace Memcard
 {
 enum

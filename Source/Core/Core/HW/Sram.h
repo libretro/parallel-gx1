@@ -1,7 +1,6 @@
-// Copyright 2009 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2009 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// Modified code taken from libogc
 /*-------------------------------------------------------------
 
 system.h -- OS functions and initialization
@@ -31,108 +30,96 @@ distribution.
 
 
 -------------------------------------------------------------*/
-#pragma once
 
-#include <string>
+#ifndef CORE_HW_SRAM_H
+#define CORE_HW_SRAM_H
 
-#include "Common/CommonTypes.h"
-#include "Common/Swap.h"
+#include <stddef.h>
+#include <stdint.h>
 
-namespace ExpansionInterface
-{
-enum class Slot : int;
-}
+#include <retro_endianness.h>
 
-typedef u8 CardFlashId[12];
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef uint8_t CardFlashId[12];
+
+/* the settings' flags */
+#define SRAM_FLAG_STEREO 0x04            /* 0 = Mono, 1 = Stereo */
+#define SRAM_FLAG_OOBE_DONE 0x08         /* If unset, IPL will ask user to configure settings */
+#define SRAM_FLAG_BOOT_TO_MENU 0x40      /* Always display IPL menu on boot, even with a disc */
+#define SRAM_FLAG_PROGRESSIVE_SCAN 0x80  /* Display Progressive Scan prompt if the game can */
 
 #pragma pack(push, 1)
 
-// Note: UnlockSram does:
-// if ((flags & 3) == 3) flags &= ~3;
-// It also checks and can reset gbs_mode
-
-struct SramFlags
+typedef struct sram_settings
 {
-  enum : u8
-  {
-    // 0 = Mono, 1 = Stereo
-    kStereo = 1 << 2,
-    // If unset, IPL will ask user to configure settings
-    kOobeDone = 1 << 3,
-    // Always display IPL menu on boot, even if disc is inserted
-    kBootToMenu = 1 << 6,
-    // Display Progressive Scan prompt if the game supports it
-    kProgressiveScan = 1 << 7,
-  };
-  bool stereo() const { return value & kStereo; }
-  bool oobe_done() const { return value & kOobeDone; }
-  bool boot_to_menu() const { return value & kBootToMenu; }
-  bool progressive_scan() const { return value & kProgressiveScan; }
-  void set_flag(bool enable, u8 flag)
-  {
-    if (enable)
-      value |= flag;
-    else
-      value &= ~flag;
-  }
-  void stereo(bool enable) { set_flag(enable, kStereo); }
-  void oobe_done(bool enable) { set_flag(enable, kOobeDone); }
-  void boot_to_menu(bool enable) { set_flag(enable, kBootToMenu); }
-  void progressive_scan(bool enable) { set_flag(enable, kProgressiveScan); }
-  u8 value;
-};
+   /* big-endian; covers [rtc_bias, flags] */
+   uint16_t checksum_be;
+   uint16_t checksum_inv_be;
 
-struct SramSettings
+   /* Unknown attributes */
+   uint32_t ead0;
+   uint32_t ead1;
+
+   uint32_t rtc_bias;
+
+   /* Pixel offset for VI */
+   int8_t vi_horizontal_offset;
+
+   /* Unknown attribute */
+   uint8_t ntd;
+
+   uint8_t language;
+   uint8_t flags; /* SRAM_FLAG_* */
+} sram_settings_t;
+
+typedef struct sram_settings_ex
 {
-  // checksum covers [rtc_bias, flags]
-  Common::BigEndianValue<u16> checksum;
-  Common::BigEndianValue<u16> checksum_inv;
+   /* Memorycard unlock flash ID */
+   CardFlashId flash_id[2];
+   /* Device IDs of last connected wireless devices */
+   uint32_t wireless_kbd_id;
+   uint16_t wireless_pad_id[4];
+   /* Last non-recoverable error from DI */
+   uint8_t di_error_code;
+   uint8_t field_25;
+   uint8_t flash_id_checksum[2];
+   uint16_t gbs_mode;
+   uint8_t field_3e[2];
+} sram_settings_ex_t;
 
-  // Unknown attributes
-  u32 ead0;
-  u32 ead1;
-
-  u32 rtc_bias;
-
-  // Pixel offset for VI
-  s8 vi_horizontal_offset;
-
-  // Unknown attribute
-  u8 ntd;
-
-  u8 language;
-  SramFlags flags;
-};
-
-struct SramSettingsEx
+/* As the hardware has it: byte for byte what the IPL device reads and writes
+ * (TODO determine real full sram size for gc/wii) */
+typedef struct sram
 {
-  // Memorycard unlock flash ID
-  CardFlashId flash_id[2];
-  // Device IDs of last connected wireless devices
-  u32 wireless_kbd_id;
-  u16 wireless_pad_id[4];
-  // Last non-recoverable error from DI
-  u8 di_error_code;
-  u8 field_25;
-  u8 flash_id_checksum[2];
-  u16 gbs_mode;
-  u8 field_3e[2];
-};
-
-struct Sram
-{
-  Common::BigEndianValue<u32> rtc{};
-  SramSettings settings{};
-  SramSettingsEx settings_ex{};
-  // Allow access to this entire structure as a raw blob
-  // Typical union-with-byte-array method can't be used here on GCC
-  u8& operator[](size_t offset) { return reinterpret_cast<u8*>(&rtc)[offset]; }
-};
-// TODO determine real full sram size for gc/wii
-static_assert(sizeof(Sram) == 0x44);
+   uint32_t rtc_be; /* big-endian */
+   sram_settings_t settings;
+   sram_settings_ex_t settings_ex;
+} sram_t;
 
 #pragma pack(pop)
 
-void InitSRAM(Sram* sram, const std::string& filename);
-void SetCardFlashID(Sram* sram, const u8* buffer, ExpansionInterface::Slot card_slot);
-void FixSRAMChecksums(Sram* sram);
+typedef char sram_size_check[sizeof(sram_t) == 0x44 ? 1 : -1];
+
+static INLINE void sram_set_rtc(sram_t *sram, uint32_t rtc)
+{
+   sram->rtc_be = swap_if_little32(rtc);
+}
+
+/* The whole as bytes */
+static INLINE uint8_t *sram_bytes(sram_t *sram)
+{
+   return (uint8_t*)sram;
+}
+
+void sram_init(sram_t *sram, const char *filename);
+void sram_set_card_flash_id(sram_t *sram, const uint8_t *buffer, int card_index);
+void sram_fix_checksums(sram_t *sram);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

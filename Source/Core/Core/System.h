@@ -11,7 +11,7 @@ typedef struct geometry_shader_manager geometry_shader_manager_t;
 class Interpreter;
 class JitInterface;
 typedef struct pixel_shader_manager pixel_shader_manager_t;
-struct Sram;
+typedef struct sram sram_t;
 typedef struct vertex_shader_manager vertex_shader_manager_t;
 struct VideoEvents;
 typedef struct xf_state xf_state_t;
@@ -125,7 +125,7 @@ public:
   PPCSymbolDB& GetPPCSymbolDB() const;
   processor_interface_t& GetProcessorInterface() const;
   serial_interface_t& GetSerialInterface() const;
-  Sram& GetSRAM() const;
+  sram_t& GetSRAM() const;
   system_timers_t& GetSystemTimers() const;
   IOS::HLE::USBScanner& GetUSBScanner() const;
 #if defined(__LIBUSB__)

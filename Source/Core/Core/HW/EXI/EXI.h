@@ -10,7 +10,7 @@
 #include "Core/CoreTiming.h"
 
 class PointerWrap;
-struct Sram;
+typedef struct sram sram_t;
 
 namespace Core
 {
@@ -81,7 +81,7 @@ typedef struct exi
 void exi_construct(exi_t* exi, Core::System* system);
 void exi_destroy(exi_t* exi);
 
-void exi_init(exi_t* exi, const Sram* override_sram);
+void exi_init(exi_t* exi, const sram_t* override_sram);
 void exi_shutdown(exi_t* exi);
 void exi_do_state(exi_t* exi, PointerWrap& p);
 void exi_register_mmio(exi_t* exi, MMIO::Mapping* mmio, u32 base);

@@ -147,7 +147,18 @@ CEXIMemoryCard::CEXIMemoryCard(Core::System& system, const Slot slot, bool gci_f
   u8 header[20] = {};
   m_memory_card->Read(0, static_cast<s32>(sizeof(header)), header);
   auto& sram = system.GetSRAM();
-  SetCardFlashID(&sram, header, m_card_slot);
+  switch (m_card_slot)
+  {
+  case ExpansionInterface::Slot::A:
+    sram_set_card_flash_id(&sram, header, 0);
+    break;
+  case ExpansionInterface::Slot::B:
+    sram_set_card_flash_id(&sram, header, 1);
+    break;
+  default:
+    PanicAlert("Invalid memcard slot %u", static_cast<unsigned>(m_card_slot));
+    break;
+  }
 }
 
 bool CEXIMemoryCard::GetGCIFolderPath(Slot card_slot, std::string* path)

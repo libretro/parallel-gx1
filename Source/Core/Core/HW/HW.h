@@ -4,7 +4,7 @@
 #pragma once
 
 class PointerWrap;
-struct Sram;
+typedef struct sram sram_t;
 namespace Core
 {
 class System;
@@ -12,7 +12,7 @@ class System;
 
 namespace HW
 {
-void Init(Core::System& system, const Sram* override_sram);
+void Init(Core::System& system, const sram_t* override_sram);
 void Shutdown(Core::System& system);
 void DoState(Core::System& system, PointerWrap& p);
 }  // namespace HW
