@@ -440,9 +440,9 @@ WiimoteDevice::PrepareInput(WiimoteEmu::DesiredWiimoteState* wiimote_state)
   const auto* channel = FindChannelWithPSM(L2CAP_PSM_HID_INTR);
   if (channel && channel->IsComplete())
   {
-    auto gpio_out = m_host->GetSystem().GetWiiIPC().GetGPIOOutFlags();
+    const u32 gpio_out = m_host->GetSystem().GetWiiIPC().gpio_out;
     m_hid_source->PrepareInput(wiimote_state,
-                               gpio_out[IOS::GPIO::SENSOR_BAR] ?
+                               (gpio_out & (u32)IOS::GPIO::SENSOR_BAR) ?
                                    WiimoteCommon::HIDWiimote::SensorBarState::Enabled :
                                    WiimoteCommon::HIDWiimote::SensorBarState::Disabled);
     return NextUpdateInputCall::Update;

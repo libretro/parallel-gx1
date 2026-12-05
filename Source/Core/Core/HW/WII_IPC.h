@@ -71,92 +71,57 @@ enum class GPIO : u32
   DEBUG7 = 0x800000,
 };
 
-struct CtrlRegister
-{
-  u8 X1 : 1;
-  u8 X2 : 1;
-  u8 Y1 : 1;
-  u8 Y2 : 1;
-  u8 IX1 : 1;
-  u8 IX2 : 1;
-  u8 IY1 : 1;
-  u8 IY2 : 1;
-
-  CtrlRegister() { X1 = X2 = Y1 = Y2 = IX1 = IX2 = IY1 = IY2 = 0; }
-  inline u8 ppc() { return (IY2 << 5) | (IY1 << 4) | (X2 << 3) | (Y1 << 2) | (Y2 << 1) | X1; }
-  inline u8 arm() { return (IX2 << 5) | (IX1 << 4) | (Y2 << 3) | (X1 << 2) | (X2 << 1) | Y1; }
-  inline void ppc(u32 v)
-  {
-    X1 = v & 1;
-    X2 = (v >> 3) & 1;
-    if ((v >> 2) & 1)
-      Y1 = 0;
-    if ((v >> 1) & 1)
-      Y2 = 0;
-    IY1 = (v >> 4) & 1;
-    IY2 = (v >> 5) & 1;
-  }
-
-  inline void arm(u32 v)
-  {
-    Y1 = v & 1;
-    Y2 = (v >> 3) & 1;
-    if ((v >> 2) & 1)
-      X1 = 0;
-    if ((v >> 1) & 1)
-      X2 = 0;
-    IX1 = (v >> 4) & 1;
-    IX2 = (v >> 5) & 1;
-  }
-};
-
-class WiiIPC
-{
-public:
-  explicit WiiIPC(Core::System& system);
-  WiiIPC(const WiiIPC&) = delete;
-  WiiIPC(WiiIPC&&) = delete;
-  WiiIPC& operator=(const WiiIPC&) = delete;
-  WiiIPC& operator=(WiiIPC&&) = delete;
-  ~WiiIPC();
-
-  void Init();
-  void Reset();
-  void Shutdown();
-  void DoState(PointerWrap& p);
-
-  void RegisterMMIO(MMIO::Mapping* mmio, u32 base);
-
-  void ClearX1();
-  void GenerateAck(u32 address);
-  void GenerateReply(u32 address);
-
-  bool IsReady() const;
-
-  Common::Flags<GPIO> GetGPIOOutFlags() const { return m_gpio_out; }
-
-private:
-  void InitState();
-
-  static void UpdateInterruptsCallback(Core::System& system, u64 userdata, s64 cycles_late);
-  void UpdateInterrupts();
-
-  u32 m_ppc_msg = 0;
-  u32 m_arm_msg = 0;
-  CtrlRegister m_ctrl{};
-
-  u32 m_ppc_irq_flags = 0;
-  u32 m_ppc_irq_masks = 0;
-  u32 m_arm_irq_flags = 0;
-  u32 m_arm_irq_masks = 0;
-
-  Common::Flags<GPIO> m_gpio_dir{};
-  Common::Flags<GPIO> m_gpio_out{};
-
-  u32 m_resets = 0;
-
-  CoreTiming::EventType* m_event_type_update_interrupts = nullptr;
-
-  Core::System& m_system;
-};
 }  // namespace IOS
+
+/* The PPC's side of the IPC with Starlet: the mailboxes and their control, the interrupts and
+ * the GPIOs. A plain struct and functions on it, as everything here is to be. */
+
+/* The control register as kept and saved: a bit each */
+#define WII_IPC_CTRL_X1 0x01u
+#define WII_IPC_CTRL_X2 0x02u
+#define WII_IPC_CTRL_Y1 0x04u
+#define WII_IPC_CTRL_Y2 0x08u
+#define WII_IPC_CTRL_IX1 0x10u
+#define WII_IPC_CTRL_IX2 0x20u
+#define WII_IPC_CTRL_IY1 0x40u
+#define WII_IPC_CTRL_IY2 0x80u
+
+typedef struct wii_ipc
+{
+  Core::System* system;
+
+  u32 ppc_msg;
+  u32 arm_msg;
+  u8 ctrl; /* WII_IPC_CTRL_* */
+
+  u32 ppc_irq_flags;
+  u32 ppc_irq_masks;
+  u32 arm_irq_flags;
+  u32 arm_irq_masks;
+
+  u32 gpio_dir; /* IOS::GPIO */
+  u32 gpio_out; /* IOS::GPIO */
+
+  u32 resets;
+
+  CoreTiming::EventType* event_type_update_interrupts;
+} wii_ipc_t;
+
+/* Made with the system */
+void wii_ipc_construct(wii_ipc_t* ipc, Core::System* system);
+
+void wii_ipc_init(wii_ipc_t* ipc);
+void wii_ipc_do_state(wii_ipc_t* ipc, PointerWrap& p);
+void wii_ipc_register_mmio(wii_ipc_t* ipc, MMIO::Mapping* mmio, u32 base);
+
+/* IOS: a request taken, acked, and replied to */
+void wii_ipc_clear_x1(wii_ipc_t* ipc);
+void wii_ipc_generate_ack(wii_ipc_t* ipc, u32 address);
+void wii_ipc_generate_reply(wii_ipc_t* ipc, u32 address);
+
+/* Nothing acked or replied that the PPC has yet to take */
+static inline bool wii_ipc_is_ready(const wii_ipc_t* ipc)
+{
+  return !(ipc->ctrl & (WII_IPC_CTRL_Y1 | WII_IPC_CTRL_Y2)) &&
+         !(ipc->ppc_irq_flags & IOS::INT_CAUSE_IPC_BROADWAY);
+}

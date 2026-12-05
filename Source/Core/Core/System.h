@@ -25,6 +25,7 @@ class CoreTimingManager;
 }
 typedef struct dsp_interface dsp_interface_t;
 typedef struct exi exi_t;
+typedef struct wii_ipc wii_ipc_t;
 namespace DVD
 {
 class DVDInterface;
@@ -39,10 +40,6 @@ class EmulationKernel;
 class USBScanner;
 }  // namespace IOS::HLE
 typedef struct hsp hsp_t;
-namespace IOS
-{
-class WiiIPC;
-}
 namespace IOS::HLE::USB
 {
 class SkylanderPortal;
@@ -129,7 +126,7 @@ public:
   JitInterface& GetJitInterface() const;
   IOS::HLE::USB::SkylanderPortal& GetSkylanderPortal() const;
   IOS::HLE::USB::InfinityBase& GetInfinityBase() const;
-  IOS::WiiIPC& GetWiiIPC() const;
+  wii_ipc_t& GetWiiIPC() const;
   Memory::MemoryManager& GetMemory() const;
   memory_interface_t& GetMemoryInterface() const;
   PowerPC::MMU& GetMMU() const;

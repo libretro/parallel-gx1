@@ -129,7 +129,11 @@ struct System::Impl
   } m_hsp;
   IOS::HLE::USB::InfinityBase m_infinity_base;
   IOS::HLE::USB::SkylanderPortal m_skylander_portal;
-  IOS::WiiIPC m_wii_ipc;
+  struct OwnedWiiIPC
+  {
+    wii_ipc_t ipc;
+    explicit OwnedWiiIPC(System& system) { wii_ipc_construct(&ipc, &system); }
+  } m_wii_ipc;
   Memory::MemoryManager m_memory;
   memory_interface_t m_memory_interface{};
   struct OwnedPixelEngine
@@ -284,9 +288,9 @@ IOS::HLE::USB::InfinityBase& System::GetInfinityBase() const
   return m_impl->m_infinity_base;
 }
 
-IOS::WiiIPC& System::GetWiiIPC() const
+wii_ipc_t& System::GetWiiIPC() const
 {
-  return m_impl->m_wii_ipc;
+  return m_impl->m_wii_ipc.ipc;
 }
 
 Memory::MemoryManager& System::GetMemory() const

@@ -52,7 +52,7 @@ void Init(Core::System& system, const Sram* override_sram)
 
   if (system.IsWii())
   {
-    system.GetWiiIPC().Init();
+    wii_ipc_init(&system.GetWiiIPC());
     IOS::HLE::Init(system);  // Depends on Memory
   }
 
@@ -63,7 +63,6 @@ void Shutdown(Core::System& system)
 {
   // IOS should always be shut down regardless of IsWii because it can be running in GC mode (MIOS).
   IOS::HLE::Shutdown(system);  // Depends on Memory
-  system.GetWiiIPC().Shutdown();
 
   st_shutdown(&system.GetSystemTimers());
   cpu_shutdown(&system.GetCPU());
@@ -105,7 +104,7 @@ void DoState(Core::System& system, PointerWrap& p)
 
   if (system.IsWii())
   {
-    system.GetWiiIPC().DoState(p);
+    wii_ipc_do_state(&system.GetWiiIPC(), p);
     p.DoMarker("IOS");
     system.GetIOS()->DoState(p);
     p.DoMarker("IOS::HLE");

@@ -587,7 +587,7 @@ void EmulationKernel::InitIPC()
     return;
 
   INFO_LOG(IOS, "IPC initialised.");
-  m_system.GetWiiIPC().GenerateAck(0);
+  wii_ipc_generate_ack(&m_system.GetWiiIPC(), 0);
 }
 
 void EmulationKernel::AddDevice(Device* device)
@@ -915,15 +915,15 @@ void EmulationKernel::HandleIPCEvent(u64 userdata)
 
 void EmulationKernel::UpdateIPC()
 {
-  auto& wii_ipc = m_system.GetWiiIPC();
-  if (m_ipc_paused || !wii_ipc.IsReady())
+  wii_ipc_t* const wii_ipc = &m_system.GetWiiIPC();
+  if (m_ipc_paused || !wii_ipc_is_ready(wii_ipc))
     return;
 
   if (!u32_deque_empty(&m_request_queue))
   {
     const u32 command = *u32_deque_front(&m_request_queue);
-    wii_ipc.ClearX1();
-    wii_ipc.GenerateAck(command);
+    wii_ipc_clear_x1(wii_ipc);
+    wii_ipc_generate_ack(wii_ipc, command);
     u32_deque_pop_front(&m_request_queue);
     ExecuteIPCCommand(command);
     return;
@@ -932,7 +932,7 @@ void EmulationKernel::UpdateIPC()
   if (!u32_deque_empty(&m_reply_queue))
   {
     const u32 reply = *u32_deque_front(&m_reply_queue);
-    wii_ipc.GenerateReply(reply);
+    wii_ipc_generate_reply(wii_ipc, reply);
     DEBUG_LOG(IOS, "<<-- Reply to IPC Request @ %#010x", reply);
     u32_deque_pop_front(&m_reply_queue);
     return;

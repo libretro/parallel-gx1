@@ -124,7 +124,7 @@ void MemoryManager::InitMMIO(Core::System& system)
   ai_register_mmio(&system.GetAudioInterface(), m_mmio_mapping, 0x0C006C00);
   if (system.IsWii())
   {
-    system.GetWiiIPC().RegisterMMIO(m_mmio_mapping, 0x0D000000);
+    wii_ipc_register_mmio(&system.GetWiiIPC(), m_mmio_mapping, 0x0D000000);
     system.GetDVDInterface().RegisterMMIO(m_mmio_mapping, 0x0D006000, true);
     si_register_mmio(&system.GetSerialInterface(), m_mmio_mapping, 0x0D006400);
     exi_register_mmio(&system.GetExpansionInterface(), m_mmio_mapping, 0x0D006800);

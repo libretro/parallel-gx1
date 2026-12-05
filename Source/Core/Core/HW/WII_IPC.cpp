@@ -24,8 +24,11 @@
 // m_ppc_msg is a pointer to 0x40byte command structure
 // m_arm_msg is, similarly, starlet's response buffer*
 
-namespace IOS
-{
+using IOS::GPIO;
+using IOS::INT_CAUSE_IPC_BROADWAY;
+using IOS::INT_CAUSE_IPC_STARLET;
+
+/* the registers, from the IPC's base */
 enum
 {
   IPC_PPCMSG = 0x00,
@@ -59,145 +62,260 @@ enum
 };
 
 // Indicates which pins are accessible by broadway.  Writable by starlet only.
-static constexpr Common::Flags<GPIO> gpio_owner = {GPIO::SLOT_LED, GPIO::SLOT_IN, GPIO::SENSOR_BAR,
-                                                   GPIO::DO_EJECT, GPIO::AVE_SCL, GPIO::AVE_SDA};
+/* the GPIOs Broadway owns */
+#define WII_IPC_GPIO_OWNER                                                                         \
+  ((u32)GPIO::SLOT_LED | (u32)GPIO::SLOT_IN | (u32)GPIO::SENSOR_BAR | (u32)GPIO::DO_EJECT |      \
+   (u32)GPIO::AVE_SCL | (u32)GPIO::AVE_SDA)
 
-WiiIPC::WiiIPC(Core::System& system) : m_system(system)
+/* The control register as the PPC reads it */
+static u32 wii_ipc_ctrl_ppc(const wii_ipc_t* ipc)
 {
+  const u32 c = ipc->ctrl;
+  return ((c & WII_IPC_CTRL_IY2) ? 1u << 5 : 0) | ((c & WII_IPC_CTRL_IY1) ? 1u << 4 : 0) |
+         ((c & WII_IPC_CTRL_X2) ? 1u << 3 : 0) | ((c & WII_IPC_CTRL_Y1) ? 1u << 2 : 0) |
+         ((c & WII_IPC_CTRL_Y2) ? 1u << 1 : 0) | ((c & WII_IPC_CTRL_X1) ? 1u : 0);
 }
 
-WiiIPC::~WiiIPC() = default;
-
-void WiiIPC::DoState(PointerWrap& p)
+/* @bit of @ctrl set to @on */
+static u8 wii_ipc_ctrl_bit(u8 ctrl, u32 bit, bool on)
 {
-  p.Do(m_ppc_msg);
-  p.Do(m_arm_msg);
-  p.Do(m_ctrl);
-  p.Do(m_ppc_irq_flags);
-  p.Do(m_ppc_irq_masks);
-  p.Do(m_arm_irq_flags);
-  p.Do(m_arm_irq_masks);
-  p.Do(m_gpio_dir);
-  p.Do(m_gpio_out);
-  p.Do(m_resets);
+  return (u8)(on ? (ctrl | bit) : (ctrl & ~bit));
 }
 
-void WiiIPC::InitState()
+/* The PPC writes it: X1 and X2 set, Y1 and Y2 written 1 cleared, IY1 and IY2 set */
+static void wii_ipc_ctrl_ppc_write(wii_ipc_t* ipc, u32 v)
 {
-  m_ctrl = CtrlRegister();
-  m_ppc_msg = 0;
-  m_arm_msg = 0;
+  u8 c = ipc->ctrl;
+  c = wii_ipc_ctrl_bit(c, WII_IPC_CTRL_X1, (v & 1) != 0);
+  c = wii_ipc_ctrl_bit(c, WII_IPC_CTRL_X2, ((v >> 3) & 1) != 0);
+  if ((v >> 2) & 1)
+    c &= (u8)~WII_IPC_CTRL_Y1;
+  if ((v >> 1) & 1)
+    c &= (u8)~WII_IPC_CTRL_Y2;
+  c = wii_ipc_ctrl_bit(c, WII_IPC_CTRL_IY1, ((v >> 4) & 1) != 0);
+  c = wii_ipc_ctrl_bit(c, WII_IPC_CTRL_IY2, ((v >> 5) & 1) != 0);
+  ipc->ctrl = c;
+}
 
-  m_ppc_irq_flags = 0;
-  m_ppc_irq_masks = 0;
-  m_arm_irq_flags = 0;
-  m_arm_irq_masks = 0;
+void wii_ipc_construct(wii_ipc_t* ipc, Core::System* system)
+{
+  ipc->system = system;
+  ipc->ppc_msg = 0;
+  ipc->arm_msg = 0;
+  ipc->ctrl = 0;
+  ipc->ppc_irq_flags = 0;
+  ipc->ppc_irq_masks = 0;
+  ipc->arm_irq_flags = 0;
+  ipc->arm_irq_masks = 0;
+  ipc->gpio_dir = 0;
+  ipc->gpio_out = 0;
+  ipc->resets = 0;
+  ipc->event_type_update_interrupts = NULL;
+}
+
+void wii_ipc_do_state(wii_ipc_t* ipc, PointerWrap& p)
+{
+  p.Do(ipc->ppc_msg);
+  p.Do(ipc->arm_msg);
+  p.Do(ipc->ctrl);
+  p.Do(ipc->ppc_irq_flags);
+  p.Do(ipc->ppc_irq_masks);
+  p.Do(ipc->arm_irq_flags);
+  p.Do(ipc->arm_irq_masks);
+  p.Do(ipc->gpio_dir);
+  p.Do(ipc->gpio_out);
+  p.Do(ipc->resets);
+}
+
+static void wii_ipc_init_state(wii_ipc_t* ipc)
+{
+  ipc->ctrl = 0;
+  ipc->ppc_msg = 0;
+  ipc->arm_msg = 0;
+
+  ipc->ppc_irq_flags = 0;
+  ipc->ppc_irq_masks = 0;
+  ipc->arm_irq_flags = 0;
+  ipc->arm_irq_masks = 0;
 
   // The only inputs are POWER, EJECT_BTN, SLOT_IN, and EEP_MISO; Broadway only has access to
   // SLOT_IN
-  m_gpio_dir = {
-      GPIO::POWER,      GPIO::SHUTDOWN, GPIO::FAN,    GPIO::DC_DC,   GPIO::DI_SPIN,  GPIO::SLOT_LED,
-      GPIO::SENSOR_BAR, GPIO::DO_EJECT, GPIO::EEP_CS, GPIO::EEP_CLK, GPIO::EEP_MOSI, GPIO::AVE_SCL,
-      GPIO::AVE_SDA,    GPIO::DEBUG0,   GPIO::DEBUG1, GPIO::DEBUG2,  GPIO::DEBUG3,   GPIO::DEBUG4,
-      GPIO::DEBUG5,     GPIO::DEBUG6,   GPIO::DEBUG7,
-  };
-  m_gpio_out = {};
+  ipc->gpio_dir = (u32)GPIO::POWER | (u32)GPIO::SHUTDOWN | (u32)GPIO::FAN | (u32)GPIO::DC_DC |
+                  (u32)GPIO::DI_SPIN | (u32)GPIO::SLOT_LED | (u32)GPIO::SENSOR_BAR |
+                  (u32)GPIO::DO_EJECT | (u32)GPIO::EEP_CS | (u32)GPIO::EEP_CLK |
+                  (u32)GPIO::EEP_MOSI | (u32)GPIO::AVE_SCL | (u32)GPIO::AVE_SDA |
+                  (u32)GPIO::DEBUG0 | (u32)GPIO::DEBUG1 | (u32)GPIO::DEBUG2 | (u32)GPIO::DEBUG3 |
+                  (u32)GPIO::DEBUG4 | (u32)GPIO::DEBUG5 | (u32)GPIO::DEBUG6 | (u32)GPIO::DEBUG7;
+  ipc->gpio_out = 0;
 
   // A cleared bit indicates the device is reset/off, so set everything to 1 (this may not exactly
   // match hardware)
-  m_resets = 0xffffffff;
+  ipc->resets = 0xffffffff;
 
-  m_ppc_irq_masks |= INT_CAUSE_IPC_BROADWAY;
+  ipc->ppc_irq_masks |= INT_CAUSE_IPC_BROADWAY;
 }
 
-void WiiIPC::Init()
+static void wii_ipc_update_interrupts(wii_ipc_t* ipc)
 {
-  InitState();
-  m_event_type_update_interrupts =
-      m_system.GetCoreTiming().RegisterEvent("IPCInterrupt", UpdateInterruptsCallback);
+  const u32 c = ipc->ctrl;
+  if (((c & WII_IPC_CTRL_Y1) && (c & WII_IPC_CTRL_IY1)) ||
+      ((c & WII_IPC_CTRL_Y2) && (c & WII_IPC_CTRL_IY2)))
+  {
+    ipc->ppc_irq_flags |= INT_CAUSE_IPC_BROADWAY;
+  }
+
+  if (((c & WII_IPC_CTRL_X1) && (c & WII_IPC_CTRL_IX1)) ||
+      ((c & WII_IPC_CTRL_X2) && (c & WII_IPC_CTRL_IX2)))
+  {
+    ipc->ppc_irq_flags |= INT_CAUSE_IPC_STARLET;
+  }
+
+  // Generate interrupt on PI if any of the devices behind starlet have an interrupt and mask is set
+  pi_set_interrupt(&ipc->system->GetProcessorInterface(), PI_INT_CAUSE_WII_IPC,
+                   (ipc->ppc_irq_flags & ipc->ppc_irq_masks) != 0);
 }
 
-void WiiIPC::Reset()
+static void wii_ipc_update_interrupts_callback(Core::System& system, u64 userdata,
+                                               s64 cycles_late)
 {
-  INFO_LOG(WII_IPC, "Resetting ...");
-  InitState();
+  wii_ipc_update_interrupts(&system.GetWiiIPC());
 }
 
-void WiiIPC::Shutdown()
+void wii_ipc_init(wii_ipc_t* ipc)
 {
+  wii_ipc_init_state(ipc);
+  ipc->event_type_update_interrupts = ipc->system->GetCoreTiming().RegisterEvent(
+      "IPCInterrupt", wii_ipc_update_interrupts_callback);
 }
 
-void WiiIPC::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+/* IOS's state changed: it looks at the queues, and the interrupts are looked at next */
+static void wii_ipc_updated(Core::System& system, wii_ipc_t* ipc)
 {
-  mmio->Register(base | IPC_PPCMSG, MMIO::InvalidRead<u32>(), MMIO::DirectWrite<u32>(&m_ppc_msg));
+  system.GetIOS()->UpdateIPC();
+  system.GetCoreTiming().ScheduleEvent(0, ipc->event_type_update_interrupts, 0);
+}
 
-  mmio->Register(base | IPC_PPCCTRL, MMIO::ComplexRead<u32>([](Core::System& system, uintptr_t, u32) -> u32 {
-                   auto& wii_ipc = system.GetWiiIPC();
-                   return wii_ipc.m_ctrl.ppc();
-                 }),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& wii_ipc = system.GetWiiIPC();
-                   wii_ipc.m_ctrl.ppc(val);
-                   // The IPC interrupt is triggered when IY1/IY2 is set and
-                   // Y1/Y2 is written to -- even when this results in clearing the bit.
-                   if ((val >> 2 & 1 && wii_ipc.m_ctrl.IY1) || (val >> 1 & 1 && wii_ipc.m_ctrl.IY2))
-                     wii_ipc.m_ppc_irq_flags |= INT_CAUSE_IPC_BROADWAY;
-                   if (wii_ipc.m_ctrl.X1)
-                     system.GetIOS()->EnqueueIPCRequest(wii_ipc.m_ppc_msg);
-                   system.GetIOS()->UpdateIPC();
-                   system.GetCoreTiming().ScheduleEvent(0, wii_ipc.m_event_type_update_interrupts,
-                                                        0);
-                 }));
+static u32 wii_ipc_ppc_ctrl_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  return wii_ipc_ctrl_ppc(&system.GetWiiIPC());
+}
 
-  mmio->Register(base | IPC_ARMMSG, MMIO::DirectRead<u32>(&m_arm_msg), MMIO::InvalidWrite<u32>());
+static void wii_ipc_ppc_ctrl_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  wii_ipc_ctrl_ppc_write(ipc, val);
+  // The IPC interrupt is triggered when IY1/IY2 is set and
+  // Y1/Y2 is written to -- even when this results in clearing the bit.
+  if (((val >> 2 & 1) && (ipc->ctrl & WII_IPC_CTRL_IY1)) ||
+      ((val >> 1 & 1) && (ipc->ctrl & WII_IPC_CTRL_IY2)))
+    ipc->ppc_irq_flags |= INT_CAUSE_IPC_BROADWAY;
+  if (ipc->ctrl & WII_IPC_CTRL_X1)
+    system.GetIOS()->EnqueueIPCRequest(ipc->ppc_msg);
+  wii_ipc_updated(system, ipc);
+}
+
+static void wii_ipc_ppc_irq_flag_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  ipc->ppc_irq_flags &= ~val;
+  wii_ipc_updated(system, ipc);
+}
+
+static void wii_ipc_ppc_irq_mask_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  ipc->ppc_irq_masks = val;
+  if (ipc->ppc_irq_masks & INT_CAUSE_IPC_BROADWAY)  // wtf?
+  {
+    INFO_LOG(WII_IPC, "Resetting ...");
+    wii_ipc_init_state(ipc);
+  }
+  wii_ipc_updated(system, ipc);
+}
+
+/* @gpio_out written: an eject asked for is done */
+static void wii_ipc_gpio_out_written(Core::System& system, const wii_ipc_t* ipc)
+{
+  if (ipc->gpio_out & (u32)GPIO::DO_EJECT)
+  {
+    INFO_LOG(WII_IPC, "Ejecting disc due to GPIO write");
+    system.GetDVDInterface().EjectDisc(DVD::EjectCause::Software);
+  }
+  // SENSOR_BAR is checked by WiimoteEmu::CameraLogic
+  // TODO: AVE, SLOT_LED
+}
+
+static void wii_ipc_gpiob_out_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  ipc->gpio_out = (val & WII_IPC_GPIO_OWNER) | (ipc->gpio_out & ~WII_IPC_GPIO_OWNER);
+  wii_ipc_gpio_out_written(system, ipc);
+}
+
+static void wii_ipc_gpiob_dir_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  ipc->gpio_dir = (val & WII_IPC_GPIO_OWNER) | (ipc->gpio_dir & ~WII_IPC_GPIO_OWNER);
+}
+
+static u32 wii_ipc_gpio_in_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  return system.GetDVDInterface().IsDiscInside() ? (u32)GPIO::SLOT_IN : 0;
+}
+
+static void wii_ipc_gpio_out_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  ipc->gpio_out = (ipc->gpio_out & WII_IPC_GPIO_OWNER) | (val & ~WII_IPC_GPIO_OWNER);
+  wii_ipc_gpio_out_written(system, ipc);
+}
+
+static void wii_ipc_gpio_dir_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  ipc->gpio_dir = (ipc->gpio_dir & WII_IPC_GPIO_OWNER) | (val & ~WII_IPC_GPIO_OWNER);
+}
+
+static void wii_ipc_resets_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+{
+  // A reset occurs when the corresponding bit is cleared
+  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  const bool di_reset_triggered = (ipc->resets & 0x400) && !(val & 0x400);
+  ipc->resets = val;
+  if (di_reset_triggered)
+  {
+    // The GPIO *disables* spinning up the drive
+    const bool spinup = !(ipc->gpio_out & (u32)GPIO::DI_SPIN);
+    INFO_LOG(WII_IPC, "Resetting DI %s spinup", spinup ? "with" : "without");
+    system.GetDVDInterface().ResetDrive(spinup);
+  }
+}
+
+void wii_ipc_register_mmio(wii_ipc_t* ipc, MMIO::Mapping* mmio, u32 base)
+{
+  mmio->Register(base | IPC_PPCMSG, MMIO::InvalidRead<u32>(),
+                 MMIO::DirectWrite<u32>(&ipc->ppc_msg));
+
+  mmio->Register(base | IPC_PPCCTRL, MMIO::ComplexRead<u32>(wii_ipc_ppc_ctrl_read),
+                 MMIO::ComplexWrite<u32>(wii_ipc_ppc_ctrl_write));
+
+  mmio->Register(base | IPC_ARMMSG, MMIO::DirectRead<u32>(&ipc->arm_msg),
+                 MMIO::InvalidWrite<u32>());
 
   mmio->Register(base | PPC_IRQFLAG, MMIO::InvalidRead<u32>(),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& wii_ipc = system.GetWiiIPC();
-                   wii_ipc.m_ppc_irq_flags &= ~val;
-                   system.GetIOS()->UpdateIPC();
-                   system.GetCoreTiming().ScheduleEvent(0, wii_ipc.m_event_type_update_interrupts,
-                                                        0);
-                 }));
+                 MMIO::ComplexWrite<u32>(wii_ipc_ppc_irq_flag_write));
 
   mmio->Register(base | PPC_IRQMASK, MMIO::InvalidRead<u32>(),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& wii_ipc = system.GetWiiIPC();
-                   wii_ipc.m_ppc_irq_masks = val;
-                   if (wii_ipc.m_ppc_irq_masks & INT_CAUSE_IPC_BROADWAY)  // wtf?
-                     wii_ipc.Reset();
-                   system.GetIOS()->UpdateIPC();
-                   system.GetCoreTiming().ScheduleEvent(0, wii_ipc.m_event_type_update_interrupts,
-                                                        0);
-                 }));
+                 MMIO::ComplexWrite<u32>(wii_ipc_ppc_irq_mask_write));
 
   // Dolphin currently does not emulate any hardware access restrictions.
   mmio->Register(base | AHBPROT, MMIO::Constant<u32>(0xFFFFFFFF), MMIO::InvalidWrite<u32>());
 
-  mmio->Register(base | GPIOB_OUT, MMIO::DirectRead<u32>(&m_gpio_out.m_hex),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& wii_ipc = system.GetWiiIPC();
-                   wii_ipc.m_gpio_out.m_hex =
-                       (val & gpio_owner.m_hex) | (wii_ipc.m_gpio_out.m_hex & ~gpio_owner.m_hex);
-                   if (wii_ipc.m_gpio_out[GPIO::DO_EJECT])
-                   {
-                     INFO_LOG(WII_IPC, "Ejecting disc due to GPIO write");
-                     system.GetDVDInterface().EjectDisc(DVD::EjectCause::Software);
-                   }
-                   // SENSOR_BAR is checked by WiimoteEmu::CameraLogic
-                   // TODO: AVE, SLOT_LED
-                 }));
-  mmio->Register(base | GPIOB_DIR, MMIO::DirectRead<u32>(&m_gpio_dir.m_hex),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& wii_ipc = system.GetWiiIPC();
-                   wii_ipc.m_gpio_dir.m_hex =
-                       (val & gpio_owner.m_hex) | (wii_ipc.m_gpio_dir.m_hex & ~gpio_owner.m_hex);
-                 }));
-  mmio->Register(base | GPIOB_IN, MMIO::ComplexRead<u32>([](Core::System& system, uintptr_t, u32) -> u32 {
-                   Common::Flags<GPIO> gpio_in;
-                   gpio_in[GPIO::SLOT_IN] = system.GetDVDInterface().IsDiscInside();
-                   return gpio_in.m_hex;
-                 }),
+  mmio->Register(base | GPIOB_OUT, MMIO::DirectRead<u32>(&ipc->gpio_out),
+                 MMIO::ComplexWrite<u32>(wii_ipc_gpiob_out_write));
+  mmio->Register(base | GPIOB_DIR, MMIO::DirectRead<u32>(&ipc->gpio_dir),
+                 MMIO::ComplexWrite<u32>(wii_ipc_gpiob_dir_write));
+  mmio->Register(base | GPIOB_IN, MMIO::ComplexRead<u32>(wii_ipc_gpio_in_read),
                  MMIO::Nop<u32>());
   // Starlet GPIO registers, not normally accessible by PPC (but they can be depending on how
   // AHBPROT is set up).  We just always allow access, since some homebrew uses them.
@@ -210,46 +328,15 @@ void WiiIPC::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
   // Also: The HW_GPIO registers always have read access to all pins, but any writes (changes) must
   // go through the HW_GPIOB registers if the corresponding bit is set in the HW_GPIO_OWNER
   // register.
-  mmio->Register(base | GPIO_OUT, MMIO::DirectRead<u32>(&m_gpio_out.m_hex),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& wii_ipc = system.GetWiiIPC();
-                   wii_ipc.m_gpio_out.m_hex =
-                       (wii_ipc.m_gpio_out.m_hex & gpio_owner.m_hex) | (val & ~gpio_owner.m_hex);
-                   if (wii_ipc.m_gpio_out[GPIO::DO_EJECT])
-                   {
-                     INFO_LOG(WII_IPC, "Ejecting disc due to GPIO write");
-                     system.GetDVDInterface().EjectDisc(DVD::EjectCause::Software);
-                   }
-                   // SENSOR_BAR is checked by WiimoteEmu::CameraLogic
-                   // TODO: AVE, SLOT_LED
-                 }));
-  mmio->Register(base | GPIO_DIR, MMIO::DirectRead<u32>(&m_gpio_dir.m_hex),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   auto& wii_ipc = system.GetWiiIPC();
-                   wii_ipc.m_gpio_dir.m_hex =
-                       (wii_ipc.m_gpio_dir.m_hex & gpio_owner.m_hex) | (val & ~gpio_owner.m_hex);
-                 }));
-  mmio->Register(base | GPIO_IN, MMIO::ComplexRead<u32>([](Core::System& system, uintptr_t, u32) -> u32 {
-                   Common::Flags<GPIO> gpio_in;
-                   gpio_in[GPIO::SLOT_IN] = system.GetDVDInterface().IsDiscInside();
-                   return gpio_in.m_hex;
-                 }),
+  mmio->Register(base | GPIO_OUT, MMIO::DirectRead<u32>(&ipc->gpio_out),
+                 MMIO::ComplexWrite<u32>(wii_ipc_gpio_out_write));
+  mmio->Register(base | GPIO_DIR, MMIO::DirectRead<u32>(&ipc->gpio_dir),
+                 MMIO::ComplexWrite<u32>(wii_ipc_gpio_dir_write));
+  mmio->Register(base | GPIO_IN, MMIO::ComplexRead<u32>(wii_ipc_gpio_in_read),
                  MMIO::Nop<u32>());
 
-  mmio->Register(base | HW_RESETS, MMIO::DirectRead<u32>(&m_resets),
-                 MMIO::ComplexWrite<u32>([](Core::System& system, uintptr_t, u32, u32 val) {
-                   // A reset occurs when the corresponding bit is cleared
-                   auto& wii_ipc = system.GetWiiIPC();
-                   const bool di_reset_triggered = (wii_ipc.m_resets & 0x400) && !(val & 0x400);
-                   wii_ipc.m_resets = val;
-                   if (di_reset_triggered)
-                   {
-                     // The GPIO *disables* spinning up the drive
-                     const bool spinup = !wii_ipc.m_gpio_out[GPIO::DI_SPIN];
-                     INFO_LOG(WII_IPC, "Resetting DI %s spinup", spinup ? "with" : "without");
-                     system.GetDVDInterface().ResetDrive(spinup);
-                   }
-                 }));
+  mmio->Register(base | HW_RESETS, MMIO::DirectRead<u32>(&ipc->resets),
+                 MMIO::ComplexWrite<u32>(wii_ipc_resets_write));
 
   // Register some stubbed/unknown MMIOs required to make Wii games work.
   mmio->Register(base | PPCSPEED, MMIO::InvalidRead<u32>(), MMIO::Nop<u32>());
@@ -259,57 +346,30 @@ void WiiIPC::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
   mmio->Register(base | UNK_1D0, MMIO::Constant<u32>(0), MMIO::Nop<u32>());
 }
 
-void WiiIPC::UpdateInterruptsCallback(Core::System& system, u64 userdata, s64 cycles_late)
+void wii_ipc_clear_x1(wii_ipc_t* ipc)
 {
-  system.GetWiiIPC().UpdateInterrupts();
+  ipc->ctrl &= (u8)~WII_IPC_CTRL_X1;
 }
 
-void WiiIPC::UpdateInterrupts()
+void wii_ipc_generate_ack(wii_ipc_t* ipc, u32 address)
 {
-  if ((m_ctrl.Y1 & m_ctrl.IY1) || (m_ctrl.Y2 & m_ctrl.IY2))
-  {
-    m_ppc_irq_flags |= INT_CAUSE_IPC_BROADWAY;
-  }
-
-  if ((m_ctrl.X1 & m_ctrl.IX1) || (m_ctrl.X2 & m_ctrl.IX2))
-  {
-    m_ppc_irq_flags |= INT_CAUSE_IPC_STARLET;
-  }
-
-  // Generate interrupt on PI if any of the devices behind starlet have an interrupt and mask is set
-  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_WII_IPC,
-                   !!(m_ppc_irq_flags & m_ppc_irq_masks));
-}
-
-void WiiIPC::ClearX1()
-{
-  m_ctrl.X1 = 0;
-}
-
-void WiiIPC::GenerateAck(u32 address)
-{
-  m_ctrl.Y2 = 1;
-  DEBUG_LOG(WII_IPC, "GenerateAck: %08x | %08x [R:%u A:%u E:%u]", m_ppc_msg, address,
-            (unsigned)m_ctrl.Y1, (unsigned)m_ctrl.Y2, (unsigned)m_ctrl.X1);
+  ipc->ctrl |= WII_IPC_CTRL_Y2;
+  DEBUG_LOG(WII_IPC, "GenerateAck: %08x | %08x [R:%u A:%u E:%u]", ipc->ppc_msg, address,
+            (ipc->ctrl & WII_IPC_CTRL_Y1) ? 1u : 0u, (ipc->ctrl & WII_IPC_CTRL_Y2) ? 1u : 0u,
+            (ipc->ctrl & WII_IPC_CTRL_X1) ? 1u : 0u);
   // Based on a hardware test, the IPC interrupt takes approximately 100 TB ticks to fire
   // after Y2 is seen in the control register.
-  m_system.GetCoreTiming().ScheduleEvent(100_tbticks, m_event_type_update_interrupts);
+  ipc->system->GetCoreTiming().ScheduleEvent(100_tbticks, ipc->event_type_update_interrupts);
 }
 
-void WiiIPC::GenerateReply(u32 address)
+void wii_ipc_generate_reply(wii_ipc_t* ipc, u32 address)
 {
-  m_arm_msg = address;
-  m_ctrl.Y1 = 1;
-  DEBUG_LOG(WII_IPC, "GenerateReply: %08x | %08x [R:%u A:%u E:%u]", m_ppc_msg, address,
-            (unsigned)m_ctrl.Y1, (unsigned)m_ctrl.Y2, (unsigned)m_ctrl.X1);
+  ipc->arm_msg = address;
+  ipc->ctrl |= WII_IPC_CTRL_Y1;
+  DEBUG_LOG(WII_IPC, "GenerateReply: %08x | %08x [R:%u A:%u E:%u]", ipc->ppc_msg, address,
+            (ipc->ctrl & WII_IPC_CTRL_Y1) ? 1u : 0u, (ipc->ctrl & WII_IPC_CTRL_Y2) ? 1u : 0u,
+            (ipc->ctrl & WII_IPC_CTRL_X1) ? 1u : 0u);
   // Based on a hardware test, the IPC interrupt takes approximately 100 TB ticks to fire
   // after Y1 is seen in the control register.
-  m_system.GetCoreTiming().ScheduleEvent(100_tbticks, m_event_type_update_interrupts);
+  ipc->system->GetCoreTiming().ScheduleEvent(100_tbticks, ipc->event_type_update_interrupts);
 }
-
-bool WiiIPC::IsReady() const
-{
-  return ((m_ctrl.Y1 == 0) && (m_ctrl.Y2 == 0) &&
-          ((m_ppc_irq_flags & INT_CAUSE_IPC_BROADWAY) == 0));
-}
-}  // namespace IOS
