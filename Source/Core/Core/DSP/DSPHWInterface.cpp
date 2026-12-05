@@ -324,13 +324,14 @@ void SDSP::DoDMA()
   const u16 dsp_addr = m_ifx_regs[DSP_DSPA] * 2;
   const u16 len = m_ifx_regs[DSP_DSBL];
 
+  /* larger than any DSP memory: a broken microcode's, skipped (it used to end the process) */
   if (len > 0x4000)
   {
     ERROR_LOG(DSPLLE,
               "DMA ERROR: PC: %04x, Control: %04x, Address: %08x, DSP Address: %04x, "
-              "Size: %04x",
+              "Size: %04x, skipped",
               (unsigned)pc, (unsigned)ctl, addr, (unsigned)dsp_addr, (unsigned)len);
-    std::exit(0);
+    return;
   }
 #if defined(_DEBUG) || defined(DEBUGFAST)
   DEBUG_LOG(DSPLLE, "DMA pc: %04x, Control: %04x, Address: %08x, DSP Address: %04x, Size: %04x",
