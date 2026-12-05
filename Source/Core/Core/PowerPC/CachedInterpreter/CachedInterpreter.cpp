@@ -92,7 +92,7 @@ void CachedInterpreter::Run()
   {
     // Start new timing slice
     // NOTE: Exceptions may change PC
-    core_timing.Advance();
+    ct_advance(&core_timing);
 
     do
     {
@@ -104,7 +104,7 @@ void CachedInterpreter::Run()
 void CachedInterpreter::SingleStep()
 {
   // Enter new timing slice
-  m_system.GetCoreTiming().Advance();
+  ct_advance(&m_system.GetCoreTiming());
   ExecuteOneBlock();
 }
 
@@ -187,7 +187,7 @@ s32 CachedInterpreter::CheckIdle(PowerPC::PowerPCState& ppc_state,
 {
   const auto& [core_timing, idle_pc] = operands;
   if (ppc_state.npc == idle_pc)
-    core_timing.Idle();
+    ct_idle(&core_timing);
   return sizeof(AnyCallback) + sizeof(operands);
 }
 

@@ -264,8 +264,8 @@ void PowerPCManager::Init(CPUCore cpu_core)
       [](void* user) { static_cast<PowerPCManager*>(user)->RefreshConfig(); }, this);
   RefreshConfig();
 
-  m_invalidate_cache_thread_safe =
-      m_system.GetCoreTiming().RegisterEvent("invalidateEmulatedCache", InvalidateCacheThreadSafe);
+  m_invalidate_cache_thread_safe = ct_register_event(
+      &m_system.GetCoreTiming(), "invalidateEmulatedCache", InvalidateCacheThreadSafe);
 
   Reset();
 
@@ -298,8 +298,8 @@ void PowerPCManager::ScheduleInvalidateCacheThreadSafe(u32 address)
 
   if (cpu_state(cpu) == CPU_STATE_RUNNING && !Core::IsCPUThread())
   {
-    m_system.GetCoreTiming().ScheduleEvent(0, m_invalidate_cache_thread_safe, address,
-                                           CoreTiming::FromThread::NON_CPU);
+    ct_schedule_event(&m_system.GetCoreTiming(), 0, m_invalidate_cache_thread_safe, address,
+                      CT_FROM_NON_CPU);
   }
   else
   {

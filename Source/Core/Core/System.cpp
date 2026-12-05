@@ -55,6 +55,8 @@ struct System::Impl
         m_interpreter(system, m_power_pc.GetPPCState(), m_mmu, m_power_pc.GetSymbolDB()),
         m_jit_interface(system), m_fifo_player(system)
   {
+    /* the timing counts the slice down in the PPC's downcount */
+    ct_attach(&m_core_timing.ct, &m_power_pc.GetPPCState().downcount);
   }
 
   // Built first since other constructors may register hooks right away.
@@ -72,7 +74,14 @@ struct System::Impl
     audio_interface_t ai;
     explicit OwnedAudioInterface(System& system) { ai_construct(&ai, &system); }
   } m_audio_interface;
-  CoreTiming::CoreTimingManager m_core_timing;
+  struct OwnedCoreTiming
+  {
+    core_timing_t ct;
+    explicit OwnedCoreTiming(System& system) { ct_construct(&ct, &system); }
+    ~OwnedCoreTiming() { ct_destroy(&ct); }
+    OwnedCoreTiming(const OwnedCoreTiming&) = delete;
+    OwnedCoreTiming& operator=(const OwnedCoreTiming&) = delete;
+  } m_core_timing;
   struct OwnedCommandProcessor
   {
     command_processor_t cp;
@@ -220,9 +229,9 @@ cpu_manager_t& System::GetCPU() const
   return m_impl->m_cpu.cpu;
 }
 
-CoreTiming::CoreTimingManager& System::GetCoreTiming() const
+core_timing_t& System::GetCoreTiming() const
 {
-  return m_impl->m_core_timing;
+  return m_impl->m_core_timing.ct;
 }
 
 command_processor_t& System::GetCommandProcessor() const

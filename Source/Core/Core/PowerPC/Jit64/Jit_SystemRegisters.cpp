@@ -324,20 +324,20 @@ void Jit64::mfspr(UGeckoInstruction inst)
     RCX64Reg rax = gpr.Scratch(RAX);
     RCX64Reg rcx = gpr.Scratch(RCX);
 
-    auto& core_timing_globals = m_system.GetCoreTiming().GetGlobals();
+    auto& core_timing_globals = m_system.GetCoreTiming().globals;
     MOV(64, rcx, ImmPtr(&core_timing_globals));
 
     // An inline implementation of CoreTiming::GetFakeTimeBase, since in timer-heavy games the
     // cost of calling out to C for this is actually significant.
     // Scale downcount by the CPU overclocking factor.
     CVTSI2SS(XMM0, PPCSTATE(downcount));
-    MULSS(XMM0, MDisp(rcx, offsetof(CoreTiming::Globals, last_OC_factor_inverted)));
+    MULSS(XMM0, MDisp(rcx, offsetof(ct_globals_t, last_OC_factor_inverted)));
     CVTSS2SI(rdx, R(XMM0));  // RDX is downcount scaled by the overclocking factor
-    MOV(32, rax, MDisp(rcx, offsetof(CoreTiming::Globals, slice_length)));
+    MOV(32, rax, MDisp(rcx, offsetof(ct_globals_t, slice_length)));
     SUB(64, rax, rdx);  // cycles since the last CoreTiming::Advance() event is (slicelength -
                         // Scaled_downcount)
-    ADD(64, rax, MDisp(rcx, offsetof(CoreTiming::Globals, global_timer)));
-    SUB(64, rax, MDisp(rcx, offsetof(CoreTiming::Globals, fake_TB_start_ticks)));
+    ADD(64, rax, MDisp(rcx, offsetof(ct_globals_t, global_timer)));
+    SUB(64, rax, MDisp(rcx, offsetof(ct_globals_t, fake_TB_start_ticks)));
     // It might seem convenient to correct the timer for the block position here for even more
     // accurate
     // timing, but as of currently, this can break games. If we end up reading a time *after* the
@@ -353,7 +353,7 @@ void Jit64::mfspr(UGeckoInstruction inst)
     // a / 12 = (a * 0xAAAAAAAAAAAAAAAB) >> 67
     MOV(64, rdx, Imm64(0xAAAAAAAAAAAAAAABULL));
     MUL(64, rdx);
-    MOV(64, rax, MDisp(rcx, offsetof(CoreTiming::Globals, fake_TB_start_value)));
+    MOV(64, rax, MDisp(rcx, offsetof(ct_globals_t, fake_TB_start_value)));
     SHR(64, rdx, Imm8(3));
     ADD(64, rax, rdx);
     MOV(64, PPCSTATE_SPR(SPR_TL), rax);

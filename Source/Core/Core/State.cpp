@@ -79,7 +79,7 @@ void DoState(Core::System& system, PointerWrap& p)
 
   // CoreTiming needs to be restored before restoring Hardware because
   // the controller code might need to schedule an event if the controller has changed.
-  system.GetCoreTiming().DoState(p);
+  ct_do_state(&system.GetCoreTiming(), p);
   p.DoMarker("CoreTiming");
 
   // HW needs to be restored before PowerPC because the data cache might need to be flushed.

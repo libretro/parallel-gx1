@@ -95,7 +95,7 @@ void pe_init(pixel_engine_t* pe)
   pe->signal_finish_interrupt = false;
 
   pe->event_type_set_token_finish =
-      pe->system->GetCoreTiming().RegisterEvent("SetTokenFinish", pe_set_token_finish_event);
+      ct_register_event(&pe->system->GetCoreTiming(), "SetTokenFinish", pe_set_token_finish_event);
 }
 
 static void pe_update_interrupts(pixel_engine_t* pe)
@@ -233,7 +233,7 @@ static void pe_set_token_finish_event(Core::System& system, u64 userdata, s64 cy
 /* The video thread: the event above raised on the CPU thread, once until it runs */
 static void pe_raise_event(pixel_engine_t* pe, int set, int keep, int cycles_into_future)
 {
-  CoreTiming::FromThread from = CoreTiming::FromThread::NON_CPU;
+  ct_from_t from = CT_FROM_NON_CPU;
   /* timings do not matter on two cores */
   s64 cycles = 0;
   int pending = retro_atomic_load_acquire_int(&pe->pending);
@@ -245,12 +245,12 @@ static void pe_raise_event(pixel_engine_t* pe, int set, int keep, int cycles_int
 
   if (!pe->system->IsDualCoreMode() || fifo_use_deterministic_gpu_thread(&pe->system->GetFifo()))
   {
-    from = CoreTiming::FromThread::CPU;
+    from = CT_FROM_CPU;
     /* The single-core GPU timings are far too fast: a minimum delay gives games time to set up
      * their interrupt state. */
     cycles = MAX(500, cycles_into_future);
   }
-  pe->system->GetCoreTiming().ScheduleEvent(cycles, pe->event_type_set_token_finish, 0, from);
+  ct_schedule_event(&pe->system->GetCoreTiming(), cycles, pe->event_type_set_token_finish, 0, from);
 }
 
 void pe_set_token(pixel_engine_t* pe, u16 token, bool interrupt, int cycles_into_future)

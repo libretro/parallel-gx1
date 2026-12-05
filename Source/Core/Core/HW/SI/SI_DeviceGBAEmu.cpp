@@ -31,7 +31,7 @@ CSIDevice_GBAEmu::CSIDevice_GBAEmu(Core::System& system, SIDevices device, int d
     : ISIDevice(system, SIDeviceClass::GBAEmu, device, device_number)
 {
   m_core = new HW::GBA::Core(system, m_device_number);
-  m_core->Start(system.GetCoreTiming().GetTicks());
+  m_core->Start(ct_ticks(&system.GetCoreTiming()));
   si_schedule_event(&system.GetSerialInterface(), m_device_number,
                     GetSyncInterval(&system.GetSystemTimers()), 0);
 }
@@ -55,7 +55,7 @@ int CSIDevice_GBAEmu::RunBuffer(u8* buffer, int request_length)
                buffer[1], buffer[2], buffer[3], buffer[4]);
 #endif
     m_last_cmd = static_cast<EBufferCommands>(buffer[0]);
-    m_timestamp_sent = m_system.GetCoreTiming().GetTicks();
+    m_timestamp_sent = ct_ticks(&m_system.GetCoreTiming());
     m_core->SendJoybusCommand(m_timestamp_sent, TransferInterval(), buffer, m_keys);
 
     serial_interface_t* const si = &m_system.GetSerialInterface();
@@ -77,7 +77,7 @@ int CSIDevice_GBAEmu::RunBuffer(u8* buffer, int request_length)
   case NextAction::WaitTransferTime:
   {
     const int elapsed_time =
-        static_cast<int>(m_system.GetCoreTiming().GetTicks() - m_timestamp_sent);
+        static_cast<int>(ct_ticks(&m_system.GetCoreTiming()) - m_timestamp_sent);
     // Tell SI to ask again after TransferInterval() cycles
     if (TransferInterval() > elapsed_time)
       return 0;
@@ -160,7 +160,7 @@ void CSIDevice_GBAEmu::DoState(PointerWrap& p)
 
 void CSIDevice_GBAEmu::OnEvent(u64 userdata, s64 cycles_late)
 {
-  m_core->SyncJoybus(m_system.GetCoreTiming().GetTicks() + userdata, m_keys);
+  m_core->SyncJoybus(ct_ticks(&m_system.GetCoreTiming()) + userdata, m_keys);
 
   const auto num_cycles = userdata + GetSyncInterval(&m_system.GetSystemTimers());
   si_schedule_event(&m_system.GetSerialInterface(), m_device_number, num_cycles, 0);

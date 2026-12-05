@@ -19,10 +19,7 @@ typedef struct xf_state xf_state_t;
 typedef struct audio_interface audio_interface_t;
 typedef struct cpu_manager cpu_manager_t;
 typedef struct command_processor command_processor_t;
-namespace CoreTiming
-{
-class CoreTimingManager;
-}
+typedef struct core_timing core_timing_t;
 typedef struct dsp_interface dsp_interface_t;
 typedef struct exi exi_t;
 typedef struct wii_ipc wii_ipc_t;
@@ -108,7 +105,7 @@ public:
 
   audio_interface_t& GetAudioInterface() const;
   cpu_manager_t& GetCPU() const;
-  CoreTiming::CoreTimingManager& GetCoreTiming() const;
+  core_timing_t& GetCoreTiming() const;
   command_processor_t& GetCommandProcessor() const;
   dsp_interface_t& GetDSP() const;
   DVD::DVDInterface& GetDVDInterface() const;

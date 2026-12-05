@@ -167,7 +167,7 @@ void cp_init(command_processor_t* cp)
   cp_set_flag(&cp->interrupt_waiting, false);
 
   cp->event_type_update_interrupts =
-      cp->system->GetCoreTiming().RegisterEvent("CPInterrupt", cp_update_interrupts_event);
+      ct_register_event(&cp->system->GetCoreTiming(), "CPInterrupt", cp_update_interrupts_event);
 }
 
 static u16 cp_status_read(Core::System& system, uintptr_t ctx, u32 addr)
@@ -438,7 +438,7 @@ void cp_gather_pipe_bursted(command_processor_t* cp)
 
   /* close to overflowing: exceptions checked more often */
   if (cp_load_reg(&fifo->bFF_HiWatermark) != 0)
-    cp->system->GetCoreTiming().ForceExceptionCheck(0);
+    ct_force_exception_check(&cp->system->GetCoreTiming(), 0);
 
   retro_atomic_fetch_add_seq_cst_int(&fifo->CPReadWriteDistance, GATHER_PIPE_SIZE);
 
@@ -474,7 +474,7 @@ void cp_update_interrupts(command_processor_t* cp, u64 userdata)
     DEBUG_LOG(COMMANDPROCESSOR, "Interrupt cleared");
     pi_set_interrupt(&cp->system->GetProcessorInterface(), PI_INT_CAUSE_CP, false);
   }
-  cp->system->GetCoreTiming().ForceExceptionCheck(0);
+  ct_force_exception_check(&cp->system->GetCoreTiming(), 0);
   cp_set_flag(&cp->interrupt_waiting, false);
   fifo_run_gpu(&cp->system->GetFifo());
 }
@@ -483,8 +483,8 @@ static void cp_update_interrupts_from_video_backend(command_processor_t* cp, u64
 {
   if (!fifo_use_deterministic_gpu_thread(&cp->system->GetFifo()))
   {
-    cp->system->GetCoreTiming().ScheduleEvent(0, cp->event_type_update_interrupts, userdata,
-                                              CoreTiming::FromThread::NON_CPU);
+    ct_schedule_event(&cp->system->GetCoreTiming(), 0, cp->event_type_update_interrupts, userdata,
+                      CT_FROM_NON_CPU);
   }
 }
 
@@ -692,7 +692,7 @@ void cp_handle_unknown_opcode(command_processor_t* cp, u8 cmd_byte, const u8* bu
     const char* advice;
     if (cp_on_thread(cp->system) && !fifo_use_deterministic_gpu_thread(&cp->system->GetFifo()))
     {
-      if (!cp->system->GetCoreTiming().UseSyncOnSkipIdle() &&
+      if (!ct_sync_on_skip_idle(&cp->system->GetCoreTiming()) &&
           !fifo_use_sync_gpu(&cp->system->GetFifo()))
       {
 // The SyncOnSkipIdle setting is only in the Android GUI, so we use the INI name on other platforms.

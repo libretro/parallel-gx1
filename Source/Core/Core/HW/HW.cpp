@@ -30,7 +30,7 @@ namespace HW
 {
 void Init(Core::System& system, const Sram* override_sram)
 {
-  system.GetCoreTiming().Init();
+  ct_init(&system.GetCoreTiming());
   st_pre_init(&system.GetSystemTimers());
 
 
@@ -74,7 +74,7 @@ void Shutdown(Core::System& system)
   exi_shutdown(&system.GetExpansionInterface());
   si_shutdown(&system.GetSerialInterface());
 
-  system.GetCoreTiming().Shutdown();
+  ct_shutdown(&system.GetCoreTiming());
 }
 
 void DoState(Core::System& system, PointerWrap& p)

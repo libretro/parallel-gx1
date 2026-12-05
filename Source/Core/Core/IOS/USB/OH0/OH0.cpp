@@ -297,8 +297,7 @@ void OH0::OnDeviceChange(const ChangeEvent event, USB::Device* device)
 
 void OH0::ReplyToHook(u32 address, ReturnCode return_value)
 {
-  GetEmulationKernel().EnqueueIPCReply(Request{GetSystem(), address}, return_value, 0,
-                                       CoreTiming::FromThread::ANY);
+  GetEmulationKernel().EnqueueIPCReply(Request{GetSystem(), address}, return_value, 0, CT_FROM_ANY);
 }
 
 // Hooks are keyed by VID alone, as DeviceInfo orders them: a hook for a VID already hooked keeps

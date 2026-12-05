@@ -104,8 +104,7 @@ void CEXIModem::ImmWrite(u32 data, u32 size)
     }
     if (should_update_interrupts)
     {
-      exi_schedule_update_interrupts(&m_system.GetExpansionInterface(),
-                                     CoreTiming::FromThread::CPU, 0);
+      exi_schedule_update_interrupts(&m_system.GetExpansionInterface(), CT_FROM_CPU, 0);
     }
     m_transfer_descriptor = INVALID_TRANSFER_DESCRIPTOR;
   }
@@ -331,9 +330,8 @@ void CEXIModem::SetInterruptFlag(u8 what, bool enabled, bool from_cpu)
   {
     m_regs[Register::PENDING_INTERRUPT_MASK] &= (~what);
   }
-  exi_schedule_update_interrupts(
-      &m_system.GetExpansionInterface(),
-      from_cpu ? CoreTiming::FromThread::CPU : CoreTiming::FromThread::NON_CPU, 0);
+  exi_schedule_update_interrupts(&m_system.GetExpansionInterface(),
+                                 from_cpu ? CT_FROM_CPU : CT_FROM_NON_CPU, 0);
 }
 
 void CEXIModem::SyncReceiveState()
@@ -367,8 +365,7 @@ void CEXIModem::AddToReceiveBuffer(const u8* data, std::size_t size)
   // Network thread: hand the bytes over and have the CPU thread look at the interrupt.
   if (retro_spsc_write(&m_receive_buffer, data, size) != size)
     ERROR_LOG(SP1, "Modem receive ring full; dropped part of a frame");
-  exi_schedule_update_interrupts(&m_system.GetExpansionInterface(),
-                                 CoreTiming::FromThread::NON_CPU, 0);
+  exi_schedule_update_interrupts(&m_system.GetExpansionInterface(), CT_FROM_NON_CPU, 0);
 }
 
 void CEXIModem::AddATReply(const char* reply)

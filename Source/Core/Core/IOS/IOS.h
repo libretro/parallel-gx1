@@ -185,7 +185,7 @@ public:
 
   void EnqueueIPCRequest(u32 address);
   void EnqueueIPCReply(const Request& request, s32 return_value, s64 cycles_in_future = 0,
-                       CoreTiming::FromThread from = CoreTiming::FromThread::CPU);
+                       ct_from_t from = CT_FROM_CPU);
 
   void SetUidForPPC(u32 uid);
   u32 GetUidForPPC() const;

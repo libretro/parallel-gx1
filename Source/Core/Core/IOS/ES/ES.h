@@ -15,10 +15,7 @@
 
 class PointerWrap;
 
-namespace CoreTiming
-{
-class CoreTimingManager;
-}
+typedef struct core_timing core_timing_t;
 namespace DiscIO
 {
 enum class Platform;
@@ -267,7 +264,7 @@ public:
   ESDevice& operator=(ESDevice&& other) = delete;
   ~ESDevice() override;
 
-  static void InitializeEmulationState(CoreTiming::CoreTimingManager& core_timing);
+  static void InitializeEmulationState(core_timing_t& core_timing);
   static void FinalizeEmulationState();
 
   ReturnCode DIVerify(const ES::TMDReader& tmd, const ES::TicketReader& ticket);

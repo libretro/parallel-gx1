@@ -22,10 +22,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 
 namespace IOS::HLE
 {
@@ -136,7 +133,7 @@ private:
   static void FinishDICommandCallback(Core::System& system, u64 userdata, s64 ticksbehind);
   void FinishDICommand(DIResult result);
 
-  static CoreTiming::EventType* s_finish_executing_di_command;
+  static ct_event_type_t* s_finish_executing_di_command;
 
   // m_executing_command is valid while m_has_executing_command is set.
   bool m_has_executing_command = false;

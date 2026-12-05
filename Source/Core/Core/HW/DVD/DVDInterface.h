@@ -19,10 +19,7 @@ namespace Core
 {
 class System;
 }  // namespace Core
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 namespace DiscIO
 {
 class VolumeDisc;
@@ -295,10 +292,10 @@ private:
   unsigned m_auto_disc_change_index = 0;
 
   // Events
-  CoreTiming::EventType* m_finish_executing_command = nullptr;
-  CoreTiming::EventType* m_auto_change_disc = nullptr;
-  CoreTiming::EventType* m_eject_disc = nullptr;
-  CoreTiming::EventType* m_insert_disc = nullptr;
+  ct_event_type_t* m_finish_executing_command = nullptr;
+  ct_event_type_t* m_auto_change_disc = nullptr;
+  ct_event_type_t* m_eject_disc = nullptr;
+  ct_event_type_t* m_insert_disc = nullptr;
 
   Core::System& m_system;
 };

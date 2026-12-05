@@ -15,10 +15,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-class CoreTimingManager;
-}
+typedef struct core_timing core_timing_t;
 namespace Memcard
 {
 struct HeaderData;
@@ -48,7 +45,7 @@ public:
   // CoreTiming events need to be registered during boot since CoreTiming is DoState()-ed
   // before ExpansionInterface so we'll lose the save stated events if the callbacks are
   // not already registered first.
-  static void Init(CoreTiming::CoreTimingManager& core_timing);
+  static void Init(core_timing_t& core_timing);
   static void Shutdown();
 
   // The folder in path; true when a raw card is to be migrated into it on first use

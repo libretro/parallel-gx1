@@ -70,8 +70,8 @@ static void st_dsp_callback(Core::System& system, u64 userdata, s64 cycles_late)
   // for hle, just gives all of the slice to hle
   dsp_interface_t* const dsp = &system.GetDSP();
   dspi_update_dsp_slice(dsp, (int)(dsp->dsp_emulator->DSP_UpdateRate() - cycles_late));
-  system.GetCoreTiming().ScheduleEvent(dsp->dsp_emulator->DSP_UpdateRate() - cycles_late,
-                                       system.GetSystemTimers().event_type_dsp);
+  ct_schedule_event(&system.GetCoreTiming(), dsp->dsp_emulator->DSP_UpdateRate() - cycles_late,
+                    system.GetSystemTimers().event_type_dsp, 0, CT_FROM_CPU);
 }
 
 static int st_audio_dma_period(u32 cpu_core_clock, u32 aid_sample_rate_divisor)
@@ -87,7 +87,8 @@ static void st_audio_dma_callback(Core::System& system, u64 userdata, s64 cycles
   dspi_update_audio_dma(&system.GetDSP());  // Push audio to speakers.
   callback_period = st_audio_dma_period(st->cpu_core_clock,
                                         ai_aid_sample_rate_divisor(&system.GetAudioInterface()));
-  system.GetCoreTiming().ScheduleEvent(callback_period - cycles_late, st->event_type_audio_dma);
+  ct_schedule_event(&system.GetCoreTiming(), callback_period - cycles_late,
+                    st->event_type_audio_dma, 0, CT_FROM_CPU);
 }
 
 static void st_ipc_hle_update_callback(Core::System& system, u64 userdata, s64 cycles_late)
@@ -96,8 +97,8 @@ static void st_ipc_hle_update_callback(Core::System& system, u64 userdata, s64 c
   {
     system_timers_t* const st = &system.GetSystemTimers();
     system.GetIOS()->UpdateDevices();
-    system.GetCoreTiming().ScheduleEvent(st->ipc_hle_period - cycles_late,
-                                         st->event_type_ipc_hle);
+    ct_schedule_event(&system.GetCoreTiming(), st->ipc_hle_period - cycles_late,
+                      st->event_type_ipc_hle, 0, CT_FROM_CPU);
   }
 }
 
@@ -111,7 +112,7 @@ static void st_gpu_sleep_callback(Core::System& system, u64 userdata, s64 cycles
 static void st_vi_callback(Core::System& system, u64 userdata, s64 cycles_late)
 {
   // VideoInterface runs the half-lines up to the event's time and schedules the next with work.
-  vi_on_event(&system.GetVideoInterface(), system.GetCoreTiming().GetTicks() - cycles_late);
+  vi_on_event(&system.GetVideoInterface(), ct_ticks(&system.GetCoreTiming()) - cycles_late);
 }
 
 static void st_decrementer_callback(Core::System& system, u64 userdata, s64 cycles_late)
@@ -143,8 +144,8 @@ static void st_patch_engine_callback(Core::System& system, u64 userdata, s64 cyc
     cycles_pruned += next_schedule;
   }
 
-  system.GetCoreTiming().ScheduleEvent(
-      next_schedule, system.GetSystemTimers().event_type_patch_engine, cycles_pruned);
+  ct_schedule_event(&system.GetCoreTiming(), next_schedule,
+                    system.GetSystemTimers().event_type_patch_engine, cycles_pruned, CT_FROM_CPU);
 }
 
 void st_construct(system_timers_t* st, Core::System* system)
@@ -164,38 +165,39 @@ void st_construct(system_timers_t* st, Core::System* system)
 
 void st_decrementer_set(system_timers_t* st)
 {
-  CoreTiming::CoreTimingManager& core_timing = st->system->GetCoreTiming();
+  core_timing_t& core_timing = st->system->GetCoreTiming();
   const u32 dec_value = st->system->GetPPCState().spr[SPR_DEC];
 
-  core_timing.RemoveEvent(st->event_type_decrementer);
+  ct_remove_event(&core_timing, st->event_type_decrementer);
   if ((dec_value & 0x80000000) == 0)
   {
-    core_timing.SetFakeDecStartTicks(core_timing.GetTicks());
-    core_timing.SetFakeDecStartValue(dec_value);
+    core_timing.fake_dec_start_ticks = ct_ticks(&core_timing);
+    core_timing.fake_dec_start_value = dec_value;
 
-    core_timing.ScheduleEvent(dec_value * TIMER_RATIO, st->event_type_decrementer);
+    ct_schedule_event(&core_timing, dec_value * TIMER_RATIO, st->event_type_decrementer, 0,
+                      CT_FROM_CPU);
   }
 }
 
 u32 st_fake_decrementer(const system_timers_t* st)
 {
-  const CoreTiming::CoreTimingManager& core_timing = st->system->GetCoreTiming();
-  return (core_timing.GetFakeDecStartValue() -
-          (u32)((core_timing.GetTicks() - core_timing.GetFakeDecStartTicks()) / TIMER_RATIO));
+  const core_timing_t& core_timing = st->system->GetCoreTiming();
+  return (core_timing.fake_dec_start_value -
+          (u32)((ct_ticks(&core_timing) - core_timing.fake_dec_start_ticks) / TIMER_RATIO));
 }
 
 void st_time_base_set(system_timers_t* st)
 {
-  CoreTiming::CoreTimingManager& core_timing = st->system->GetCoreTiming();
-  core_timing.SetFakeTBStartTicks(core_timing.GetTicks());
-  core_timing.SetFakeTBStartValue(st->system->GetPowerPC().ReadFullTimeBaseValue());
+  core_timing_t& core_timing = st->system->GetCoreTiming();
+  core_timing.globals.fake_TB_start_ticks = ct_ticks(&core_timing);
+  core_timing.globals.fake_TB_start_value = st->system->GetPowerPC().ReadFullTimeBaseValue();
 }
 
 u64 st_fake_time_base(const system_timers_t* st)
 {
-  const CoreTiming::CoreTimingManager& core_timing = st->system->GetCoreTiming();
-  return core_timing.GetFakeTBStartValue() +
-         ((core_timing.GetTicks() - core_timing.GetFakeTBStartTicks()) / TIMER_RATIO);
+  const core_timing_t& core_timing = st->system->GetCoreTiming();
+  return core_timing.globals.fake_TB_start_value +
+         ((ct_ticks(&core_timing) - core_timing.globals.fake_TB_start_ticks) / TIMER_RATIO);
 }
 
 void st_pre_init(system_timers_t* st)
@@ -210,13 +212,13 @@ void st_change_ppc_clock(system_timers_t* st, st_mode_t mode)
     st->cpu_core_clock = 729000000u;
   else
     st->cpu_core_clock = 486000000u;
-  st->system->GetCoreTiming().AdjustEventQueueTimes(st->cpu_core_clock, previous_clock);
+  ct_adjust_event_queue_times(&st->system->GetCoreTiming(), st->cpu_core_clock, previous_clock);
 }
 
 void st_init(system_timers_t* st)
 {
   Core::System& system = *st->system;
-  CoreTiming::CoreTimingManager& core_timing = system.GetCoreTiming();
+  core_timing_t& core_timing = system.GetCoreTiming();
   video_interface_t* const vi = &system.GetVideoInterface();
   int audio_dma_callback_period;
 
@@ -236,36 +238,40 @@ void st_init(system_timers_t* st)
         Common::Timer::GetLocalTimeSinceJan1970() - Config::Get(Config::MAIN_CUSTOM_RTC_VALUE);
   }
 
-  core_timing.SetFakeTBStartValue((u64)(st->cpu_core_clock / TIMER_RATIO) *
-                                  (u64)ExpansionInterface::CEXIIPL::GetEmulatedTime(
-                                      system, ExpansionInterface::CEXIIPL::GC_EPOCH));
+  core_timing.globals.fake_TB_start_value =
+      (u64)(st->cpu_core_clock / TIMER_RATIO) * (u64)ExpansionInterface::CEXIIPL::GetEmulatedTime(
+                                                    system, ExpansionInterface::CEXIIPL::GC_EPOCH);
 
-  core_timing.SetFakeTBStartTicks(core_timing.GetTicks());
+  core_timing.globals.fake_TB_start_ticks = ct_ticks(&core_timing);
 
-  core_timing.SetFakeDecStartValue(0xFFFFFFFF);
-  core_timing.SetFakeDecStartTicks(core_timing.GetTicks());
+  core_timing.fake_dec_start_value = 0xFFFFFFFF;
+  core_timing.fake_dec_start_ticks = ct_ticks(&core_timing);
 
-  st->event_type_decrementer = core_timing.RegisterEvent("DecCallback", st_decrementer_callback);
-  st->event_type_vi = core_timing.RegisterEvent("VICallback", st_vi_callback);
-  st->event_type_dsp = core_timing.RegisterEvent("DSPCallback", st_dsp_callback);
-  st->event_type_audio_dma = core_timing.RegisterEvent("AudioDMACallback", st_audio_dma_callback);
+  st->event_type_decrementer =
+      ct_register_event(&core_timing, "DecCallback", st_decrementer_callback);
+  st->event_type_vi = ct_register_event(&core_timing, "VICallback", st_vi_callback);
+  st->event_type_dsp = ct_register_event(&core_timing, "DSPCallback", st_dsp_callback);
+  st->event_type_audio_dma =
+      ct_register_event(&core_timing, "AudioDMACallback", st_audio_dma_callback);
   st->event_type_ipc_hle =
-      core_timing.RegisterEvent("IPC_HLE_UpdateCallback", st_ipc_hle_update_callback);
-  st->event_type_gpu_sleeper = core_timing.RegisterEvent("GPUSleeper", st_gpu_sleep_callback);
+      ct_register_event(&core_timing, "IPC_HLE_UpdateCallback", st_ipc_hle_update_callback);
+  st->event_type_gpu_sleeper = ct_register_event(&core_timing, "GPUSleeper", st_gpu_sleep_callback);
   st->event_type_patch_engine =
-      core_timing.RegisterEvent("PatchEngine", st_patch_engine_callback);
+      ct_register_event(&core_timing, "PatchEngine", st_patch_engine_callback);
 
-  core_timing.ScheduleEvent(vi_ticks_per_half_line(vi), st->event_type_vi);
-  core_timing.ScheduleEvent(0, st->event_type_dsp);
+  ct_schedule_event(&core_timing, vi_ticks_per_half_line(vi), st->event_type_vi, 0, CT_FROM_CPU);
+  ct_schedule_event(&core_timing, 0, st->event_type_dsp, 0, CT_FROM_CPU);
 
   audio_dma_callback_period = st_audio_dma_period(
       st->cpu_core_clock, ai_aid_sample_rate_divisor(&system.GetAudioInterface()));
-  core_timing.ScheduleEvent(audio_dma_callback_period, st->event_type_audio_dma);
+  ct_schedule_event(&core_timing, audio_dma_callback_period, st->event_type_audio_dma, 0,
+                    CT_FROM_CPU);
 
-  core_timing.ScheduleEvent(vi_ticks_per_field(vi), st->event_type_patch_engine);
+  ct_schedule_event(&core_timing, vi_ticks_per_field(vi), st->event_type_patch_engine, 0,
+                    CT_FROM_CPU);
 
   if (system.IsWii())
-    core_timing.ScheduleEvent(st->ipc_hle_period, st->event_type_ipc_hle);
+    ct_schedule_event(&core_timing, st->ipc_hle_period, st->event_type_ipc_hle, 0, CT_FROM_CPU);
 }
 
 void st_shutdown(system_timers_t* st)

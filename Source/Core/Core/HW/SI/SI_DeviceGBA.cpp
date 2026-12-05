@@ -178,16 +178,16 @@ void GBASockServer::ClockSync(Core::System& system)
   if (m_last_time_slice == 0)
   {
     s_num_connected++;
-    m_last_time_slice = core_timing.GetTicks();
+    m_last_time_slice = ct_ticks(&core_timing);
     time_slice = (u32)(st_ticks_per_second(&system.GetSystemTimers()) / 60);
   }
   else
   {
-    time_slice = (u32)(core_timing.GetTicks() - m_last_time_slice);
+    time_slice = (u32)(ct_ticks(&core_timing) - m_last_time_slice);
   }
 
   time_slice = (u32)((u64)time_slice * 16777216 / st_ticks_per_second(&system.GetSystemTimers()));
-  m_last_time_slice = core_timing.GetTicks();
+  m_last_time_slice = ct_ticks(&core_timing);
   char bytes[4] = {0, 0, 0, 0};
   bytes[0] = (time_slice >> 24) & 0xff;
   bytes[1] = (time_slice >> 16) & 0xff;
@@ -298,7 +298,7 @@ int CSIDevice_GBA::RunBuffer(u8* buffer, int request_length)
     }
 
     m_last_cmd = static_cast<EBufferCommands>(buffer[0]);
-    m_timestamp_sent = m_system.GetCoreTiming().GetTicks();
+    m_timestamp_sent = ct_ticks(&m_system.GetCoreTiming());
     m_next_action = NextAction::WaitTransferTime;
     return 0;
   }
@@ -306,7 +306,7 @@ int CSIDevice_GBA::RunBuffer(u8* buffer, int request_length)
   case NextAction::WaitTransferTime:
   {
     const int elapsed_time =
-        static_cast<int>(m_system.GetCoreTiming().GetTicks() - m_timestamp_sent);
+        static_cast<int>(ct_ticks(&m_system.GetCoreTiming()) - m_timestamp_sent);
     // Tell SI to ask again after TransferInterval() cycles
     if (SIDevice_GetGBATransferTime(&m_system.GetSystemTimers(), m_last_cmd) > elapsed_time)
       return 0;

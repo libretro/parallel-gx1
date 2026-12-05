@@ -155,10 +155,10 @@ int Interpreter::SingleStepInner()
 void Interpreter::SingleStep()
 {
   auto& core_timing = m_system.GetCoreTiming();
-  auto& core_timing_globals = core_timing.GetGlobals();
+  auto& core_timing_globals = core_timing.globals;
 
   // Declare start of new slice
-  core_timing.Advance();
+  ct_advance(&core_timing);
 
   SingleStepInner();
 
@@ -183,7 +183,7 @@ void Interpreter::Run()
     // CoreTiming Advance() ends the previous slice and declares the start of the next
     // one so it must always be called at the start. At boot, we are in slice -1 and must
     // advance into slice 0 to get a correct slice length before executing any cycles.
-    core_timing.Advance();
+    ct_advance(&core_timing);
 
     while (m_ppc_state.downcount > 0)
     {

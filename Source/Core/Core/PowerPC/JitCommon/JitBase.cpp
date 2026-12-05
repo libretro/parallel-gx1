@@ -324,7 +324,7 @@ bool JitBase::HandleStackFault()
   // to reset the guard page.
   // Yeah, it's kind of gross.
   GetBlockCache()->InvalidateICache(0, 0xffffffff, true);
-  m_system.GetCoreTiming().ForceExceptionCheck(0);
+  ct_force_exception_check(&m_system.GetCoreTiming(), 0);
   m_cleanup_after_stackfault = true;
 
   return true;

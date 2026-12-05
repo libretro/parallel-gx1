@@ -9,10 +9,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 
 namespace SystemTimers
 {
@@ -74,15 +71,15 @@ typedef struct system_timers
   /* custom RTC */
   s64 localtime_rtc_offset;
 
-  CoreTiming::EventType* event_type_decrementer;
+  ct_event_type_t* event_type_decrementer;
   /* the VI event, which VideoInterface moves to the next half-line with work */
-  CoreTiming::EventType* event_type_vi;
-  CoreTiming::EventType* event_type_audio_dma;
-  CoreTiming::EventType* event_type_dsp;
-  CoreTiming::EventType* event_type_ipc_hle;
-  CoreTiming::EventType* event_type_gpu_sleeper;
+  ct_event_type_t* event_type_vi;
+  ct_event_type_t* event_type_audio_dma;
+  ct_event_type_t* event_type_dsp;
+  ct_event_type_t* event_type_ipc_hle;
+  ct_event_type_t* event_type_gpu_sleeper;
   /* the patch engine's: every field */
-  CoreTiming::EventType* event_type_patch_engine;
+  ct_event_type_t* event_type_patch_engine;
 } system_timers_t;
 
 /* Made with the system */

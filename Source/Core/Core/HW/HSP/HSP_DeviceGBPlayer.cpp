@@ -108,7 +108,7 @@ private:
   } m_av_stream{};
 
   // A 4096 Hz event.
-  CoreTiming::EventType* m_update_event = nullptr;
+  ct_event_type_t* m_update_event = nullptr;
 
   void HandleUpdateEvent(s64 cycles_late);
   static void UpdateEvent(Core::System& system, u64 userdata, s64 cycles_late);
@@ -167,7 +167,7 @@ GBPlayerBackend::GBPlayerBackend(Core::System& system, CHSPDevice_GBPlayer* gbpl
   auto& core_timing = m_system.GetCoreTiming();
 
   s_player = this;
-  m_update_event = core_timing.RegisterEvent("GBPmGBAUpdate", UpdateEvent);
+  m_update_event = ct_register_event(&core_timing, "GBPmGBAUpdate", UpdateEvent);
 
   m_av_stream.player = this;
 
@@ -190,7 +190,7 @@ void GBPlayerBackend::Reset()
 {
   Stop();
 
-  m_gba_core.Start(m_system.GetCoreTiming().GetTicks());
+  m_gba_core.Start(ct_ticks(&m_system.GetCoreTiming()));
 
   // Potentially BIOS or ROM could not be loaded.
   if (!m_gba_core.IsStarted())
@@ -222,7 +222,7 @@ void GBPlayerBackend::Stop()
 
   auto& core_timing = m_system.GetCoreTiming();
 
-  core_timing.RemoveEvent(m_update_event);
+  ct_remove_event(&core_timing, m_update_event);
 
   m_audio_buffer_read_pos = 0;
   m_audio_buffer_write_pos = 0;
@@ -401,7 +401,7 @@ void GBPlayerBackend::UpdateVideoAndScheduleNextUpdate(s64 cycles_late)
   const s64 ticks_per_second = st_ticks_per_second(&m_system.GetSystemTimers());
 
   auto& core_timing = m_system.GetCoreTiming();
-  const s64 ticks = core_timing.GetTicks();
+  const s64 ticks = ct_ticks(&core_timing);
 
   // mGBA signaled that it has a new frame.
   if (m_current_scanline_index == 0)
@@ -442,7 +442,7 @@ void GBPlayerBackend::UpdateVideoAndScheduleNextUpdate(s64 cycles_late)
 
   // Run mGBA and schedule the next followup.
   m_gba_core.SyncJoybus(ticks + rel_ticks, m_keys);
-  core_timing.ScheduleEvent(rel_ticks - cycles_late, m_update_event);
+  ct_schedule_event(&core_timing, rel_ticks - cycles_late, m_update_event, 0, CT_FROM_CPU);
 }
 
 u8 GBPlayerBackend::ReadSIOControl()

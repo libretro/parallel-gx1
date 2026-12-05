@@ -272,7 +272,7 @@ u16 DSPHLE::DSP_ReadControlRegister()
     if (st_fake_time_base(&m_system.GetSystemTimers()) >= m_control_reg_init_code_clear_time)
       m_dsp_control.DSPInitCode = 0;
     else
-      m_system.GetCoreTiming().ForceExceptionCheck(50);  // Keep checking
+      ct_force_exception_check(&m_system.GetCoreTiming(), 50);  // Keep checking
   }
   return m_dsp_control.Hex;
 }

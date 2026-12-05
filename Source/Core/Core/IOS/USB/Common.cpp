@@ -51,14 +51,14 @@ void TransferCommand::FillBuffer(const u8* src, const size_t size) const
 
 void TransferCommand::OnTransferComplete(s32 return_value) const
 {
-  m_ios.EnqueueIPCReply(ios_request, return_value, 0, CoreTiming::FromThread::NON_CPU);
+  m_ios.EnqueueIPCReply(ios_request, return_value, 0, CT_FROM_NON_CPU);
 }
 
 void TransferCommand::ScheduleTransferCompletion(s32 return_value, u32 expected_time_us) const
 {
   auto ticks = st_ticks_per_second(&m_ios.GetSystem().GetSystemTimers());
   s64 cycles_in_future = static_cast<s64>((static_cast<u64>(ticks) * expected_time_us) / 1'000'000);
-  m_ios.EnqueueIPCReply(ios_request, return_value, cycles_in_future, CoreTiming::FromThread::ANY);
+  m_ios.EnqueueIPCReply(ios_request, return_value, cycles_in_future, CT_FROM_ANY);
 }
 
 void IsoMessage::SetPacketReturnValue(const size_t packet_num, const u16 return_value) const

@@ -22,332 +22,310 @@
 #include "VideoCommon/VideoConfig.h"
 #include "VideoCommon/VideoEvents.h"
 
-namespace CoreTiming
-{
-static constexpr int MAX_SLICE_LENGTH = 20000;
+#define MAX_SLICE_LENGTH 20000
 
-static void EmptyTimedCallback(Core::System& system, u64 userdata, s64 cyclesLate)
+static void ct_empty_callback(Core::System& system, u64 userdata, s64 cycles_late)
 {
 }
 
 /* the queued events the timing starts with room for: the hardware's, a few each */
 #define CORE_TIMING_FIRST_EVENTS 64
 
-CoreTimingManager::CoreTimingManager(Core::System& system) : m_system(system)
+void ct_construct(core_timing_t* ct, Core::System* system)
 {
-  mpsc_stack_init(&m_ts_queue);
+  memset(&ct->globals, 0, sizeof(ct->globals));
+  ct->system = system;
+  ct->downcount = NULL;
+  ct->num_event_types = 0;
+  ct->event_queue = NULL;
+  ct->num_events = 0;
+  ct->event_capacity = 0;
+  ct->event_fifo_id = 0;
+  mpsc_stack_init(&ct->ts_queue);
+  ct->ts_pool = NULL;
+  ct->last_oc_factor = 0.0f;
+  ct->idled_cycles = 0;
+  ct->fake_dec_start_value = 0;
+  ct->fake_dec_start_ticks = 0;
+  ct->is_global_timer_sane = false;
+  ct->dispatch_time = 0;
+  ct->ev_lost = NULL;
+  ct->config_oc_factor = 1.0f;
+  ct->config_oc_inv_factor = 1.0f;
+  ct->config_sync_on_skip_idle = false;
 }
 
-/* Earlier: sooner, or as soon and queued first. */
-static bool EventBefore(const Event& a, const Event& b)
+void ct_attach(core_timing_t* ct, int* downcount)
 {
-  return a.time < b.time || (a.time == b.time && a.fifo_order < b.fifo_order);
+  ct->downcount = downcount;
 }
 
-bool CoreTimingManager::ReserveEvents(u32 count)
+void ct_destroy(core_timing_t* ct)
 {
-  u32 capacity;
-  Event* grown;
-  if (count <= m_event_capacity)
-    return true;
-  capacity = m_event_capacity ? m_event_capacity : CORE_TIMING_FIRST_EVENTS;
-  while (capacity < count)
-    capacity *= 2;
-  grown = static_cast<Event*>(realloc(m_event_queue, capacity * sizeof(Event)));
-  if (!grown)
-    return false;
-  m_event_queue = grown;
-  m_event_capacity = capacity;
-  return true;
-}
-
-/* Up from the end to where it is no earlier than its parent. */
-void CoreTimingManager::PushEvent(const Event& ev)
-{
-  u32 i;
-  if (!ReserveEvents(m_num_events + 1))
-  {
-    ERROR_LOG(POWERPC, "Lost a \"%s\" event: out of memory", ev.type->name);
-    return;
-  }
-  i = m_num_events++;
-  while (i > 0)
-  {
-    const u32 parent = (i - 1) / 2;
-    if (!EventBefore(ev, m_event_queue[parent]))
-      break;
-    m_event_queue[i] = m_event_queue[parent];
-    i = parent;
-  }
-  m_event_queue[i] = ev;
-}
-
-/* The earliest out: the last goes down from the top. */
-void CoreTimingManager::PopEvent()
-{
-  Event last;
-  u32 i = 0;
-  if (--m_num_events == 0)
-    return;
-  last = m_event_queue[m_num_events];
-  for (;;)
-  {
-    u32 child = 2 * i + 1;
-    if (child >= m_num_events)
-      break;
-    if (child + 1 < m_num_events && EventBefore(m_event_queue[child + 1], m_event_queue[child]))
-      child++;
-    if (!EventBefore(m_event_queue[child], last))
-      break;
-    m_event_queue[i] = m_event_queue[child];
-    i = child;
-  }
-  m_event_queue[i] = last;
-}
-
-/* The heap order, from any: each parent down from the last. */
-void CoreTimingManager::MakeHeap()
-{
-  u32 start = m_num_events / 2;
-  while (start-- > 0)
-  {
-    const Event ev = m_event_queue[start];
-    u32 i = start;
-    for (;;)
-    {
-      u32 child = 2 * i + 1;
-      if (child >= m_num_events)
-        break;
-      if (child + 1 < m_num_events && EventBefore(m_event_queue[child + 1], m_event_queue[child]))
-        child++;
-      if (!EventBefore(m_event_queue[child], ev))
-        break;
-      m_event_queue[i] = m_event_queue[child];
-      i = child;
-    }
-    m_event_queue[i] = ev;
-  }
-}
-
-EventType* CoreTimingManager::FindEventType(const char* name)
-{
-  u32 i;
-  for (i = 0; i < m_num_event_types; i++)
-  {
-    if (strcmp(m_event_types[i].name, name) == 0)
-      return &m_event_types[i];
-  }
-  return nullptr;
-}
-
-// Changing the CPU speed in Dolphin isn't actually done by changing the physical clock rate,
-// but by changing the amount of work done in a particular amount of time. This tends to be more
-// compatible because it stops the games from actually knowing directly that the clock rate has
-// changed, and ensures that anything based on waiting a specific number of cycles still works.
-//
-// Technically it might be more accurate to call this changing the IPC instead of the CPU speed,
-// but the effect is largely the same.
-int CoreTimingManager::DowncountToCycles(int downcount) const
-{
-  return static_cast<int>(downcount * m_globals.last_OC_factor_inverted);
-}
-
-int CoreTimingManager::CyclesToDowncount(int cycles) const
-{
-  return static_cast<int>(cycles * m_last_oc_factor);
-}
-
-EventType* CoreTimingManager::RegisterEvent(const char* name, TimedCallback callback)
-{
-  EventType* event_type;
-  // we want event type names to remain unique so that we can use them for serialization.
-  ASSERT_MSG(POWERPC, !FindEventType(name),
-             "CoreTiming Event \"%s\" is already registered. Events should only be registered "
-             "during Init to avoid breaking save states.",
-             name);
-  ASSERT_MSG(POWERPC, strlen(name) < CORE_TIMING_NAME_SIZE,
-             "CoreTiming Event \"%s\": name too long", name);
-  ASSERT_MSG(POWERPC, m_num_event_types < MAX_EVENT_TYPES, "Too many CoreTiming Events");
-  if (m_num_event_types == MAX_EVENT_TYPES)
-    return m_ev_lost;
-  event_type = &m_event_types[m_num_event_types++];
-  event_type->callback = callback;
-  strncpy(event_type->name, name, CORE_TIMING_NAME_SIZE - 1);
-  event_type->name[CORE_TIMING_NAME_SIZE - 1] = '\0';
-  return event_type;
-}
-
-void CoreTimingManager::UnregisterAllEvents()
-{
-  ASSERT_MSG(POWERPC, m_num_events == 0, "Cannot unregister events with events pending");
-  m_num_event_types = 0;
-}
-
-void CoreTimingManager::Init()
-{
-  m_system.GetPPCState().downcount = CyclesToDowncount(MAX_SLICE_LENGTH);
-  m_globals.slice_length = MAX_SLICE_LENGTH;
-  m_globals.global_timer = 0;
-  m_idled_cycles = 0;
-
-  // The time between CoreTiming being initialized and the first call to Advance() is considered
-  // the slice boundary between slice -1 and slice 0. Dispatcher loops must call Advance() before
-  // executing the first PPC cycle of each slice to prepare the slice length and downcount for
-  // that slice.
-  m_is_global_timer_sane = true;
-
-  m_event_fifo_id = 0;
-  m_num_events = 0;
-  ReserveEvents(CORE_TIMING_FIRST_EVENTS);
-  if (!m_ts_pool)
-    m_ts_pool = object_pool_create(sizeof(ThreadSafeEvent), 64);
-  m_ev_lost = RegisterEvent("_lost_event", &EmptyTimedCallback);
-
-  m_registered_config_callback_id = CPUThreadConfigCallback::AddConfigChangedCallback(
-      [](void* user) { static_cast<CoreTimingManager*>(user)->RefreshConfig(); }, this);
-  RefreshConfig();
-
-  m_last_oc_factor = m_config_oc_factor;
-  m_globals.last_OC_factor_inverted = m_config_oc_inv_factor;
-}
-
-CoreTimingManager::~CoreTimingManager()
-{
-  mpsc_stack_node_t* node = mpsc_stack_drain(&m_ts_queue);
+  mpsc_stack_node_t* node = mpsc_stack_drain(&ct->ts_queue);
   while (node)
   {
     mpsc_stack_node_t* const next = node->next;
     object_pool_free(node);
     node = next;
   }
-  object_pool_destroy(m_ts_pool);
-  free(m_event_queue);
+  object_pool_destroy(ct->ts_pool);
+  free(ct->event_queue);
 }
 
-void CoreTimingManager::Shutdown()
+/* Earlier: sooner, or as soon and queued first. */
+static bool ct_event_before(const ct_event_t* a, const ct_event_t* b)
 {
-  MoveEvents();
-  ClearPendingEvents();
-  UnregisterAllEvents();
-  CPUThreadConfigCallback::RemoveConfigChangedCallback(m_registered_config_callback_id);
+  return a->time < b->time || (a->time == b->time && a->fifo_order < b->fifo_order);
 }
 
-void CoreTimingManager::RefreshConfig()
+static bool ct_reserve_events(core_timing_t* ct, u32 count)
 {
-  m_config_oc_factor =
+  u32 capacity;
+  ct_event_t* grown;
+  if (count <= ct->event_capacity)
+    return true;
+  capacity = ct->event_capacity ? ct->event_capacity : CORE_TIMING_FIRST_EVENTS;
+  while (capacity < count)
+    capacity *= 2;
+  grown = (ct_event_t*)realloc(ct->event_queue, capacity * sizeof(ct_event_t));
+  if (!grown)
+    return false;
+  ct->event_queue = grown;
+  ct->event_capacity = capacity;
+  return true;
+}
+
+/* Up from the end to where it is no earlier than its parent. */
+static void ct_push_event(core_timing_t* ct, const ct_event_t* ev)
+{
+  ct_event_t* queue;
+  u32 i;
+  if (!ct_reserve_events(ct, ct->num_events + 1))
+  {
+    ERROR_LOG(POWERPC, "Lost a \"%s\" event: out of memory", ev->type->name);
+    return;
+  }
+  queue = ct->event_queue;
+  i = ct->num_events++;
+  while (i > 0)
+  {
+    const u32 parent = (i - 1) / 2;
+    if (!ct_event_before(ev, &queue[parent]))
+      break;
+    queue[i] = queue[parent];
+    i = parent;
+  }
+  queue[i] = *ev;
+}
+
+/* From @i down, @ev to where no child is earlier */
+static void ct_sift_down(ct_event_t* queue, u32 count, u32 i, const ct_event_t* ev)
+{
+  for (;;)
+  {
+    u32 child = 2 * i + 1;
+    if (child >= count)
+      break;
+    if (child + 1 < count && ct_event_before(&queue[child + 1], &queue[child]))
+      child++;
+    if (!ct_event_before(&queue[child], ev))
+      break;
+    queue[i] = queue[child];
+    i = child;
+  }
+  queue[i] = *ev;
+}
+
+/* The earliest out: the last goes down from the top. */
+static void ct_pop_event(core_timing_t* ct)
+{
+  ct_event_t last;
+  if (--ct->num_events == 0)
+    return;
+  last = ct->event_queue[ct->num_events];
+  ct_sift_down(ct->event_queue, ct->num_events, 0, &last);
+}
+
+/* The heap order, from any: each parent down from the last. */
+static void ct_make_heap(core_timing_t* ct)
+{
+  u32 start = ct->num_events / 2;
+  while (start-- > 0)
+  {
+    const ct_event_t ev = ct->event_queue[start];
+    ct_sift_down(ct->event_queue, ct->num_events, start, &ev);
+  }
+}
+
+static ct_event_type_t* ct_find_event_type(core_timing_t* ct, const char* name)
+{
+  u32 i;
+  for (i = 0; i < ct->num_event_types; i++)
+  {
+    if (strcmp(ct->event_types[i].name, name) == 0)
+      return &ct->event_types[i];
+  }
+  return NULL;
+}
+
+static int ct_downcount_to_cycles(const core_timing_t* ct, int downcount)
+{
+  return (int)(downcount * ct->globals.last_OC_factor_inverted);
+}
+
+static int ct_cycles_to_downcount(const core_timing_t* ct, int cycles)
+{
+  return (int)(cycles * ct->last_oc_factor);
+}
+
+ct_event_type_t* ct_register_event(core_timing_t* ct, const char* name, ct_callback_t callback)
+{
+  ct_event_type_t* event_type;
+  ASSERT_MSG(POWERPC, !ct_find_event_type(ct, name),
+             "CoreTiming Event \"%s\" is already registered. Events should only be registered "
+             "during Init to avoid breaking save states.",
+             name);
+  ASSERT_MSG(POWERPC, strlen(name) < CORE_TIMING_NAME_SIZE,
+             "CoreTiming Event \"%s\": name too long", name);
+  ASSERT_MSG(POWERPC, ct->num_event_types < CORE_TIMING_MAX_EVENT_TYPES,
+             "Too many CoreTiming Events");
+  if (ct->num_event_types == CORE_TIMING_MAX_EVENT_TYPES)
+    return ct->ev_lost;
+  event_type = &ct->event_types[ct->num_event_types++];
+  event_type->callback = callback;
+  strncpy(event_type->name, name, CORE_TIMING_NAME_SIZE - 1);
+  event_type->name[CORE_TIMING_NAME_SIZE - 1] = '\0';
+  return event_type;
+}
+
+static void ct_refresh_config(core_timing_t* ct)
+{
+  ct->config_oc_factor =
       (Config::Get(Config::MAIN_OVERCLOCK_ENABLE) ? Config::Get(Config::MAIN_OVERCLOCK) : 1.0f) *
       (Config::Get(Config::MAIN_VI_OVERCLOCK_ENABLE) ? Config::Get(Config::MAIN_VI_OVERCLOCK) :
                                                        1.0f);
-  m_config_oc_inv_factor = 1.0f / m_config_oc_factor;
-  m_config_sync_on_skip_idle = Config::Get(Config::MAIN_SYNC_ON_SKIP_IDLE);
+  ct->config_oc_inv_factor = 1.0f / ct->config_oc_factor;
+  ct->config_sync_on_skip_idle = Config::Get(Config::MAIN_SYNC_ON_SKIP_IDLE);
 }
 
-void CoreTimingManager::DoState(PointerWrap& p)
+static void ct_config_changed(void* user)
 {
-  p.Do(m_globals.slice_length);
-  p.Do(m_globals.global_timer);
-  p.Do(m_idled_cycles);
-  p.Do(m_fake_dec_start_value);
-  p.Do(m_fake_dec_start_ticks);
-  p.Do(m_globals.fake_TB_start_value);
-  p.Do(m_globals.fake_TB_start_ticks);
-  p.Do(m_last_oc_factor);
-  m_globals.last_OC_factor_inverted = 1.0f / m_last_oc_factor;
-  p.Do(m_event_fifo_id);
+  ct_refresh_config((core_timing_t*)user);
+}
+
+void ct_init(core_timing_t* ct)
+{
+  *ct->downcount = ct_cycles_to_downcount(ct, MAX_SLICE_LENGTH);
+  ct->globals.slice_length = MAX_SLICE_LENGTH;
+  ct->globals.global_timer = 0;
+  ct->idled_cycles = 0;
+
+  ct->is_global_timer_sane = true;
+
+  ct->event_fifo_id = 0;
+  ct->num_events = 0;
+  ct_reserve_events(ct, CORE_TIMING_FIRST_EVENTS);
+  if (!ct->ts_pool)
+    ct->ts_pool = object_pool_create(sizeof(ct_thread_safe_event_t), 64);
+  ct->ev_lost = ct_register_event(ct, "_lost_event", ct_empty_callback);
+
+  ct->registered_config_callback_id =
+      CPUThreadConfigCallback::AddConfigChangedCallback(ct_config_changed, ct);
+  ct_refresh_config(ct);
+
+  ct->last_oc_factor = ct->config_oc_factor;
+  ct->globals.last_OC_factor_inverted = ct->config_oc_inv_factor;
+}
+
+void ct_shutdown(core_timing_t* ct)
+{
+  ct_move_events(ct);
+  /* the pending events cleared, then the types */
+  ct->num_events = 0;
+  ct->num_event_types = 0;
+  CPUThreadConfigCallback::RemoveConfigChangedCallback(ct->registered_config_callback_id);
+}
+
+void ct_do_state(core_timing_t* ct, PointerWrap& p)
+{
+  u32 count;
+  u32 i;
+
+  p.Do(ct->globals.slice_length);
+  p.Do(ct->globals.global_timer);
+  p.Do(ct->idled_cycles);
+  p.Do(ct->fake_dec_start_value);
+  p.Do(ct->fake_dec_start_ticks);
+  p.Do(ct->globals.fake_TB_start_value);
+  p.Do(ct->globals.fake_TB_start_ticks);
+  p.Do(ct->last_oc_factor);
+  ct->globals.last_OC_factor_inverted = 1.0f / ct->last_oc_factor;
+  p.Do(ct->event_fifo_id);
 
   p.DoMarker("CoreTimingData");
 
-  MoveEvents();
-  // a count, then each event: its time, order, userdata and its type's name (a count and the
-  // characters), as the events are not registered the same way every time
-  u32 count = m_num_events;
+  ct_move_events(ct);
+  count = ct->num_events;
   p.Do(count);
-  if (p.IsReadMode() && !ReserveEvents(count))
+  if (p.IsReadMode() && !ct_reserve_events(ct, count))
   {
     p.SetMeasureMode();
     return;
   }
-  m_num_events = count;
-  for (u32 i = 0; i < count; i++)
+  ct->num_events = count;
+  for (i = 0; i < count; i++)
   {
-    Event& ev = m_event_queue[i];
+    ct_event_t* const ev = &ct->event_queue[i];
     char name[CORE_TIMING_NAME_SIZE];
-    u32 name_len = p.IsReadMode() ? 0 : static_cast<u32>(strlen(ev.type->name));
-    p.Do(ev.time);
-    p.Do(ev.fifo_order);
-    // this is why we can't have (nice things) pointers as userdata
-    p.Do(ev.userdata);
+    u32 name_len = p.IsReadMode() ? 0 : (u32)strlen(ev->type->name);
+    p.Do(ev->time);
+    p.Do(ev->fifo_order);
+    p.Do(ev->userdata);
     p.Do(name_len);
     if (!p.IsReadMode())
     {
-      p.DoArray(ev.type->name, name_len);
+      p.DoArray(ev->type->name, name_len);
       continue;
     }
     if (name_len >= CORE_TIMING_NAME_SIZE)
     {
-      // no registered name is as long: skip it
-      static_cast<void>(p.DoExternal(name_len));
-      ev.type = m_ev_lost;
+      (void)p.DoExternal(name_len);
+      ev->type = ct->ev_lost;
       WARN_LOG(POWERPC, "Lost event from savestate: its type's name is too long");
       continue;
     }
     p.DoArray(name, name_len);
     name[name_len] = '\0';
-    ev.type = FindEventType(name);
-    if (!ev.type)
+    ev->type = ct_find_event_type(ct, name);
+    if (!ev->type)
     {
       WARN_LOG(POWERPC,
                "Lost event from savestate because its type, \"%s\", has not been registered.",
                name);
-      ev.type = m_ev_lost;
+      ev->type = ct->ev_lost;
     }
   }
   p.DoMarker("CoreTimingEvents");
 
   if (p.IsReadMode())
-  {
-    // When loading from a save state, we must assume the Event order is random and meaningless:
-    // the layout of the heap is the saver's.
-    MakeHeap();
-  }
+    ct_make_heap(ct);
 }
 
-// This should only be called from the CPU thread. If you are calling
-// it from any other thread, you are doing something evil
-u64 CoreTimingManager::GetTicks() const
+void ct_schedule_event(core_timing_t* ct, s64 cycles_into_future, ct_event_type_t* event_type,
+                       u64 userdata, ct_from_t from)
 {
-  u64 ticks = static_cast<u64>(m_globals.global_timer);
-  if (!m_is_global_timer_sane)
-  {
-    int downcount = DowncountToCycles(m_system.GetPPCState().downcount);
-    ticks += m_globals.slice_length - downcount;
-  }
-  return ticks;
-}
+  bool from_cpu_thread;
 
-u64 CoreTimingManager::GetProcessedTicks() const
-{
-  return m_is_global_timer_sane ? m_dispatch_time : static_cast<u64>(m_globals.global_timer);
-}
-
-void CoreTimingManager::ClearPendingEvents()
-{
-  m_num_events = 0;
-}
-
-void CoreTimingManager::ScheduleEvent(s64 cycles_into_future, EventType* event_type, u64 userdata,
-                                      FromThread from)
-{
   ASSERT_MSG(POWERPC, event_type, "Event type is nullptr, will crash now.");
 
-  bool from_cpu_thread;
-  if (from == FromThread::ANY)
+  if (from == CT_FROM_ANY)
   {
     from_cpu_thread = Core::IsCPUThread();
   }
   else
   {
-    from_cpu_thread = from == FromThread::CPU;
+    from_cpu_thread = from == CT_FROM_CPU;
     ASSERT_MSG(POWERPC, from_cpu_thread == Core::IsCPUThread(),
                "A \"%s\" event was scheduled from the wrong thread (%s)", event_type->name,
                from_cpu_thread ? "CPU" : "non-CPU");
@@ -355,224 +333,162 @@ void CoreTimingManager::ScheduleEvent(s64 cycles_into_future, EventType* event_t
 
   if (from_cpu_thread)
   {
-    s64 timeout = GetTicks() + cycles_into_future;
+    ct_event_t ev;
+    ev.time = ct_ticks(ct) + cycles_into_future;
+    ev.fifo_order = ct->event_fifo_id++;
+    ev.userdata = userdata;
+    ev.type = event_type;
 
-    // If this event needs to be scheduled before the next advance(), force one early
-    if (!m_is_global_timer_sane)
-      ForceExceptionCheck(cycles_into_future);
+    if (!ct->is_global_timer_sane)
+      ct_force_exception_check(ct, cycles_into_future);
 
-    const Event ev = {timeout, m_event_fifo_id++, userdata, event_type};
-    PushEvent(ev);
+    ct_push_event(ct, &ev);
   }
   else
   {
-    ThreadSafeEvent* const node =
-        static_cast<ThreadSafeEvent*>(object_pool_alloc(m_ts_pool, sizeof(ThreadSafeEvent)));
+    ct_thread_safe_event_t* const node =
+        (ct_thread_safe_event_t*)object_pool_alloc(ct->ts_pool, sizeof(ct_thread_safe_event_t));
     if (!node)
     {
       ERROR_LOG(POWERPC, "Lost a \"%s\" event: out of memory", event_type->name);
       return;
     }
-    node->link.next = nullptr;
+    node->link.next = NULL;
     node->event.time = cycles_into_future;
     node->event.fifo_order = 0;
     node->event.userdata = userdata;
     node->event.type = event_type;
-    mpsc_stack_push(&m_ts_queue, &node->link);
+    mpsc_stack_push(&ct->ts_queue, &node->link);
   }
 }
 
-void CoreTimingManager::RemoveEvent(EventType* event_type)
+void ct_remove_event(core_timing_t* ct, ct_event_type_t* event_type)
 {
   u32 i, kept = 0;
-  for (i = 0; i < m_num_events; i++)
+  for (i = 0; i < ct->num_events; i++)
   {
-    if (m_event_queue[i].type != event_type)
-      m_event_queue[kept++] = m_event_queue[i];
+    if (ct->event_queue[i].type != event_type)
+      ct->event_queue[kept++] = ct->event_queue[i];
   }
 
-  // Removing random items breaks the invariant so we have to re-establish it.
-  if (kept != m_num_events)
+  if (kept != ct->num_events)
   {
-    m_num_events = kept;
-    MakeHeap();
+    ct->num_events = kept;
+    ct_make_heap(ct);
   }
 }
 
-void CoreTimingManager::RemoveAllEvents(EventType* event_type)
+void ct_remove_all_events(core_timing_t* ct, ct_event_type_t* event_type)
 {
-  MoveEvents();
-  RemoveEvent(event_type);
+  ct_move_events(ct);
+  ct_remove_event(ct, event_type);
 }
 
-void CoreTimingManager::ForceExceptionCheck(s64 cycles)
+void ct_force_exception_check(core_timing_t* ct, s64 cycles)
 {
   if (cycles < 0)
     cycles = 0;
-  auto& ppc_state = m_system.GetPPCState();
-  if (DowncountToCycles(ppc_state.downcount) > cycles)
+  if (ct_downcount_to_cycles(ct, *ct->downcount) > cycles)
   {
-    // downcount is always (much) smaller than MAX_INT so we can safely cast cycles to an int here.
-    // Account for cycles already executed by adjusting the m_globals.slice_length
-    m_globals.slice_length -= DowncountToCycles(ppc_state.downcount) - static_cast<int>(cycles);
-    ppc_state.downcount = CyclesToDowncount(static_cast<int>(cycles));
+    ct->globals.slice_length -= ct_downcount_to_cycles(ct, *ct->downcount) - (int)cycles;
+    *ct->downcount = ct_cycles_to_downcount(ct, (int)cycles);
   }
 }
 
-void CoreTimingManager::MoveEvents()
+void ct_move_events(core_timing_t* ct)
 {
-  if (mpsc_stack_empty(&m_ts_queue))
+  mpsc_stack_node_t* node;
+
+  if (mpsc_stack_empty(&ct->ts_queue))
     return;
 
-  // Oldest first, so events keep the order they were scheduled in.
-  mpsc_stack_node_t* node = mpsc_stack_reverse(mpsc_stack_drain(&m_ts_queue));
+  node = mpsc_stack_reverse(mpsc_stack_drain(&ct->ts_queue));
   while (node)
   {
-    ThreadSafeEvent* const ts_event = reinterpret_cast<ThreadSafeEvent*>(node);
-    Event ev = ts_event->event;
+    ct_thread_safe_event_t* const ts_event = (ct_thread_safe_event_t*)node;
+    ct_event_t ev = ts_event->event;
     node = node->next;
     object_pool_free(ts_event);
 
-    ev.fifo_order = m_event_fifo_id++;
-    ev.time += m_globals.global_timer;
-    PushEvent(ev);
+    ev.fifo_order = ct->event_fifo_id++;
+    ev.time += ct->globals.global_timer;
+    ct_push_event(ct, &ev);
   }
 }
 
-void CoreTimingManager::Advance()
+void ct_advance(core_timing_t* ct)
 {
+  Core::System& system = *ct->system;
+  PowerPC::PowerPCManager& power_pc = system.GetPowerPC();
+  int cycles_executed;
+
   CPUThreadConfigCallback::CheckForConfigChanges();
 
   /* what went into the FIFO a block at a time without the GPU being told */
-  fifo_signal_burst(&m_system.GetFifo());
+  fifo_signal_burst(&system.GetFifo());
 
-  MoveEvents();
+  ct_move_events(ct);
 
-  auto& power_pc = m_system.GetPowerPC();
-  auto& ppc_state = power_pc.GetPPCState();
+  cycles_executed = ct->globals.slice_length - ct_downcount_to_cycles(ct, *ct->downcount);
+  ct->globals.global_timer += cycles_executed;
+  ct->last_oc_factor = ct->config_oc_factor;
+  ct->globals.last_OC_factor_inverted = ct->config_oc_inv_factor;
+  ct->globals.slice_length = MAX_SLICE_LENGTH;
 
-  int cyclesExecuted = m_globals.slice_length - DowncountToCycles(ppc_state.downcount);
-  m_globals.global_timer += cyclesExecuted;
-  m_last_oc_factor = m_config_oc_factor;
-  m_globals.last_OC_factor_inverted = m_config_oc_inv_factor;
-  m_globals.slice_length = MAX_SLICE_LENGTH;
+  ct->is_global_timer_sane = true;
 
-  m_is_global_timer_sane = true;
-
-  while (m_num_events && m_event_queue[0].time <= m_globals.global_timer)
+  while (ct->num_events && ct->event_queue[0].time <= ct->globals.global_timer)
   {
-    const Event evt = m_event_queue[0];
-    PopEvent();
-    m_dispatch_time = static_cast<u64>(evt.time);
-    evt.type->callback(m_system, evt.userdata, m_globals.global_timer - evt.time);
+    const ct_event_t evt = ct->event_queue[0];
+    ct_pop_event(ct);
+    ct->dispatch_time = (u64)evt.time;
+    evt.type->callback(system, evt.userdata, ct->globals.global_timer - evt.time);
   }
 
-  m_is_global_timer_sane = false;
+  ct->is_global_timer_sane = false;
 
-  // Still events left (scheduled in the future)
-  if (m_num_events)
+  if (ct->num_events)
   {
-    const s64 until = m_event_queue[0].time - m_globals.global_timer;
-    m_globals.slice_length = static_cast<int>(until < MAX_SLICE_LENGTH ? until : MAX_SLICE_LENGTH);
+    const s64 until = ct->event_queue[0].time - ct->globals.global_timer;
+    ct->globals.slice_length = (int)(until < MAX_SLICE_LENGTH ? until : MAX_SLICE_LENGTH);
   }
 
-  ppc_state.downcount = CyclesToDowncount(m_globals.slice_length);
+  *ct->downcount = ct_cycles_to_downcount(ct, ct->globals.slice_length);
 
-  // Check for any external exceptions.
-  // It's important to do this after processing events otherwise any exceptions will be delayed
-  // until the next slice:
-  //        Pokemon Box refuses to boot if the first exception from the audio DMA is received late
   power_pc.CheckExternalExceptions();
 }
 
-float CoreTimingManager::GetOverclock() const
+void ct_adjust_event_queue_times(core_timing_t* ct, u32 new_ppc_clock, u32 old_ppc_clock)
 {
-  return m_config_oc_factor;
-}
-
-bool CoreTimingManager::UseSyncOnSkipIdle() const
-{
-  return m_config_sync_on_skip_idle;
-}
-
-// Should only be called from the CPU thread after the PPC clock has changed
-void CoreTimingManager::AdjustEventQueueTimes(u32 new_ppc_clock, u32 old_ppc_clock)
-{
-  const s64 ticks = m_globals.global_timer;
-
+  const s64 ticks = ct->globals.global_timer;
   u32 i;
-  for (i = 0; i < m_num_events; i++)
+  for (i = 0; i < ct->num_events; i++)
   {
-    Event& ev = m_event_queue[i];
-    const s64 ev_ticks = (ev.time - ticks) * new_ppc_clock / old_ppc_clock;
-    ev.time = ticks + ev_ticks;
+    ct_event_t* const ev = &ct->event_queue[i];
+    const s64 ev_ticks = (ev->time - ticks) * new_ppc_clock / old_ppc_clock;
+    ev->time = ticks + ev_ticks;
   }
 }
 
-void CoreTimingManager::Idle()
+void ct_idle(core_timing_t* ct)
 {
-  if (m_config_sync_on_skip_idle)
-  {
-    // When the FIFO is processing data we must not advance because in this way
-    // the VI will be desynchronized. So, We are waiting until the FIFO finish and
-    // while we process only the events required by the FIFO.
-    fifo_flush_gpu(&m_system.GetFifo());
-  }
+  Core::System& system = *ct->system;
+  PowerPC::PowerPCState& ppc_state = system.GetPPCState();
 
-  auto& ppc_state = m_system.GetPPCState();
+  if (ct->config_sync_on_skip_idle)
+    fifo_flush_gpu(&system.GetFifo());
+
   PowerPC::UpdatePerformanceMonitor(ppc_state.downcount, 0, 0, ppc_state);
-  m_idled_cycles += DowncountToCycles(ppc_state.downcount);
+  ct->idled_cycles += ct_downcount_to_cycles(ct, ppc_state.downcount);
   ppc_state.downcount = 0;
 }
 
-u32 CoreTimingManager::GetFakeDecStartValue() const
+void ct_global_advance(void)
 {
-  return m_fake_dec_start_value;
+  ct_advance(&Core::System::GetInstance().GetCoreTiming());
 }
 
-void CoreTimingManager::SetFakeDecStartValue(u32 val)
+void ct_global_idle(void)
 {
-  m_fake_dec_start_value = val;
+  ct_idle(&Core::System::GetInstance().GetCoreTiming());
 }
-
-u64 CoreTimingManager::GetFakeDecStartTicks() const
-{
-  return m_fake_dec_start_ticks;
-}
-
-void CoreTimingManager::SetFakeDecStartTicks(u64 val)
-{
-  m_fake_dec_start_ticks = val;
-}
-
-u64 CoreTimingManager::GetFakeTBStartValue() const
-{
-  return m_globals.fake_TB_start_value;
-}
-
-void CoreTimingManager::SetFakeTBStartValue(u64 val)
-{
-  m_globals.fake_TB_start_value = val;
-}
-
-u64 CoreTimingManager::GetFakeTBStartTicks() const
-{
-  return m_globals.fake_TB_start_ticks;
-}
-
-void CoreTimingManager::SetFakeTBStartTicks(u64 val)
-{
-  m_globals.fake_TB_start_ticks = val;
-}
-
-void GlobalAdvance()
-{
-  Core::System::GetInstance().GetCoreTiming().Advance();
-}
-
-void GlobalIdle()
-{
-  Core::System::GetInstance().GetCoreTiming().Idle();
-}
-
-}  // namespace CoreTiming

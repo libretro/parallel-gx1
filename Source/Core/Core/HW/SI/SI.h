@@ -15,10 +15,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 namespace MMIO
 {
 class Mapping;
@@ -81,9 +78,9 @@ typedef struct serial_interface
 {
   Core::System* system;
 
-  CoreTiming::EventType* event_type_change_device;
-  CoreTiming::EventType* event_type_transfer_pending;
-  CoreTiming::EventType* event_types_device[SI_MAX_CHANNELS];
+  ct_event_type_t* event_type_change_device;
+  ct_event_type_t* event_type_transfer_pending;
+  ct_event_type_t* event_types_device[SI_MAX_CHANNELS];
 
   si_channel_t channel[SI_MAX_CHANNELS];
   u32 poll;            /* SI_POLL_* */

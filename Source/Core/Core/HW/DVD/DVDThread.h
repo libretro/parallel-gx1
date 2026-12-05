@@ -21,10 +21,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 namespace DiscIO
 {
 struct Partition;
@@ -116,7 +113,7 @@ private:
 
   void ProcessReadRequest(ReadRequest&& read_request);
 
-  CoreTiming::EventType* m_finish_read = nullptr;
+  ct_event_type_t* m_finish_read = nullptr;
 
   u64 m_next_id = 0;
 

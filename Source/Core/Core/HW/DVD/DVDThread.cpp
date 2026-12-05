@@ -141,7 +141,8 @@ void DVDThread::KeepResult(ResultNode* node)
 
 void DVDThread::Start()
 {
-  m_finish_read = m_system.GetCoreTiming().RegisterEvent("FinishReadDVDThread", GlobalFinishRead);
+  m_finish_read =
+      ct_register_event(&m_system.GetCoreTiming(), "FinishReadDVDThread", GlobalFinishRead);
 
   // This is reset on every launch for determinism, but it doesn't matter
   // much, because this will never get exposed to the emulated game.
@@ -399,7 +400,7 @@ void DVDThread::StartReadInternal(bool copy_to_ram, u32 output_address, u64 dvd_
   u64 id = m_next_id++;
   request.id = id;
 
-  request.time_started_ticks = core_timing.GetTicks();
+  request.time_started_ticks = ct_ticks(&core_timing);
 
   if (m_num_lent_reads < MAX_LENT_READS && m_disc && m_disc->View(dvd_offset, length, partition))
   {
@@ -411,7 +412,7 @@ void DVDThread::StartReadInternal(bool copy_to_ram, u32 output_address, u64 dvd_
   {
     m_dvd_thread.Push(std::move(request));
   }
-  core_timing.ScheduleEvent(ticks_until_completion, m_finish_read, id);
+  ct_schedule_event(&core_timing, ticks_until_completion, m_finish_read, id, CT_FROM_CPU);
 }
 
 void DVDThread::MaterializeLentReads()
@@ -489,7 +490,7 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
   const size_t size = node->size;
 
   DEBUG_LOG(DVDINTERFACE, "Disc has been read. Emulated time including delay: %" PRIu64 " us.",
-            (u64)((m_system.GetCoreTiming().GetTicks() - request.time_started_ticks) /
+            (u64)((ct_ticks(&m_system.GetCoreTiming()) - request.time_started_ticks) /
                   (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000)));
 
   auto& dvd_interface = m_system.GetDVDInterface();

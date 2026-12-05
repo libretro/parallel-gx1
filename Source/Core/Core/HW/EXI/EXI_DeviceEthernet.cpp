@@ -480,8 +480,7 @@ void CEXIETHERNET::SendComplete()
     mBbaMem[BBA_IR] |= INT_T;
 
     retro_atomic_fetch_or_int(&exi_status.interrupt, exi_status.TRANSFER);
-    exi_schedule_update_interrupts(&m_system.GetExpansionInterface(),
-                                   CoreTiming::FromThread::CPU, 0);
+    exi_schedule_update_interrupts(&m_system.GetExpansionInterface(), CT_FROM_CPU, 0);
   }
 
   mBbaMem[BBA_LTPS] = 0;
@@ -654,8 +653,7 @@ bool CEXIETHERNET::RecvHandlePacket()
     mBbaMem[BBA_IR] |= INT_R;
 
     retro_atomic_fetch_or_int(&exi_status.interrupt, exi_status.TRANSFER);
-    exi_schedule_update_interrupts(&m_system.GetExpansionInterface(),
-                                   CoreTiming::FromThread::NON_CPU, 0);
+    exi_schedule_update_interrupts(&m_system.GetExpansionInterface(), CT_FROM_NON_CPU, 0);
   }
   else
   {

@@ -286,7 +286,7 @@ void USB_HIDv4::TriggerDeviceChangeReply()
     memory.Write_U32(0xffffffff, dest + offset);
   }
 
-  GetEmulationKernel().EnqueueIPCReply(hook, IPC_SUCCESS, 0, CoreTiming::FromThread::ANY);
+  GetEmulationKernel().EnqueueIPCReply(hook, IPC_SUCCESS, 0, CT_FROM_ANY);
   m_devicechange_hook_address = 0;
 }
 

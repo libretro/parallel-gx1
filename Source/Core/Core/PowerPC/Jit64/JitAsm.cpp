@@ -64,7 +64,7 @@ void Jit64AsmRoutineManager::Generate()
 
   const u8* outerLoop = GetCodePtr();
   ABI_PushRegistersAndAdjustStack({}, 0);
-  ABI_CallFunction(CoreTiming::GlobalAdvance);
+  ABI_CallFunction(ct_global_advance);
   ABI_PopRegistersAndAdjustStack({}, 0);
 
   // When we've just entered the jit we need to update the membase

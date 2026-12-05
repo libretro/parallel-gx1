@@ -151,12 +151,12 @@ static void dspi_complete_aram_callback(Core::System& system, u64 userdata, s64 
 
 void dspi_init(dsp_interface_t* dspi, bool hle)
 {
-  CoreTiming::CoreTimingManager& core_timing = dspi->system->GetCoreTiming();
+  core_timing_t& core_timing = dspi->system->GetCoreTiming();
   dspi_reinit(dspi, hle);
   dspi->event_type_generate_dsp_interrupt =
-      core_timing.RegisterEvent("DSPint", dspi_generate_interrupt_callback);
+      ct_register_event(&core_timing, "DSPint", dspi_generate_interrupt_callback);
   dspi->event_type_complete_aram =
-      core_timing.RegisterEvent("ARAMint", dspi_complete_aram_callback);
+      ct_register_event(&core_timing, "ARAMint", dspi_complete_aram_callback);
 }
 
 void dspi_reinit(dsp_interface_t* dspi, bool hle)
@@ -325,7 +325,8 @@ static void dspi_audio_dma_control_write(Core::System& system, uintptr_t ctx, u3
     // TODO: need hardware tests for the timing of this interrupt.
     // Sky Crawlers crashes at boot if this is scheduled less than 87 cycles in the future.
     // Other Namco games crash too, see issue 9509. For now we will just push it to 200 cycles
-    system.GetCoreTiming().ScheduleEvent(200, dspi->event_type_generate_dsp_interrupt, INT_AID);
+    ct_schedule_event(&system.GetCoreTiming(), 200, dspi->event_type_generate_dsp_interrupt,
+                      INT_AID, CT_FROM_CPU);
   }
 }
 
@@ -432,9 +433,8 @@ void dspi_register_mmio(dsp_interface_t* dspi, MMIO::Mapping* mmio, u32 base)
 
 void dspi_generate_interrupt_from_emu(dsp_interface_t* dspi, int type, int cycles_into_future)
 {
-  dspi->system->GetCoreTiming().ScheduleEvent(cycles_into_future,
-                                              dspi->event_type_generate_dsp_interrupt, type,
-                                              CoreTiming::FromThread::ANY);
+  ct_schedule_event(&dspi->system->GetCoreTiming(), cycles_into_future,
+                    dspi->event_type_generate_dsp_interrupt, type, CT_FROM_ANY);
 }
 
 void dspi_update_dsp_slice(dsp_interface_t* dspi, int cycles)
@@ -510,7 +510,8 @@ static void dspi_do_aram_dma(dsp_interface_t* dspi)
 
   dspi->dsp_control |= DSPI_CR_DMA_STATE;
 
-  system.GetCoreTiming().ScheduleEvent(ticks_to_transfer, dspi->event_type_complete_aram);
+  ct_schedule_event(&system.GetCoreTiming(), ticks_to_transfer, dspi->event_type_complete_aram, 0,
+                    CT_FROM_CPU);
 
   // Real hardware DMAs in 32byte chunks, but we can get by with 8byte chunks
   if (dma->cnt & DSPI_ARAM_CNT_DIR)

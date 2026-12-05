@@ -299,7 +299,7 @@ void USBV5ResourceManager::TriggerDeviceChangeReply()
     ++num_devices;
   }
 
-  GetEmulationKernel().EnqueueIPCReply(hook, num_devices, 0, CoreTiming::FromThread::ANY);
+  GetEmulationKernel().EnqueueIPCReply(hook, num_devices, 0, CT_FROM_ANY);
   m_devicechange_hook_address = 0;
   INFO_LOG(IOS_USB, "%u USBv5 device(s), including interfaces", (unsigned)num_devices);
 }

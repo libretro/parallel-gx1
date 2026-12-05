@@ -65,9 +65,9 @@
 namespace IOS::HLE
 {
 constexpr u64 ENQUEUE_REQUEST_FLAG = 0x100000000ULL;
-static CoreTiming::EventType* s_event_enqueue;
-static CoreTiming::EventType* s_event_finish_ppc_bootstrap;
-static CoreTiming::EventType* s_event_finish_ios_boot;
+static ct_event_type_t* s_event_enqueue;
+static ct_event_type_t* s_event_finish_ppc_bootstrap;
+static ct_event_type_t* s_event_finish_ios_boot;
 
 constexpr u32 ADDR_LEGACY_MEM_SIZE = 0x28;
 constexpr u32 ADDR_LEGACY_ARENA_LOW = 0x30;
@@ -351,7 +351,7 @@ EmulationKernel::EmulationKernel(Core::System& system, u64 title_id)
 
 EmulationKernel::~EmulationKernel()
 {
-  m_system.GetCoreTiming().RemoveAllEvents(s_event_enqueue);
+  ct_remove_all_events(&m_system.GetCoreTiming(), s_event_enqueue);
 
   // Descriptors' own devices first, then the static ones newest first: none outlives a device it
   // uses.
@@ -488,7 +488,8 @@ bool EmulationKernel::BootstrapPPC(const char* boot_content_path)
     return false;
 
   INFO_LOG(IOS, "BootstrapPPC: %s", boot_content_path);
-  m_system.GetCoreTiming().ScheduleEvent(ticks, s_event_finish_ppc_bootstrap, dol.IsAncast());
+  ct_schedule_event(&m_system.GetCoreTiming(), ticks, s_event_finish_ppc_bootstrap, dol.IsAncast(),
+                    CT_FROM_CPU);
   return true;
 }
 
@@ -570,8 +571,8 @@ bool EmulationKernel::BootIOS(const u64 ios_title_id, HangPPC hang_ppc,
 
   if (Core::IsRunning(m_system))
   {
-    m_system.GetCoreTiming().ScheduleEvent(GetIOSBootTicks(GetVersion()), s_event_finish_ios_boot,
-                                           ios_title_id);
+    ct_schedule_event(&m_system.GetCoreTiming(), GetIOSBootTicks(GetVersion()),
+                      s_event_finish_ios_boot, ios_title_id, CT_FROM_CPU);
   }
   else
   {
@@ -870,10 +871,10 @@ void EmulationKernel::ExecuteIPCCommand(const u32 address)
 
   // Ensure replies happen in order
   auto& core_timing = GetSystem().GetCoreTiming();
-  const s64 ticks_until_last_reply = m_last_reply_time - core_timing.GetTicks();
+  const s64 ticks_until_last_reply = m_last_reply_time - ct_ticks(&core_timing);
   if (ticks_until_last_reply > 0)
     result.reply_delay_ticks += ticks_until_last_reply;
-  m_last_reply_time = core_timing.GetTicks() + result.reply_delay_ticks;
+  m_last_reply_time = ct_ticks(&core_timing) + result.reply_delay_ticks;
 
   EnqueueIPCReply(request, result.return_value, result.reply_delay_ticks);
 }
@@ -884,13 +885,13 @@ void EmulationKernel::EnqueueIPCRequest(u32 address)
   // Based on hardware tests, IOS takes between 5µs and 10µs to acknowledge an IPC request.
   // Console 1: 456 TB ticks before ACK
   // Console 2: 658 TB ticks before ACK
-  GetSystem().GetCoreTiming().ScheduleEvent(500_tbticks, s_event_enqueue,
-                                            address | ENQUEUE_REQUEST_FLAG);
+  ct_schedule_event(&GetSystem().GetCoreTiming(), 500_tbticks, s_event_enqueue,
+                    address | ENQUEUE_REQUEST_FLAG, CT_FROM_CPU);
 }
 
 // Called to send a reply to an IOS syscall
 void EmulationKernel::EnqueueIPCReply(const Request& request, const s32 return_value,
-                                      s64 cycles_in_future, CoreTiming::FromThread from)
+                                      s64 cycles_in_future, ct_from_t from)
 {
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
@@ -899,7 +900,8 @@ void EmulationKernel::EnqueueIPCReply(const Request& request, const s32 return_v
   memory.Write_U32(request.command, request.address + 8);
   // IOS also overwrites the command type with the reply type.
   memory.Write_U32(IPC_REPLY, request.address);
-  system.GetCoreTiming().ScheduleEvent(cycles_in_future, s_event_enqueue, request.address, from);
+  ct_schedule_event(&system.GetCoreTiming(), cycles_in_future, s_event_enqueue, request.address,
+                    from);
 }
 
 void EmulationKernel::HandleIPCEvent(u64 userdata)
@@ -1052,7 +1054,7 @@ void Init(Core::System& system)
   auto& core_timing = system.GetCoreTiming();
 
   s_event_enqueue =
-      core_timing.RegisterEvent("IPCEvent", [](Core::System& system_, u64 userdata, s64) {
+      ct_register_event(&core_timing, "IPCEvent", [](Core::System& system_, u64 userdata, s64) {
         auto* ios = system_.GetIOS();
         if (ios)
           ios->HandleIPCEvent(userdata);
@@ -1061,14 +1063,14 @@ void Init(Core::System& system)
   ESDevice::InitializeEmulationState(core_timing);
 
   s_event_finish_ppc_bootstrap =
-      core_timing.RegisterEvent("IOSFinishPPCBootstrap", FinishPPCBootstrap);
+      ct_register_event(&core_timing, "IOSFinishPPCBootstrap", FinishPPCBootstrap);
 
-  s_event_finish_ios_boot = core_timing.RegisterEvent(
-      "IOSFinishIOSBoot",
+  s_event_finish_ios_boot = ct_register_event(
+      &core_timing, "IOSFinishIOSBoot",
       [](Core::System& system_, u64 ios_title_id, s64) { FinishIOSBoot(system_, ios_title_id); });
 
   DIDevice::s_finish_executing_di_command =
-      core_timing.RegisterEvent("FinishDICommand", DIDevice::FinishDICommandCallback);
+      ct_register_event(&core_timing, "FinishDICommand", DIDevice::FinishDICommandCallback);
 
   // Start with IOS80 to simulate part of the Wii boot process.
   system.SetIOS(new EmulationKernel(system, Titles::SYSTEM_MENU_IOS));

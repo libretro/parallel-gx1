@@ -64,7 +64,7 @@ void pi_do_state(processor_interface_t* pi, PointerWrap& p)
 
 void pi_init(processor_interface_t* pi)
 {
-  CoreTiming::CoreTimingManager& core_timing = pi->system->GetCoreTiming();
+  core_timing_t& core_timing = pi->system->GetCoreTiming();
 
   pi->interrupt_mask = 0;
   pi->interrupt_cause = PI_INT_CAUSE_RST_BUTTON | PI_INT_CAUSE_VI;
@@ -80,11 +80,11 @@ void pi_init(processor_interface_t* pi)
   pi->flipper_bus_strength = 0x02492492;
 
   pi->event_type_toggle_reset_button =
-      core_timing.RegisterEvent("ToggleResetButton", pi_toggle_reset_button_event);
+      ct_register_event(&core_timing, "ToggleResetButton", pi_toggle_reset_button_event);
   pi->event_type_ios_notify_reset_button =
-      core_timing.RegisterEvent("IOSNotifyResetButton", pi_ios_notify_reset_button_event);
+      ct_register_event(&core_timing, "IOSNotifyResetButton", pi_ios_notify_reset_button_event);
   pi->event_type_ios_notify_power_button =
-      core_timing.RegisterEvent("IOSNotifyPowerButton", pi_ios_notify_power_button_event);
+      ct_register_event(&core_timing, "IOSNotifyPowerButton", pi_ios_notify_power_button_event);
 }
 
 /* The PPC told of an external exception set or cleared */
@@ -301,18 +301,15 @@ static void pi_ios_notify_power_button_event(Core::System& system, u64 userdata,
 
 void pi_reset_button_tap(processor_interface_t* pi)
 {
-  CoreTiming::CoreTimingManager* core_timing;
+  core_timing_t* core_timing;
   if (!Core::IsRunning(*pi->system))
     return;
 
   core_timing = &pi->system->GetCoreTiming();
-  core_timing->ScheduleEvent(0, pi->event_type_toggle_reset_button, true,
-                             CoreTiming::FromThread::ANY);
-  core_timing->ScheduleEvent(0, pi->event_type_ios_notify_reset_button, 0,
-                             CoreTiming::FromThread::ANY);
-  core_timing->ScheduleEvent(st_ticks_per_second(&pi->system->GetSystemTimers()) / 2,
-                             pi->event_type_toggle_reset_button, false,
-                             CoreTiming::FromThread::ANY);
+  ct_schedule_event(core_timing, 0, pi->event_type_toggle_reset_button, true, CT_FROM_ANY);
+  ct_schedule_event(core_timing, 0, pi->event_type_ios_notify_reset_button, 0, CT_FROM_ANY);
+  ct_schedule_event(core_timing, st_ticks_per_second(&pi->system->GetSystemTimers()) / 2,
+                    pi->event_type_toggle_reset_button, false, CT_FROM_ANY);
 }
 
 void pi_power_button_tap(processor_interface_t* pi)
@@ -320,6 +317,6 @@ void pi_power_button_tap(processor_interface_t* pi)
   if (!Core::IsRunning(*pi->system))
     return;
 
-  pi->system->GetCoreTiming().ScheduleEvent(0, pi->event_type_ios_notify_power_button, 0,
-                                            CoreTiming::FromThread::ANY);
+  ct_schedule_event(&pi->system->GetCoreTiming(), 0, pi->event_type_ios_notify_power_button, 0,
+                    CT_FROM_ANY);
 }

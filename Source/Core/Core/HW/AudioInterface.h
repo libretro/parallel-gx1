@@ -15,10 +15,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 namespace MMIO
 {
 class Mapping;
@@ -51,7 +48,7 @@ typedef struct audio_interface
   u32 ais_sample_rate_divisor;
   u32 aid_sample_rate_divisor;
 
-  CoreTiming::EventType* event_type_ai;
+  ct_event_type_t* event_type_ai;
 } audio_interface_t;
 
 /* Made with the system */

@@ -322,7 +322,7 @@ void CEXIChannel::DoState(PointerWrap& p)
       m_ready_devices[device_index] = EXIDevice_Create(
           m_system, EXIDeviceType::MemoryCardFolder, m_channel_id, m_memcard_header_data);
       exi_change_device(&m_system.GetExpansionInterface(), m_channel_id, device_index,
-                        EXIDeviceType::MemoryCardFolder, CoreTiming::FromThread::CPU);
+                        EXIDeviceType::MemoryCardFolder, CT_FROM_CPU);
     }
   }
 }

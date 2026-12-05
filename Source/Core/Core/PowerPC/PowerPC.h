@@ -21,10 +21,7 @@ namespace Core
 {
 class System;
 }  // namespace Core
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 
 namespace PowerPC
 {
@@ -310,7 +307,7 @@ private:
 
   CPUThreadConfigCallback::ConfigChangedCallbackID m_registered_config_callback_id;
 
-  CoreTiming::EventType* m_invalidate_cache_thread_safe = nullptr;
+  ct_event_type_t* m_invalidate_cache_thread_safe = nullptr;
 
   Core::System& m_system;
 };

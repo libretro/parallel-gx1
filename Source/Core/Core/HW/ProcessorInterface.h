@@ -15,10 +15,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 namespace MMIO
 {
 class Mapping;
@@ -82,9 +79,9 @@ typedef struct processor_interface
   u32 reset_code;
 
   /* reset button presses and releases, and telling IOS of them */
-  CoreTiming::EventType* event_type_toggle_reset_button;
-  CoreTiming::EventType* event_type_ios_notify_reset_button;
-  CoreTiming::EventType* event_type_ios_notify_power_button;
+  ct_event_type_t* event_type_toggle_reset_button;
+  ct_event_type_t* event_type_ios_notify_reset_button;
+  ct_event_type_t* event_type_ios_notify_power_button;
 } processor_interface_t;
 
 /* Made with the system, before Init */

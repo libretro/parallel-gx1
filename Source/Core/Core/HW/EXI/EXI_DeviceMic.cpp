@@ -131,14 +131,13 @@ void CEXIMic::SetCS(int cs)
 void CEXIMic::UpdateNextInterruptTicks()
 {
   int diff = (st_ticks_per_second(&m_system.GetSystemTimers()) / sample_rate) * buff_size_samples;
-  next_int_ticks = m_system.GetCoreTiming().GetTicks() + diff;
-  exi_schedule_update_interrupts(&m_system.GetExpansionInterface(),
-                                 CoreTiming::FromThread::CPU, diff);
+  next_int_ticks = ct_ticks(&m_system.GetCoreTiming()) + diff;
+  exi_schedule_update_interrupts(&m_system.GetExpansionInterface(), CT_FROM_CPU, diff);
 }
 
 bool CEXIMic::IsInterruptSet()
 {
-  if (next_int_ticks && m_system.GetCoreTiming().GetTicks() >= next_int_ticks)
+  if (next_int_ticks && ct_ticks(&m_system.GetCoreTiming()) >= next_int_ticks)
   {
     if (status.is_active)
       UpdateNextInterruptTicks();

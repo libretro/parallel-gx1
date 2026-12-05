@@ -3,18 +3,15 @@
 
 #pragma once
 
-// This is a system to schedule events into the emulated machine's future. Time is measured
-// in main CPU clock cycles.
-
-// To schedule an event, you first have to register its type. This is where you pass in the
-// callback. You then schedule events using the type id you get back.
-
-// See HW/SystemTimers.cpp for the main part of Dolphin's usage of this scheduler.
-
-// The int cyclesLate that the callbacks get is how many cycles late it was.
-// So to schedule a new event on a regular basis:
-// inside callback:
-//   ScheduleEvent(periodInCycles - cyclesLate, callback, "whatever")
+/* A system to schedule events into the emulated machine's future, in main CPU clock cycles.
+ *
+ * An event's type is registered first, with its callback; events are then scheduled by the type
+ * it gave back. HW/SystemTimers.cpp has most of the core's use of it.
+ *
+ * A callback is told how many cycles late it ran, so a regular event schedules itself again,
+ * inside its callback, (period - cycles_late) on.
+ *
+ * A plain struct and functions on it, as everything here is to be. */
 
 #include "Common/CommonTypes.h"
 #include "Common/ObjectPool.h"
@@ -29,180 +26,169 @@ namespace Core
 class System;
 }
 
-namespace CoreTiming
+/* The JITs read these directly, by offset */
+typedef struct ct_globals
 {
-// These really shouldn't be global, but jit64 accesses them directly
-struct Globals
-{
-  s64 global_timer = 0;
-  int slice_length = 0;
-  u64 fake_TB_start_value = 0;
-  u64 fake_TB_start_ticks = 0;
-  float last_OC_factor_inverted = 0.0f;
-};
+  s64 global_timer;
+  int slice_length;
+  u64 fake_TB_start_value;
+  u64 fake_TB_start_ticks;
+  float last_OC_factor_inverted;
+} ct_globals_t;
 
 /* An event's function: what it needs beyond userdata (which a state saves) it finds through
  * the system. */
-typedef void (*TimedCallback)(Core::System& system, u64 userdata, s64 cyclesLate);
+typedef void (*ct_callback_t)(Core::System& system, u64 userdata, s64 cycles_late);
 
 /* The name a state saves an event of the type under: unique, and at most this long. */
 #define CORE_TIMING_NAME_SIZE 48
 
-struct EventType
+typedef struct ct_event_type
 {
-  TimedCallback callback;
+  ct_callback_t callback;
   char name[CORE_TIMING_NAME_SIZE];
-};
+} ct_event_type_t;
 
 /* Sorted by time, then by the order added to the queue. */
-struct Event
+typedef struct ct_event
 {
   s64 time;
   u64 fifo_order;
   u64 userdata;
-  EventType* type;
-};
+  ct_event_type_t* type;
+} ct_event_t;
 
-enum class FromThread
+/* Where an event is scheduled from. ANY only where it is called from the CPU thread and at
+ * least one other. */
+typedef enum ct_from
 {
-  CPU,
-  NON_CPU,
-  // Don't use ANY unless you're sure you need to call from
-  // both the CPU thread and at least one other thread
-  ANY
-};
+  CT_FROM_CPU,
+  CT_FROM_NON_CPU,
+  CT_FROM_ANY
+} ct_from_t;
 
-// helpers until the JIT is updated to use the instance
-void GlobalAdvance();
-void GlobalIdle();
-
-class CoreTimingManager
+/* An event scheduled off the CPU thread, until the CPU thread takes it: its time is from then */
+typedef struct ct_thread_safe_event
 {
-public:
-  explicit CoreTimingManager(Core::System& system);
-  ~CoreTimingManager();
+  mpsc_stack_node_t link;
+  ct_event_t event;
+} ct_thread_safe_event_t;
 
-  // CoreTiming begins at the boundary of timing slice -1. An initial call to Advance() is
-  // required to end slice -1 and start slice 0 before the first cycle of code is executed.
-  void Init();
-  void Shutdown();
+#define CORE_TIMING_MAX_EVENT_TYPES 128
 
-  // This should only be called from the CPU thread, if you are calling it any other thread, you are
-  // doing something evil
-  u64 GetTicks() const;
-  /* The time up to which events have run: the event being run, inside a
-   * callback, else the last Advance. Lazily counted state (VideoInterface's
-   * half-lines) catches up to here, as an event per step would have. */
-  u64 GetProcessedTicks() const;
+typedef struct core_timing
+{
+  ct_globals_t globals;
 
-  void RefreshConfig();
+  Core::System* system;
+  /* the PPC's, which the slice's time counts down in */
+  int* downcount;
 
-  void DoState(PointerWrap& p);
+  /* the registered types, in place: others keep pointers to them */
+  ct_event_type_t event_types[CORE_TIMING_MAX_EVENT_TYPES];
+  u32 num_event_types;
 
-  // Returns the event_type identifier; the name is unique (asserted), and only registered
-  // during Init.
-  EventType* RegisterEvent(const char* name, TimedCallback callback);
-  void UnregisterAllEvents();
+  /* STATE_TO_SAVE
+   * The queue: a binary min-heap, its room made at init and doubled where it runs out. */
+  ct_event_t* event_queue;
+  u32 num_events;
+  u32 event_capacity;
+  u64 event_fifo_id;
 
-  // userdata MAY NOT CONTAIN POINTERS. userdata might get written and reloaded from savestates.
-  // After the first Advance, the slice lengths and the downcount will be reduced whenever an event
-  // is scheduled earlier than the current values (when scheduled from the CPU Thread only).
-  // Scheduling from a callback will not update the downcount until the Advance() completes.
-  void ScheduleEvent(s64 cycles_into_future, EventType* event_type, u64 userdata = 0,
-                     FromThread from = FromThread::CPU);
+  /* events scheduled from other threads, pushed lock-free by any of them and taken all at once
+   * by the CPU thread, and their nodes, lock-free from any thread */
+  mpsc_stack_t ts_queue;
+  object_pool_t* ts_pool;
 
-  // We only permit one event of each type in the queue at a time.
-  void RemoveEvent(EventType* event_type);
-  void RemoveAllEvents(EventType* event_type);
+  float last_oc_factor;
 
-  // Advance must be called at the beginning of dispatcher loops, not the end. Advance() ends
-  // the previous timing slice and begins the next one, you must Advance from the previous
-  // slice to the current one before executing any cycles. CoreTiming starts in slice -1 so an
-  // Advance() is required to initialize the slice length before the first cycle of emulated
-  // instructions is executed.
-  // NOTE: Advance updates the PowerPC downcount and performs a PPC external exception check.
-  void Advance();
-  void MoveEvents();
+  s64 idled_cycles;
+  u32 fake_dec_start_value;
+  u64 fake_dec_start_ticks;
 
-  // Pretend that the main CPU has executed enough cycles to reach the next event.
-  void Idle();
+  /* in a function that ct_advance called */
+  bool is_global_timer_sane;
+  /* the event being run, while ct_advance runs them */
+  u64 dispatch_time;
 
-  // Clear all pending events. This should ONLY be done on exit or state load.
-  void ClearPendingEvents();
+  ct_event_type_t* ev_lost;
 
-  void AdjustEventQueueTimes(u32 new_ppc_clock, u32 old_ppc_clock);
+  CPUThreadConfigCallback::ConfigChangedCallbackID registered_config_callback_id;
+  float config_oc_factor;
+  float config_oc_inv_factor;
+  bool config_sync_on_skip_idle;
+} core_timing_t;
 
-  u32 GetFakeDecStartValue() const;
-  void SetFakeDecStartValue(u32 val);
-  u64 GetFakeDecStartTicks() const;
-  void SetFakeDecStartTicks(u64 val);
-  u64 GetFakeTBStartValue() const;
-  void SetFakeTBStartValue(u64 val);
-  u64 GetFakeTBStartTicks() const;
-  void SetFakeTBStartTicks(u64 val);
+/* Made with the system; the PPC's downcount given once the system is whole; gone with it */
+void ct_construct(core_timing_t* ct, Core::System* system);
+void ct_attach(core_timing_t* ct, int* downcount);
+void ct_destroy(core_timing_t* ct);
 
-  void ForceExceptionCheck(s64 cycles);
+/* Timing begins at the boundary of slice -1: a first ct_advance ends it and starts slice 0
+ * before the first cycle of code runs. */
+void ct_init(core_timing_t* ct);
+void ct_shutdown(core_timing_t* ct);
 
-  // Directly accessed by the JIT.
-  Globals& GetGlobals() { return m_globals; }
-
-  float GetOverclock() const;
-
-  bool UseSyncOnSkipIdle() const;
-
-private:
-  Globals m_globals;
-
-  Core::System& m_system;
-
-  // The registered types, in place: others keep pointers to them.
-  static constexpr u32 MAX_EVENT_TYPES = 128;
-  EventType m_event_types[MAX_EVENT_TYPES];
-  u32 m_num_event_types = 0;
-  EventType* FindEventType(const char* name);
-
-  // STATE_TO_SAVE
-  // The queue: a binary min-heap, its room made at Init and doubled where it runs out.
-  Event* m_event_queue = nullptr;
-  u32 m_num_events = 0;
-  u32 m_event_capacity = 0;
-  u64 m_event_fifo_id = 0;
-  bool ReserveEvents(u32 count);
-  void PushEvent(const Event& ev);
-  void PopEvent();
-  void MakeHeap();
-
-  // Event objects created from other threads, pushed lock-free by any of them and taken all at
-  // once by the CPU thread. The time value of each Event here is a cycles_into_future value.
-  struct ThreadSafeEvent
+/* The CPU thread only */
+static inline u64 ct_ticks(const core_timing_t* ct)
+{
+  u64 ticks = (u64)ct->globals.global_timer;
+  if (!ct->is_global_timer_sane)
   {
-    mpsc_stack_node_t link;
-    Event event;
-  };
-  mpsc_stack_t m_ts_queue;
-  // their nodes, lock-free from any thread
-  object_pool_t* m_ts_pool = nullptr;
+    const int downcount = (int)(*ct->downcount * ct->globals.last_OC_factor_inverted);
+    ticks += ct->globals.slice_length - downcount;
+  }
+  return ticks;
+}
 
-  float m_last_oc_factor = 0.0f;
+/* The time up to which events have run: the event being run, inside a callback, else the last
+ * ct_advance. Lazily counted state (VideoInterface's half-lines) catches up to here, as an event
+ * per step would have. */
+static inline u64 ct_processed_ticks(const core_timing_t* ct)
+{
+  return ct->is_global_timer_sane ? ct->dispatch_time : (u64)ct->globals.global_timer;
+}
 
-  s64 m_idled_cycles = 0;
-  u32 m_fake_dec_start_value = 0;
-  u64 m_fake_dec_start_ticks = 0;
+void ct_do_state(core_timing_t* ct, PointerWrap& p);
 
-  // Are we in a function that has been called from Advance()
-  bool m_is_global_timer_sane = false;
-  // the event being run, while Advance runs them
-  u64 m_dispatch_time = 0;
+/* The type's name is unique (asserted), and it is registered only during init */
+ct_event_type_t* ct_register_event(core_timing_t* ct, const char* name, ct_callback_t callback);
 
-  EventType* m_ev_lost = nullptr;
+/* userdata may not hold pointers: a state saves and loads it. After the first ct_advance, the
+ * slice and the downcount shrink where an event is scheduled sooner than they end (from the CPU
+ * thread only); one scheduled from a callback does not change the downcount until ct_advance
+ * is done. */
+void ct_schedule_event(core_timing_t* ct, s64 cycles_into_future, ct_event_type_t* event_type,
+                       u64 userdata, ct_from_t from);
 
-  CPUThreadConfigCallback::ConfigChangedCallbackID m_registered_config_callback_id;
-  float m_config_oc_factor = 1.0f;
-  float m_config_oc_inv_factor = 1.0f;
-  bool m_config_sync_on_skip_idle = false;
+/* Every event of the type queued: by the CPU thread, and with those scheduled off it too */
+void ct_remove_event(core_timing_t* ct, ct_event_type_t* event_type);
+void ct_remove_all_events(core_timing_t* ct, ct_event_type_t* event_type);
 
-  int DowncountToCycles(int downcount) const;
-  int CyclesToDowncount(int cycles) const;
-};
+/* At the start of a dispatcher loop, not its end: ends the slice before and begins the next,
+ * runs the events due, sets the PPC's downcount and checks its external exceptions. */
+void ct_advance(core_timing_t* ct);
+/* The events scheduled off the CPU thread into the queue */
+void ct_move_events(core_timing_t* ct);
 
-}  // namespace CoreTiming
+/* As if the CPU ran up to the next event */
+void ct_idle(core_timing_t* ct);
+
+void ct_adjust_event_queue_times(core_timing_t* ct, u32 new_ppc_clock, u32 old_ppc_clock);
+
+/* The slice ends within @cycles */
+void ct_force_exception_check(core_timing_t* ct, s64 cycles);
+
+static inline float ct_overclock(const core_timing_t* ct)
+{
+  return ct->config_oc_factor;
+}
+
+static inline bool ct_sync_on_skip_idle(const core_timing_t* ct)
+{
+  return ct->config_sync_on_skip_idle;
+}
+
+/* The JITs' calls: the system's timing */
+void ct_global_advance(void);
+void ct_global_idle(void);

@@ -17,10 +17,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 namespace MMIO
 {
 class Mapping;
@@ -90,7 +87,7 @@ typedef struct pixel_engine
   bool signal_token_interrupt;
   bool signal_finish_interrupt;
 
-  CoreTiming::EventType* event_type_set_token_finish;
+  ct_event_type_t* event_type_set_token_finish;
 } pixel_engine_t;
 
 /* Made with the system, before Init */

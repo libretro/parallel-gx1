@@ -12,10 +12,7 @@
 #include "Core/PowerPC/JitCommon/JitBase.h"
 #include "Core/PowerPC/PPCAnalyst.h"
 
-namespace CoreTiming
-{
-class CoreTimingManager;
-}
+typedef struct core_timing core_timing_t;
 namespace CPU
 {
 enum class State;
@@ -131,6 +128,6 @@ struct CachedInterpreter::CheckHaltOperands
 
 struct CachedInterpreter::CheckIdleOperands
 {
-  CoreTiming::CoreTimingManager& core_timing;
+  core_timing_t& core_timing;
   u32 idle_pc;
 };

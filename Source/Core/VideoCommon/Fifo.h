@@ -25,10 +25,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 
 #define FIFO_VIDEO_BUFFER_SIZE (2 * 1024 * 1024)
 /* The CPU thread signals the GPU loop once this much of the FIFO waits for it, not for each
@@ -75,7 +72,7 @@ typedef struct fifo_manager
   /* depends on several settings and can change at runtime */
   bool use_deterministic_gpu_thread;
 
-  CoreTiming::EventType* event_sync_gpu;
+  ct_event_type_t* event_sync_gpu;
 
   /* STATE_TO_SAVE
    * The read pointer is always the GPU thread's. In normal mode, so is the write pointer, though

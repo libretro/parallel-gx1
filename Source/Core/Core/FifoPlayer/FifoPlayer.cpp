@@ -458,8 +458,8 @@ void FifoPlayer::WriteFifo(const u8* data, u32 start, u32 end)
     {
       if (cpu_state(cpu) != CPU_STATE_RUNNING)
         break;
-      core_timing.Idle();
-      core_timing.Advance();
+      ct_idle(&core_timing);
+      ct_advance(&core_timing);
     }
 
     u32 burstEnd = std::min(written + 255, lastBurstEnd);
@@ -476,7 +476,7 @@ void FifoPlayer::WriteFifo(const u8* data, u32 start, u32 end)
     m_ElapsedCycles = elapsedCycles;
 
     ppc_state.downcount -= cyclesUsed;
-    core_timing.Advance();
+    ct_advance(&core_timing);
   }
 }
 
@@ -684,8 +684,8 @@ void FifoPlayer::WaitForGPUInactive()
   // savestate, say) waits for this thread while the GPU loop it would wait for is held with it.
   while (!IsIdleSet() && cpu_state(cpu) == CPU_STATE_RUNNING)
   {
-    core_timing.Idle();
-    core_timing.Advance();
+    ct_idle(&core_timing);
+    ct_advance(&core_timing);
   }
 }
 

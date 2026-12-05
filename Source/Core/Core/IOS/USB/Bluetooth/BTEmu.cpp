@@ -403,7 +403,7 @@ void BluetoothEmuDevice::Update()
 
   const u64 interval = st_ticks_per_second(&GetSystem().GetSystemTimers()) / Wiimote::UPDATE_FREQ;
   auto& core_timing = GetSystem().GetCoreTiming();
-  const u64 now = core_timing.GetTicks();
+  const u64 now = ct_ticks(&core_timing);
 
   if (now - m_last_ticks > interval)
   {

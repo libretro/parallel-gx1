@@ -11,10 +11,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 namespace MMIO
 {
 class Mapping;
@@ -136,8 +133,8 @@ typedef struct dsp_interface
   DSPEmulator* dsp_emulator;
   bool is_lle;
 
-  CoreTiming::EventType* event_type_generate_dsp_interrupt;
-  CoreTiming::EventType* event_type_complete_aram;
+  ct_event_type_t* event_type_generate_dsp_interrupt;
+  ct_event_type_t* event_type_complete_aram;
 } dsp_interface_t;
 
 /* Made with the system; gone with it, the emulator too */

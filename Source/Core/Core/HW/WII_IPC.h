@@ -11,10 +11,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 namespace MMIO
 {
 class Mapping;
@@ -104,7 +101,7 @@ typedef struct wii_ipc
 
   u32 resets;
 
-  CoreTiming::EventType* event_type_update_interrupts;
+  ct_event_type_t* event_type_update_interrupts;
 } wii_ipc_t;
 
 /* Made with the system */

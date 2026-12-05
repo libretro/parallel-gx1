@@ -185,8 +185,8 @@ static void si_run_buffer(serial_interface_t* si, s64 cycles_late)
     }
     else
     {
-      si->system->GetCoreTiming().ScheduleEvent(device->TransferInterval() - cycles_late,
-                                                si->event_type_transfer_pending);
+      ct_schedule_event(&si->system->GetCoreTiming(), device->TransferInterval() - cycles_late,
+                        si->event_type_transfer_pending, 0, CT_FROM_CPU);
     }
   }
 }
@@ -256,34 +256,34 @@ static void si_channel_event_3(Core::System& system, u64 user_data, s64 cycles_l
 
 static void si_register_events(serial_interface_t* si)
 {
-  static const CoreTiming::TimedCallback channel_events[SI_MAX_CHANNELS] = {
+  static const ct_callback_t channel_events[SI_MAX_CHANNELS] = {
       si_channel_event_0, si_channel_event_1, si_channel_event_2, si_channel_event_3};
-  CoreTiming::CoreTimingManager& core_timing = si->system->GetCoreTiming();
+  core_timing_t& core_timing = si->system->GetCoreTiming();
   u32 i;
 
   si->event_type_change_device =
-      core_timing.RegisterEvent("ChangeSIDevice", si_change_device_callback);
+      ct_register_event(&core_timing, "ChangeSIDevice", si_change_device_callback);
   si->event_type_transfer_pending =
-      core_timing.RegisterEvent("SITransferPending", si_transfer_pending_callback);
+      ct_register_event(&core_timing, "SITransferPending", si_transfer_pending_callback);
 
   for (i = 0; i != SI_MAX_CHANNELS; ++i)
   {
     char name[32];
     snprintf(name, sizeof(name), "SIEventChannel%u", i);
-    si->event_types_device[i] = core_timing.RegisterEvent(name, channel_events[i]);
+    si->event_types_device[i] = ct_register_event(&core_timing, name, channel_events[i]);
   }
 }
 
 void si_schedule_event(serial_interface_t* si, int device_number, s64 cycles_into_future,
                        u64 userdata)
 {
-  si->system->GetCoreTiming().ScheduleEvent(cycles_into_future,
-                                            si->event_types_device[device_number], userdata);
+  ct_schedule_event(&si->system->GetCoreTiming(), cycles_into_future,
+                    si->event_types_device[device_number], userdata, CT_FROM_CPU);
 }
 
 void si_remove_event(serial_interface_t* si, int device_number)
 {
-  si->system->GetCoreTiming().RemoveEvent(si->event_types_device[device_number]);
+  ct_remove_event(&si->system->GetCoreTiming(), si->event_types_device[device_number]);
 }
 
 void si_init(serial_interface_t* si)
@@ -381,7 +381,7 @@ static void si_com_csr_write(Core::System& system, uintptr_t ctx, u32 addr, u32 
   if (val & SI_CSR_TSTART)
   {
     if (si->com_csr & SI_CSR_TSTART)
-      system.GetCoreTiming().RemoveEvent(si->event_type_transfer_pending);
+      ct_remove_event(&system.GetCoreTiming(), si->event_type_transfer_pending);
     si->com_csr |= SI_CSR_TSTART;
     si_run_buffer(si, 0);
   }
@@ -478,8 +478,9 @@ static void si_change_device_deterministic(serial_interface_t* si, SIDevices dev
   {
     // Prevent additional device changes on this channel for one second.
     si->channel[channel].has_recent_device_unplug = true;
-    si->system->GetCoreTiming().ScheduleEvent(st_ticks_per_second(&si->system->GetSystemTimers()),
-                                              si->event_type_change_device, channel);
+    ct_schedule_event(&si->system->GetCoreTiming(),
+                      st_ticks_per_second(&si->system->GetSystemTimers()),
+                      si->event_type_change_device, channel, CT_FROM_CPU);
   }
 }
 

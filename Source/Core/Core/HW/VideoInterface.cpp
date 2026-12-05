@@ -272,7 +272,7 @@ static u16 vi_horizontal_beam_read(Core::System& system, uintptr_t ctx, u32 addr
   u16 most;
   vi_sync(vi);
   value = (u16)(1 + vi->h_timing_0.HLW *
-                        (system.GetCoreTiming().GetTicks() - vi->ticks_last_line_start) /
+                        (ct_ticks(&system.GetCoreTiming()) - vi->ticks_last_line_start) /
                         (vi_ticks_per_half_line(vi)));
   most = (u16)(vi->h_timing_0.HLW * 2);
   if (value < 1)
@@ -1193,13 +1193,13 @@ void vi_on_event(video_interface_t* vi, u64 event_ticks)
     vi->half_line_clock_known = true;
   }
   vi_catch_up(vi, event_ticks, true);
-  core_timing.ScheduleEvent(static_cast<s64>(vi_next_work_ticks(vi) - core_timing.GetTicks()),
-                            vi->system->GetSystemTimers().event_type_vi);
+  ct_schedule_event(&core_timing, static_cast<s64>(vi_next_work_ticks(vi) - ct_ticks(&core_timing)),
+                    vi->system->GetSystemTimers().event_type_vi, 0, CT_FROM_CPU);
 }
 
 void vi_sync(video_interface_t* vi)
 {
-  vi_catch_up(vi, vi->system->GetCoreTiming().GetProcessedTicks(), false);
+  vi_catch_up(vi, ct_processed_ticks(&vi->system->GetCoreTiming()), false);
 }
 
 /* The half-line count as it would be at ticks, counting without changing
@@ -1220,24 +1220,24 @@ static u32 vi_half_line_at(const video_interface_t* vi, u64 ticks)
 void vi_reschedule(video_interface_t* vi)
 {
   auto& core_timing = vi->system->GetCoreTiming();
-  CoreTiming::EventType* const event = vi->system->GetSystemTimers().event_type_vi;
+  ct_event_type_t* const event = vi->system->GetSystemTimers().event_type_vi;
   if (!vi->half_line_clock_known || !event)
     return;
-  const s64 until = static_cast<s64>(vi_next_work_ticks(vi) - core_timing.GetTicks());
-  core_timing.RemoveEvent(event);
-  core_timing.ScheduleEvent(until > 0 ? until : 0, event);
+  const s64 until = static_cast<s64>(vi_next_work_ticks(vi) - ct_ticks(&core_timing));
+  ct_remove_event(&core_timing, event);
+  ct_schedule_event(&core_timing, until > 0 ? until : 0, event, 0, CT_FROM_CPU);
 }
 
 void vi_prepare_for_state(video_interface_t* vi)
 {
   auto& core_timing = vi->system->GetCoreTiming();
-  CoreTiming::EventType* const event = vi->system->GetSystemTimers().event_type_vi;
+  ct_event_type_t* const event = vi->system->GetSystemTimers().event_type_vi;
   if (!vi->half_line_clock_known || !event)
     return;
   vi_sync(vi);
-  const s64 until = static_cast<s64>(vi->next_half_line_ticks - core_timing.GetTicks());
-  core_timing.RemoveEvent(event);
-  core_timing.ScheduleEvent(until > 0 ? until : 0, event);
+  const s64 until = static_cast<s64>(vi->next_half_line_ticks - ct_ticks(&core_timing));
+  ct_remove_event(&core_timing, event);
+  ct_schedule_event(&core_timing, until > 0 ? until : 0, event, 0, CT_FROM_CPU);
   /* the event is the very next half-line's again: the next one picks the clock up from it */
   vi->half_line_clock_known = false;
 }
@@ -1273,9 +1273,9 @@ void vi_fake_update(video_interface_t* vi, u32 xfb_address, u32 fb_width, u32 fb
 
   u32 total_halflines = vi_half_lines_per_even_field(vi) + vi_half_lines_per_odd_field(vi);
 
-  const u32 half_line =
-      cpu_thread ? vi->half_line_count :
-                   vi_half_line_at(vi, vi->system->GetCoreTiming().GetProcessedTicks());
+  const u32 half_line = cpu_thread ?
+                            vi->half_line_count :
+                            vi_half_line_at(vi, ct_processed_ticks(&vi->system->GetCoreTiming()));
   if ((half_line - vi->even_field_first_hl) % total_halflines <
       (half_line - vi->odd_field_first_hl) % total_halflines)
   {

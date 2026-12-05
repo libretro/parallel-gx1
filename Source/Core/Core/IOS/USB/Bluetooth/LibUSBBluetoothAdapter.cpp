@@ -33,7 +33,7 @@ constexpr u64 HCI_COMMAND_TIMEOUT_MS = 1000;
 
 u64 EmulatedTicks()
 {
-  return Core::System::GetInstance().GetCoreTiming().GetTicks();
+  return ct_ticks(&Core::System::GetInstance().GetCoreTiming());
 }
 
 constexpr u8 REQUEST_TYPE =

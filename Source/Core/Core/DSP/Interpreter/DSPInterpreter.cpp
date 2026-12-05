@@ -210,7 +210,7 @@ u16 Interpreter::ReadControlRegister()
     if (st_fake_time_base(&system.GetSystemTimers()) >= state.control_reg_init_code_clear_time)
       state.control_reg &= ~CR_INIT_CODE;
     else
-      system.GetCoreTiming().ForceExceptionCheck(50);  // Keep checking
+      ct_force_exception_check(&system.GetCoreTiming(), 50);  // Keep checking
   }
   return state.control_reg;
 }

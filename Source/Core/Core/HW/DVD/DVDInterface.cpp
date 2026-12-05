@@ -273,7 +273,8 @@ void DVDInterface::DTKStreamingCallback(DIInterruptType interrupt_type, const u8
   {
     // There's nothing to read, so using DVDThread is unnecessary.
     u64 userdata = PackFinishExecutingCommandUserdata(ReplyType::DTK, DIInterruptType::TCINT);
-    m_system.GetCoreTiming().ScheduleEvent(ticks_to_dtk, m_finish_executing_command, userdata);
+    ct_schedule_event(&m_system.GetCoreTiming(), ticks_to_dtk, m_finish_executing_command, userdata,
+                      CT_FROM_CPU);
   }
 }
 
@@ -298,15 +299,15 @@ void DVDInterface::Init()
   ResetDrive(false);
 
   auto& core_timing = m_system.GetCoreTiming();
-  m_auto_change_disc = core_timing.RegisterEvent("AutoChangeDisc", AutoChangeDiscCallback);
-  m_eject_disc = core_timing.RegisterEvent("EjectDisc", EjectDiscCallback);
-  m_insert_disc = core_timing.RegisterEvent("InsertDisc", InsertDiscCallback);
+  m_auto_change_disc = ct_register_event(&core_timing, "AutoChangeDisc", AutoChangeDiscCallback);
+  m_eject_disc = ct_register_event(&core_timing, "EjectDisc", EjectDiscCallback);
+  m_insert_disc = ct_register_event(&core_timing, "InsertDisc", InsertDiscCallback);
 
   m_finish_executing_command =
-      core_timing.RegisterEvent("FinishExecutingCommand", FinishExecutingCommandCallback);
+      ct_register_event(&core_timing, "FinishExecutingCommand", FinishExecutingCommandCallback);
 
   u64 userdata = PackFinishExecutingCommandUserdata(ReplyType::DTK, DIInterruptType::TCINT);
-  core_timing.ScheduleEvent(0, m_finish_executing_command, userdata);
+  ct_schedule_event(&core_timing, 0, m_finish_executing_command, userdata, CT_FROM_CPU);
 
   if (m_system.IsTriforce())
   {
@@ -486,7 +487,7 @@ void DVDInterface::InsertDiscCallback(Core::System& system, u64 userdata, s64 cy
 // Must only be called on the CPU thread
 void DVDInterface::EjectDisc(EjectCause cause)
 {
-  m_system.GetCoreTiming().ScheduleEvent(0, m_eject_disc);
+  ct_schedule_event(&m_system.GetCoreTiming(), 0, m_eject_disc, 0, CT_FROM_CPU);
   if (cause == EjectCause::User)
     ExpansionInterface::g_rtc_flags[ExpansionInterface::RTCFlag::EjectButton] = true;
 }
@@ -503,8 +504,8 @@ void DVDInterface::ChangeDisc(const char* new_path)
   EjectDisc(EjectCause::User);
 
   path_list_add(&m_disc_path_to_insert, new_path);
-  m_system.GetCoreTiming().ScheduleEvent(st_ticks_per_second(&m_system.GetSystemTimers()),
-                                         m_insert_disc);
+  ct_schedule_event(&m_system.GetCoreTiming(), st_ticks_per_second(&m_system.GetSystemTimers()),
+                    m_insert_disc, 0, CT_FROM_CPU);
 
   const int index = path_list_find(&m_auto_disc_change_paths, new_path);
   if (index >= 0)
@@ -639,7 +640,7 @@ void DVDInterface::UpdateInterrupts()
   pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_DI, set_mask);
 
   // Required for Summoner: A Goddess Reborn
-  m_system.GetCoreTiming().ForceExceptionCheck(50);
+  ct_force_exception_check(&m_system.GetCoreTiming(), 50);
 }
 
 void DVDInterface::GenerateDIInterrupt(DIInterruptType dvd_interrupt)
@@ -1129,9 +1130,9 @@ void DVDInterface::ExecuteCommand(ReplyType reply_type)
     if (Config::Get(Config::MAIN_AUTO_DISC_CHANGE) &&
         m_system.GetDVDThread().IsInsertedDiscRunning() && m_auto_disc_change_paths.count)
     {
-      m_system.GetCoreTiming().ScheduleEvent(
-          force_eject ? 0 : st_ticks_per_second(&m_system.GetSystemTimers()) / 2,
-          m_auto_change_disc);
+      ct_schedule_event(&m_system.GetCoreTiming(),
+                        force_eject ? 0 : st_ticks_per_second(&m_system.GetSystemTimers()) / 2,
+                        m_auto_change_disc, 0, CT_FROM_CPU);
       Core::DisplayMessage("Changing discs automatically...");
     }
     else if (force_eject)
@@ -1220,9 +1221,11 @@ void DVDInterface::ExecuteCommand(ReplyType reply_type)
   if (!command_handled_by_thread)
   {
     // TODO: Needs testing to determine if MINIMUM_COMMAND_LATENCY_US is accurate for this
-    m_system.GetCoreTiming().ScheduleEvent(
-        MINIMUM_COMMAND_LATENCY_US * (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000),
-        m_finish_executing_command, PackFinishExecutingCommandUserdata(reply_type, interrupt_type));
+    ct_schedule_event(&m_system.GetCoreTiming(),
+                      MINIMUM_COMMAND_LATENCY_US *
+                          (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000),
+                      m_finish_executing_command,
+                      PackFinishExecutingCommandUserdata(reply_type, interrupt_type), CT_FROM_CPU);
   }
 }
 
@@ -1241,9 +1244,11 @@ void DVDInterface::PerformDecryptingRead(u32 position, u32 length, u32 output_ad
   if (!command_handled_by_thread)
   {
     // TODO: Needs testing to determine if MINIMUM_COMMAND_LATENCY_US is accurate for this
-    m_system.GetCoreTiming().ScheduleEvent(
-        MINIMUM_COMMAND_LATENCY_US * (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000),
-        m_finish_executing_command, PackFinishExecutingCommandUserdata(reply_type, interrupt_type));
+    ct_schedule_event(&m_system.GetCoreTiming(),
+                      MINIMUM_COMMAND_LATENCY_US *
+                          (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000),
+                      m_finish_executing_command,
+                      PackFinishExecutingCommandUserdata(reply_type, interrupt_type), CT_FROM_CPU);
   }
 }
 
@@ -1258,9 +1263,11 @@ void DVDInterface::ForceOutOfBoundsRead(ReplyType reply_type)
 
   // TODO: Needs testing to determine if MINIMUM_COMMAND_LATENCY_US is accurate for this
   const DIInterruptType interrupt_type = DIInterruptType::DEINT;
-  m_system.GetCoreTiming().ScheduleEvent(
-      MINIMUM_COMMAND_LATENCY_US * (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000),
-      m_finish_executing_command, PackFinishExecutingCommandUserdata(reply_type, interrupt_type));
+  ct_schedule_event(&m_system.GetCoreTiming(),
+                    MINIMUM_COMMAND_LATENCY_US *
+                        (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000),
+                    m_finish_executing_command,
+                    PackFinishExecutingCommandUserdata(reply_type, interrupt_type), CT_FROM_CPU);
 }
 
 void DVDInterface::AudioBufferConfig(bool enable_dtk, u8 dtk_buffer_length)
@@ -1361,7 +1368,7 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
   // places, the video before the save-file select screen lags.
 
   auto& core_timing = m_system.GetCoreTiming();
-  const u64 current_time = core_timing.GetTicks();
+  const u64 current_time = ct_ticks(&core_timing);
   const u32 ticks_per_second = st_ticks_per_second(&m_system.GetSystemTimers());
   auto& dvd_thread = m_system.GetDVDThread();
   const bool wii_disc = dvd_thread.GetDiscType() == DiscIO::Platform::WiiDisc;
@@ -1486,7 +1493,7 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
         // should actually happen before reading data from the disc.
 
         const double time_after_seek =
-            (core_timing.GetTicks() + ticks_until_completion) / ticks_per_second;
+            (ct_ticks(&core_timing) + ticks_until_completion) / ticks_per_second;
         ticks_until_completion += ticks_per_second * DVDMath::CalculateRotationalLatency(
                                                          dvd_offset, time_after_seek, wii_disc);
 

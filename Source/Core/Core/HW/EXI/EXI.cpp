@@ -115,7 +115,7 @@ void exi_init(exi_t* exi, const Sram* override_sram)
 {
   Core::System& system = *exi->system;
   Sram& sram = system.GetSRAM();
-  CoreTiming::CoreTimingManager& core_timing = system.GetCoreTiming();
+  core_timing_t& core_timing = system.GetCoreTiming();
   EXIDeviceType sp1_device;
 
   if (override_sram)
@@ -170,9 +170,9 @@ void exi_init(exi_t* exi, const Sram* override_sram)
                                                         SlotToEXIDevice(Slot::SP2));
 
   exi->event_type_change_device =
-      core_timing.RegisterEvent("ChangeEXIDevice", exi_change_device_callback);
+      ct_register_event(&core_timing, "ChangeEXIDevice", exi_change_device_callback);
   exi->event_type_update_interrupts =
-      core_timing.RegisterEvent("EXIUpdateInterrupts", exi_update_interrupts_callback);
+      ct_register_event(&core_timing, "EXIUpdateInterrupts", exi_update_interrupts_callback);
 }
 
 void exi_shutdown(exi_t* exi)
@@ -216,16 +216,16 @@ void exi_register_mmio(exi_t* exi, MMIO::Mapping* mmio, u32 base)
 }
 
 void exi_change_device(exi_t* exi, u8 channel, u8 device_num, EXIDeviceType device_type,
-                       CoreTiming::FromThread from_thread)
+                       ct_from_t from_thread)
 {
   // Let the hardware see no device for 1 second
-  CoreTiming::CoreTimingManager& core_timing = exi->system->GetCoreTiming();
-  core_timing.ScheduleEvent(0, exi->event_type_change_device,
-                            ((u64)channel << 32) | ((u64)EXIDeviceType::None << 16) | device_num,
-                            from_thread);
-  core_timing.ScheduleEvent(
-      st_ticks_per_second(&exi->system->GetSystemTimers()), exi->event_type_change_device,
-      ((u64)channel << 32) | ((u64)device_type << 16) | device_num, from_thread);
+  core_timing_t& core_timing = exi->system->GetCoreTiming();
+  ct_schedule_event(&core_timing, 0, exi->event_type_change_device,
+                    ((u64)channel << 32) | ((u64)EXIDeviceType::None << 16) | device_num,
+                    from_thread);
+  ct_schedule_event(&core_timing, st_ticks_per_second(&exi->system->GetSystemTimers()),
+                    exi->event_type_change_device,
+                    ((u64)channel << 32) | ((u64)device_type << 16) | device_num, from_thread);
 }
 
 IEXIDevice* exi_device(const exi_t* exi, Slot slot)
@@ -250,8 +250,8 @@ void exi_update_interrupts(exi_t* exi)
   pi_set_interrupt(&exi->system->GetProcessorInterface(), PI_INT_CAUSE_EXI, cause_int);
 }
 
-void exi_schedule_update_interrupts(exi_t* exi, CoreTiming::FromThread from, int cycles_late)
+void exi_schedule_update_interrupts(exi_t* exi, ct_from_t from, int cycles_late)
 {
-  exi->system->GetCoreTiming().ScheduleEvent(cycles_late, exi->event_type_update_interrupts, 0,
-                                             from);
+  ct_schedule_event(&exi->system->GetCoreTiming(), cycles_late, exi->event_type_update_interrupts,
+                    0, from);
 }

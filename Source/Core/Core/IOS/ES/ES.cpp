@@ -62,9 +62,9 @@ constexpr const char LAUNCH_FILE_PATH[] = "/sys/launch.sys";
 constexpr const char SPACE_FILE_PATH[] = "/sys/space.sys";
 constexpr size_t SPACE_FILE_SIZE = sizeof(u64) + sizeof(ES::TicketView) + ES::MAX_TMD_SIZE;
 
-CoreTiming::EventType* s_finish_init_event;
-CoreTiming::EventType* s_reload_ios_for_ppc_launch_event;
-CoreTiming::EventType* s_bootstrap_ppc_for_launch_event;
+ct_event_type_t* s_finish_init_event;
+ct_event_type_t* s_reload_ios_for_ppc_launch_event;
+ct_event_type_t* s_bootstrap_ppc_for_launch_event;
 
 constexpr SystemTimers::TimeBaseTick GetESBootTicks(u32 ios_version)
 {
@@ -115,8 +115,9 @@ ESDevice::ESDevice(EmulationKernel& ios, ESCore& core, const char* device_name)
   if (Core::IsRunning(system))
   {
     auto& core_timing = system.GetCoreTiming();
-    core_timing.RemoveEvent(s_finish_init_event);
-    core_timing.ScheduleEvent(GetESBootTicks(ios.GetVersion()), s_finish_init_event);
+    ct_remove_event(&core_timing, s_finish_init_event);
+    ct_schedule_event(&core_timing, GetESBootTicks(ios.GetVersion()), s_finish_init_event, 0,
+                      CT_FROM_CPU);
   }
   else
   {
@@ -126,20 +127,19 @@ ESDevice::ESDevice(EmulationKernel& ios, ESCore& core, const char* device_name)
 
 ESDevice::~ESDevice() = default;
 
-void ESDevice::InitializeEmulationState(CoreTiming::CoreTimingManager& core_timing)
+void ESDevice::InitializeEmulationState(core_timing_t& core_timing)
 {
   s_finish_init_event =
-      core_timing.RegisterEvent("IOS-ESFinishInit", [](Core::System& system_, u64, s64) {
+      ct_register_event(&core_timing, "IOS-ESFinishInit", [](Core::System& system_, u64, s64) {
         system_.GetIOS()->GetESDevice()->FinishInit();
       });
-  s_reload_ios_for_ppc_launch_event = core_timing.RegisterEvent(
-      "IOS-ESReloadIOSForPPCLaunch", [](Core::System& system_, u64 ios_id, s64) {
+  s_reload_ios_for_ppc_launch_event = ct_register_event(
+      &core_timing, "IOS-ESReloadIOSForPPCLaunch", [](Core::System& system_, u64 ios_id, s64) {
         system_.GetIOS()->GetESDevice()->LaunchTitle(ios_id, HangPPC::Yes);
       });
-  s_bootstrap_ppc_for_launch_event =
-      core_timing.RegisterEvent("IOS-ESBootstrapPPCForLaunch", [](Core::System& system_, u64, s64) {
-        system_.GetIOS()->GetESDevice()->BootstrapPPC();
-      });
+  s_bootstrap_ppc_for_launch_event = ct_register_event(
+      &core_timing, "IOS-ESBootstrapPPCForLaunch",
+      [](Core::System& system_, u64, s64) { system_.GetIOS()->GetESDevice()->BootstrapPPC(); });
 }
 
 void ESDevice::FinalizeEmulationState()
@@ -473,8 +473,9 @@ bool ESDevice::LaunchPPCTitle(u64 title_id)
     const u64 required_ios = tmd.GetIOSId();
     if (!Core::IsRunning(system))
       return LaunchTitle(required_ios, HangPPC::Yes);
-    core_timing.RemoveEvent(s_reload_ios_for_ppc_launch_event);
-    core_timing.ScheduleEvent(ticks, s_reload_ios_for_ppc_launch_event, required_ios);
+    ct_remove_event(&core_timing, s_reload_ios_for_ppc_launch_event);
+    ct_schedule_event(&core_timing, ticks, s_reload_ios_for_ppc_launch_event, required_ios,
+                      CT_FROM_CPU);
     return true;
   }
 
@@ -513,9 +514,8 @@ bool ESDevice::LaunchPPCTitle(u64 title_id)
   if (!Core::IsRunning(system))
     return BootstrapPPC();
 
-
-  core_timing.RemoveEvent(s_bootstrap_ppc_for_launch_event);
-  core_timing.ScheduleEvent(ticks, s_bootstrap_ppc_for_launch_event);
+  ct_remove_event(&core_timing, s_bootstrap_ppc_for_launch_event);
+  ct_schedule_event(&core_timing, ticks, s_bootstrap_ppc_for_launch_event, 0, CT_FROM_CPU);
   return true;
 }
 

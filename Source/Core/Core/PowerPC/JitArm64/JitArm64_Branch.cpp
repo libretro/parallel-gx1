@@ -111,7 +111,7 @@ void JitArm64::bx(UGeckoInstruction inst)
     // make idle loops go faster
     ARM64Reg XA = EncodeRegTo64(WA);
 
-    MOVP2R(XA, &CoreTiming::GlobalIdle);
+    MOVP2R(XA, ct_global_idle);
     BLR(XA);
     WA.Unlock();
 
@@ -168,7 +168,7 @@ void JitArm64::bcx(UGeckoInstruction inst)
       // make idle loops go faster
       ARM64Reg XA = EncodeRegTo64(WA);
 
-      MOVP2R(XA, &CoreTiming::GlobalIdle);
+      MOVP2R(XA, ct_global_idle);
       BLR(XA);
 
       WriteExceptionExit(js.op->branchTo);
@@ -279,7 +279,7 @@ void JitArm64::bclrx(UGeckoInstruction inst)
       // make idle loops go faster
       ARM64Reg XA = EncodeRegTo64(WA);
 
-      MOVP2R(XA, &CoreTiming::GlobalIdle);
+      MOVP2R(XA, ct_global_idle);
       BLR(XA);
 
       WriteExceptionExit(js.op->branchTo);

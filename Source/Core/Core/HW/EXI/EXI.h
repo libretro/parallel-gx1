@@ -16,11 +16,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-enum class FromThread;
-}  // namespace CoreTiming
+typedef struct ct_event_type ct_event_type_t;
 namespace MMIO
 {
 class Mapping;
@@ -73,8 +69,8 @@ typedef struct exi
 {
   Core::System* system;
 
-  CoreTiming::EventType* event_type_change_device;
-  CoreTiming::EventType* event_type_update_interrupts;
+  ct_event_type_t* event_type_change_device;
+  ct_event_type_t* event_type_update_interrupts;
 
   ExpansionInterface::CEXIChannel* channels[ExpansionInterface::MAX_EXI_CHANNELS]; /* owned */
 
@@ -91,12 +87,11 @@ void exi_do_state(exi_t* exi, PointerWrap& p);
 void exi_register_mmio(exi_t* exi, MMIO::Mapping* mmio, u32 base);
 
 void exi_update_interrupts(exi_t* exi);
-void exi_schedule_update_interrupts(exi_t* exi, CoreTiming::FromThread from, int cycles_late);
+void exi_schedule_update_interrupts(exi_t* exi, ct_from_t from, int cycles_late);
 
 /* No device seen on the channel for a second, then @device_type */
 void exi_change_device(exi_t* exi, u8 channel, u8 device_num,
-                       ExpansionInterface::EXIDeviceType device_type,
-                       CoreTiming::FromThread from_thread);
+                       ExpansionInterface::EXIDeviceType device_type, ct_from_t from_thread);
 
 static inline ExpansionInterface::CEXIChannel* exi_channel(const exi_t* exi, u32 index)
 {

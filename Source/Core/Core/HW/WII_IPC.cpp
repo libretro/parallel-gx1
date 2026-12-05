@@ -184,15 +184,15 @@ static void wii_ipc_update_interrupts_callback(Core::System& system, u64 userdat
 void wii_ipc_init(wii_ipc_t* ipc)
 {
   wii_ipc_init_state(ipc);
-  ipc->event_type_update_interrupts = ipc->system->GetCoreTiming().RegisterEvent(
-      "IPCInterrupt", wii_ipc_update_interrupts_callback);
+  ipc->event_type_update_interrupts = ct_register_event(
+      &ipc->system->GetCoreTiming(), "IPCInterrupt", wii_ipc_update_interrupts_callback);
 }
 
 /* IOS's state changed: it looks at the queues, and the interrupts are looked at next */
 static void wii_ipc_updated(Core::System& system, wii_ipc_t* ipc)
 {
   system.GetIOS()->UpdateIPC();
-  system.GetCoreTiming().ScheduleEvent(0, ipc->event_type_update_interrupts, 0);
+  ct_schedule_event(&system.GetCoreTiming(), 0, ipc->event_type_update_interrupts, 0, CT_FROM_CPU);
 }
 
 static u32 wii_ipc_ppc_ctrl_read(Core::System& system, uintptr_t ctx, u32 addr)
@@ -359,7 +359,8 @@ void wii_ipc_generate_ack(wii_ipc_t* ipc, u32 address)
             (ipc->ctrl & WII_IPC_CTRL_X1) ? 1u : 0u);
   // Based on a hardware test, the IPC interrupt takes approximately 100 TB ticks to fire
   // after Y2 is seen in the control register.
-  ipc->system->GetCoreTiming().ScheduleEvent(100_tbticks, ipc->event_type_update_interrupts);
+  ct_schedule_event(&ipc->system->GetCoreTiming(), 100_tbticks, ipc->event_type_update_interrupts,
+                    0, CT_FROM_CPU);
 }
 
 void wii_ipc_generate_reply(wii_ipc_t* ipc, u32 address)
@@ -371,5 +372,6 @@ void wii_ipc_generate_reply(wii_ipc_t* ipc, u32 address)
             (ipc->ctrl & WII_IPC_CTRL_X1) ? 1u : 0u);
   // Based on a hardware test, the IPC interrupt takes approximately 100 TB ticks to fire
   // after Y1 is seen in the control register.
-  ipc->system->GetCoreTiming().ScheduleEvent(100_tbticks, ipc->event_type_update_interrupts);
+  ct_schedule_event(&ipc->system->GetCoreTiming(), 100_tbticks, ipc->event_type_update_interrupts,
+                    0, CT_FROM_CPU);
 }

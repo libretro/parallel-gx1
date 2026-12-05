@@ -240,12 +240,12 @@ CSIDevice_GCController::HandleButtonCombos(const GCPadStatus& pad_status)
   {
     m_last_button_combo = temp_combo;
     if (m_last_button_combo != COMBO_NONE)
-      m_timer_button_combo_start = m_system.GetCoreTiming().GetTicks();
+      m_timer_button_combo_start = ct_ticks(&m_system.GetCoreTiming());
   }
 
   if (m_last_button_combo != COMBO_NONE)
   {
-    const u64 current_time = m_system.GetCoreTiming().GetTicks();
+    const u64 current_time = ct_ticks(&m_system.GetCoreTiming());
     const u32 ticks_per_second = st_ticks_per_second(&m_system.GetSystemTimers());
     if (u32(current_time - m_timer_button_combo_start) > ticks_per_second * 3)
     {

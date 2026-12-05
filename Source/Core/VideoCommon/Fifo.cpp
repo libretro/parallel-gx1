@@ -626,8 +626,8 @@ void fifo_run_gpu(fifo_manager_t* fifo)
       fifo->syncing_suspended)
   {
     fifo->syncing_suspended = false;
-    fifo->system->GetCoreTiming().ScheduleEvent(GPU_TIME_SLOT_SIZE, fifo->event_sync_gpu,
-                                                GPU_TIME_SLOT_SIZE);
+    ct_schedule_event(&fifo->system->GetCoreTiming(), GPU_TIME_SLOT_SIZE, fifo->event_sync_gpu,
+                      GPU_TIME_SLOT_SIZE, CT_FROM_CPU);
   }
 }
 
@@ -747,7 +747,7 @@ static void fifo_sync_gpu_callback(Core::System& system, u64 ticks, s64 cycles_l
 
   fifo->syncing_suspended = next < 0;
   if (!fifo->syncing_suspended)
-    system.GetCoreTiming().ScheduleEvent(next, fifo->event_sync_gpu, next);
+    ct_schedule_event(&system.GetCoreTiming(), next, fifo->event_sync_gpu, next, CT_FROM_CPU);
 }
 
 void fifo_sync_gpu_for_register_access(fifo_manager_t* fifo)
@@ -764,6 +764,6 @@ void fifo_sync_gpu_for_register_access(fifo_manager_t* fifo)
 void fifo_prepare(fifo_manager_t* fifo)
 {
   fifo->event_sync_gpu =
-      fifo->system->GetCoreTiming().RegisterEvent("SyncGPUCallback", fifo_sync_gpu_callback);
+      ct_register_event(&fifo->system->GetCoreTiming(), "SyncGPUCallback", fifo_sync_gpu_callback);
   fifo->syncing_suspended = true;
 }

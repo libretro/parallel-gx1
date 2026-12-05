@@ -167,7 +167,7 @@ static u8* const s_media_buffer = reinterpret_cast<u8*>(s_media_buffer_32);
 static u32 s_exec1_last_response[8]{};
 static u32 s_exec2_last_response[8]{};
 
-static CoreTiming::EventType* s_et_test_hw_phase2 = nullptr;
+static ct_event_type_t* s_et_test_hw_phase2 = nullptr;
 static u8 s_network_command_buffer[0x4ffe00];
 static u8 s_network_buffer[0x80000];
 static u8 s_allnet_buffer[0x1000];
@@ -477,7 +477,8 @@ void Init()
   s_netconfig_read_pending = false;
 
   auto& core_timing = Core::System::GetInstance().GetCoreTiming();
-  s_et_test_hw_phase2 = core_timing.RegisterEvent("AMMediaboardTestHwPhase2", TestHwPhase2Callback);
+  s_et_test_hw_phase2 =
+      ct_register_event(&core_timing, "AMMediaboardTestHwPhase2", TestHwPhase2Callback);
 
   s_board_status = LoadingGameProgram;
   s_load_progress = 80;
@@ -1710,10 +1711,11 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
         // Schedule phase 2 result after a short delay.
         {
           auto& core_timing = system.GetCoreTiming();
-          core_timing.RemoveEvent(s_et_test_hw_phase2);
+          ct_remove_event(&core_timing, s_et_test_hw_phase2);
           // ~100us
           const s64 phase2_delay = st_ticks_per_second(&system.GetSystemTimers()) / 10000;
-          core_timing.ScheduleEvent(phase2_delay, s_et_test_hw_phase2, 1);  // 1 = Execute2
+          ct_schedule_event(&core_timing, phase2_delay, s_et_test_hw_phase2, 1,
+                            CT_FROM_CPU);  // 1 = Execute2
         }
 
         break;
@@ -2082,10 +2084,11 @@ u32 ExecuteCommand(u32* dicmd_buf, u32* diimm_buf, u32 address, u32 length)
           // Schedule phase 2 via CoreTiming.
           {
             auto& core_timing = system.GetCoreTiming();
-            core_timing.RemoveEvent(s_et_test_hw_phase2);
+            ct_remove_event(&core_timing, s_et_test_hw_phase2);
             const s64 phase2_delay =
                 st_ticks_per_second(&system.GetSystemTimers()) / 10000;         // ~100us
-            core_timing.ScheduleEvent(phase2_delay, s_et_test_hw_phase2, 0);  // 0 = Execute1
+            ct_schedule_event(&core_timing, phase2_delay, s_et_test_hw_phase2, 0,
+                              CT_FROM_CPU);  // 0 = Execute1
           }
           break;
         }

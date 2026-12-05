@@ -138,20 +138,20 @@ static int ai_period(const audio_interface_t* ai)
 static void ai_update(Core::System& system, u64 userdata, s64 cycles_late)
 {
   audio_interface_t* const ai = &system.GetAudioInterface();
-  CoreTiming::CoreTimingManager& core_timing = system.GetCoreTiming();
+  core_timing_t& core_timing = system.GetCoreTiming();
   u64 diff;
 
   if (!ai_is_playing(ai))
     return;
 
-  diff = core_timing.GetTicks() - ai->last_cpu_time;
+  diff = ct_ticks(&core_timing) - ai->last_cpu_time;
   if (diff > ai->cpu_cycles_per_sample)
   {
     const u32 samples = (u32)(diff / ai->cpu_cycles_per_sample);
     ai->last_cpu_time += samples * ai->cpu_cycles_per_sample;
     ai_increase_sample_count(ai, samples);
   }
-  core_timing.ScheduleEvent(ai_period(ai) - cycles_late, ai->event_type_ai);
+  ct_schedule_event(&core_timing, ai_period(ai) - cycles_late, ai->event_type_ai, 0, CT_FROM_CPU);
 }
 
 static void ai_set_aid_sample_rate(audio_interface_t* ai, bool khz32)
@@ -200,20 +200,20 @@ void ai_init(audio_interface_t* ai)
 
   ai->last_cpu_time = 0;
 
-  ai->event_type_ai = ai->system->GetCoreTiming().RegisterEvent("AICallback", ai_update);
+  ai->event_type_ai = ct_register_event(&ai->system->GetCoreTiming(), "AICallback", ai_update);
 }
 
 /* The sample counter or the interrupt timing changed */
-static void ai_reschedule(audio_interface_t* ai, CoreTiming::CoreTimingManager& core_timing)
+static void ai_reschedule(audio_interface_t* ai, core_timing_t& core_timing)
 {
-  core_timing.RemoveEvent(ai->event_type_ai);
-  core_timing.ScheduleEvent(ai_period(ai), ai->event_type_ai);
+  ct_remove_event(&core_timing, ai->event_type_ai);
+  ct_schedule_event(&core_timing, ai_period(ai), ai->event_type_ai, 0, CT_FROM_CPU);
 }
 
 static void ai_control_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
 {
   audio_interface_t* const ai = &system.GetAudioInterface();
-  CoreTiming::CoreTimingManager& core_timing = system.GetCoreTiming();
+  core_timing_t& core_timing = system.GetCoreTiming();
   const u32 changed = (ai->control ^ val);
 
   if (changed & AI_CR_AIINTMSK)
@@ -248,7 +248,7 @@ static void ai_control_write(Core::System& system, uintptr_t ctx, u32 addr, u32 
   {
     DEBUG_LOG(AUDIO_INTERFACE, "%s streaming audio", (val & AI_CR_PSTAT) ? "start" : "stop");
     ai->control ^= AI_CR_PSTAT;
-    ai->last_cpu_time = core_timing.GetTicks();
+    ai->last_cpu_time = ct_ticks(&core_timing);
     ai_reschedule(ai, core_timing);
   }
 
@@ -265,7 +265,7 @@ static void ai_control_write(Core::System& system, uintptr_t ctx, u32 addr, u32 
     DEBUG_LOG(AUDIO_INTERFACE, "Reset AIS sample counter");
     ai->sample_counter = 0;
 
-    ai->last_cpu_time = core_timing.GetTicks();
+    ai->last_cpu_time = ct_ticks(&core_timing);
   }
 
   ai_update_interrupts(ai);
@@ -282,7 +282,7 @@ static u32 ai_sample_counter_read(Core::System& system, uintptr_t ctx, u32 addr)
 {
   const audio_interface_t* const ai = &system.GetAudioInterface();
   const u64 cycles_streamed = ai_is_playing(ai) ?
-                                  (system.GetCoreTiming().GetTicks() - ai->last_cpu_time) :
+                                  (ct_ticks(&system.GetCoreTiming()) - ai->last_cpu_time) :
                                   ai->last_cpu_time;
   return ai->sample_counter + (u32)(cycles_streamed / ai->cpu_cycles_per_sample);
 }
@@ -290,9 +290,9 @@ static u32 ai_sample_counter_read(Core::System& system, uintptr_t ctx, u32 addr)
 static void ai_sample_counter_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
 {
   audio_interface_t* const ai = &system.GetAudioInterface();
-  CoreTiming::CoreTimingManager& core_timing = system.GetCoreTiming();
+  core_timing_t& core_timing = system.GetCoreTiming();
   ai->sample_counter = val;
-  ai->last_cpu_time = core_timing.GetTicks();
+  ai->last_cpu_time = ct_ticks(&core_timing);
   ai_reschedule(ai, core_timing);
 }
 

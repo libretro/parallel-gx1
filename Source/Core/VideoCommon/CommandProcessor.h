@@ -20,10 +20,7 @@ namespace Core
 {
 class System;
 }
-namespace CoreTiming
-{
-struct EventType;
-}
+typedef struct ct_event_type ct_event_type_t;
 
 /* The FIFO registers the CPU and GPU threads share: u32 values in atomic words. */
 static inline u32 cp_load_reg(const retro_atomic_int_t* reg)
@@ -163,7 +160,7 @@ typedef struct command_processor
   /* shared by the GPU side and the CPU thread: only the FIFO and the CP use it */
   cp_fifo_t fifo;
 
-  CoreTiming::EventType* event_type_update_interrupts;
+  ct_event_type_t* event_type_update_interrupts;
 
   /* STATE_TO_SAVE */
   cp_status_reg_t cp_status_reg;

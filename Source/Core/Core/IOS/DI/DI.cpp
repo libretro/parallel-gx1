@@ -38,7 +38,7 @@ constexpr u32 ADDRESS_HW_RESETS = 0x0D800194;
 
 namespace IOS::HLE
 {
-CoreTiming::EventType* DIDevice::s_finish_executing_di_command;
+ct_event_type_t* DIDevice::s_finish_executing_di_command;
 
 // The /dev/di of the running IOS, for the DVD interface's completion callbacks.
 static DIDevice* s_device;
@@ -127,8 +127,8 @@ void DIDevice::ProcessQueuedIOCtl()
   const DIResult finished = StartIOCtl(request);
   if (finished != DIResult::Pending)
   {
-    system.GetCoreTiming().ScheduleEvent(IPC_OVERHEAD_TICKS, s_finish_executing_di_command,
-                                         static_cast<u64>(finished));
+    ct_schedule_event(&system.GetCoreTiming(), IPC_OVERHEAD_TICKS, s_finish_executing_di_command,
+                      static_cast<u64>(finished), CT_FROM_CPU);
     return;
   }
 }

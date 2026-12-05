@@ -402,17 +402,17 @@ void JitArm64::mfspr(UGeckoInstruction inst)
     // An inline implementation of CoreTiming::GetFakeTimeBase, since in timer-heavy games the
     // cost of calling out to C for this is actually significant.
 
-    auto& core_timing_globals = m_system.GetCoreTiming().GetGlobals();
+    auto& core_timing_globals = m_system.GetCoreTiming().globals;
     MOVP2R(Xg, &core_timing_globals);
 
     LDR(IndexType::Unsigned, WA, PPC_REG, PPCSTATE_OFF(downcount));
     m_float_emit.SCVTF(SC, WA);
     m_float_emit.LDR(32, IndexType::Unsigned, SD, Xg,
-                     offsetof(CoreTiming::Globals, last_OC_factor_inverted));
+                     offsetof(ct_globals_t, last_OC_factor_inverted));
     m_float_emit.FMUL(SC, SC, SD);
     m_float_emit.FCVTS(Xresult, SC, RoundingMode::Z);
 
-    LDP(IndexType::Signed, XA, XB, Xg, offsetof(CoreTiming::Globals, global_timer));
+    LDP(IndexType::Signed, XA, XB, Xg, offsetof(ct_globals_t, global_timer));
     SXTW(XB, WB);
     SUB(Xresult, XB, Xresult);
     ADD(Xresult, Xresult, XA);
@@ -423,7 +423,7 @@ void JitArm64::mfspr(UGeckoInstruction inst)
     // into a block with only 50 downcount remaining, some games don't function correctly, such as
     // Karaoke Party Revolution, which won't get past the loading screen.
 
-    LDP(IndexType::Signed, XA, XB, Xg, offsetof(CoreTiming::Globals, fake_TB_start_value));
+    LDP(IndexType::Signed, XA, XB, Xg, offsetof(ct_globals_t, fake_TB_start_value));
     SUB(Xresult, Xresult, XB);
 
     // a / 12 = (a * 0xAAAAAAAAAAAAAAAB) >> 67
