@@ -132,7 +132,7 @@ void Interpreter::rfi(Interpreter& interpreter, UGeckoInstruction inst)
   // set NPC to saved offset and resume
   ppc_state.npc = SRR0(ppc_state);
 
-  interpreter.m_system.GetPowerPC().MSRUpdated();
+  ppc_msr_updated(interpreter.m_system.GetPowerPC());
 
   interpreter.m_end_block = true;
 }
@@ -145,6 +145,6 @@ void Interpreter::sc(Interpreter& interpreter, UGeckoInstruction inst)
   auto& ppc_state = interpreter.m_ppc_state;
 
   ppc_state.Exceptions |= EXCEPTION_SYSCALL;
-  interpreter.m_system.GetPowerPC().CheckExceptions();
+  ppc_check_exceptions(interpreter.m_system.GetPowerPC());
   interpreter.m_end_block = true;
 }

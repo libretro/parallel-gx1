@@ -760,8 +760,8 @@ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeOp* buffer,
     block->m_broken = true;
   }
 
-  auto& power_pc = system.GetPowerPC();
-  auto& ppc_symbol_db = power_pc.GetSymbolDB();
+  power_pc_t* const power_pc = system.GetPowerPC();
+  auto& ppc_symbol_db = power_pc->symbol_db;
   // Scan for flag dependencies; assume the next block (or any branch that can leave the block)
   // wants flags, to be safe.
   bool wantsFPRF = true;
@@ -782,8 +782,7 @@ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeOp* buffer,
       crDiscardable = BitSet8{};
     }
 
-    const auto ppc_mode = power_pc.GetMode();
-    const bool hle = !!HLE::TryReplaceFunction(ppc_symbol_db, op.address, ppc_mode);
+    const bool hle = !!HLE::TryReplaceFunction(ppc_symbol_db, op.address, ppc_mode(power_pc));
     const bool may_exit_block = hle || op.canEndBlock || op.canCauseException;
 
     const bool opWantsFPRF = op.wantsFPRF;

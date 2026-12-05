@@ -49,13 +49,13 @@ struct System::Impl
         m_cpu(system), m_dsp(system), m_dvd_interface(system), m_dvd_thread(system),
         m_expansion_interface(system), m_fifo(system, &m_command_processor.cp), m_gp_fifo(system),
         m_wii_ipc(system), m_memory(system), m_pixel_engine{system}, m_power_pc(system),
-        m_mmu(system, &m_memory.mem, &m_power_pc), m_processor_interface(system),
+        m_mmu(system, &m_memory.mem, &m_power_pc.ppc), m_processor_interface(system),
         m_serial_interface(system), m_system_timers(system), m_video_interface(system),
-        m_interpreter(system, m_power_pc.GetPPCState(), m_mmu.mmu, m_power_pc.GetSymbolDB()),
+        m_interpreter(system, m_power_pc.ppc.ppc_state, m_mmu.mmu, m_power_pc.ppc.symbol_db),
         m_jit_interface(system), m_fifo_player(system)
   {
     /* the timing counts the slice down in the PPC's downcount */
-    ct_attach(&m_core_timing.ct, &m_power_pc.GetPPCState().downcount);
+    ct_attach(&m_core_timing.ct, &m_power_pc.ppc.ppc_state.downcount);
   }
 
   // Built first since other constructors may register hooks right away.
@@ -185,11 +185,17 @@ struct System::Impl
     explicit OwnedPixelEngine(System& system) { pe_construct(&pe, &system); }
   } m_pixel_engine;
   pixel_shader_manager_t m_pixel_shader_manager{};
-  PowerPC::PowerPCManager m_power_pc;
+  struct OwnedPowerPC
+  {
+    power_pc_t ppc;
+    explicit OwnedPowerPC(System& system) { ppc_construct(&ppc, &system); }
+    OwnedPowerPC(const OwnedPowerPC&) = delete;
+    OwnedPowerPC& operator=(const OwnedPowerPC&) = delete;
+  } m_power_pc;
   struct OwnedMMU
   {
     mmu_t mmu;
-    OwnedMMU(System& system, memory_manager_t* memory, PowerPC::PowerPCManager* power_pc)
+    OwnedMMU(System& system, memory_manager_t* memory, power_pc_t* power_pc)
     {
       mmu_construct(&mmu, &system, memory, power_pc);
     }
@@ -379,19 +385,19 @@ pixel_shader_manager_t& System::GetPixelShaderManager() const
   return m_impl->m_pixel_shader_manager;
 }
 
-PowerPC::PowerPCManager& System::GetPowerPC() const
+power_pc_t* System::GetPowerPC() const
 {
-  return m_impl->m_power_pc;
+  return &m_impl->m_power_pc.ppc;
 }
 
 PowerPC::PowerPCState& System::GetPPCState() const
 {
-  return m_impl->m_power_pc.GetPPCState();
+  return m_impl->m_power_pc.ppc.ppc_state;
 }
 
 PPCSymbolDB& System::GetPPCSymbolDB() const
 {
-  return m_impl->m_power_pc.GetSymbolDB();
+  return m_impl->m_power_pc.ppc.symbol_db;
 }
 
 processor_interface_t& System::GetProcessorInterface() const

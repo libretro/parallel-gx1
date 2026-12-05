@@ -145,7 +145,7 @@ s32 CachedInterpreter::InterpretAndCheckExceptions(
   {
     ppc_state.pc = operands.current_pc;
     ppc_state.downcount -= operands.downcount;
-    operands.power_pc.CheckExceptions();
+    ppc_check_exceptions(operands.power_pc);
     return 0;
   }
   return sizeof(AnyCallback) + sizeof(operands);
@@ -176,7 +176,7 @@ s32 CachedInterpreter::CheckFPU(PowerPC::PowerPCState& ppc_state, const CheckHal
     ppc_state.pc = current_pc;
     ppc_state.downcount -= downcount;
     ppc_state.Exceptions |= EXCEPTION_FPU_UNAVAILABLE;
-    power_pc.CheckExceptions();
+    ppc_check_exceptions(power_pc);
     return 0;
   }
   return sizeof(AnyCallback) + sizeof(operands);
@@ -258,7 +258,7 @@ void CachedInterpreter::Jit(u32 em_address, bool clear_cache_and_retry_on_failur
     // Address of instruction could not be translated
     m_ppc_state.npc = nextPC;
     m_ppc_state.Exceptions |= EXCEPTION_ISI;
-    m_system.GetPowerPC().CheckExceptions();
+    ppc_check_exceptions(m_system.GetPowerPC());
     WARN_LOG(POWERPC, "ISI exception at %#010x", nextPC);
     return;
   }
@@ -309,8 +309,7 @@ bool CachedInterpreter::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
   js.curBlock = b;
 
   auto& interpreter = m_system.GetInterpreter();
-  auto& power_pc = m_system.GetPowerPC();
-
+  power_pc_t* const power_pc = m_system.GetPowerPC();
 
   for (u32 i = 0; i < code_block.m_num_instructions; i++)
   {

@@ -562,7 +562,7 @@ bool CBoot::Load_BS2(Core::System& system, const char* boot_rom_filename)
 
   ppc_state.pc = 0x81200150;
 
-  system.GetPowerPC().MSRUpdated();
+  ppc_msr_updated(system.GetPowerPC());
 
   return true;
 }

@@ -245,78 +245,8 @@ static_assert(offsetof(PowerPC::PowerPCState, above_fits_in_first_0x100) <= 0x10
 
 CPUCore DefaultCPUCore();
 
-class PowerPCManager
-{
-public:
-  explicit PowerPCManager(Core::System& system);
-  PowerPCManager(const PowerPCManager& other) = delete;
-  PowerPCManager(PowerPCManager&& other) = delete;
-  PowerPCManager& operator=(const PowerPCManager& other) = delete;
-  PowerPCManager& operator=(PowerPCManager&& other) = delete;
-  ~PowerPCManager();
-
-  void Init(CPUCore cpu_core);
-  void Reset();
-  void Shutdown();
-  void DoState(PointerWrap& p);
-  void ScheduleInvalidateCacheThreadSafe(u32 address);
-
-  CoreMode GetMode() const;
-  // [NOT THREADSAFE] CPU Thread or Core::State::Uninitialized
-  void SetMode(CoreMode _coreType);
-
-  // Set the current CPU Core to the given implementation until removed.
-  // Remove the current injected CPU Core by passing nullptr.
-  // While an external CPUCoreBase is injected, GetMode() will return CoreMode::Interpreter.
-  // Init() will be called when added and Shutdown() when removed.
-  // [Threadsafety: Same as SetMode(), except it cannot be called from inside the CPU
-  //  run loop on the CPU Thread - it doesn't make sense for a CPU to remove itself
-  //  while it is in State::Running]
-  void InjectExternalCPUCore(CPUCoreBase* core);
-
-  // CPU Thread only.
-  // It's not threadsafe otherwise.
-  void SingleStep();
-  void CheckExceptions();
-  void CheckExternalExceptions();
-  void RunLoop();
-
-  u64 ReadFullTimeBaseValue() const;
-  void WriteFullTimeBaseValue(u64 value);
-
-  void MSRUpdated();
-
-  PowerPCState& GetPPCState() { return m_ppc_state; }
-  const PowerPCState& GetPPCState() const { return m_ppc_state; }
-  PPCSymbolDB& GetSymbolDB() { return m_symbol_db; }
-  const PPCSymbolDB& GetSymbolDB() const { return m_symbol_db; }
-
-private:
-  void InitializeCPUCore(CPUCore cpu_core);
-  void ApplyMode();
-  void ResetRegisters();
-  void RefreshConfig();
-
-  PowerPCState m_ppc_state;
-
-  CPUCoreBase* m_cpu_core_base = nullptr;
-  bool m_cpu_core_base_is_injected = false;
-  CoreMode m_mode = CoreMode::Interpreter;
-
-  PPCSymbolDB m_symbol_db;
-
-  CPUThreadConfigCallback::ConfigChangedCallbackID m_registered_config_callback_id;
-
-  ct_event_type_t* m_invalidate_cache_thread_safe = nullptr;
-
-  Core::System& m_system;
-};
-
 void UpdatePerformanceMonitor(u32 cycles, u32 num_load_stores, u32 num_fp_inst,
                               PowerPCState& ppc_state);
-
-void CheckExceptionsFromJIT(PowerPCManager& power_pc);
-void CheckExternalExceptionsFromJIT(PowerPCManager& power_pc);
 
 // Easy register access macros.
 #define HID0(ppc_state) ((UReg_HID0&)(ppc_state).spr[SPR_HID0])
@@ -343,3 +273,53 @@ void MMCRUpdated(PowerPCState& ppc_state);
 void RecalculateAllFeatureFlags(PowerPCState& ppc_state);
 
 }  // namespace PowerPC
+
+/* The CPU: its state, the core that runs it, and its symbols. A plain struct and functions on
+ * it, as everything here is to be. */
+typedef struct power_pc
+{
+  PowerPC::PowerPCState ppc_state;
+
+  CPUCoreBase* cpu_core_base;
+  bool cpu_core_base_is_injected;
+  PowerPC::CoreMode mode;
+
+  PPCSymbolDB symbol_db;
+
+  CPUThreadConfigCallback::ConfigChangedCallbackID registered_config_callback_id;
+
+  ct_event_type_t* invalidate_cache_thread_safe;
+
+  Core::System* system;
+} power_pc_t;
+
+void ppc_construct(power_pc_t* ppc, Core::System* system);
+
+void ppc_init(power_pc_t* ppc, PowerPC::CPUCore cpu_core);
+void ppc_reset(power_pc_t* ppc);
+void ppc_shutdown(power_pc_t* ppc);
+void ppc_do_state(power_pc_t* ppc, PointerWrap& p);
+void ppc_schedule_invalidate_cache_thread_safe(power_pc_t* ppc, u32 address);
+
+PowerPC::CoreMode ppc_mode(const power_pc_t* ppc);
+/* [NOT THREADSAFE] CPU Thread or Core::State::Uninitialized */
+void ppc_set_mode(power_pc_t* ppc, PowerPC::CoreMode new_mode);
+
+/* Set the current CPU Core to the given implementation until removed. Remove the current
+ * injected CPU Core by passing NULL. While an external CPUCoreBase is injected, ppc_mode will
+ * return CoreMode::Interpreter. Init() will be called when added and Shutdown() when removed.
+ * [Threadsafety: Same as ppc_set_mode, except it cannot be called from inside the CPU run loop
+ * on the CPU Thread - it doesn't make sense for a CPU to remove itself while it is in
+ * State::Running] */
+void ppc_inject_external_cpu_core(power_pc_t* ppc, CPUCoreBase* core);
+
+/* CPU Thread only. It's not threadsafe otherwise. The JITs call the two exception checks. */
+void ppc_single_step(power_pc_t* ppc);
+void ppc_check_exceptions(power_pc_t* ppc);
+void ppc_check_external_exceptions(power_pc_t* ppc);
+void ppc_run_loop(power_pc_t* ppc);
+
+u64 ppc_read_full_time_base_value(const power_pc_t* ppc);
+void ppc_write_full_time_base_value(power_pc_t* ppc, u64 value);
+
+void ppc_msr_updated(power_pc_t* ppc);

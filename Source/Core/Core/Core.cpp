@@ -290,7 +290,7 @@ static void DetachFifoCPUCore()
 {
   Core::System& system = Core::System::GetInstance();
 
-  system.GetPowerPC().InjectExternalCPUCore(nullptr);
+  ppc_inject_external_cpu_core(system.GetPowerPC(), nullptr);
   s_fifo_cpu_core = nullptr;
   system.GetFifoPlayer().Close();
 }
@@ -305,7 +305,7 @@ static void FifoPlayerThread(Core::System& system)
   // Enter CPU run loop. When we leave it - we are done.
   if (CPUCoreBase* const cpu_core = system.GetFifoPlayer().GetCPUCore())
   {
-    system.GetPowerPC().InjectExternalCPUCore(cpu_core);
+    ppc_inject_external_cpu_core(system.GetPowerPC(), cpu_core);
 
     StartingToRunning();
 
@@ -320,7 +320,7 @@ static void FifoPlayerThread(Core::System& system)
 
     cpu_run(&system.GetCPU());
 
-    system.GetPowerPC().InjectExternalCPUCore(nullptr);
+    ppc_inject_external_cpu_core(system.GetPowerPC(), nullptr);
     system.GetFifoPlayer().Close();
   }
   else
@@ -510,7 +510,7 @@ void EmuThread(Core::System& system, BootParameters* boot)
   cpu_break(&system.GetCPU());
 
   // Load GCM/DOL/ELF whatever ... we boot with the interpreter core
-  system.GetPowerPC().SetMode(PowerPC::CoreMode::Interpreter);
+  ppc_set_mode(system.GetPowerPC(), PowerPC::CoreMode::Interpreter);
 
   // Determine the CPU thread function
   const auto cpu_thread_func =
@@ -534,11 +534,11 @@ void EmuThread(Core::System& system, BootParameters* boot)
   // Setup our core
   if (Config::Get(Config::MAIN_CPU_CORE) != PowerPC::CPUCore::Interpreter)
   {
-    system.GetPowerPC().SetMode(PowerPC::CoreMode::JIT);
+    ppc_set_mode(system.GetPowerPC(), PowerPC::CoreMode::JIT);
   }
   else
   {
-    system.GetPowerPC().SetMode(PowerPC::CoreMode::Interpreter);
+    ppc_set_mode(system.GetPowerPC(), PowerPC::CoreMode::Interpreter);
   }
 
   // Single core returns here once the game has booted: Shutdown takes it all down.

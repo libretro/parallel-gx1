@@ -55,14 +55,14 @@ void PresetTimeBaseTicks(Core::System& system)
 
 void CBoot::RunFunction(Core::System& system, u32 address)
 {
-  auto& power_pc = system.GetPowerPC();
-  auto& ppc_state = power_pc.GetPPCState();
+  power_pc_t* const power_pc = system.GetPowerPC();
+  auto& ppc_state = power_pc->ppc_state;
 
   ppc_state.pc = address;
   LR(ppc_state) = 0x00;
 
   while (ppc_state.pc != 0x00)
-    power_pc.SingleStep();
+    ppc_single_step(power_pc);
 }
 
 void CBoot::SetupMSR(Core::System& system)
@@ -73,7 +73,7 @@ void CBoot::SetupMSR(Core::System& system)
   ppc_state.msr.DR = 1;
   ppc_state.msr.IR = 1;
   ppc_state.msr.FP = 1;
-  system.GetPowerPC().MSRUpdated();
+  ppc_msr_updated(system.GetPowerPC());
 }
 
 void CBoot::SetupHID(PowerPC::PowerPCState& ppc_state, bool is_wii)

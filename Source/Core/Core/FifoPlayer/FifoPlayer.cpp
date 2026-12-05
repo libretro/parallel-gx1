@@ -588,7 +588,7 @@ void FifoPlayer::LoadMemory()
     HID4(ppc_state).SBE = 1;
   }
 
-  m_system.GetPowerPC().MSRUpdated();
+  ppc_msr_updated(m_system.GetPowerPC());
 
   auto& mmu = m_system.GetMMU();
   mmu_dbat_updated(&mmu, true);

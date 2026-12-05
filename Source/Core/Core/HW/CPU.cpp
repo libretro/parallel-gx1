@@ -64,7 +64,7 @@ void cpu_destroy(cpu_manager_t* cpu)
 
 void cpu_init(cpu_manager_t* cpu, PowerPC::CPUCore cpu_core)
 {
-  cpu->system->GetPowerPC().Init(cpu_core);
+  ppc_init(cpu->system->GetPowerPC(), cpu_core);
   retro_atomic_store_release_int(&cpu->state, CPU_STATE_STEPPING);
 }
 
@@ -73,7 +73,7 @@ void cpu_shutdown(cpu_manager_t* cpu)
   cpu_stop(cpu);
   cpu_drop_pending_jobs(cpu);
   retro_atomic_store_release_int(&cpu->cpu_run_state_reached, 0);
-  cpu->system->GetPowerPC().Shutdown();
+  ppc_shutdown(cpu->system->GetPowerPC());
 }
 
 static void cpu_execute_pending_jobs(cpu_manager_t* cpu)
@@ -160,7 +160,7 @@ static void cpu_wake_cpu(cpu_manager_t* cpu)
 void cpu_run(cpu_manager_t* cpu)
 {
   Core::System& system = *cpu->system;
-  PowerPC::PowerPCManager& power_pc = system.GetPowerPC();
+  power_pc_t* const power_pc = system.GetPowerPC();
 
   retro_atomic_store_release_int(&cpu->cpu_run_state_reached, 1);
   fifo_interrupt_gpu_loop(&system.GetFifo());
@@ -184,7 +184,7 @@ void cpu_run(cpu_manager_t* cpu)
       if (!cpu_try_enter_active(cpu, CPU_STATE_RUNNING))
         break;
 
-      power_pc.RunLoop();
+      ppc_run_loop(power_pc);
 
       cpu_leave_active(cpu);
       break;
@@ -223,7 +223,7 @@ void cpu_run_single_frame(cpu_manager_t* cpu)
 
   Core::SetState(system, Core::State::Running, false, true);
 
-  system.GetPowerPC().RunLoop();
+  ppc_run_loop(system.GetPowerPC());
 
   async_requests_pull();
 }

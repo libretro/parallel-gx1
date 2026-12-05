@@ -35,9 +35,9 @@ static const char* GetDescription(const PPCSymbolDB& ppc_symbol_db, u32 addr)
 
 void PrintCallstack(Common::Log::LogType type, Common::Log::LogLevel level)
 {
-  auto& power_pc = Core::System::GetInstance().GetPowerPC();
-  const auto& ppc_state = power_pc.GetPPCState();
-  auto& ppc_symbol_db = power_pc.GetSymbolDB();
+  power_pc_t* const power_pc = Core::System::GetInstance().GetPowerPC();
+  const auto& ppc_state = power_pc->ppc_state;
+  auto& ppc_symbol_db = power_pc->symbol_db;
 
   GENERIC_LOG(type, level, "== STACK TRACE - SP = %08x ==", ppc_state.gpr[1]);
 

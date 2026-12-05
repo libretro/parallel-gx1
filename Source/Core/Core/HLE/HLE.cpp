@@ -166,11 +166,11 @@ void PatchFixedFunctions(Core::System& system)
 
 void PatchFunctions(Core::System& system)
 {
-  auto& power_pc = system.GetPowerPC();
-  auto& ppc_state = power_pc.GetPPCState();
+  power_pc_t* const power_pc = system.GetPowerPC();
+  auto& ppc_state = power_pc->ppc_state;
   auto& memory = system.GetMemory();
   auto& jit_interface = system.GetJitInterface();
-  auto& ppc_symbol_db = power_pc.GetSymbolDB();
+  auto& ppc_symbol_db = power_pc->symbol_db;
 
   // Remove all hooks that aren't fixed address hooks
   u32 kept = 0;
@@ -296,8 +296,8 @@ u32 UnPatch(Core::System& system, std::string_view patch_name)
   if (patch == std::end(os_patches))
     return 0;
 
-  auto& power_pc = system.GetPowerPC();
-  auto& ppc_state = power_pc.GetPPCState();
+  power_pc_t* const power_pc = system.GetPowerPC();
+  auto& ppc_state = power_pc->ppc_state;
   auto& memory = system.GetMemory();
   auto& jit_interface = system.GetJitInterface();
 
@@ -324,8 +324,8 @@ u32 UnPatch(Core::System& system, std::string_view patch_name)
   }
 
   u32 index;
-  if (const Common::Symbol* const symbol = power_pc.GetSymbolDB().FindFunctionName(
-          patch_name.data(), patch_name.size(), 0, &index))
+  if (const Common::Symbol* const symbol =
+          power_pc->symbol_db.FindFunctionName(patch_name.data(), patch_name.size(), 0, &index))
   {
     for (u32 addr = symbol->address; addr < symbol->address + symbol->size; addr += 4)
     {

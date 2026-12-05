@@ -143,13 +143,12 @@ static void mmu_update_fake_mmu_bat(mmu_t* mmu, BatTable& bat_table, u32 start_a
 template <const XCheckTLBFlag flag>
 static TranslateAddressResult mmu_translate_address(mmu_t* mmu, u32 address);
 
-void mmu_construct(mmu_t* mmu, Core::System* system, memory_manager_t* memory,
-                   PowerPC::PowerPCManager* power_pc)
+void mmu_construct(mmu_t* mmu, Core::System* system, memory_manager_t* memory, power_pc_t* power_pc)
 {
   mmu->system = system;
   mmu->memory = memory;
   mmu->power_pc = power_pc;
-  mmu->ppc_state = &power_pc->GetPPCState();
+  mmu->ppc_state = &power_pc->ppc_state;
   mmu->page_table.data = NULL;
   mmu->page_table.size = 0;
   mmu->page_table.capacity = 0;

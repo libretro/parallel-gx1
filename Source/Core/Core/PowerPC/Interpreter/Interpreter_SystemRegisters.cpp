@@ -181,12 +181,12 @@ void Interpreter::mtmsr(Interpreter& interpreter, UGeckoInstruction inst)
 
   ppc_state.msr.Hex = ppc_state.gpr[inst.RS];
 
-  interpreter.m_system.GetPowerPC().MSRUpdated();
+  ppc_msr_updated(interpreter.m_system.GetPowerPC());
 
   // FE0/FE1 may have been set
   CheckFPExceptions(ppc_state);
 
-  interpreter.m_system.GetPowerPC().CheckExceptions();
+  ppc_check_exceptions(interpreter.m_system.GetPowerPC());
   interpreter.m_end_block = true;
 }
 
@@ -253,8 +253,8 @@ void Interpreter::mfspr(Interpreter& interpreter, UGeckoInstruction inst)
 
   case SPR_TL:
   case SPR_TU:
-    interpreter.m_system.GetPowerPC().WriteFullTimeBaseValue(
-        st_fake_time_base(&interpreter.m_system.GetSystemTimers()));
+    ppc_write_full_time_base_value(interpreter.m_system.GetPowerPC(),
+                                   st_fake_time_base(&interpreter.m_system.GetSystemTimers()));
     break;
 
   case SPR_WPAR:

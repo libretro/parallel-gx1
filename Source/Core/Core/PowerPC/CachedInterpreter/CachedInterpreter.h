@@ -102,7 +102,7 @@ struct CachedInterpreter::InterpretOperands
 
 struct CachedInterpreter::InterpretAndCheckExceptionsOperands : InterpretOperands
 {
-  PowerPC::PowerPCManager& power_pc;
+  power_pc_t* power_pc;
   u32 downcount;
 };
 
@@ -121,7 +121,7 @@ struct CachedInterpreter::WriteBrokenBlockNPCOperands
 
 struct CachedInterpreter::CheckHaltOperands
 {
-  PowerPC::PowerPCManager& power_pc;
+  power_pc_t* power_pc;
   u32 current_pc;
   u32 downcount;
 };

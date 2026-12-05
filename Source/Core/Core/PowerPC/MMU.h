@@ -20,9 +20,10 @@ class System;
 }  // namespace Core
 typedef struct memory_manager memory_manager_t;
 
+typedef struct power_pc power_pc_t;
+
 namespace PowerPC
 {
-class PowerPCManager;
 struct PowerPCState;
 
 constexpr int BAT_INDEX_SHIFT = 17;
@@ -92,7 +93,7 @@ typedef struct mmu
 {
   Core::System* system;
   memory_manager_t* memory;
-  PowerPC::PowerPCManager* power_pc;
+  power_pc_t* power_pc;
   PowerPC::PowerPCState* ppc_state;
 
   /* STATE_TO_SAVE */
@@ -118,7 +119,7 @@ typedef struct mmu
 } mmu_t;
 
 void mmu_construct(mmu_t* mmu, Core::System* system, memory_manager_t* memory,
-                   PowerPC::PowerPCManager* power_pc);
+                   power_pc_t* power_pc);
 void mmu_destroy(mmu_t* mmu);
 
 void mmu_reset(mmu_t* mmu);

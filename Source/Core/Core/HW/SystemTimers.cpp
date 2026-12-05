@@ -190,7 +190,7 @@ void st_time_base_set(system_timers_t* st)
 {
   core_timing_t& core_timing = st->system->GetCoreTiming();
   core_timing.globals.fake_TB_start_ticks = ct_ticks(&core_timing);
-  core_timing.globals.fake_TB_start_value = st->system->GetPowerPC().ReadFullTimeBaseValue();
+  core_timing.globals.fake_TB_start_value = ppc_read_full_time_base_value(st->system->GetPowerPC());
 }
 
 u64 st_fake_time_base(const system_timers_t* st)

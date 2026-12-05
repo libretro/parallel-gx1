@@ -41,7 +41,7 @@ static void ReinitHardware(Core::System& system)
   // (and not by MIOS), causing games that use DTK to break.  Perhaps MIOS doesn't actually
   // reset DI fully, in such a way that the DTK config isn't cleared?
   // dvdi_reset_drive(&system.GetDVDInterface(), true);
-  system.GetPowerPC().Reset();
+  ppc_reset(system.GetPowerPC());
   Wiimote::ResetAllWiimotes();
   // Note: this is specific to Dolphin and is required because we initialised it in Wii mode.
   dsp_interface_t* const dsp = &system.GetDSP();
@@ -65,8 +65,8 @@ bool Load(Core::System& system)
   ReinitHardware(system);
   NOTICE_LOG(IOS, "Reinitialised hardware.");
 
-  auto& power_pc = system.GetPowerPC();
-  auto& ppc_symbol_db = power_pc.GetSymbolDB();
+  power_pc_t* const power_pc = system.GetPowerPC();
+  auto& ppc_symbol_db = power_pc->symbol_db;
 
   // Load symbols for the IPL if they exist.
   ppc_symbol_db.Clear();
@@ -85,21 +85,21 @@ bool Load(Core::System& system)
     std::free(map_path);
   }
 
-  const PowerPC::CoreMode core_mode = power_pc.GetMode();
-  power_pc.SetMode(PowerPC::CoreMode::Interpreter);
+  const PowerPC::CoreMode core_mode = ppc_mode(power_pc);
+  ppc_set_mode(power_pc, PowerPC::CoreMode::Interpreter);
 
-  PowerPC::PowerPCState& ppc_state = power_pc.GetPPCState();
+  PowerPC::PowerPCState& ppc_state = power_pc->ppc_state;
   ppc_state.msr.Hex = 0;
   ppc_state.pc = 0x3400;
-  power_pc.MSRUpdated();
+  ppc_msr_updated(power_pc);
 
   NOTICE_LOG(IOS, "Loaded MIOS and bootstrapped PPC.");
 
   // IOS writes 0 to 0x30f8 before bootstrapping the PPC. Once started, the IPL eventually writes
   // 0xdeadbeef there, then waits for it to be cleared by IOS before continuing.
   while (mem_read_u32(&memory, ADDRESS_INIT_SEMAPHORE) != 0xdeadbeef)
-    power_pc.SingleStep();
-  power_pc.SetMode(core_mode);
+    ppc_single_step(power_pc);
+  ppc_set_mode(power_pc, core_mode);
 
   mem_write_u32(&memory, 0x00000000, ADDRESS_INIT_SEMAPHORE);
   NOTICE_LOG(IOS, "IPL ready.");

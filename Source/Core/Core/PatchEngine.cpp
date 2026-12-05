@@ -38,7 +38,7 @@ void ApplyMemoryPatch(u8* value, size_t size, const u32 address, bool store_exis
   if (!mmu_host_is_ram_address(address))
     return;
 
-  auto& power_pc = Core::System::GetInstance().GetPowerPC();
+  power_pc_t* const power_pc = Core::System::GetInstance().GetPowerPC();
 
   bool should_invalidate_cache = false;
   for (u32 offset = 0; offset < size; ++offset)
@@ -55,14 +55,14 @@ void ApplyMemoryPatch(u8* value, size_t size, const u32 address, bool store_exis
     if (((address + offset) % 4) == 3)
     {
       if (should_invalidate_cache)
-        power_pc.ScheduleInvalidateCacheThreadSafe(Common::AlignDown(address + offset, 4));
+        ppc_schedule_invalidate_cache_thread_safe(power_pc, Common::AlignDown(address + offset, 4));
       should_invalidate_cache = false;
     }
   }
   if (should_invalidate_cache)
   {
-    power_pc.ScheduleInvalidateCacheThreadSafe(
-        Common::AlignDown(address + static_cast<u32>(size) - 1, 4));
+    ppc_schedule_invalidate_cache_thread_safe(
+        power_pc, Common::AlignDown(address + static_cast<u32>(size) - 1, 4));
   }
 }
 

@@ -201,11 +201,11 @@ static void ResetAndPausePPC(Core::System& system)
 {
   // This should be cleared when the PPC is released so that the write is not observable.
   auto& memory = system.GetMemory();
-  auto& power_pc = system.GetPowerPC();
+  power_pc_t* const power_pc = system.GetPowerPC();
 
   mem_write_u32(&memory, 0x48000000, 0x00000000);  // b 0x0
-  power_pc.Reset();
-  power_pc.GetPPCState().pc = 0;
+  ppc_reset(power_pc);
+  power_pc->ppc_state.pc = 0;
 }
 
 static void ReleasePPC(Core::System& system)

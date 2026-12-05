@@ -56,184 +56,6 @@ static void InvalidateCacheThreadSafe(Core::System& system, u64 userdata, s64 cy
                                          static_cast<u32>(userdata));
 }
 
-PowerPCManager::PowerPCManager(Core::System& system)
-    : m_system(system)
-{
-}
-
-PowerPCManager::~PowerPCManager() = default;
-
-void PowerPCManager::DoState(PointerWrap& p)
-{
-  // some of this code has been disabled, because
-  // it changes registers even in Mode::Measure (which is suspicious and seems like it could cause
-  // desyncs)
-  // and because the values it's changing have been added to CoreTiming::DoState, so it might
-  // conflict to mess with them here.
-
-  // m_ppc_state.spr[SPR_DEC] = SystemTimers::GetFakeDecrementer();
-  // *((u64 *)&TL(m_ppc_state)) = SystemTimers::GetFakeTimeBase(); //works since we are little
-  // endian and TL comes first :)
-
-  u32 old_sr[16];
-  memcpy(old_sr, m_ppc_state.sr, sizeof(old_sr));
-  /* what the BAT tables are made of: the eight pairs of each kind, and HID4's SBE */
-  u32 old_bats[2 * 16 + 1];
-  memcpy(old_bats, &m_ppc_state.spr[SPR_IBAT0U], 16 * sizeof(u32));
-  memcpy(old_bats + 16, &m_ppc_state.spr[SPR_IBAT4U], 16 * sizeof(u32));
-  old_bats[32] = m_ppc_state.spr[SPR_HID4];
-
-  p.DoArray(m_ppc_state.gpr);
-  p.Do(m_ppc_state.pc);
-  p.Do(m_ppc_state.npc);
-  p.DoArray(m_ppc_state.cr.fields);
-  p.Do(m_ppc_state.msr);
-  p.Do(m_ppc_state.fpscr);
-  p.Do(m_ppc_state.Exceptions);
-  p.Do(m_ppc_state.downcount);
-  p.Do(m_ppc_state.xer_ca);
-  p.Do(m_ppc_state.xer_so_ov);
-  p.Do(m_ppc_state.xer_stringctrl);
-  p.DoArray(m_ppc_state.ps);
-  p.DoArray(m_ppc_state.sr);
-  p.DoArray(m_ppc_state.spr);
-  p.DoArray(m_ppc_state.tlb);
-  p.Do(m_ppc_state.pagetable_base);
-  p.Do(m_ppc_state.pagetable_mask);
-  p.Do(m_ppc_state.pagetable_update_pending);
-
-  p.Do(m_ppc_state.reserve);
-  p.Do(m_ppc_state.reserve_address);
-
-  auto& memory = m_system.GetMemory();
-  m_ppc_state.iCache.DoState(memory, p);
-  m_ppc_state.dCache.DoState(memory, p);
-
-  auto& mmu = m_system.GetMMU();
-  if (p.IsReadMode())
-  {
-    mmu_do_state(&mmu, p, memcmp(old_sr, m_ppc_state.sr, sizeof(old_sr)) != 0);
-
-    if (!m_ppc_state.m_enable_dcache)
-    {
-      INFO_LOG(POWERPC, "Flushing data cache");
-      m_ppc_state.dCache.FlushAll(memory);
-    }
-
-    RoundingModeUpdated(m_ppc_state);
-    RecalculateAllFeatureFlags(m_ppc_state);
-
-    /* the JIT's blocks were compiled with the BAT mapping: they go where a loaded state has
-     * another, and are only suspended (JitInterface::DoState) where it has the same */
-    u32 new_bats[2 * 16 + 1];
-    memcpy(new_bats, &m_ppc_state.spr[SPR_IBAT0U], 16 * sizeof(u32));
-    memcpy(new_bats + 16, &m_ppc_state.spr[SPR_IBAT4U], 16 * sizeof(u32));
-    new_bats[32] = m_ppc_state.spr[SPR_HID4];
-    const bool bats_changed = memcmp(old_bats, new_bats, sizeof(old_bats)) != 0;
-    mmu_ibat_updated(&mmu, bats_changed);
-    mmu_dbat_updated(&mmu, bats_changed);
-  }
-  else
-  {
-    mmu_do_state(&mmu, p, false);
-  }
-
-  // SystemTimers::DecrementerSet();
-  // SystemTimers::TimeBaseSet();
-
-  m_system.GetJitInterface().DoState(p);
-}
-
-void PowerPCManager::ResetRegisters()
-{
-  std::ranges::fill(m_ppc_state.ps, PairedSingle{});
-  memset(m_ppc_state.sr, 0, sizeof(m_ppc_state.sr));
-  std::ranges::fill(m_ppc_state.gpr, 0U);
-  std::ranges::fill(m_ppc_state.spr, 0U);
-
-  // Gamecube:
-  // 0x00080200 = lonestar 2.0
-  // 0x00088202 = lonestar 2.2
-  // 0x70000100 = gekko 1.0
-  // 0x00080100 = gekko 2.0
-  // 0x00083203 = gekko 2.3a
-  // 0x00083213 = gekko 2.3b
-  // 0x00083204 = gekko 2.4
-  // 0x00083214 = gekko 2.4e (8SE) - retail HW2
-  // Wii:
-  // 0x00087102 = broadway retail hw
-  if (m_system.IsWii())
-  {
-    m_ppc_state.spr[SPR_PVR] = 0x00087102;
-  }
-  else
-  {
-    m_ppc_state.spr[SPR_PVR] = 0x00083214;
-  }
-  m_ppc_state.spr[SPR_HID1] = 0x80000000;  // We're running at 3x the bus clock
-  m_ppc_state.spr[SPR_ECID_U] = 0x0d96e200;
-  m_ppc_state.spr[SPR_ECID_M] = 0x1840c00d;
-  m_ppc_state.spr[SPR_ECID_L] = 0x82bb08e8;
-
-  m_ppc_state.fpscr.Hex = 0;
-  m_ppc_state.pc = 0;
-  m_ppc_state.npc = 0;
-  m_ppc_state.Exceptions = 0;
-
-  m_ppc_state.reserve = false;
-  m_ppc_state.reserve_address = 0;
-
-  for (auto& v : m_ppc_state.cr.fields)
-  {
-    v = 0x8000000000000001;
-  }
-  m_ppc_state.SetXER({});
-
-  auto& mmu = m_system.GetMMU();
-  mmu_dbat_updated(&mmu, true);
-  mmu_ibat_updated(&mmu, true);
-
-  system_timers_t* const system_timers = &m_system.GetSystemTimers();
-  TL(m_ppc_state) = 0;
-  TU(m_ppc_state) = 0;
-  st_time_base_set(system_timers);
-
-  // MSR should be 0x40, but we don't emulate BS1, so it would never be turned off :}
-  m_ppc_state.msr.Hex = 0;
-  m_ppc_state.spr[SPR_DEC] = 0xFFFFFFFF;
-  st_decrementer_set(system_timers);
-
-  RoundingModeUpdated(m_ppc_state);
-  RecalculateAllFeatureFlags(m_ppc_state);
-}
-
-void PowerPCManager::InitializeCPUCore(CPUCore cpu_core)
-{
-  // We initialize the interpreter because
-  // it is used on boot and code window independently.
-  auto& interpreter = m_system.GetInterpreter();
-  interpreter.Init();
-
-  switch (cpu_core)
-  {
-  case CPUCore::Interpreter:
-    m_cpu_core_base = &interpreter;
-    break;
-
-  default:
-    m_cpu_core_base = m_system.GetJitInterface().InitJitCore(cpu_core);
-    if (!m_cpu_core_base)  // Handle Situations where JIT core isn't available
-    {
-      WARN_LOG(POWERPC, "CPU core %d not available. Falling back to default.",
-               static_cast<int>(cpu_core));
-      m_cpu_core_base = m_system.GetJitInterface().InitJitCore(DefaultCPUCore());
-    }
-    break;
-  }
-
-  m_mode = m_cpu_core_base == &interpreter ? CoreMode::Interpreter : CoreMode::JIT;
-}
-
 CPUCore DefaultCPUCore()
 {
 #ifdef _M_X86_64
@@ -243,160 +65,6 @@ CPUCore DefaultCPUCore()
 #else
   return CPUCore::CachedInterpreter;
 #endif
-}
-
-void PowerPCManager::RefreshConfig()
-{
-  const bool old_enable_dcache = m_ppc_state.m_enable_dcache;
-
-  m_ppc_state.m_enable_dcache = Config::Get(Config::MAIN_ACCURATE_CPU_CACHE);
-
-  if (old_enable_dcache && !m_ppc_state.m_enable_dcache)
-  {
-    INFO_LOG(POWERPC, "Flushing data cache");
-    m_ppc_state.dCache.FlushAll(m_system.GetMemory());
-  }
-}
-
-void PowerPCManager::Init(CPUCore cpu_core)
-{
-  m_registered_config_callback_id = CPUThreadConfigCallback::AddConfigChangedCallback(
-      [](void* user) { static_cast<PowerPCManager*>(user)->RefreshConfig(); }, this);
-  RefreshConfig();
-
-  m_invalidate_cache_thread_safe = ct_register_event(
-      &m_system.GetCoreTiming(), "invalidateEmulatedCache", InvalidateCacheThreadSafe);
-
-  Reset();
-
-  InitializeCPUCore(cpu_core);
-  auto& memory = m_system.GetMemory();
-  m_ppc_state.iCache.Init(memory);
-  m_ppc_state.dCache.Init(memory);
-}
-
-void PowerPCManager::Reset()
-{
-  m_ppc_state.pagetable_base = 0;
-  m_ppc_state.pagetable_mask = 0;
-  m_ppc_state.pagetable_update_pending = false;
-  for (auto& tlb : m_ppc_state.tlb)
-  {
-    for (TLBEntry& entry : tlb)
-      entry = TLBEntry{};
-  }
-
-  ResetRegisters();
-  m_ppc_state.iCache.Reset(m_system.GetJitInterface());
-  m_ppc_state.dCache.Reset();
-  mmu_reset(&m_system.GetMMU());
-}
-
-void PowerPCManager::ScheduleInvalidateCacheThreadSafe(u32 address)
-{
-  cpu_manager_t* const cpu = &m_system.GetCPU();
-
-  if (cpu_state(cpu) == CPU_STATE_RUNNING && !Core::IsCPUThread())
-  {
-    ct_schedule_event(&m_system.GetCoreTiming(), 0, m_invalidate_cache_thread_safe, address,
-                      CT_FROM_NON_CPU);
-  }
-  else
-  {
-    m_ppc_state.iCache.Invalidate(m_system.GetMemory(), m_system.GetJitInterface(),
-                                  static_cast<u32>(address));
-  }
-}
-
-void PowerPCManager::Shutdown()
-{
-  CPUThreadConfigCallback::RemoveConfigChangedCallback(m_registered_config_callback_id);
-  InjectExternalCPUCore(nullptr);
-  m_system.GetJitInterface().Shutdown();
-  m_system.GetInterpreter().Shutdown();
-  m_cpu_core_base = nullptr;
-}
-
-CoreMode PowerPCManager::GetMode() const
-{
-  return !m_cpu_core_base_is_injected ? m_mode : CoreMode::Interpreter;
-}
-
-void PowerPCManager::ApplyMode()
-{
-  auto& interpreter = m_system.GetInterpreter();
-
-  switch (m_mode)
-  {
-  case CoreMode::Interpreter:  // Switching from JIT to interpreter
-    m_cpu_core_base = &interpreter;
-    break;
-
-  case CoreMode::JIT:  // Switching from interpreter to JIT.
-    // Don't really need to do much. It'll work, the cache will refill itself.
-    m_cpu_core_base = m_system.GetJitInterface().GetCore();
-    if (!m_cpu_core_base)  // Has a chance to not get a working JIT core if one isn't active on host
-      m_cpu_core_base = &interpreter;
-    break;
-  }
-}
-
-void PowerPCManager::SetMode(CoreMode new_mode)
-{
-  if (new_mode == m_mode)
-    return;  // We don't need to do anything.
-
-  m_mode = new_mode;
-
-  // If we're using an external CPU core implementation then don't do anything.
-  if (m_cpu_core_base_is_injected)
-    return;
-
-  ApplyMode();
-}
-
-void PowerPCManager::InjectExternalCPUCore(CPUCoreBase* new_cpu)
-{
-  // Previously injected.
-  if (m_cpu_core_base_is_injected)
-    m_cpu_core_base->Shutdown();
-
-  // nullptr means just remove
-  if (!new_cpu)
-  {
-    if (m_cpu_core_base_is_injected)
-    {
-      m_cpu_core_base_is_injected = false;
-      ApplyMode();
-    }
-    return;
-  }
-
-  new_cpu->Init();
-  m_cpu_core_base = new_cpu;
-  m_cpu_core_base_is_injected = true;
-}
-
-void PowerPCManager::SingleStep()
-{
-  m_cpu_core_base->SingleStep();
-}
-
-void PowerPCManager::RunLoop()
-{
-  m_cpu_core_base->Run();
-}
-
-u64 PowerPCManager::ReadFullTimeBaseValue() const
-{
-  u64 value;
-  std::memcpy(&value, &TL(m_ppc_state), sizeof(value));
-  return value;
-}
-
-void PowerPCManager::WriteFullTimeBaseValue(u64 value)
-{
-  std::memcpy(&TL(m_ppc_state), &value, sizeof(value));
 }
 
 void UpdatePerformanceMonitor(u32 cycles, u32 num_load_stores, u32 num_fp_inst,
@@ -461,184 +129,6 @@ void UpdatePerformanceMonitor(u32 cycles, u32 num_load_stores, u32 num_fp_inst,
   }
 }
 
-void PowerPCManager::CheckExceptions()
-{
-  u32 exceptions = m_ppc_state.Exceptions;
-
-  // Example procedure:
-  // Set SRR0 to either PC or NPC
-  // SRR0 = NPC;
-  //
-  // Save specified MSR bits
-  // SRR1 = MSR.Hex & 0x87C0FFFF;
-  //
-  // Copy ILE bit to LE
-  // MSR.LE = MSR.ILE;
-  //
-  // Clear MSR as specified
-  // MSR.Hex &= ~0x04EF36; // 0x04FF36 also clears ME (only for machine check exception)
-  //
-  // Set to exception type entry point
-  // NPC = 0x00000x00;
-
-  // TODO(delroth): Exception priority is completely wrong here: depending on
-  // the instruction class, exceptions should be executed in a given order,
-  // which is very different from the one arbitrarily chosen here. See §6.1.5
-  // in 6xx_pem.pdf.
-
-  if (exceptions & EXCEPTION_ISI)
-  {
-    SRR0(m_ppc_state) = m_ppc_state.npc;
-    // Page fault occurred
-    SRR1(m_ppc_state) = (m_ppc_state.msr.Hex & 0x87C0FFFF) | (1 << 30);
-    m_ppc_state.msr.LE = m_ppc_state.msr.ILE;
-    m_ppc_state.msr.Hex &= ~0x04EF36;
-    m_ppc_state.pc = m_ppc_state.npc = 0x00000400;
-
-    DEBUG_LOG(POWERPC, "EXCEPTION_ISI");
-    m_ppc_state.Exceptions &= ~EXCEPTION_ISI;
-  }
-  else if (exceptions & EXCEPTION_PROGRAM)
-  {
-    SRR0(m_ppc_state) = m_ppc_state.pc;
-    // SRR1 was partially set by GenerateProgramException, so bitwise or is used here
-    SRR1(m_ppc_state) |= m_ppc_state.msr.Hex & 0x87C0FFFF;
-    m_ppc_state.msr.LE = m_ppc_state.msr.ILE;
-    m_ppc_state.msr.Hex &= ~0x04EF36;
-    m_ppc_state.pc = m_ppc_state.npc = 0x00000700;
-
-    DEBUG_LOG(POWERPC, "EXCEPTION_PROGRAM");
-    m_ppc_state.Exceptions &= ~EXCEPTION_PROGRAM;
-  }
-  else if (exceptions & EXCEPTION_SYSCALL)
-  {
-    SRR0(m_ppc_state) = m_ppc_state.npc;
-    SRR1(m_ppc_state) = m_ppc_state.msr.Hex & 0x87C0FFFF;
-    m_ppc_state.msr.LE = m_ppc_state.msr.ILE;
-    m_ppc_state.msr.Hex &= ~0x04EF36;
-    m_ppc_state.pc = m_ppc_state.npc = 0x00000C00;
-
-    DEBUG_LOG(POWERPC, "EXCEPTION_SYSCALL (PC=%08x)", m_ppc_state.pc);
-    m_ppc_state.Exceptions &= ~EXCEPTION_SYSCALL;
-  }
-  else if (exceptions & EXCEPTION_FPU_UNAVAILABLE)
-  {
-    // This happens a lot - GameCube OS uses deferred FPU context switching
-    SRR0(m_ppc_state) = m_ppc_state.pc;  // re-execute the instruction
-    SRR1(m_ppc_state) = m_ppc_state.msr.Hex & 0x87C0FFFF;
-    m_ppc_state.msr.LE = m_ppc_state.msr.ILE;
-    m_ppc_state.msr.Hex &= ~0x04EF36;
-    m_ppc_state.pc = m_ppc_state.npc = 0x00000800;
-
-    DEBUG_LOG(POWERPC, "EXCEPTION_FPU_UNAVAILABLE");
-    m_ppc_state.Exceptions &= ~EXCEPTION_FPU_UNAVAILABLE;
-  }
-  else if (exceptions & EXCEPTION_FAKE_MEMCHECK_HIT)
-  {
-    m_ppc_state.Exceptions &= ~EXCEPTION_DSI & ~EXCEPTION_FAKE_MEMCHECK_HIT;
-  }
-  else if (exceptions & EXCEPTION_DSI)
-  {
-    SRR0(m_ppc_state) = m_ppc_state.pc;
-    SRR1(m_ppc_state) = m_ppc_state.msr.Hex & 0x87C0FFFF;
-    m_ppc_state.msr.LE = m_ppc_state.msr.ILE;
-    m_ppc_state.msr.Hex &= ~0x04EF36;
-    m_ppc_state.pc = m_ppc_state.npc = 0x00000300;
-    // DSISR and DAR regs are changed in GenerateDSIException()
-
-    DEBUG_LOG(POWERPC, "EXCEPTION_DSI");
-    m_ppc_state.Exceptions &= ~EXCEPTION_DSI;
-  }
-  else if (exceptions & EXCEPTION_ALIGNMENT)
-  {
-    SRR0(m_ppc_state) = m_ppc_state.pc;
-    SRR1(m_ppc_state) = m_ppc_state.msr.Hex & 0x87C0FFFF;
-    m_ppc_state.msr.LE = m_ppc_state.msr.ILE;
-    m_ppc_state.msr.Hex &= ~0x04EF36;
-    m_ppc_state.pc = m_ppc_state.npc = 0x00000600;
-
-    // TODO crazy amount of DSISR options to check out
-
-    DEBUG_LOG(POWERPC, "EXCEPTION_ALIGNMENT");
-    m_ppc_state.Exceptions &= ~EXCEPTION_ALIGNMENT;
-  }
-  else
-  {
-    // EXTERNAL INTERRUPT
-    CheckExternalExceptions();
-    return;
-  }
-
-  MSRUpdated();
-}
-
-void PowerPCManager::CheckExternalExceptions()
-{
-  const u32 exceptions = m_ppc_state.Exceptions;
-
-  // EXTERNAL INTERRUPT
-  // Handling is delayed until MSR.EE=1.
-  if (exceptions == 0 || !m_ppc_state.msr.EE)
-    return;
-
-  u32 exception_vector = 0;
-
-  if (exceptions & EXCEPTION_EXTERNAL_INT)
-  {
-    // Pokemon gets this "too early", it hasn't a handler yet
-
-    DEBUG_LOG(POWERPC, "EXCEPTION_EXTERNAL_INT");
-    DEBUG_ASSERT_MSG(POWERPC, m_ppc_state.msr.RI, "EXTERNAL_INT unrecoverable???");
-
-    exception_vector = 0x00000500;
-    m_ppc_state.Exceptions &= ~EXCEPTION_EXTERNAL_INT;
-  }
-  else if (exceptions & EXCEPTION_PERFORMANCE_MONITOR)
-  {
-    DEBUG_LOG(POWERPC, "EXCEPTION_PERFORMANCE_MONITOR");
-
-    exception_vector = 0x00000F00;
-    m_ppc_state.Exceptions &= ~EXCEPTION_PERFORMANCE_MONITOR;
-  }
-  else if (exceptions & EXCEPTION_DECREMENTER)
-  {
-    DEBUG_LOG(POWERPC, "EXCEPTION_DECREMENTER");
-
-    exception_vector = 0x00000900;
-    m_ppc_state.Exceptions &= ~EXCEPTION_DECREMENTER;
-  }
-  else
-  {
-    DEBUG_ASSERT_MSG(POWERPC, 0, "Unknown EXT interrupt: Exceptions == %08x", exceptions);
-    ERROR_LOG(POWERPC, "Unknown EXTERNAL INTERRUPT exception: Exceptions == %08x", exceptions);
-    return;
-  }
-
-  SRR0(m_ppc_state) = m_ppc_state.npc;
-  SRR1(m_ppc_state) = m_ppc_state.msr.Hex & 0x87C0FFFF;
-  m_ppc_state.msr.LE = m_ppc_state.msr.ILE;
-  m_ppc_state.msr.Hex &= ~0x04EF36;
-  m_ppc_state.pc = m_ppc_state.npc = exception_vector;
-
-  MSRUpdated();
-}
-
-void PowerPCManager::MSRUpdated()
-{
-  static_assert(UReg_MSR{}.DR.StartBit() == 4);
-  static_assert(UReg_MSR{}.IR.StartBit() == 5);
-  static_assert(FEATURE_FLAG_MSR_DR == 1 << 0);
-  static_assert(FEATURE_FLAG_MSR_IR == 1 << 1);
-
-  m_ppc_state.feature_flags = static_cast<CPUEmuFeatureFlags>(
-      (m_ppc_state.feature_flags & FEATURE_FLAG_PERFMON) | ((m_ppc_state.msr.Hex >> 4) & 0x3));
-
-  if (m_ppc_state.msr.DR && m_ppc_state.pagetable_update_pending)
-    mmu_page_table_updated(&m_system.GetMMU());
-
-  m_system.GetJitInterface().UpdateMembase();
-}
-
 // FPSCR update functions
 
 void PowerPCState::UpdateFPRFDouble(double dvalue)
@@ -678,13 +168,525 @@ void RecalculateAllFeatureFlags(PowerPCState& ppc_state)
                                                             (perfmon ? FEATURE_FLAG_PERFMON : 0));
 }
 
-void CheckExceptionsFromJIT(PowerPCManager& power_pc)
+}  // namespace PowerPC
+
+using namespace PowerPC;
+
+static void ppc_reset_registers(power_pc_t* ppc);
+static void ppc_initialize_cpu_core(power_pc_t* ppc, CPUCore cpu_core);
+static void ppc_refresh_config(power_pc_t* ppc);
+static void ppc_apply_mode(power_pc_t* ppc);
+
+void ppc_construct(power_pc_t* ppc, Core::System* system)
 {
-  power_pc.CheckExceptions();
+  ppc->cpu_core_base = NULL;
+  ppc->cpu_core_base_is_injected = false;
+  ppc->mode = CoreMode::Interpreter;
+  ppc->invalidate_cache_thread_safe = NULL;
+  ppc->system = system;
 }
 
-void CheckExternalExceptionsFromJIT(PowerPCManager& power_pc)
+void ppc_do_state(power_pc_t* ppc, PointerWrap& p)
 {
-  power_pc.CheckExternalExceptions();
+  // some of this code has been disabled, because
+  // it changes registers even in Mode::Measure (which is suspicious and seems like it could cause
+  // desyncs)
+  // and because the values it's changing have been added to CoreTiming::DoState, so it might
+  // conflict to mess with them here.
+
+  // ppc->ppc_state.spr[SPR_DEC] = SystemTimers::GetFakeDecrementer();
+  // *((u64 *)&TL(ppc->ppc_state)) = SystemTimers::GetFakeTimeBase(); //works since we are little
+  // endian and TL comes first :)
+
+  u32 old_sr[16];
+  memcpy(old_sr, ppc->ppc_state.sr, sizeof(old_sr));
+  /* what the BAT tables are made of: the eight pairs of each kind, and HID4's SBE */
+  u32 old_bats[2 * 16 + 1];
+  memcpy(old_bats, &ppc->ppc_state.spr[SPR_IBAT0U], 16 * sizeof(u32));
+  memcpy(old_bats + 16, &ppc->ppc_state.spr[SPR_IBAT4U], 16 * sizeof(u32));
+  old_bats[32] = ppc->ppc_state.spr[SPR_HID4];
+
+  p.DoArray(ppc->ppc_state.gpr);
+  p.Do(ppc->ppc_state.pc);
+  p.Do(ppc->ppc_state.npc);
+  p.DoArray(ppc->ppc_state.cr.fields);
+  p.Do(ppc->ppc_state.msr);
+  p.Do(ppc->ppc_state.fpscr);
+  p.Do(ppc->ppc_state.Exceptions);
+  p.Do(ppc->ppc_state.downcount);
+  p.Do(ppc->ppc_state.xer_ca);
+  p.Do(ppc->ppc_state.xer_so_ov);
+  p.Do(ppc->ppc_state.xer_stringctrl);
+  p.DoArray(ppc->ppc_state.ps);
+  p.DoArray(ppc->ppc_state.sr);
+  p.DoArray(ppc->ppc_state.spr);
+  p.DoArray(ppc->ppc_state.tlb);
+  p.Do(ppc->ppc_state.pagetable_base);
+  p.Do(ppc->ppc_state.pagetable_mask);
+  p.Do(ppc->ppc_state.pagetable_update_pending);
+
+  p.Do(ppc->ppc_state.reserve);
+  p.Do(ppc->ppc_state.reserve_address);
+
+  auto& memory = ppc->system->GetMemory();
+  ppc->ppc_state.iCache.DoState(memory, p);
+  ppc->ppc_state.dCache.DoState(memory, p);
+
+  auto& mmu = ppc->system->GetMMU();
+  if (p.IsReadMode())
+  {
+    mmu_do_state(&mmu, p, memcmp(old_sr, ppc->ppc_state.sr, sizeof(old_sr)) != 0);
+
+    if (!ppc->ppc_state.m_enable_dcache)
+    {
+      INFO_LOG(POWERPC, "Flushing data cache");
+      ppc->ppc_state.dCache.FlushAll(memory);
+    }
+
+    RoundingModeUpdated(ppc->ppc_state);
+    RecalculateAllFeatureFlags(ppc->ppc_state);
+
+    /* the JIT's blocks were compiled with the BAT mapping: they go where a loaded state has
+     * another, and are only suspended (JitInterface::DoState) where it has the same */
+    u32 new_bats[2 * 16 + 1];
+    memcpy(new_bats, &ppc->ppc_state.spr[SPR_IBAT0U], 16 * sizeof(u32));
+    memcpy(new_bats + 16, &ppc->ppc_state.spr[SPR_IBAT4U], 16 * sizeof(u32));
+    new_bats[32] = ppc->ppc_state.spr[SPR_HID4];
+    const bool bats_changed = memcmp(old_bats, new_bats, sizeof(old_bats)) != 0;
+    mmu_ibat_updated(&mmu, bats_changed);
+    mmu_dbat_updated(&mmu, bats_changed);
+  }
+  else
+  {
+    mmu_do_state(&mmu, p, false);
+  }
+
+  // SystemTimers::DecrementerSet();
+  // SystemTimers::TimeBaseSet();
+
+  ppc->system->GetJitInterface().DoState(p);
 }
-}  // namespace PowerPC
+
+static void ppc_reset_registers(power_pc_t* ppc)
+{
+  std::ranges::fill(ppc->ppc_state.ps, PairedSingle{});
+  memset(ppc->ppc_state.sr, 0, sizeof(ppc->ppc_state.sr));
+  std::ranges::fill(ppc->ppc_state.gpr, 0U);
+  std::ranges::fill(ppc->ppc_state.spr, 0U);
+
+  // Gamecube:
+  // 0x00080200 = lonestar 2.0
+  // 0x00088202 = lonestar 2.2
+  // 0x70000100 = gekko 1.0
+  // 0x00080100 = gekko 2.0
+  // 0x00083203 = gekko 2.3a
+  // 0x00083213 = gekko 2.3b
+  // 0x00083204 = gekko 2.4
+  // 0x00083214 = gekko 2.4e (8SE) - retail HW2
+  // Wii:
+  // 0x00087102 = broadway retail hw
+  if (ppc->system->IsWii())
+  {
+    ppc->ppc_state.spr[SPR_PVR] = 0x00087102;
+  }
+  else
+  {
+    ppc->ppc_state.spr[SPR_PVR] = 0x00083214;
+  }
+  ppc->ppc_state.spr[SPR_HID1] = 0x80000000;  // We're running at 3x the bus clock
+  ppc->ppc_state.spr[SPR_ECID_U] = 0x0d96e200;
+  ppc->ppc_state.spr[SPR_ECID_M] = 0x1840c00d;
+  ppc->ppc_state.spr[SPR_ECID_L] = 0x82bb08e8;
+
+  ppc->ppc_state.fpscr.Hex = 0;
+  ppc->ppc_state.pc = 0;
+  ppc->ppc_state.npc = 0;
+  ppc->ppc_state.Exceptions = 0;
+
+  ppc->ppc_state.reserve = false;
+  ppc->ppc_state.reserve_address = 0;
+
+  for (auto& v : ppc->ppc_state.cr.fields)
+  {
+    v = 0x8000000000000001;
+  }
+  ppc->ppc_state.SetXER({});
+
+  auto& mmu = ppc->system->GetMMU();
+  mmu_dbat_updated(&mmu, true);
+  mmu_ibat_updated(&mmu, true);
+
+  system_timers_t* const system_timers = &ppc->system->GetSystemTimers();
+  TL(ppc->ppc_state) = 0;
+  TU(ppc->ppc_state) = 0;
+  st_time_base_set(system_timers);
+
+  // MSR should be 0x40, but we don't emulate BS1, so it would never be turned off :}
+  ppc->ppc_state.msr.Hex = 0;
+  ppc->ppc_state.spr[SPR_DEC] = 0xFFFFFFFF;
+  st_decrementer_set(system_timers);
+
+  RoundingModeUpdated(ppc->ppc_state);
+  RecalculateAllFeatureFlags(ppc->ppc_state);
+}
+
+static void ppc_initialize_cpu_core(power_pc_t* ppc, CPUCore cpu_core)
+{
+  // We initialize the interpreter because
+  // it is used on boot and code window independently.
+  auto& interpreter = ppc->system->GetInterpreter();
+  interpreter.Init();
+
+  switch (cpu_core)
+  {
+  case CPUCore::Interpreter:
+    ppc->cpu_core_base = &interpreter;
+    break;
+
+  default:
+    ppc->cpu_core_base = ppc->system->GetJitInterface().InitJitCore(cpu_core);
+    if (!ppc->cpu_core_base)  // Handle Situations where JIT core isn't available
+    {
+      WARN_LOG(POWERPC, "CPU core %d not available. Falling back to default.",
+               static_cast<int>(cpu_core));
+      ppc->cpu_core_base = ppc->system->GetJitInterface().InitJitCore(DefaultCPUCore());
+    }
+    break;
+  }
+
+  ppc->mode = ppc->cpu_core_base == &interpreter ? CoreMode::Interpreter : CoreMode::JIT;
+}
+
+static void ppc_refresh_config(power_pc_t* ppc)
+{
+  const bool old_enable_dcache = ppc->ppc_state.m_enable_dcache;
+
+  ppc->ppc_state.m_enable_dcache = Config::Get(Config::MAIN_ACCURATE_CPU_CACHE);
+
+  if (old_enable_dcache && !ppc->ppc_state.m_enable_dcache)
+  {
+    INFO_LOG(POWERPC, "Flushing data cache");
+    ppc->ppc_state.dCache.FlushAll(ppc->system->GetMemory());
+  }
+}
+
+void ppc_init(power_pc_t* ppc, CPUCore cpu_core)
+{
+  ppc->registered_config_callback_id = CPUThreadConfigCallback::AddConfigChangedCallback(
+      [](void* user) { ppc_refresh_config(static_cast<power_pc_t*>(user)); }, ppc);
+  ppc_refresh_config(ppc);
+
+  ppc->invalidate_cache_thread_safe = ct_register_event(
+      &ppc->system->GetCoreTiming(), "invalidateEmulatedCache", InvalidateCacheThreadSafe);
+
+  ppc_reset(ppc);
+
+  ppc_initialize_cpu_core(ppc, cpu_core);
+  auto& memory = ppc->system->GetMemory();
+  ppc->ppc_state.iCache.Init(memory);
+  ppc->ppc_state.dCache.Init(memory);
+}
+
+void ppc_reset(power_pc_t* ppc)
+{
+  ppc->ppc_state.pagetable_base = 0;
+  ppc->ppc_state.pagetable_mask = 0;
+  ppc->ppc_state.pagetable_update_pending = false;
+  for (auto& tlb : ppc->ppc_state.tlb)
+  {
+    for (TLBEntry& entry : tlb)
+      entry = TLBEntry{};
+  }
+
+  ppc_reset_registers(ppc);
+  ppc->ppc_state.iCache.Reset(ppc->system->GetJitInterface());
+  ppc->ppc_state.dCache.Reset();
+  mmu_reset(&ppc->system->GetMMU());
+}
+
+void ppc_schedule_invalidate_cache_thread_safe(power_pc_t* ppc, u32 address)
+{
+  cpu_manager_t* const cpu = &ppc->system->GetCPU();
+
+  if (cpu_state(cpu) == CPU_STATE_RUNNING && !Core::IsCPUThread())
+  {
+    ct_schedule_event(&ppc->system->GetCoreTiming(), 0, ppc->invalidate_cache_thread_safe, address,
+                      CT_FROM_NON_CPU);
+  }
+  else
+  {
+    ppc->ppc_state.iCache.Invalidate(ppc->system->GetMemory(), ppc->system->GetJitInterface(),
+                                     static_cast<u32>(address));
+  }
+}
+
+void ppc_shutdown(power_pc_t* ppc)
+{
+  CPUThreadConfigCallback::RemoveConfigChangedCallback(ppc->registered_config_callback_id);
+  ppc_inject_external_cpu_core(ppc, nullptr);
+  ppc->system->GetJitInterface().Shutdown();
+  ppc->system->GetInterpreter().Shutdown();
+  ppc->cpu_core_base = nullptr;
+}
+
+CoreMode ppc_mode(const power_pc_t* ppc)
+{
+  return !ppc->cpu_core_base_is_injected ? ppc->mode : CoreMode::Interpreter;
+}
+
+static void ppc_apply_mode(power_pc_t* ppc)
+{
+  auto& interpreter = ppc->system->GetInterpreter();
+
+  switch (ppc->mode)
+  {
+  case CoreMode::Interpreter:  // Switching from JIT to interpreter
+    ppc->cpu_core_base = &interpreter;
+    break;
+
+  case CoreMode::JIT:  // Switching from interpreter to JIT.
+    // Don't really need to do much. It'll work, the cache will refill itself.
+    ppc->cpu_core_base = ppc->system->GetJitInterface().GetCore();
+    if (!ppc->cpu_core_base)  // Has a chance to not get a working JIT core if one isn't active on
+                              // host
+      ppc->cpu_core_base = &interpreter;
+    break;
+  }
+}
+
+void ppc_set_mode(power_pc_t* ppc, CoreMode new_mode)
+{
+  if (new_mode == ppc->mode)
+    return;  // We don't need to do anything.
+
+  ppc->mode = new_mode;
+
+  // If we're using an external CPU core implementation then don't do anything.
+  if (ppc->cpu_core_base_is_injected)
+    return;
+
+  ppc_apply_mode(ppc);
+}
+
+void ppc_inject_external_cpu_core(power_pc_t* ppc, CPUCoreBase* new_cpu)
+{
+  // Previously injected.
+  if (ppc->cpu_core_base_is_injected)
+    ppc->cpu_core_base->Shutdown();
+
+  // nullptr means just remove
+  if (!new_cpu)
+  {
+    if (ppc->cpu_core_base_is_injected)
+    {
+      ppc->cpu_core_base_is_injected = false;
+      ppc_apply_mode(ppc);
+    }
+    return;
+  }
+
+  new_cpu->Init();
+  ppc->cpu_core_base = new_cpu;
+  ppc->cpu_core_base_is_injected = true;
+}
+
+void ppc_single_step(power_pc_t* ppc)
+{
+  ppc->cpu_core_base->SingleStep();
+}
+
+void ppc_run_loop(power_pc_t* ppc)
+{
+  ppc->cpu_core_base->Run();
+}
+
+u64 ppc_read_full_time_base_value(const power_pc_t* ppc)
+{
+  u64 value;
+  std::memcpy(&value, &TL(ppc->ppc_state), sizeof(value));
+  return value;
+}
+
+void ppc_write_full_time_base_value(power_pc_t* ppc, u64 value)
+{
+  std::memcpy(&TL(ppc->ppc_state), &value, sizeof(value));
+}
+
+void ppc_check_exceptions(power_pc_t* ppc)
+{
+  u32 exceptions = ppc->ppc_state.Exceptions;
+
+  // Example procedure:
+  // Set SRR0 to either PC or NPC
+  // SRR0 = NPC;
+  //
+  // Save specified MSR bits
+  // SRR1 = MSR.Hex & 0x87C0FFFF;
+  //
+  // Copy ILE bit to LE
+  // MSR.LE = MSR.ILE;
+  //
+  // Clear MSR as specified
+  // MSR.Hex &= ~0x04EF36; // 0x04FF36 also clears ME (only for machine check exception)
+  //
+  // Set to exception type entry point
+  // NPC = 0x00000x00;
+
+  // TODO(delroth): Exception priority is completely wrong here: depending on
+  // the instruction class, exceptions should be executed in a given order,
+  // which is very different from the one arbitrarily chosen here. See §6.1.5
+  // in 6xx_pem.pdf.
+
+  if (exceptions & EXCEPTION_ISI)
+  {
+    SRR0(ppc->ppc_state) = ppc->ppc_state.npc;
+    // Page fault occurred
+    SRR1(ppc->ppc_state) = (ppc->ppc_state.msr.Hex & 0x87C0FFFF) | (1 << 30);
+    ppc->ppc_state.msr.LE = ppc->ppc_state.msr.ILE;
+    ppc->ppc_state.msr.Hex &= ~0x04EF36;
+    ppc->ppc_state.pc = ppc->ppc_state.npc = 0x00000400;
+
+    DEBUG_LOG(POWERPC, "EXCEPTION_ISI");
+    ppc->ppc_state.Exceptions &= ~EXCEPTION_ISI;
+  }
+  else if (exceptions & EXCEPTION_PROGRAM)
+  {
+    SRR0(ppc->ppc_state) = ppc->ppc_state.pc;
+    // SRR1 was partially set by GenerateProgramException, so bitwise or is used here
+    SRR1(ppc->ppc_state) |= ppc->ppc_state.msr.Hex & 0x87C0FFFF;
+    ppc->ppc_state.msr.LE = ppc->ppc_state.msr.ILE;
+    ppc->ppc_state.msr.Hex &= ~0x04EF36;
+    ppc->ppc_state.pc = ppc->ppc_state.npc = 0x00000700;
+
+    DEBUG_LOG(POWERPC, "EXCEPTION_PROGRAM");
+    ppc->ppc_state.Exceptions &= ~EXCEPTION_PROGRAM;
+  }
+  else if (exceptions & EXCEPTION_SYSCALL)
+  {
+    SRR0(ppc->ppc_state) = ppc->ppc_state.npc;
+    SRR1(ppc->ppc_state) = ppc->ppc_state.msr.Hex & 0x87C0FFFF;
+    ppc->ppc_state.msr.LE = ppc->ppc_state.msr.ILE;
+    ppc->ppc_state.msr.Hex &= ~0x04EF36;
+    ppc->ppc_state.pc = ppc->ppc_state.npc = 0x00000C00;
+
+    DEBUG_LOG(POWERPC, "EXCEPTION_SYSCALL (PC=%08x)", ppc->ppc_state.pc);
+    ppc->ppc_state.Exceptions &= ~EXCEPTION_SYSCALL;
+  }
+  else if (exceptions & EXCEPTION_FPU_UNAVAILABLE)
+  {
+    // This happens a lot - GameCube OS uses deferred FPU context switching
+    SRR0(ppc->ppc_state) = ppc->ppc_state.pc;  // re-execute the instruction
+    SRR1(ppc->ppc_state) = ppc->ppc_state.msr.Hex & 0x87C0FFFF;
+    ppc->ppc_state.msr.LE = ppc->ppc_state.msr.ILE;
+    ppc->ppc_state.msr.Hex &= ~0x04EF36;
+    ppc->ppc_state.pc = ppc->ppc_state.npc = 0x00000800;
+
+    DEBUG_LOG(POWERPC, "EXCEPTION_FPU_UNAVAILABLE");
+    ppc->ppc_state.Exceptions &= ~EXCEPTION_FPU_UNAVAILABLE;
+  }
+  else if (exceptions & EXCEPTION_FAKE_MEMCHECK_HIT)
+  {
+    ppc->ppc_state.Exceptions &= ~EXCEPTION_DSI & ~EXCEPTION_FAKE_MEMCHECK_HIT;
+  }
+  else if (exceptions & EXCEPTION_DSI)
+  {
+    SRR0(ppc->ppc_state) = ppc->ppc_state.pc;
+    SRR1(ppc->ppc_state) = ppc->ppc_state.msr.Hex & 0x87C0FFFF;
+    ppc->ppc_state.msr.LE = ppc->ppc_state.msr.ILE;
+    ppc->ppc_state.msr.Hex &= ~0x04EF36;
+    ppc->ppc_state.pc = ppc->ppc_state.npc = 0x00000300;
+    // DSISR and DAR regs are changed in GenerateDSIException()
+
+    DEBUG_LOG(POWERPC, "EXCEPTION_DSI");
+    ppc->ppc_state.Exceptions &= ~EXCEPTION_DSI;
+  }
+  else if (exceptions & EXCEPTION_ALIGNMENT)
+  {
+    SRR0(ppc->ppc_state) = ppc->ppc_state.pc;
+    SRR1(ppc->ppc_state) = ppc->ppc_state.msr.Hex & 0x87C0FFFF;
+    ppc->ppc_state.msr.LE = ppc->ppc_state.msr.ILE;
+    ppc->ppc_state.msr.Hex &= ~0x04EF36;
+    ppc->ppc_state.pc = ppc->ppc_state.npc = 0x00000600;
+
+    // TODO crazy amount of DSISR options to check out
+
+    DEBUG_LOG(POWERPC, "EXCEPTION_ALIGNMENT");
+    ppc->ppc_state.Exceptions &= ~EXCEPTION_ALIGNMENT;
+  }
+  else
+  {
+    // EXTERNAL INTERRUPT
+    ppc_check_external_exceptions(ppc);
+    return;
+  }
+
+  ppc_msr_updated(ppc);
+}
+
+void ppc_check_external_exceptions(power_pc_t* ppc)
+{
+  const u32 exceptions = ppc->ppc_state.Exceptions;
+
+  // EXTERNAL INTERRUPT
+  // Handling is delayed until MSR.EE=1.
+  if (exceptions == 0 || !ppc->ppc_state.msr.EE)
+    return;
+
+  u32 exception_vector = 0;
+
+  if (exceptions & EXCEPTION_EXTERNAL_INT)
+  {
+    // Pokemon gets this "too early", it hasn't a handler yet
+
+    DEBUG_LOG(POWERPC, "EXCEPTION_EXTERNAL_INT");
+    DEBUG_ASSERT_MSG(POWERPC, ppc->ppc_state.msr.RI, "EXTERNAL_INT unrecoverable???");
+
+    exception_vector = 0x00000500;
+    ppc->ppc_state.Exceptions &= ~EXCEPTION_EXTERNAL_INT;
+  }
+  else if (exceptions & EXCEPTION_PERFORMANCE_MONITOR)
+  {
+    DEBUG_LOG(POWERPC, "EXCEPTION_PERFORMANCE_MONITOR");
+
+    exception_vector = 0x00000F00;
+    ppc->ppc_state.Exceptions &= ~EXCEPTION_PERFORMANCE_MONITOR;
+  }
+  else if (exceptions & EXCEPTION_DECREMENTER)
+  {
+    DEBUG_LOG(POWERPC, "EXCEPTION_DECREMENTER");
+
+    exception_vector = 0x00000900;
+    ppc->ppc_state.Exceptions &= ~EXCEPTION_DECREMENTER;
+  }
+  else
+  {
+    DEBUG_ASSERT_MSG(POWERPC, 0, "Unknown EXT interrupt: Exceptions == %08x", exceptions);
+    ERROR_LOG(POWERPC, "Unknown EXTERNAL INTERRUPT exception: Exceptions == %08x", exceptions);
+    return;
+  }
+
+  SRR0(ppc->ppc_state) = ppc->ppc_state.npc;
+  SRR1(ppc->ppc_state) = ppc->ppc_state.msr.Hex & 0x87C0FFFF;
+  ppc->ppc_state.msr.LE = ppc->ppc_state.msr.ILE;
+  ppc->ppc_state.msr.Hex &= ~0x04EF36;
+  ppc->ppc_state.pc = ppc->ppc_state.npc = exception_vector;
+
+  ppc_msr_updated(ppc);
+}
+
+void ppc_msr_updated(power_pc_t* ppc)
+{
+  static_assert(UReg_MSR{}.DR.StartBit() == 4);
+  static_assert(UReg_MSR{}.IR.StartBit() == 5);
+  static_assert(FEATURE_FLAG_MSR_DR == 1 << 0);
+  static_assert(FEATURE_FLAG_MSR_IR == 1 << 1);
+
+  ppc->ppc_state.feature_flags =
+      static_cast<CPUEmuFeatureFlags>((ppc->ppc_state.feature_flags & FEATURE_FLAG_PERFMON) |
+                                      ((ppc->ppc_state.msr.Hex >> 4) & 0x3));
+
+  if (ppc->ppc_state.msr.DR && ppc->ppc_state.pagetable_update_pending)
+    mmu_page_table_updated(&ppc->system->GetMMU());
+
+  ppc->system->GetJitInterface().UpdateMembase();
+}

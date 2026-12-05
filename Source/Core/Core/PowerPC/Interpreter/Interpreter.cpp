@@ -168,7 +168,7 @@ void Interpreter::SingleStep()
 
   if (m_ppc_state.Exceptions != 0)
   {
-    m_system.GetPowerPC().CheckExceptions();
+    ppc_check_exceptions(m_system.GetPowerPC());
     m_ppc_state.pc = m_ppc_state.npc;
   }
 }
@@ -230,7 +230,7 @@ void Interpreter::ClearCache()
 
 void Interpreter::CheckExceptions()
 {
-  m_system.GetPowerPC().CheckExceptions();
+  ppc_check_exceptions(m_system.GetPowerPC());
   m_end_block = true;
 }
 

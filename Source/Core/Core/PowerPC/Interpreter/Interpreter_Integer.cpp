@@ -159,7 +159,7 @@ void Interpreter::twi(Interpreter& interpreter, UGeckoInstruction inst)
       (u32(a) < u32(b) && (TO & 0x02) != 0) || (u32(a) > u32(b) && (TO & 0x01) != 0))
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::Trap);
-    interpreter.m_system.GetPowerPC().CheckExceptions();
+    ppc_check_exceptions(interpreter.m_system.GetPowerPC());
     interpreter.m_end_block = true;  // Dunno about this
   }
 }
@@ -390,7 +390,7 @@ void Interpreter::tw(Interpreter& interpreter, UGeckoInstruction inst)
       ((u32(a) < u32(b)) && (TO & 0x02) != 0) || ((u32(a) > u32(b)) && (TO & 0x01) != 0))
   {
     GenerateProgramException(ppc_state, ProgramExceptionCause::Trap);
-    interpreter.m_system.GetPowerPC().CheckExceptions();
+    ppc_check_exceptions(interpreter.m_system.GetPowerPC());
     interpreter.m_end_block = true;  // Dunno about this
   }
 }

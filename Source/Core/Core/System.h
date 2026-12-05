@@ -42,9 +42,9 @@ typedef struct mmu mmu_t;
 typedef struct pixel_engine pixel_engine_t;
 namespace PowerPC
 {
-class PowerPCManager;
 struct PowerPCState;
 }  // namespace PowerPC
+typedef struct power_pc power_pc_t;
 class PPCSymbolDB;
 typedef struct processor_interface processor_interface_t;
 typedef struct serial_interface serial_interface_t;
@@ -117,7 +117,7 @@ public:
   mmu_t& GetMMU() const;
   pixel_engine_t& GetPixelEngine() const;
   pixel_shader_manager_t& GetPixelShaderManager() const;
-  PowerPC::PowerPCManager& GetPowerPC() const;
+  power_pc_t* GetPowerPC() const;
   PowerPC::PowerPCState& GetPPCState() const;
   PPCSymbolDB& GetPPCSymbolDB() const;
   processor_interface_t& GetProcessorInterface() const;

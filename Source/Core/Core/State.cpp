@@ -86,7 +86,7 @@ void DoState(Core::System& system, PointerWrap& p)
   HW::DoState(system, p);
   p.DoMarker("HW");
 
-  system.GetPowerPC().DoState(p);
+  ppc_do_state(system.GetPowerPC(), p);
   p.DoMarker("PowerPC");
 
   if (system.IsWii())

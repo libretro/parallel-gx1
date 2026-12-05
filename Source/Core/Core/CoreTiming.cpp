@@ -419,7 +419,7 @@ void ct_move_events(core_timing_t* ct)
 void ct_advance(core_timing_t* ct)
 {
   Core::System& system = *ct->system;
-  PowerPC::PowerPCManager& power_pc = system.GetPowerPC();
+  power_pc_t* const power_pc = system.GetPowerPC();
   int cycles_executed;
 
   CPUThreadConfigCallback::CheckForConfigChanges();
@@ -455,7 +455,7 @@ void ct_advance(core_timing_t* ct)
 
   *ct->downcount = ct_cycles_to_downcount(ct, ct->globals.slice_length);
 
-  power_pc.CheckExternalExceptions();
+  ppc_check_external_exceptions(power_pc);
 }
 
 void ct_adjust_event_queue_times(core_timing_t* ct, u32 new_ppc_clock, u32 old_ppc_clock)
