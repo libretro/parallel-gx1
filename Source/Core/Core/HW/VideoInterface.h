@@ -14,10 +14,7 @@ namespace Core
 {
 class System;
 }
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 namespace VideoInterface
 {
@@ -413,7 +410,7 @@ void vi_preset(video_interface_t* vi, bool _bNTSC);
 void vi_init(video_interface_t* vi);
 void vi_do_state(video_interface_t* vi, PointerWrap& p);
 
-void vi_register_mmio(video_interface_t* vi, MMIO::Mapping* mmio, u32 base);
+void vi_register_mmio(video_interface_t* vi, mmio_mapping_t* mmio, u32 base);
 
 /* The visible XFB's address */
 u32 vi_xfb_address_top(const video_interface_t* vi);

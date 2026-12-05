@@ -321,56 +321,56 @@ void si_shutdown(serial_interface_t* si)
   SerialInterface::GBAConnectionWaiter_Shutdown();
 }
 
-static u32 si_buffer_read32(Core::System& system, uintptr_t ctx, u32 addr)
+static u32 si_buffer_read32(Core::System* system, uintptr_t ctx, u32 addr)
 {
   u32 val;
-  memcpy(&val, &system.GetSerialInterface().si_buffer[ctx], sizeof(val));
+  memcpy(&val, &system->GetSerialInterface().si_buffer[ctx], sizeof(val));
   return Common::swap32(val);
 }
 
-static void si_buffer_write32(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void si_buffer_write32(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
   val = Common::swap32(val);
-  memcpy(&system.GetSerialInterface().si_buffer[ctx], &val, sizeof(val));
+  memcpy(&system->GetSerialInterface().si_buffer[ctx], &val, sizeof(val));
 }
 
-static u16 si_buffer_read16(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 si_buffer_read16(Core::System* system, uintptr_t ctx, u32 addr)
 {
   u16 val;
-  memcpy(&val, &system.GetSerialInterface().si_buffer[ctx], sizeof(val));
+  memcpy(&val, &system->GetSerialInterface().si_buffer[ctx], sizeof(val));
   return Common::swap16(val);
 }
 
-static void si_buffer_write16(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void si_buffer_write16(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
   val = Common::swap16(val);
-  memcpy(&system.GetSerialInterface().si_buffer[ctx], &val, sizeof(val));
+  memcpy(&system->GetSerialInterface().si_buffer[ctx], &val, sizeof(val));
 }
 
 /* a channel's input read: its new data taken */
-static u32 si_in_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u32 si_in_hi_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  serial_interface_t* const si = &system.GetSerialInterface();
+  serial_interface_t* const si = &system->GetSerialInterface();
   si->status_reg &= ~(SI_SR_RDST << SI_SR_SHIFT(ctx));
   si_update_interrupts(si);
   return si->channel[ctx].in_hi;
 }
 
-static u32 si_in_lo_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u32 si_in_lo_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  serial_interface_t* const si = &system.GetSerialInterface();
+  serial_interface_t* const si = &system->GetSerialInterface();
   si->status_reg &= ~(SI_SR_RDST << SI_SR_SHIFT(ctx));
   si_update_interrupts(si);
   return si->channel[ctx].in_lo;
 }
 
-static void si_com_csr_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void si_com_csr_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
   /* what a write sets: the channel, the lengths and the interrupt masks */
   const u32 written = 3u << SI_CSR_CHANNEL_SHIFT | SI_XFER_LENGTH_MASK << SI_CSR_INLNGTH_SHIFT |
                       SI_XFER_LENGTH_MASK << SI_CSR_OUTLNGTH_SHIFT | SI_CSR_RDSTINTMSK |
                       SI_CSR_TCINTMSK;
-  serial_interface_t* const si = &system.GetSerialInterface();
+  serial_interface_t* const si = &system->GetSerialInterface();
 
   si->com_csr = (si->com_csr & ~written) | (val & written);
 
@@ -381,7 +381,7 @@ static void si_com_csr_write(Core::System& system, uintptr_t ctx, u32 addr, u32 
   if (val & SI_CSR_TSTART)
   {
     if (si->com_csr & SI_CSR_TSTART)
-      ct_remove_event(&system.GetCoreTiming(), si->event_type_transfer_pending);
+      ct_remove_event(&system->GetCoreTiming(), si->event_type_transfer_pending);
     si->com_csr |= SI_CSR_TSTART;
     si_run_buffer(si, 0);
   }
@@ -390,11 +390,11 @@ static void si_com_csr_write(Core::System& system, uintptr_t ctx, u32 addr, u32 
     si_update_interrupts(si);
 }
 
-static void si_status_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void si_status_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
   /* each channel's errors */
   const u32 errors = (SI_SR_UNRUN | SI_SR_OVRUN | SI_SR_COLL | SI_SR_NOREP) * 0x01010101u;
-  serial_interface_t* const si = &system.GetSerialInterface();
+  serial_interface_t* const si = &system->GetSerialInterface();
   u32 i;
 
   /* the errors written 1 cleared */
@@ -413,7 +413,7 @@ static void si_status_write(Core::System& system, uintptr_t ctx, u32 addr, u32 v
   }
 }
 
-void si_register_mmio(serial_interface_t* si, MMIO::Mapping* mmio, u32 base)
+void si_register_mmio(serial_interface_t* si, mmio_mapping_t* mmio, u32 base)
 {
   const u32 io_buffer_base = base | SI_IO_BUFFER;
   u32 i;
@@ -421,37 +421,41 @@ void si_register_mmio(serial_interface_t* si, MMIO::Mapping* mmio, u32 base)
   /* the buffer, read and written directly */
   for (i = 0; i < sizeof(si->si_buffer); i += sizeof(u32))
   {
-    mmio->Register(base | (io_buffer_base + i), MMIO::ComplexRead<u32>(si_buffer_read32, i),
-                   MMIO::ComplexWrite<u32>(si_buffer_write32, i));
+    mmio_register32(mmio, base | (io_buffer_base + i), mmio_complex_read32(si_buffer_read32, i),
+                    mmio_complex_write32(si_buffer_write32, i));
   }
   for (i = 0; i < sizeof(si->si_buffer); i += sizeof(u16))
   {
-    mmio->Register(base | (io_buffer_base + i), MMIO::ComplexRead<u16>(si_buffer_read16, i),
-                   MMIO::ComplexWrite<u16>(si_buffer_write16, i));
+    mmio_register16(mmio, base | (io_buffer_base + i), mmio_complex_read16(si_buffer_read16, i),
+                    mmio_complex_write16(si_buffer_write16, i));
   }
 
   // In and out for the 4 SI channels.
   for (i = 0; i < SI_MAX_CHANNELS; ++i)
   {
-    mmio->Register(base | (SI_CHANNEL_0_OUT + 0xC * i), MMIO::DirectRead<u32>(&si->channel[i].out),
-                   MMIO::DirectWrite<u32>(&si->channel[i].out));
-    mmio->Register(base | (SI_CHANNEL_0_IN_HI + 0xC * i), MMIO::ComplexRead<u32>(si_in_hi_read, i),
-                   MMIO::DirectWrite<u32>(&si->channel[i].in_hi));
-    mmio->Register(base | (SI_CHANNEL_0_IN_LO + 0xC * i), MMIO::ComplexRead<u32>(si_in_lo_read, i),
-                   MMIO::DirectWrite<u32>(&si->channel[i].in_lo));
+    mmio_register32(mmio, base | (SI_CHANNEL_0_OUT + 0xC * i),
+                    mmio_direct_read32(&si->channel[i].out, 0xFFFFFFFF),
+                    mmio_direct_write32(&si->channel[i].out, 0xFFFFFFFF));
+    mmio_register32(mmio, base | (SI_CHANNEL_0_IN_HI + 0xC * i),
+                    mmio_complex_read32(si_in_hi_read, i),
+                    mmio_direct_write32(&si->channel[i].in_hi, 0xFFFFFFFF));
+    mmio_register32(mmio, base | (SI_CHANNEL_0_IN_LO + 0xC * i),
+                    mmio_complex_read32(si_in_lo_read, i),
+                    mmio_direct_write32(&si->channel[i].in_lo, 0xFFFFFFFF));
   }
 
-  mmio->Register(base | SI_POLL, MMIO::DirectRead<u32>(&si->poll),
-                 MMIO::DirectWrite<u32>(&si->poll));
+  mmio_register32(mmio, base | SI_POLL, mmio_direct_read32(&si->poll, 0xFFFFFFFF),
+                  mmio_direct_write32(&si->poll, 0xFFFFFFFF));
 
-  mmio->Register(base | SI_COM_CSR, MMIO::DirectRead<u32>(&si->com_csr),
-                 MMIO::ComplexWrite<u32>(si_com_csr_write));
+  mmio_register32(mmio, base | SI_COM_CSR, mmio_direct_read32(&si->com_csr, 0xFFFFFFFF),
+                  mmio_complex_write32(si_com_csr_write, 0));
 
-  mmio->Register(base | SI_STATUS_REG, MMIO::DirectRead<u32>(&si->status_reg),
-                 MMIO::ComplexWrite<u32>(si_status_write));
+  mmio_register32(mmio, base | SI_STATUS_REG, mmio_direct_read32(&si->status_reg, 0xFFFFFFFF),
+                  mmio_complex_write32(si_status_write, 0));
 
-  mmio->Register(base | SI_EXI_CLOCK_COUNT, MMIO::DirectRead<u32>(&si->exi_clock_count),
-                 MMIO::DirectWrite<u32>(&si->exi_clock_count));
+  mmio_register32(mmio, base | SI_EXI_CLOCK_COUNT,
+                  mmio_direct_read32(&si->exi_clock_count, 0xFFFFFFFF),
+                  mmio_direct_write32(&si->exi_clock_count, 0xFFFFFFFF));
 }
 
 static void si_change_device_deterministic(serial_interface_t* si, SIDevices device, int channel)

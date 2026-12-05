@@ -12,10 +12,7 @@ namespace Core
 class System;
 }
 typedef struct ct_event_type ct_event_type_t;
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 namespace IOS
 {
@@ -109,7 +106,7 @@ void wii_ipc_construct(wii_ipc_t* ipc, Core::System* system);
 
 void wii_ipc_init(wii_ipc_t* ipc);
 void wii_ipc_do_state(wii_ipc_t* ipc, PointerWrap& p);
-void wii_ipc_register_mmio(wii_ipc_t* ipc, MMIO::Mapping* mmio, u32 base);
+void wii_ipc_register_mmio(wii_ipc_t* ipc, mmio_mapping_t* mmio, u32 base);
 
 /* IOS: a request taken, acked, and replied to */
 void wii_ipc_clear_x1(wii_ipc_t* ipc);

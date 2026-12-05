@@ -13,10 +13,7 @@
 #include "Core/PowerPC/Jit64Common/FarCodeCache.h"
 #include "Core/PowerPC/Jit64Common/TrampolineInfo.h"
 
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 class Jit64;
 
@@ -84,8 +81,8 @@ public:
                        bool signExtend, Gen::MovInfo* info = nullptr);
 
   // Generate a load/write from the MMIO handler for a given address. Only
-  // call for known addresses in MMIO range (MMIO::IsMMIOAddress).
-  void MMIOLoadToReg(MMIO::Mapping* mmio, Gen::X64Reg reg_value, BitSet32 registers_in_use,
+  // call for known addresses in MMIO range (mmio_is_address).
+  void MMIOLoadToReg(mmio_mapping_t* mmio, Gen::X64Reg reg_value, BitSet32 registers_in_use,
                      u32 address, int access_size, bool sign_extend);
 
   enum SafeLoadStoreFlags

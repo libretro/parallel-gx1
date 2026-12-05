@@ -16,10 +16,7 @@ namespace Core
 class System;
 }
 typedef struct ct_event_type ct_event_type_t;
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 /* The control register */
 #define AI_CR_PSTAT (1u << 0)    /* sample counter/playback enable */
@@ -56,7 +53,7 @@ void ai_construct(audio_interface_t* ai, Core::System* system);
 
 void ai_init(audio_interface_t* ai);
 void ai_do_state(audio_interface_t* ai, PointerWrap& p);
-void ai_register_mmio(audio_interface_t* ai, MMIO::Mapping* mmio, u32 base);
+void ai_register_mmio(audio_interface_t* ai, mmio_mapping_t* mmio, u32 base);
 
 static inline bool ai_is_playing(const audio_interface_t* ai)
 {

@@ -146,38 +146,40 @@ void CEXIChannel::WriteControl(u32 val)
 }
 
 /* The MMIO's functions, the channel their context */
-static u32 ReadStatusMMIO(Core::System&, uintptr_t ctx, u32)
+static u32 ReadStatusMMIO(Core::System*, uintptr_t ctx, u32)
 {
   return reinterpret_cast<CEXIChannel*>(ctx)->ReadStatus();
 }
 
-static void WriteStatusMMIO(Core::System& system, uintptr_t ctx, u32, u32 val)
+static void WriteStatusMMIO(Core::System* system, uintptr_t ctx, u32, u32 val)
 {
-  reinterpret_cast<CEXIChannel*>(ctx)->WriteStatus(system, val);
+  reinterpret_cast<CEXIChannel*>(ctx)->WriteStatus(*system, val);
 }
 
-static void WriteControlMMIO(Core::System&, uintptr_t ctx, u32, u32 val)
+static void WriteControlMMIO(Core::System*, uintptr_t ctx, u32, u32 val)
 {
   reinterpret_cast<CEXIChannel*>(ctx)->WriteControl(val);
 }
 
-void CEXIChannel::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+void CEXIChannel::RegisterMMIO(mmio_mapping_t* mmio, u32 base)
 {
   // Warning: the base is not aligned on a page boundary here. We can't use |
   // to select a register address, instead we need to use +.
 
-  mmio->Register(base + EXI_STATUS, MMIO::ComplexRead<u32>(ReadStatusMMIO, reinterpret_cast<uintptr_t>(this)),
-                 MMIO::ComplexWrite<u32>(WriteStatusMMIO, reinterpret_cast<uintptr_t>(this)));
+  mmio_register32(mmio, base + EXI_STATUS,
+                  mmio_complex_read32(ReadStatusMMIO, reinterpret_cast<uintptr_t>(this)),
+                  mmio_complex_write32(WriteStatusMMIO, reinterpret_cast<uintptr_t>(this)));
 
-  mmio->Register(base + EXI_DMA_ADDRESS, MMIO::DirectRead<u32>(&m_dma_memory_address),
-                 MMIO::DirectWrite<u32>(&m_dma_memory_address));
-  mmio->Register(base + EXI_DMA_LENGTH, MMIO::DirectRead<u32>(&m_dma_length),
-                 MMIO::DirectWrite<u32>(&m_dma_length));
-  mmio->Register(base + EXI_DMA_CONTROL, MMIO::DirectRead<u32>(&m_control.Hex),
-                 MMIO::ComplexWrite<u32>(WriteControlMMIO, reinterpret_cast<uintptr_t>(this)));
+  mmio_register32(mmio, base + EXI_DMA_ADDRESS,
+                  mmio_direct_read32(&m_dma_memory_address, 0xFFFFFFFF),
+                  mmio_direct_write32(&m_dma_memory_address, 0xFFFFFFFF));
+  mmio_register32(mmio, base + EXI_DMA_LENGTH, mmio_direct_read32(&m_dma_length, 0xFFFFFFFF),
+                  mmio_direct_write32(&m_dma_length, 0xFFFFFFFF));
+  mmio_register32(mmio, base + EXI_DMA_CONTROL, mmio_direct_read32(&m_control.Hex, 0xFFFFFFFF),
+                  mmio_complex_write32(WriteControlMMIO, reinterpret_cast<uintptr_t>(this)));
 
-  mmio->Register(base + EXI_IMM_DATA, MMIO::DirectRead<u32>(&m_imm_data),
-                 MMIO::DirectWrite<u32>(&m_imm_data));
+  mmio_register32(mmio, base + EXI_IMM_DATA, mmio_direct_read32(&m_imm_data, 0xFFFFFFFF),
+                  mmio_direct_write32(&m_imm_data, 0xFFFFFFFF));
 }
 
 void CEXIChannel::SendTransferComplete()

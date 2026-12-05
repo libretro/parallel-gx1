@@ -618,9 +618,9 @@ bool dvdi_update_running_game_metadata(dvd_interface_t* dvdi, const u64* title_i
                                            title_id);
 }
 
-static void dvdi_status_write(Core::System& system, uintptr_t, u32, u32 val)
+static void dvdi_status_write(Core::System* system, uintptr_t, u32, u32 val)
 {
-  dvd_interface_t* const di = &system.GetDVDInterface();
+  dvd_interface_t* const di = &system->GetDVDInterface();
   const UDISR tmp_status_reg(val);
 
   di->DISR.DEINTMASK = tmp_status_reg.DEINTMASK.Value();
@@ -645,9 +645,9 @@ static void dvdi_status_write(Core::System& system, uintptr_t, u32, u32 val)
   dvdi_update_interrupts(di);
 }
 
-static void dvdi_cover_write(Core::System& system, uintptr_t, u32, u32 val)
+static void dvdi_cover_write(Core::System* system, uintptr_t, u32, u32 val)
 {
-  dvd_interface_t* const di = &system.GetDVDInterface();
+  dvd_interface_t* const di = &system->GetDVDInterface();
   const UDICVR tmp_cover_reg(val);
 
   di->DICVR.CVRINTMASK = tmp_cover_reg.CVRINTMASK.Value();
@@ -658,9 +658,9 @@ static void dvdi_cover_write(Core::System& system, uintptr_t, u32, u32 val)
   dvdi_update_interrupts(di);
 }
 
-static void dvdi_dma_control_write(Core::System& system, uintptr_t, u32, u32 val)
+static void dvdi_dma_control_write(Core::System* system, uintptr_t, u32, u32 val)
 {
-  dvd_interface_t* const di = &system.GetDVDInterface();
+  dvd_interface_t* const di = &system->GetDVDInterface();
   di->DICR.Hex = val & 7;
   if (di->DICR.TSTART)
   {
@@ -668,21 +668,21 @@ static void dvdi_dma_control_write(Core::System& system, uintptr_t, u32, u32 val
   }
 }
 
-void dvdi_register_mmio(dvd_interface_t* dvdi, MMIO::Mapping* mmio, u32 base, bool is_wii)
+void dvdi_register_mmio(dvd_interface_t* dvdi, mmio_mapping_t* mmio, u32 base, bool is_wii)
 {
-  mmio->Register(base | DI_STATUS_REGISTER, MMIO::DirectRead<u32>(&dvdi->DISR.Hex),
-                 MMIO::ComplexWrite<u32>(dvdi_status_write));
+  mmio_register32(mmio, base | DI_STATUS_REGISTER, mmio_direct_read32(&dvdi->DISR.Hex, 0xFFFFFFFF),
+                  mmio_complex_write32(dvdi_status_write, 0));
 
-  mmio->Register(base | DI_COVER_REGISTER, MMIO::DirectRead<u32>(&dvdi->DICVR.Hex),
-                 MMIO::ComplexWrite<u32>(dvdi_cover_write));
+  mmio_register32(mmio, base | DI_COVER_REGISTER, mmio_direct_read32(&dvdi->DICVR.Hex, 0xFFFFFFFF),
+                  mmio_complex_write32(dvdi_cover_write, 0));
 
   // Command registers, which have no special logic
-  mmio->Register(base | DI_COMMAND_0, MMIO::DirectRead<u32>(&dvdi->DICMDBUF[0]),
-                 MMIO::DirectWrite<u32>(&dvdi->DICMDBUF[0]));
-  mmio->Register(base | DI_COMMAND_1, MMIO::DirectRead<u32>(&dvdi->DICMDBUF[1]),
-                 MMIO::DirectWrite<u32>(&dvdi->DICMDBUF[1]));
-  mmio->Register(base | DI_COMMAND_2, MMIO::DirectRead<u32>(&dvdi->DICMDBUF[2]),
-                 MMIO::DirectWrite<u32>(&dvdi->DICMDBUF[2]));
+  mmio_register32(mmio, base | DI_COMMAND_0, mmio_direct_read32(&dvdi->DICMDBUF[0], 0xFFFFFFFF),
+                  mmio_direct_write32(&dvdi->DICMDBUF[0], 0xFFFFFFFF));
+  mmio_register32(mmio, base | DI_COMMAND_1, mmio_direct_read32(&dvdi->DICMDBUF[1], 0xFFFFFFFF),
+                  mmio_direct_write32(&dvdi->DICMDBUF[1], 0xFFFFFFFF));
+  mmio_register32(mmio, base | DI_COMMAND_2, mmio_direct_read32(&dvdi->DICMDBUF[2], 0xFFFFFFFF),
+                  mmio_direct_write32(&dvdi->DICMDBUF[2], 0xFFFFFFFF));
 
   // DMA related registers. Mostly direct accesses (+ masking for writes to
   // handle things like address alignment) and complex write on the DMA
@@ -697,19 +697,23 @@ void dvdi_register_mmio(dvd_interface_t* dvdi, MMIO::Mapping* mmio, u32 base, bo
   // address (0x0D006000), although we allow writes to both of these addresses if Dolphin was
   // started in Wii mode. (Also, normally in Wii mode the DI MMIOs are only written by the
   // IOS /dev/di module, but we *do* emulate /dev/di writing the DI MMIOs.)
-  mmio->Register(base | DI_DMA_ADDRESS_REGISTER, MMIO::DirectRead<u32>(&dvdi->DIMAR),
-                 MMIO::DirectWrite<u32>(&dvdi->DIMAR, is_wii ? ~0x1F : ~0xFC00001F));
-  mmio->Register(base | DI_DMA_LENGTH_REGISTER, MMIO::DirectRead<u32>(&dvdi->DILENGTH),
-                 MMIO::DirectWrite<u32>(&dvdi->DILENGTH, ~0x1F));
-  mmio->Register(base | DI_DMA_CONTROL_REGISTER, MMIO::DirectRead<u32>(&dvdi->DICR.Hex),
-                 MMIO::ComplexWrite<u32>(dvdi_dma_control_write));
+  mmio_register32(mmio, base | DI_DMA_ADDRESS_REGISTER,
+                  mmio_direct_read32(&dvdi->DIMAR, 0xFFFFFFFF),
+                  mmio_direct_write32(&dvdi->DIMAR, is_wii ? ~0x1F : ~0xFC00001F));
+  mmio_register32(mmio, base | DI_DMA_LENGTH_REGISTER,
+                  mmio_direct_read32(&dvdi->DILENGTH, 0xFFFFFFFF),
+                  mmio_direct_write32(&dvdi->DILENGTH, ~0x1F));
+  mmio_register32(mmio, base | DI_DMA_CONTROL_REGISTER,
+                  mmio_direct_read32(&dvdi->DICR.Hex, 0xFFFFFFFF),
+                  mmio_complex_write32(dvdi_dma_control_write, 0));
 
-  mmio->Register(base | DI_IMMEDIATE_DATA_BUFFER, MMIO::DirectRead<u32>(&dvdi->DIIMMBUF),
-                 MMIO::DirectWrite<u32>(&dvdi->DIIMMBUF));
+  mmio_register32(mmio, base | DI_IMMEDIATE_DATA_BUFFER,
+                  mmio_direct_read32(&dvdi->DIIMMBUF, 0xFFFFFFFF),
+                  mmio_direct_write32(&dvdi->DIIMMBUF, 0xFFFFFFFF));
 
   // DI config register is read only.
-  mmio->Register(base | DI_CONFIG_REGISTER, MMIO::DirectRead<u32>(&dvdi->DICFG.Hex),
-                 MMIO::InvalidWrite<u32>());
+  mmio_register32(mmio, base | DI_CONFIG_REGISTER, mmio_direct_read32(&dvdi->DICFG.Hex, 0xFFFFFFFF),
+                  mmio_invalid_write32());
 }
 
 static void dvdi_update_interrupts(dvd_interface_t* dvdi)

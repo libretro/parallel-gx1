@@ -12,10 +12,7 @@
 #include <retro_atomic.h>
 
 class PointerWrap;
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 namespace Core
 {
 class System;
@@ -181,7 +178,7 @@ void cp_construct(command_processor_t* cp, Core::System* system);
 void cp_init(command_processor_t* cp);
 void cp_do_state(command_processor_t* cp, PointerWrap& p);
 
-void cp_register_mmio(command_processor_t* cp, MMIO::Mapping* mmio, u32 base);
+void cp_register_mmio(command_processor_t* cp, mmio_mapping_t* mmio, u32 base);
 
 void cp_set_status_from_gpu(command_processor_t* cp);
 void cp_set_status_from_cpu(command_processor_t* cp);

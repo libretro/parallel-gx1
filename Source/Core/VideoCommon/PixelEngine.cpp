@@ -109,19 +109,19 @@ static void pe_update_interrupts(pixel_engine_t* pe)
 }
 
 /* The performance counters, read only, from the video backend: ctx the counter */
-static u16 pe_perf_lo_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 pe_perf_lo_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
   return g_video_backend->Video_GetQueryResult((PerfQueryType)ctx) & 0xFFFF;
 }
 
-static u16 pe_perf_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 pe_perf_hi_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
   return g_video_backend->Video_GetQueryResult((PerfQueryType)ctx) >> 16;
 }
 
-static void pe_ctrl_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void pe_ctrl_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  pixel_engine_t* const pe = &system.GetPixelEngine();
+  pixel_engine_t* const pe = &system->GetPixelEngine();
 
   if (val & PE_CTRL_TOKEN)
     pe->signal_token_interrupt = false;
@@ -138,13 +138,13 @@ static void pe_ctrl_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val
 }
 
 /* The bounding box, read only: reading it turns it off. ctx is which side. */
-static u16 pe_bbox_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 pe_bbox_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  g_bounding_box->Disable(system.GetPixelShaderManager());
+  g_bounding_box->Disable(system->GetPixelShaderManager());
   return g_video_backend->Video_GetBoundingBox((int)ctx);
 }
 
-void pe_register_mmio(pixel_engine_t* pe, MMIO::Mapping* mmio, u32 base)
+void pe_register_mmio(pixel_engine_t* pe, mmio_mapping_t* mmio, u32 base)
 {
   static const struct
   {
@@ -177,32 +177,32 @@ void pe_register_mmio(pixel_engine_t* pe, MMIO::Mapping* mmio, u32 base)
   directly_mapped_vars[4].ptr = &pe->alpha_read;
   for (i = 0; i < sizeof(directly_mapped_vars) / sizeof(directly_mapped_vars[0]); i++)
   {
-    mmio->Register(base | directly_mapped_vars[i].addr,
-                   MMIO::DirectRead<u16>(directly_mapped_vars[i].ptr),
-                   MMIO::DirectWrite<u16>(directly_mapped_vars[i].ptr));
+    mmio_register16(mmio, base | directly_mapped_vars[i].addr,
+                    mmio_direct_read16(directly_mapped_vars[i].ptr, 0xFFFFFFFF),
+                    mmio_direct_write16(directly_mapped_vars[i].ptr, 0xFFFFFFFF));
   }
 
   for (i = 0; i < sizeof(pq_regs) / sizeof(pq_regs[0]); i++)
   {
-    mmio->Register(base | pq_regs[i].addr,
-                   MMIO::ComplexRead<u16>(pe_perf_lo_read, (uintptr_t)pq_regs[i].pqtype),
-                   MMIO::InvalidWrite<u16>());
-    mmio->Register(base | (pq_regs[i].addr + 2),
-                   MMIO::ComplexRead<u16>(pe_perf_hi_read, (uintptr_t)pq_regs[i].pqtype),
-                   MMIO::InvalidWrite<u16>());
+    mmio_register16(mmio, base | pq_regs[i].addr,
+                    mmio_complex_read16(pe_perf_lo_read, (uintptr_t)pq_regs[i].pqtype),
+                    mmio_invalid_write16());
+    mmio_register16(mmio, base | (pq_regs[i].addr + 2),
+                    mmio_complex_read16(pe_perf_hi_read, (uintptr_t)pq_regs[i].pqtype),
+                    mmio_invalid_write16());
   }
 
-  mmio->Register(base | PE_CTRL_REGISTER, MMIO::DirectRead<u16>(&pe->control),
-                 MMIO::ComplexWrite<u16>(pe_ctrl_write));
+  mmio_register16(mmio, base | PE_CTRL_REGISTER, mmio_direct_read16(&pe->control, 0xFFFFFFFF),
+                  mmio_complex_write16(pe_ctrl_write, 0));
 
   /* read only */
-  mmio->Register(base | PE_TOKEN_REG, MMIO::DirectRead<u16>(&pe->token),
-                 MMIO::InvalidWrite<u16>());
+  mmio_register16(mmio, base | PE_TOKEN_REG, mmio_direct_read16(&pe->token, 0xFFFFFFFF),
+                  mmio_invalid_write16());
 
   for (i = 0; i < 4; i++)
   {
-    mmio->Register(base | (PE_BBOX_LEFT + 2 * i), MMIO::ComplexRead<u16>(pe_bbox_read, i),
-                   MMIO::InvalidWrite<u16>());
+    mmio_register16(mmio, base | (PE_BBOX_LEFT + 2 * i), mmio_complex_read16(pe_bbox_read, i),
+                    mmio_invalid_write16());
   }
 }
 

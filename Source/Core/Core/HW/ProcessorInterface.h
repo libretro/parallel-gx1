@@ -16,10 +16,7 @@ namespace Core
 class System;
 }
 typedef struct ct_event_type ct_event_type_t;
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 /* Interrupt causes */
 #define PI_INT_CAUSE_PI 0x1          /* YAGCD says: GP runtime error */
@@ -90,7 +87,7 @@ void pi_construct(processor_interface_t* pi, Core::System* system);
 void pi_init(processor_interface_t* pi);
 void pi_do_state(processor_interface_t* pi, PointerWrap& p);
 
-void pi_register_mmio(processor_interface_t* pi, MMIO::Mapping* mmio, u32 base);
+void pi_register_mmio(processor_interface_t* pi, mmio_mapping_t* mmio, u32 base);
 
 /* The CPU thread */
 void pi_set_interrupt(processor_interface_t* pi, u32 cause_mask, bool set);

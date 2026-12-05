@@ -17,10 +17,7 @@ namespace Core
 class System;
 }
 typedef struct ct_event_type ct_event_type_t;
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 namespace ExpansionInterface
 {
@@ -84,7 +81,7 @@ void exi_destroy(exi_t* exi);
 void exi_init(exi_t* exi, const sram_t* override_sram);
 void exi_shutdown(exi_t* exi);
 void exi_do_state(exi_t* exi, PointerWrap& p);
-void exi_register_mmio(exi_t* exi, MMIO::Mapping* mmio, u32 base);
+void exi_register_mmio(exi_t* exi, mmio_mapping_t* mmio, u32 base);
 
 void exi_update_interrupts(exi_t* exi);
 void exi_schedule_update_interrupts(exi_t* exi, ct_from_t from, int cycles_late);

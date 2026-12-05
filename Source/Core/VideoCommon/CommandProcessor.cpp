@@ -170,28 +170,28 @@ void cp_init(command_processor_t* cp)
       ct_register_event(&cp->system->GetCoreTiming(), "CPInterrupt", cp_update_interrupts_event);
 }
 
-static u16 cp_status_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 cp_status_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  command_processor_t* const cp = &system.GetCommandProcessor();
-  fifo_sync_gpu_for_register_access(&system.GetFifo());
+  command_processor_t* const cp = &system->GetCommandProcessor();
+  fifo_sync_gpu_for_register_access(&system->GetFifo());
   cp_set_status_register(cp);
   return cp->cp_status_reg.Hex;
 }
 
-static void cp_ctrl_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void cp_ctrl_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  command_processor_t* const cp = &system.GetCommandProcessor();
+  command_processor_t* const cp = &system->GetCommandProcessor();
   cp->cp_ctrl_reg.Hex = val & 0x3F;
   cp_set_control_register(cp);
-  fifo_run_gpu(&system.GetFifo());
+  fifo_run_gpu(&system->GetFifo());
 }
 
 /* Not emulated: GP timing is not either, so it would only slow emulation down */
-static void cp_clear_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void cp_clear_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  command_processor_t* const cp = &system.GetCommandProcessor();
+  command_processor_t* const cp = &system->GetCommandProcessor();
   cp->cp_clear_reg.Hex = val;
-  fifo_run_gpu(&system.GetFifo());
+  fifo_run_gpu(&system->GetFifo());
 }
 
 /* Dual core: the distance as the CPU sees it */
@@ -203,70 +203,70 @@ static u32 cp_distance_on_thread(const cp_fifo_t* fifo)
          cp_load_reg(&fifo->CPWritePointer) - cp_load_reg(&fifo->CPBase) + 32;
 }
 
-static u16 cp_distance_lo_read_on_thread(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 cp_distance_lo_read_on_thread(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  cp_fetch_last_block(system);
-  return (u16)cp_distance_on_thread(&system.GetCommandProcessor().fifo);
+  cp_fetch_last_block(*system);
+  return (u16)cp_distance_on_thread(&system->GetCommandProcessor().fifo);
 }
 
-static u16 cp_distance_hi_read_on_thread(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 cp_distance_hi_read_on_thread(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  fifo_sync_gpu_for_register_access(&system.GetFifo());
-  cp_fetch_last_block(system);
-  return (u16)(cp_distance_on_thread(&system.GetCommandProcessor().fifo) >> 16);
+  fifo_sync_gpu_for_register_access(&system->GetFifo());
+  cp_fetch_last_block(*system);
+  return (u16)(cp_distance_on_thread(&system->GetCommandProcessor().fifo) >> 16);
 }
 
-static u16 cp_distance_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 cp_distance_hi_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  fifo_sync_gpu_for_register_access(&system.GetFifo());
-  return (u16)(cp_load_reg(&system.GetCommandProcessor().fifo.CPReadWriteDistance) >> 16);
+  fifo_sync_gpu_for_register_access(&system->GetFifo());
+  return (u16)(cp_load_reg(&system->GetCommandProcessor().fifo.CPReadWriteDistance) >> 16);
 }
 
-static void cp_distance_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void cp_distance_hi_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
   const u16 mask_hi = (u16)ctx;
-  fifo_sync_gpu_for_register_access(&system.GetFifo());
-  cp_write_high(&system.GetCommandProcessor().fifo.CPReadWriteDistance, val & mask_hi);
-  fifo_run_gpu(&system.GetFifo());
+  fifo_sync_gpu_for_register_access(&system->GetFifo());
+  cp_write_high(&system->GetCommandProcessor().fifo.CPReadWriteDistance, val & mask_hi);
+  fifo_run_gpu(&system->GetFifo());
 }
 
-static u16 cp_read_pointer_lo_read_on_thread(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 cp_read_pointer_lo_read_on_thread(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  cp_fetch_last_block(system);
-  return (u16)cp_load_reg(&system.GetCommandProcessor().fifo.SafeCPReadPointer);
+  cp_fetch_last_block(*system);
+  return (u16)cp_load_reg(&system->GetCommandProcessor().fifo.SafeCPReadPointer);
 }
 
-static u16 cp_read_pointer_hi_read_on_thread(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 cp_read_pointer_hi_read_on_thread(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  fifo_sync_gpu_for_register_access(&system.GetFifo());
-  cp_fetch_last_block(system);
-  return (u16)(cp_load_reg(&system.GetCommandProcessor().fifo.SafeCPReadPointer) >> 16);
+  fifo_sync_gpu_for_register_access(&system->GetFifo());
+  cp_fetch_last_block(*system);
+  return (u16)(cp_load_reg(&system->GetCommandProcessor().fifo.SafeCPReadPointer) >> 16);
 }
 
-static void cp_read_pointer_hi_write_on_thread(Core::System& system, uintptr_t ctx, u32 addr,
+static void cp_read_pointer_hi_write_on_thread(Core::System* system, uintptr_t ctx, u32 addr,
                                                u16 val)
 {
   const u16 mask_hi = (u16)ctx;
-  cp_fifo_t* const fifo = &system.GetCommandProcessor().fifo;
-  fifo_sync_gpu_for_register_access(&system.GetFifo());
+  cp_fifo_t* const fifo = &system->GetCommandProcessor().fifo;
+  fifo_sync_gpu_for_register_access(&system->GetFifo());
   cp_write_high(&fifo->CPReadPointer, val & mask_hi);
   cp_store_reg(&fifo->SafeCPReadPointer, cp_load_reg(&fifo->CPReadPointer));
 }
 
-static u16 cp_read_pointer_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 cp_read_pointer_hi_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  fifo_sync_gpu_for_register_access(&system.GetFifo());
-  return (u16)(cp_load_reg(&system.GetCommandProcessor().fifo.CPReadPointer) >> 16);
+  fifo_sync_gpu_for_register_access(&system->GetFifo());
+  return (u16)(cp_load_reg(&system->GetCommandProcessor().fifo.CPReadPointer) >> 16);
 }
 
-static void cp_read_pointer_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void cp_read_pointer_hi_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
   const u16 mask_hi = (u16)ctx;
-  fifo_sync_gpu_for_register_access(&system.GetFifo());
-  cp_write_high(&system.GetCommandProcessor().fifo.CPReadPointer, val & mask_hi);
+  fifo_sync_gpu_for_register_access(&system->GetFifo());
+  cp_write_high(&system->GetCommandProcessor().fifo.CPReadPointer, val & mask_hi);
 }
 
-void cp_register_mmio(command_processor_t* cp, MMIO::Mapping* mmio, u32 base)
+void cp_register_mmio(command_processor_t* cp, mmio_mapping_t* mmio, u32 base)
 {
   const u16 wmask_hi_restrict = cp_physical_address_mask(cp->system->IsWii()) >> 16;
   cp_fifo_t* const fifo = &cp->fifo;
@@ -303,99 +303,99 @@ void cp_register_mmio(command_processor_t* cp, MMIO::Mapping* mmio, u32 base)
   size_t i;
 
   directly_mapped_vars[0].addr = CP_FIFO_BASE_LO;
-  directly_mapped_vars[0].ptr = MMIO::Utils::LowPart(&fifo->CPBase);
+  directly_mapped_vars[0].ptr = mmio_low_part(&fifo->CPBase);
   directly_mapped_vars[0].wmask = WMASK_LO_ALIGN_32BIT;
   directly_mapped_vars[1].addr = CP_FIFO_BASE_HI;
-  directly_mapped_vars[1].ptr = MMIO::Utils::HighPart(&fifo->CPBase);
+  directly_mapped_vars[1].ptr = mmio_high_part(&fifo->CPBase);
   directly_mapped_vars[1].wmask = wmask_hi_restrict;
   directly_mapped_vars[2].addr = CP_FIFO_END_LO;
-  directly_mapped_vars[2].ptr = MMIO::Utils::LowPart(&fifo->CPEnd);
+  directly_mapped_vars[2].ptr = mmio_low_part(&fifo->CPEnd);
   directly_mapped_vars[2].wmask = WMASK_LO_ALIGN_32BIT;
   directly_mapped_vars[3].addr = CP_FIFO_END_HI;
-  directly_mapped_vars[3].ptr = MMIO::Utils::HighPart(&fifo->CPEnd);
+  directly_mapped_vars[3].ptr = mmio_high_part(&fifo->CPEnd);
   directly_mapped_vars[3].wmask = wmask_hi_restrict;
   directly_mapped_vars[4].addr = CP_FIFO_HI_WATERMARK_LO;
-  directly_mapped_vars[4].ptr = MMIO::Utils::LowPart(&fifo->CPHiWatermark);
+  directly_mapped_vars[4].ptr = mmio_low_part(&fifo->CPHiWatermark);
   directly_mapped_vars[4].wmask = WMASK_LO_ALIGN_32BIT;
   directly_mapped_vars[5].addr = CP_FIFO_HI_WATERMARK_HI;
-  directly_mapped_vars[5].ptr = MMIO::Utils::HighPart(&fifo->CPHiWatermark);
+  directly_mapped_vars[5].ptr = mmio_high_part(&fifo->CPHiWatermark);
   directly_mapped_vars[5].wmask = wmask_hi_restrict;
   directly_mapped_vars[6].addr = CP_FIFO_LO_WATERMARK_LO;
-  directly_mapped_vars[6].ptr = MMIO::Utils::LowPart(&fifo->CPLoWatermark);
+  directly_mapped_vars[6].ptr = mmio_low_part(&fifo->CPLoWatermark);
   directly_mapped_vars[6].wmask = WMASK_LO_ALIGN_32BIT;
   directly_mapped_vars[7].addr = CP_FIFO_LO_WATERMARK_HI;
-  directly_mapped_vars[7].ptr = MMIO::Utils::HighPart(&fifo->CPLoWatermark);
+  directly_mapped_vars[7].ptr = mmio_high_part(&fifo->CPLoWatermark);
   directly_mapped_vars[7].wmask = wmask_hi_restrict;
   /* the distance and the read pointer read differently on one core and on two: below */
   directly_mapped_vars[8].addr = CP_FIFO_WRITE_POINTER_LO;
-  directly_mapped_vars[8].ptr = MMIO::Utils::LowPart(&fifo->CPWritePointer);
+  directly_mapped_vars[8].ptr = mmio_low_part(&fifo->CPWritePointer);
   directly_mapped_vars[8].wmask = WMASK_LO_ALIGN_32BIT;
   directly_mapped_vars[9].addr = CP_FIFO_WRITE_POINTER_HI;
-  directly_mapped_vars[9].ptr = MMIO::Utils::HighPart(&fifo->CPWritePointer);
+  directly_mapped_vars[9].ptr = mmio_high_part(&fifo->CPWritePointer);
   directly_mapped_vars[9].wmask = wmask_hi_restrict;
   directly_mapped_vars[10].addr = CP_FIFO_BP_LO;
-  directly_mapped_vars[10].ptr = MMIO::Utils::LowPart(&fifo->CPBreakpoint);
+  directly_mapped_vars[10].ptr = mmio_low_part(&fifo->CPBreakpoint);
   directly_mapped_vars[10].wmask = WMASK_LO_ALIGN_32BIT;
   directly_mapped_vars[11].addr = CP_FIFO_BP_HI;
-  directly_mapped_vars[11].ptr = MMIO::Utils::HighPart(&fifo->CPBreakpoint);
+  directly_mapped_vars[11].ptr = mmio_high_part(&fifo->CPBreakpoint);
   directly_mapped_vars[11].wmask = wmask_hi_restrict;
 
   for (i = 0; i < sizeof(directly_mapped_vars) / sizeof(directly_mapped_vars[0]); i++)
   {
-    mmio->Register(base | directly_mapped_vars[i].addr,
-                   MMIO::DirectRead<u16>(directly_mapped_vars[i].ptr),
-                   MMIO::DirectWrite<u16>(directly_mapped_vars[i].ptr,
-                                          directly_mapped_vars[i].wmask));
+    mmio_register16(
+        mmio, base | directly_mapped_vars[i].addr,
+        mmio_direct_read16(directly_mapped_vars[i].ptr, 0xFFFFFFFF),
+        mmio_direct_write16(directly_mapped_vars[i].ptr, directly_mapped_vars[i].wmask));
   }
 
   for (i = 0; i < sizeof(metrics_mmios) / sizeof(metrics_mmios[0]); i++)
   {
-    mmio->Register(base | metrics_mmios[i].addr, MMIO::Constant<u16>(metrics_mmios[i].value),
-                   MMIO::InvalidWrite<u16>());
+    mmio_register16(mmio, base | metrics_mmios[i].addr, mmio_constant16(metrics_mmios[i].value),
+                    mmio_invalid_write16());
   }
 
-  mmio->Register(base | CP_STATUS_REGISTER, MMIO::ComplexRead<u16>(cp_status_read),
-                 MMIO::InvalidWrite<u16>());
+  mmio_register16(mmio, base | CP_STATUS_REGISTER, mmio_complex_read16(cp_status_read, 0),
+                  mmio_invalid_write16());
 
-  mmio->Register(base | CP_CTRL_REGISTER, MMIO::DirectRead<u16>(&cp->cp_ctrl_reg.Hex),
-                 MMIO::ComplexWrite<u16>(cp_ctrl_write));
+  mmio_register16(mmio, base | CP_CTRL_REGISTER,
+                  mmio_direct_read16(&cp->cp_ctrl_reg.Hex, 0xFFFFFFFF),
+                  mmio_complex_write16(cp_ctrl_write, 0));
 
-  mmio->Register(base | CP_CLEAR_REGISTER, MMIO::Constant<u16>(0),
-                 MMIO::ComplexWrite<u16>(cp_clear_write));
+  mmio_register16(mmio, base | CP_CLEAR_REGISTER, mmio_constant16(0),
+                  mmio_complex_write16(cp_clear_write, 0));
 
   /* written by GXSetGPMetric; what it does is not known */
-  mmio->Register(base | CP_PERF_SELECT, MMIO::DirectRead<u16>(&cp->perf_select),
-                 MMIO::DirectWrite<u16>(&cp->perf_select, 0x0007));
+  mmio_register16(mmio, base | CP_PERF_SELECT, mmio_direct_read16(&cp->perf_select, 0xFFFFFFFF),
+                  mmio_direct_write16(&cp->perf_select, 0x0007));
 
   /* not known */
-  mmio->Register(base | CP_UNK_0A_REGISTER, MMIO::DirectRead<u16>(&cp->unk_0a_reg),
-                 MMIO::DirectWrite<u16>(&cp->unk_0a_reg, 0x00FF));
+  mmio_register16(mmio, base | CP_UNK_0A_REGISTER, mmio_direct_read16(&cp->unk_0a_reg, 0xFFFFFFFF),
+                  mmio_direct_write16(&cp->unk_0a_reg, 0x00FF));
 
-  mmio->Register(base | CP_FIFO_RW_DISTANCE_LO,
-                 is_on_thread ?
-                     MMIO::ComplexRead<u16>(cp_distance_lo_read_on_thread) :
-                     MMIO::DirectRead<u16>(MMIO::Utils::LowPart(&fifo->CPReadWriteDistance)),
-                 MMIO::DirectWrite<u16>(MMIO::Utils::LowPart(&fifo->CPReadWriteDistance),
-                                        WMASK_LO_ALIGN_32BIT));
+  mmio_register16(
+      mmio, base | CP_FIFO_RW_DISTANCE_LO,
+      is_on_thread ? mmio_complex_read16(cp_distance_lo_read_on_thread, 0) :
+                     mmio_direct_read16(mmio_low_part(&fifo->CPReadWriteDistance), 0xFFFFFFFF),
+      mmio_direct_write16(mmio_low_part(&fifo->CPReadWriteDistance), WMASK_LO_ALIGN_32BIT));
 
-  mmio->Register(base | CP_FIFO_RW_DISTANCE_HI,
-                 MMIO::ComplexRead<u16>(is_on_thread ? cp_distance_hi_read_on_thread :
-                                                       cp_distance_hi_read),
-                 MMIO::ComplexWrite<u16>(cp_distance_hi_write, wmask_hi_restrict));
+  mmio_register16(
+      mmio, base | CP_FIFO_RW_DISTANCE_HI,
+      mmio_complex_read16(is_on_thread ? cp_distance_hi_read_on_thread : cp_distance_hi_read, 0),
+      mmio_complex_write16(cp_distance_hi_write, wmask_hi_restrict));
 
-  mmio->Register(base | CP_FIFO_READ_POINTER_LO,
-                 is_on_thread ?
-                     MMIO::ComplexRead<u16>(cp_read_pointer_lo_read_on_thread) :
-                     MMIO::DirectRead<u16>(MMIO::Utils::LowPart(&fifo->CPReadPointer)),
-                 MMIO::DirectWrite<u16>(MMIO::Utils::LowPart(&fifo->CPReadPointer),
-                                        WMASK_LO_ALIGN_32BIT));
+  mmio_register16(mmio, base | CP_FIFO_READ_POINTER_LO,
+                  is_on_thread ?
+                      mmio_complex_read16(cp_read_pointer_lo_read_on_thread, 0) :
+                      mmio_direct_read16(mmio_low_part(&fifo->CPReadPointer), 0xFFFFFFFF),
+                  mmio_direct_write16(mmio_low_part(&fifo->CPReadPointer), WMASK_LO_ALIGN_32BIT));
 
-  mmio->Register(base | CP_FIFO_READ_POINTER_HI,
-                 MMIO::ComplexRead<u16>(is_on_thread ? cp_read_pointer_hi_read_on_thread :
-                                                       cp_read_pointer_hi_read),
-                 MMIO::ComplexWrite<u16>(is_on_thread ? cp_read_pointer_hi_write_on_thread :
-                                                        cp_read_pointer_hi_write,
-                                         wmask_hi_restrict));
+  mmio_register16(mmio, base | CP_FIFO_READ_POINTER_HI,
+                  mmio_complex_read16(is_on_thread ? cp_read_pointer_hi_read_on_thread :
+                                                     cp_read_pointer_hi_read,
+                                      0),
+                  mmio_complex_write16(is_on_thread ? cp_read_pointer_hi_write_on_thread :
+                                                      cp_read_pointer_hi_write,
+                                       wmask_hi_restrict));
 }
 
 void cp_gather_pipe_bursted(command_processor_t* cp)

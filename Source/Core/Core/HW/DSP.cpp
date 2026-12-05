@@ -215,54 +215,54 @@ static void dspi_catch_up_for_mail(dsp_interface_t* dspi)
   }
 }
 
-static u16 dspi_mail_to_dsp_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 dspi_mail_to_dsp_hi_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  dsp_interface_t* const dspi = &system.GetDSP();
+  dsp_interface_t* const dspi = &system->GetDSP();
   dspi_catch_up_for_mail(dspi);
   return dspi->dsp_emulator->DSP_ReadMailBoxHigh(true);
 }
 
-static void dspi_mail_to_dsp_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void dspi_mail_to_dsp_hi_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  system.GetDSP().dsp_emulator->DSP_WriteMailBoxHigh(true, val);
+  system->GetDSP().dsp_emulator->DSP_WriteMailBoxHigh(true, val);
 }
 
-static u16 dspi_mail_to_dsp_lo_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 dspi_mail_to_dsp_lo_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  return system.GetDSP().dsp_emulator->DSP_ReadMailBoxLow(true);
+  return system->GetDSP().dsp_emulator->DSP_ReadMailBoxLow(true);
 }
 
-static void dspi_mail_to_dsp_lo_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void dspi_mail_to_dsp_lo_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  system.GetDSP().dsp_emulator->DSP_WriteMailBoxLow(true, val);
+  system->GetDSP().dsp_emulator->DSP_WriteMailBoxLow(true, val);
 }
 
-static u16 dspi_mail_from_dsp_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 dspi_mail_from_dsp_hi_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  dsp_interface_t* const dspi = &system.GetDSP();
+  dsp_interface_t* const dspi = &system->GetDSP();
   dspi_catch_up_for_mail(dspi);
   return dspi->dsp_emulator->DSP_ReadMailBoxHigh(false);
 }
 
-static u16 dspi_mail_from_dsp_lo_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 dspi_mail_from_dsp_lo_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  return system.GetDSP().dsp_emulator->DSP_ReadMailBoxLow(false);
+  return system->GetDSP().dsp_emulator->DSP_ReadMailBoxLow(false);
 }
 
-static u16 dspi_control_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 dspi_control_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  const dsp_interface_t* const dspi = &system.GetDSP();
+  const dsp_interface_t* const dspi = &system->GetDSP();
   return (dspi->dsp_control & ~DSP::DSP_CONTROL_MASK) |
          (dspi->dsp_emulator->DSP_ReadControlRegister() & DSP::DSP_CONTROL_MASK);
 }
 
-static void dspi_control_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void dspi_control_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
   /* what a write sets: the DSP's flags, the interrupt masks and the padding */
   const u16 written = DSPI_CR_RESET | DSPI_CR_ASSERT_INT | DSPI_CR_HALT | DSPI_CR_INIT_CODE |
                       DSPI_CR_INIT | DSPI_CR_AID_MASK | DSPI_CR_ARAM_MASK | DSPI_CR_DSP_MASK |
                       DSPI_CR_PAD;
-  dsp_interface_t* const dspi = &system.GetDSP();
+  dsp_interface_t* const dspi = &system->GetDSP();
   const u16 tmp = (val & ~DSP::DSP_CONTROL_MASK) |
                   (dspi->dsp_emulator->DSP_WriteControlRegister(val) & DSP::DSP_CONTROL_MASK);
 
@@ -289,24 +289,23 @@ static void dspi_control_write(Core::System& system, uintptr_t ctx, u32 addr, u1
 
 static void dspi_do_aram_dma(dsp_interface_t* dspi);
 
-static void dspi_aram_dma_cnt_lo_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void dspi_aram_dma_cnt_lo_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  dsp_interface_t* const dspi = &system.GetDSP();
+  dsp_interface_t* const dspi = &system->GetDSP();
   dspi->aram_dma.cnt = (dspi->aram_dma.cnt & 0xFFFF0000) | (val & 0xffe0);
   dspi_do_aram_dma(dspi);
 }
 
-static void dspi_audio_dma_start_hi_write(Core::System& system, uintptr_t ctx, u32 addr,
-                                          u16 val)
+static void dspi_audio_dma_start_hi_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
   /* only bits 0x03ff can be set on GameCube, 0x1fff on Wii */
-  *MMIO::Utils::HighPart(&system.GetDSP().audio_dma.source_address) =
-      val & (system.IsWii() ? 0x1fff : 0x03ff);
+  *mmio_high_part(&system->GetDSP().audio_dma.source_address) =
+      val & (system->IsWii() ? 0x1fff : 0x03ff);
 }
 
-static void dspi_audio_dma_control_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void dspi_audio_dma_control_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  dsp_interface_t* const dspi = &system.GetDSP();
+  dsp_interface_t* const dspi = &system->GetDSP();
   dspi_audio_dma_t* const dma = &dspi->audio_dma;
   const bool already_enabled = (dma->control & DSPI_AUDIO_DMA_ENABLE) != 0;
   dma->control = val;
@@ -325,16 +324,16 @@ static void dspi_audio_dma_control_write(Core::System& system, uintptr_t ctx, u3
     // TODO: need hardware tests for the timing of this interrupt.
     // Sky Crawlers crashes at boot if this is scheduled less than 87 cycles in the future.
     // Other Namco games crash too, see issue 9509. For now we will just push it to 200 cycles
-    ct_schedule_event(&system.GetCoreTiming(), 200, dspi->event_type_generate_dsp_interrupt,
+    ct_schedule_event(&system->GetCoreTiming(), 200, dspi->event_type_generate_dsp_interrupt,
                       INT_AID, CT_FROM_CPU);
   }
 }
 
-static u16 dspi_audio_dma_blocks_left_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 dspi_audio_dma_blocks_left_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
   // remaining_blocks_count is zero-based.  DreamMix World Fighters will hang if it
   // never reaches zero.
-  const dspi_audio_dma_t* const dma = &system.GetDSP().audio_dma;
+  const dspi_audio_dma_t* const dma = &system->GetDSP().audio_dma;
   return (dma->remaining_blocks_count > 0 ? dma->remaining_blocks_count - 1 : 0);
 }
 
@@ -345,7 +344,7 @@ typedef struct dspi_direct_mmio
   u16 wmask;
 } dspi_direct_mmio_t;
 
-void dspi_register_mmio(dsp_interface_t* dspi, MMIO::Mapping* mmio, u32 base)
+void dspi_register_mmio(dsp_interface_t* dspi, mmio_mapping_t* mmio, u32 base)
 {
   const u16 WMASK_NONE = 0x0000;
   const u16 WMASK_AR_INFO = 0x007f;
@@ -365,20 +364,19 @@ void dspi_register_mmio(dsp_interface_t* dspi, MMIO::Mapping* mmio, u32 base)
 
       // For AR_DMA_*_H registers, only bits 0x03ff can be set
       // For AR_DMA_*_L registers, only bits 0xffe0 can be set
-      {AR_DMA_MMADDR_H, MMIO::Utils::HighPart(&dspi->aram_dma.mm_addr), WMASK_AR_HI_RESTRICT},
-      {AR_DMA_MMADDR_L, MMIO::Utils::LowPart(&dspi->aram_dma.mm_addr), WMASK_LO_ALIGN_32BIT},
-      {AR_DMA_ARADDR_H, MMIO::Utils::HighPart(&dspi->aram_dma.ar_addr), WMASK_AR_HI_RESTRICT},
-      {AR_DMA_ARADDR_L, MMIO::Utils::LowPart(&dspi->aram_dma.ar_addr), WMASK_LO_ALIGN_32BIT},
+      {AR_DMA_MMADDR_H, mmio_high_part(&dspi->aram_dma.mm_addr), WMASK_AR_HI_RESTRICT},
+      {AR_DMA_MMADDR_L, mmio_low_part(&dspi->aram_dma.mm_addr), WMASK_LO_ALIGN_32BIT},
+      {AR_DMA_ARADDR_H, mmio_high_part(&dspi->aram_dma.ar_addr), WMASK_AR_HI_RESTRICT},
+      {AR_DMA_ARADDR_L, mmio_low_part(&dspi->aram_dma.ar_addr), WMASK_LO_ALIGN_32BIT},
       // For this register, the topmost (dir) bit can also be set
-      {AR_DMA_CNT_H, MMIO::Utils::HighPart(&dspi->aram_dma.cnt),
+      {AR_DMA_CNT_H, mmio_high_part(&dspi->aram_dma.cnt),
        (u16)(WMASK_AR_HI_RESTRICT | WMASK_AR_CNT_DIR_BIT)},
       // AR_DMA_CNT_L triggers DMA
 
       // For AUDIO_DMA_START_HI, only bits 0x03ff can be set on GCN and 0x1fff on Wii
       // For AUDIO_DMA_START_LO, only bits 0xffe0 can be set
       // AUDIO_DMA_START_HI requires a complex write handler
-      {AUDIO_DMA_START_LO, MMIO::Utils::LowPart(&dspi->audio_dma.source_address),
-       WMASK_LO_ALIGN_32BIT},
+      {AUDIO_DMA_START_LO, mmio_low_part(&dspi->audio_dma.source_address), WMASK_LO_ALIGN_32BIT},
   };
   size_t n;
   u32 i;
@@ -386,48 +384,48 @@ void dspi_register_mmio(dsp_interface_t* dspi, MMIO::Mapping* mmio, u32 base)
   for (n = 0; n < sizeof(directly_mapped_vars) / sizeof(directly_mapped_vars[0]); n++)
   {
     const dspi_direct_mmio_t* const var = &directly_mapped_vars[n];
-    mmio->Register(base | var->addr, MMIO::DirectRead<u16>(var->ptr),
-                   var->wmask != WMASK_NONE ? MMIO::DirectWrite<u16>(var->ptr, var->wmask) :
-                                              MMIO::InvalidWrite<u16>());
+    mmio_register16(mmio, base | var->addr, mmio_direct_read16(var->ptr, 0xFFFFFFFF),
+                    var->wmask != WMASK_NONE ? mmio_direct_write16(var->ptr, var->wmask) :
+                                               mmio_invalid_write16());
   }
 
   // DSP mail MMIOs call DSP emulator functions to get results or write data.
-  mmio->Register(base | DSP_MAIL_TO_DSP_HI, MMIO::ComplexRead<u16>(dspi_mail_to_dsp_hi_read),
-                 MMIO::ComplexWrite<u16>(dspi_mail_to_dsp_hi_write));
-  mmio->Register(base | DSP_MAIL_TO_DSP_LO, MMIO::ComplexRead<u16>(dspi_mail_to_dsp_lo_read),
-                 MMIO::ComplexWrite<u16>(dspi_mail_to_dsp_lo_write));
-  mmio->Register(base | DSP_MAIL_FROM_DSP_HI,
-                 MMIO::ComplexRead<u16>(dspi_mail_from_dsp_hi_read), MMIO::InvalidWrite<u16>());
-  mmio->Register(base | DSP_MAIL_FROM_DSP_LO,
-                 MMIO::ComplexRead<u16>(dspi_mail_from_dsp_lo_read), MMIO::InvalidWrite<u16>());
+  mmio_register16(mmio, base | DSP_MAIL_TO_DSP_HI, mmio_complex_read16(dspi_mail_to_dsp_hi_read, 0),
+                  mmio_complex_write16(dspi_mail_to_dsp_hi_write, 0));
+  mmio_register16(mmio, base | DSP_MAIL_TO_DSP_LO, mmio_complex_read16(dspi_mail_to_dsp_lo_read, 0),
+                  mmio_complex_write16(dspi_mail_to_dsp_lo_write, 0));
+  mmio_register16(mmio, base | DSP_MAIL_FROM_DSP_HI,
+                  mmio_complex_read16(dspi_mail_from_dsp_hi_read, 0), mmio_invalid_write16());
+  mmio_register16(mmio, base | DSP_MAIL_FROM_DSP_LO,
+                  mmio_complex_read16(dspi_mail_from_dsp_lo_read, 0), mmio_invalid_write16());
 
-  mmio->Register(base | DSP_CONTROL, MMIO::ComplexRead<u16>(dspi_control_read),
-                 MMIO::ComplexWrite<u16>(dspi_control_write));
+  mmio_register16(mmio, base | DSP_CONTROL, mmio_complex_read16(dspi_control_read, 0),
+                  mmio_complex_write16(dspi_control_write, 0));
 
   // ARAM MMIO controlling the DMA start.
-  mmio->Register(base | AR_DMA_CNT_L,
-                 MMIO::DirectRead<u16>(MMIO::Utils::LowPart(&dspi->aram_dma.cnt)),
-                 MMIO::ComplexWrite<u16>(dspi_aram_dma_cnt_lo_write));
+  mmio_register16(mmio, base | AR_DMA_CNT_L,
+                  mmio_direct_read16(mmio_low_part(&dspi->aram_dma.cnt), 0xFFFFFFFF),
+                  mmio_complex_write16(dspi_aram_dma_cnt_lo_write, 0));
 
-  mmio->Register(base | AUDIO_DMA_START_HI,
-                 MMIO::DirectRead<u16>(MMIO::Utils::HighPart(&dspi->audio_dma.source_address)),
-                 MMIO::ComplexWrite<u16>(dspi_audio_dma_start_hi_write));
+  mmio_register16(mmio, base | AUDIO_DMA_START_HI,
+                  mmio_direct_read16(mmio_high_part(&dspi->audio_dma.source_address), 0xFFFFFFFF),
+                  mmio_complex_write16(dspi_audio_dma_start_hi_write, 0));
 
   // Audio DMA MMIO controlling the DMA start.
-  mmio->Register(base | AUDIO_DMA_CONTROL_LEN, MMIO::DirectRead<u16>(&dspi->audio_dma.control),
-                 MMIO::ComplexWrite<u16>(dspi_audio_dma_control_write));
+  mmio_register16(mmio, base | AUDIO_DMA_CONTROL_LEN,
+                  mmio_direct_read16(&dspi->audio_dma.control, 0xFFFFFFFF),
+                  mmio_complex_write16(dspi_audio_dma_control_write, 0));
 
   // Audio DMA blocks remaining is invalid to write to, and requires logic on
   // the read side.
-  mmio->Register(base | AUDIO_DMA_BLOCKS_LEFT,
-                 MMIO::ComplexRead<u16>(dspi_audio_dma_blocks_left_read),
-                 MMIO::InvalidWrite<u16>());
+  mmio_register16(mmio, base | AUDIO_DMA_BLOCKS_LEFT,
+                  mmio_complex_read16(dspi_audio_dma_blocks_left_read, 0), mmio_invalid_write16());
 
   // 32 bit reads/writes are a combination of two 16 bit accesses.
   for (i = 0; i < 0x1000; i += 4)
   {
-    mmio->Register(base | i, MMIO::ReadToSmaller<u32>(mmio, base | i, base | (i + 2)),
-                   MMIO::WriteToSmaller<u32>(mmio, base | i, base | (i + 2)));
+    mmio_register32(mmio, base | i, mmio_read_to_smaller32(mmio, base | i, base | (i + 2)),
+                    mmio_write_to_smaller32(mmio, base | i, base | (i + 2)));
   }
 }
 

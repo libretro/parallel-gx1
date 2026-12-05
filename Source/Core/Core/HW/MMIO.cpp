@@ -3,253 +3,213 @@
 
 #include "Core/HW/MMIO.h"
 
-#include <cinttypes>
+#include <inttypes.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "Common/Assert.h"
 #include "Common/CommonTypes.h"
+#include "Common/Logging/Log.h"
 #include "Common/MemoryUtil.h"
-#include "Core/HW/MMIOHandlers.h"
 
-namespace MMIO
-{
-// Constant: the value read. A read only handling method: storing to a constant does not
-// mean anything.
-template <typename T>
-ReadHandlingMethod<T> Constant(T value)
-{
-  ReadHandlingMethod<T> m = {};
-  m.kind = MMIO_HANDLER_CONSTANT;
-  m.value = value;
-  return m;
-}
+/* The methods of every width alike: BITS the width, T its type. */
 
-// Nop: a write that does nothing at all. Write only, since reads should always at least
-// return a value.
-template <typename T>
-WriteHandlingMethod<T> Nop()
-{
-  WriteHandlingMethod<T> m = {};
-  m.kind = MMIO_HANDLER_NOP;
-  return m;
-}
+#define MMIO_DEFINE_METHODS(BITS, T)                                                               \
+  mmio_read##BITS##_t mmio_constant##BITS(T value)                                                 \
+  {                                                                                                \
+    mmio_read##BITS##_t m;                                                                         \
+    memset(&m, 0, sizeof(m));                                                                      \
+    m.kind = MMIO_HANDLER_CONSTANT;                                                                \
+    m.value = value;                                                                               \
+    return m;                                                                                      \
+  }                                                                                                \
+  mmio_write##BITS##_t mmio_nop##BITS(void)                                                        \
+  {                                                                                                \
+    mmio_write##BITS##_t m;                                                                        \
+    memset(&m, 0, sizeof(m));                                                                      \
+    m.kind = MMIO_HANDLER_NOP;                                                                     \
+    return m;                                                                                      \
+  }                                                                                                \
+  mmio_read##BITS##_t mmio_direct_read##BITS(const T* ptr, u32 mask)                               \
+  {                                                                                                \
+    mmio_read##BITS##_t m;                                                                         \
+    memset(&m, 0, sizeof(m));                                                                      \
+    m.kind = MMIO_HANDLER_DIRECT;                                                                  \
+    m.ptr = ptr;                                                                                   \
+    m.mask = mask;                                                                                 \
+    return m;                                                                                      \
+  }                                                                                                \
+  mmio_write##BITS##_t mmio_direct_write##BITS(T* ptr, u32 mask)                                   \
+  {                                                                                                \
+    mmio_write##BITS##_t m;                                                                        \
+    memset(&m, 0, sizeof(m));                                                                      \
+    m.kind = MMIO_HANDLER_DIRECT;                                                                  \
+    m.ptr = ptr;                                                                                   \
+    m.mask = mask;                                                                                 \
+    return m;                                                                                      \
+  }                                                                                                \
+  mmio_read##BITS##_t mmio_complex_read##BITS(mmio_read##BITS##_fn_t fn, uintptr_t ctx)            \
+  {                                                                                                \
+    mmio_read##BITS##_t m;                                                                         \
+    memset(&m, 0, sizeof(m));                                                                      \
+    m.kind = MMIO_HANDLER_COMPLEX;                                                                 \
+    m.fn = fn;                                                                                     \
+    m.ctx = ctx;                                                                                   \
+    return m;                                                                                      \
+  }                                                                                                \
+  mmio_write##BITS##_t mmio_complex_write##BITS(mmio_write##BITS##_fn_t fn, uintptr_t ctx)         \
+  {                                                                                                \
+    mmio_write##BITS##_t m;                                                                        \
+    memset(&m, 0, sizeof(m));                                                                      \
+    m.kind = MMIO_HANDLER_COMPLEX;                                                                 \
+    m.fn = fn;                                                                                     \
+    m.ctx = ctx;                                                                                   \
+    return m;                                                                                      \
+  }                                                                                                \
+  static T mmio_read_invalid##BITS(Core::System* system, uintptr_t ctx, u32 addr)                  \
+  {                                                                                                \
+    (void)system;                                                                                  \
+    (void)ctx;                                                                                     \
+    ERROR_LOG(MEMMAP, "Trying to read %d bits from an invalid MMIO (addr=%08x)", BITS, addr);      \
+    return 0;                                                                                      \
+  }                                                                                                \
+  static void mmio_write_invalid##BITS(Core::System* system, uintptr_t ctx, u32 addr, T val)       \
+  {                                                                                                \
+    (void)system;                                                                                  \
+    (void)ctx;                                                                                     \
+    ERROR_LOG(MEMMAP, "Trying to write %d bits to an invalid MMIO (addr=%08x, val=%08x)", BITS,    \
+              addr, (unsigned)val);                                                                \
+  }                                                                                                \
+  mmio_read##BITS##_t mmio_invalid_read##BITS(void)                                                \
+  {                                                                                                \
+    return mmio_complex_read##BITS(mmio_read_invalid##BITS, 0);                                    \
+  }                                                                                                \
+  mmio_write##BITS##_t mmio_invalid_write##BITS(void)                                              \
+  {                                                                                                \
+    return mmio_complex_write##BITS(mmio_write_invalid##BITS, 0);                                  \
+  }                                                                                                \
+  T mmio_handler_read##BITS##_invalid(mmio_read##BITS##_t* h, Core::System* system, u32 addr)      \
+  {                                                                                                \
+    *h = mmio_invalid_read##BITS();                                                                \
+    return h->fn(system, h->ctx, addr);                                                            \
+  }                                                                                                \
+  void mmio_handler_write##BITS##_invalid(mmio_write##BITS##_t* h, Core::System* system, u32 addr, \
+                                          T val)                                                   \
+  {                                                                                                \
+    *h = mmio_invalid_write##BITS();                                                               \
+    h->fn(system, h->ctx, addr, val);                                                              \
+  }                                                                                                \
+  const mmio_read##BITS##_t* mmio_read##BITS##_method(mmio_mapping_t* mmio, u32 addr)              \
+  {                                                                                                \
+    mmio_read##BITS##_t* const h = mmio_read##BITS##_handler(mmio, addr);                          \
+    if (h->kind != MMIO_HANDLER_CONSTANT && h->kind != MMIO_HANDLER_DIRECT &&                      \
+        h->kind != MMIO_HANDLER_COMPLEX)                                                           \
+      *h = mmio_invalid_read##BITS();                                                              \
+    return h;                                                                                      \
+  }                                                                                                \
+  const mmio_write##BITS##_t* mmio_write##BITS##_method(mmio_mapping_t* mmio, u32 addr)            \
+  {                                                                                                \
+    mmio_write##BITS##_t* const h = mmio_write##BITS##_handler(mmio, addr);                        \
+    if (h->kind != MMIO_HANDLER_NOP && h->kind != MMIO_HANDLER_DIRECT &&                           \
+        h->kind != MMIO_HANDLER_COMPLEX)                                                           \
+      *h = mmio_invalid_write##BITS();                                                             \
+    return h;                                                                                      \
+  }
 
-// Direct: a pointer to the value where to read/write the data from, as well as a mask that is
-// used to restrict reading/writing only to a given set of bits.
-template <typename T>
-ReadHandlingMethod<T> DirectRead(const T* addr, u32 mask)
-{
-  ReadHandlingMethod<T> m = {};
-  m.kind = MMIO_HANDLER_DIRECT;
-  m.ptr = addr;
-  m.mask = mask;
-  return m;
-}
-template <typename T>
-WriteHandlingMethod<T> DirectWrite(T* addr, u32 mask)
-{
-  WriteHandlingMethod<T> m = {};
-  m.kind = MMIO_HANDLER_DIRECT;
-  m.ptr = addr;
-  m.mask = mask;
-  return m;
-}
+MMIO_DEFINE_METHODS(8, u8)
+MMIO_DEFINE_METHODS(16, u16)
+MMIO_DEFINE_METHODS(32, u32)
 
-// Complex: a function called when a read or a write is executed, with its context. This gives
-// complete control to the user as to what is going to happen during that read or write, but
-// reduces the optimization potential.
-template <typename T>
-ReadHandlingMethod<T> ComplexRead(ReadFn<T> fn, uintptr_t ctx)
-{
-  ReadHandlingMethod<T> m = {};
-  m.kind = MMIO_HANDLER_COMPLEX;
-  m.fn = fn;
-  m.ctx = ctx;
-  return m;
-}
-template <typename T>
-WriteHandlingMethod<T> ComplexWrite(WriteFn<T> fn, uintptr_t ctx)
-{
-  WriteHandlingMethod<T> m = {};
-  m.kind = MMIO_HANDLER_COMPLEX;
-  m.fn = fn;
-  m.ctx = ctx;
-  return m;
-}
+/* To smaller: the context is the high part's handler, the low part's the next one; the parts are
+ * at the access's address, aligned as the access is (high at the register, low after it). */
+#define MMIO_DEFINE_TO_SMALLER(BITS, T, HBITS, ST)                                                 \
+  static T mmio_read_smaller##BITS(Core::System* system, uintptr_t ctx, u32 addr)                  \
+  {                                                                                                \
+    mmio_read##HBITS##_t* const high_part = (mmio_read##HBITS##_t*)ctx;                            \
+    const u32 high_part_addr = addr & ~(u32)(sizeof(T) - 1);                                       \
+    return (T)(((T)mmio_handler_read##HBITS(&high_part[0], system, high_part_addr) << HBITS) |     \
+               mmio_handler_read##HBITS(&high_part[1], system, high_part_addr + (u32)sizeof(ST))); \
+  }                                                                                                \
+  static void mmio_write_smaller##BITS(Core::System* system, uintptr_t ctx, u32 addr, T val)       \
+  {                                                                                                \
+    mmio_write##HBITS##_t* const high_part = (mmio_write##HBITS##_t*)ctx;                          \
+    const u32 high_part_addr = addr & ~(u32)(sizeof(T) - 1);                                       \
+    mmio_handler_write##HBITS(&high_part[0], system, high_part_addr, (ST)(val >> HBITS));          \
+    mmio_handler_write##HBITS(&high_part[1], system, high_part_addr + (u32)sizeof(ST), (ST)val);   \
+  }                                                                                                \
+  mmio_read##BITS##_t mmio_read_to_smaller##BITS(mmio_mapping_t* mmio, u32 high_part_addr,         \
+                                                 u32 low_part_addr)                                \
+  {                                                                                                \
+    mmio_read##HBITS##_t* const high_part = mmio_read##HBITS##_handler(mmio, high_part_addr);      \
+    ASSERT(mmio_read##HBITS##_handler(mmio, low_part_addr) == high_part + 1);                      \
+    return mmio_complex_read##BITS(mmio_read_smaller##BITS, (uintptr_t)high_part);                 \
+  }                                                                                                \
+  mmio_write##BITS##_t mmio_write_to_smaller##BITS(mmio_mapping_t* mmio, u32 high_part_addr,       \
+                                                   u32 low_part_addr)                              \
+  {                                                                                                \
+    mmio_write##HBITS##_t* const high_part = mmio_write##HBITS##_handler(mmio, high_part_addr);    \
+    ASSERT(mmio_write##HBITS##_handler(mmio, low_part_addr) == high_part + 1);                     \
+    return mmio_complex_write##BITS(mmio_write_smaller##BITS, (uintptr_t)high_part);               \
+  }
 
-// Invalid: complex methods that display error messages.
-template <typename T>
-static T ReadInvalid(Core::System&, uintptr_t, u32 addr)
-{
-  ERROR_LOG(MEMMAP, "Trying to read %" PRIu64 " bits from an invalid MMIO (addr=%08x)",
-            (u64)(8 * sizeof(T)), addr);
-  return 0;
-}
-template <typename T>
-static void WriteInvalid(Core::System&, uintptr_t, u32 addr, T val)
-{
-  ERROR_LOG(MEMMAP, "Trying to write %" PRIu64 " bits to an invalid MMIO (addr=%08x, val=%08x)",
-            (u64)(8 * sizeof(T)), addr, (unsigned)val);
-}
-template <typename T>
-ReadHandlingMethod<T> InvalidRead()
-{
-  return ComplexRead<T>(ReadInvalid<T>);
-}
-template <typename T>
-WriteHandlingMethod<T> InvalidWrite()
-{
-  return ComplexWrite<T>(WriteInvalid<T>);
-}
+MMIO_DEFINE_TO_SMALLER(16, u16, 8, u8)
+MMIO_DEFINE_TO_SMALLER(32, u32, 16, u16)
 
-// Converters to larger and smaller size. Probably the most complex of these
-// handlers to implement. They do not define new handling method types but
-// instead will internally use the types defined above.
-template <typename T>
-struct SmallerAccessSize
-{
-};
-template <>
-struct SmallerAccessSize<u16>
-{
-  typedef u8 value;
-};
-template <>
-struct SmallerAccessSize<u32>
-{
-  typedef u16 value;
-};
+/* To larger: the context is the larger handler with the shift / 8 in its low bits (a handler is
+ * aligned to more than 4). */
+#define MMIO_DEFINE_TO_LARGER(BITS, T, LBITS, LT)                                                  \
+  static T mmio_read_larger##BITS(Core::System* system, uintptr_t ctx, u32 addr)                   \
+  {                                                                                                \
+    mmio_read##LBITS##_t* const large = (mmio_read##LBITS##_t*)(ctx & ~(uintptr_t)3);              \
+    const u32 shift = (u32)(ctx & 3) * 8;                                                          \
+    return (T)(mmio_handler_read##LBITS(large, system, addr & ~(u32)(sizeof(LT) - 1)) >> shift);   \
+  }                                                                                                \
+  mmio_read##BITS##_t mmio_read_to_larger##BITS(mmio_mapping_t* mmio, u32 larger_addr, u32 shift)  \
+  {                                                                                                \
+    mmio_read##LBITS##_t* const large = mmio_read##LBITS##_handler(mmio, larger_addr);             \
+    ASSERT(shift % 8 == 0 && shift < 32);                                                          \
+    return mmio_complex_read##BITS(mmio_read_larger##BITS, (uintptr_t)large | (shift / 8));        \
+  }
 
-template <typename T>
-struct LargerAccessSize
-{
-};
-template <>
-struct LargerAccessSize<u8>
-{
-  typedef u16 value;
-};
-template <>
-struct LargerAccessSize<u16>
-{
-  typedef u32 value;
-};
-
-// To smaller: the context is the high part's handler, the low part's the next one; the parts are
-// at the access's address, aligned as the access is (high at the register, low after it).
-template <typename T>
-static T ReadSmaller(Core::System& system, uintptr_t ctx, u32 addr)
-{
-  typedef typename SmallerAccessSize<T>::value ST;
-  ReadHandler<ST>* const high_part = reinterpret_cast<ReadHandler<ST>*>(ctx);
-  const u32 high_part_addr = addr & ~u32(sizeof(T) - 1);
-  return (T(high_part[0].Read(system, high_part_addr)) << (8 * sizeof(ST))) |
-         high_part[1].Read(system, high_part_addr + u32(sizeof(ST)));
-}
-
-template <typename T>
-static void WriteSmaller(Core::System& system, uintptr_t ctx, u32 addr, T val)
-{
-  typedef typename SmallerAccessSize<T>::value ST;
-  WriteHandler<ST>* const high_part = reinterpret_cast<WriteHandler<ST>*>(ctx);
-  const u32 high_part_addr = addr & ~u32(sizeof(T) - 1);
-  high_part[0].Write(system, high_part_addr, ST(val >> (8 * sizeof(ST))));
-  high_part[1].Write(system, high_part_addr + u32(sizeof(ST)), ST(val));
-}
-
-template <typename T>
-ReadHandlingMethod<T> ReadToSmaller(Mapping* mmio, u32 high_part_addr, u32 low_part_addr)
-{
-  typedef typename SmallerAccessSize<T>::value ST;
-  ReadHandler<ST>* const high_part = &mmio->GetHandlerForRead<ST>(high_part_addr);
-  ASSERT(&mmio->GetHandlerForRead<ST>(low_part_addr) == high_part + 1);
-  return ComplexRead<T>(ReadSmaller<T>, reinterpret_cast<uintptr_t>(high_part));
-}
-
-template <typename T>
-WriteHandlingMethod<T> WriteToSmaller(Mapping* mmio, u32 high_part_addr, u32 low_part_addr)
-{
-  typedef typename SmallerAccessSize<T>::value ST;
-  WriteHandler<ST>* const high_part = &mmio->GetHandlerForWrite<ST>(high_part_addr);
-  ASSERT(&mmio->GetHandlerForWrite<ST>(low_part_addr) == high_part + 1);
-  return ComplexWrite<T>(WriteSmaller<T>, reinterpret_cast<uintptr_t>(high_part));
-}
-
-// To larger: the context is the larger handler with the shift / 8 in its low bits (a handler
-// is aligned to more than 4).
-template <typename T>
-static T ReadLarger(Core::System& system, uintptr_t ctx, u32 addr)
-{
-  typedef typename LargerAccessSize<T>::value LT;
-  ReadHandler<LT>* const large = reinterpret_cast<ReadHandler<LT>*>(ctx & ~uintptr_t(3));
-  const u32 shift = u32(ctx & 3) * 8;
-  return T(large->Read(system, addr & ~u32(sizeof(LT) - 1)) >> shift);
-}
-
-template <typename T>
-ReadHandlingMethod<T> ReadToLarger(Mapping* mmio, u32 larger_addr, u32 shift)
-{
-  typedef typename LargerAccessSize<T>::value LT;
-  ReadHandler<LT>* const large = &mmio->GetHandlerForRead<LT>(larger_addr);
-  static_assert(alignof(ReadHandler<LT>) >= 4);
-  ASSERT(shift % 8 == 0 && shift < 32);
-  return ComplexRead<T>(ReadLarger<T>, reinterpret_cast<uintptr_t>(large) | (shift / 8));
-}
-
-// Implementation of the ReadHandler and WriteHandler class.
-template <typename T>
-const ReadHandlingMethod<T>& ReadHandler<T>::Method()
-{
-  if (m.kind != MMIO_HANDLER_CONSTANT && m.kind != MMIO_HANDLER_DIRECT &&
-      m.kind != MMIO_HANDLER_COMPLEX)
-    m = InvalidRead<T>();
-  return m;
-}
-
-template <typename T>
-const WriteHandlingMethod<T>& WriteHandler<T>::Method()
-{
-  if (m.kind != MMIO_HANDLER_NOP && m.kind != MMIO_HANDLER_DIRECT && m.kind != MMIO_HANDLER_COMPLEX)
-    m = InvalidWrite<T>();
-  return m;
-}
+MMIO_DEFINE_TO_LARGER(8, u8, 16, u16)
+MMIO_DEFINE_TO_LARGER(16, u16, 32, u32)
 
 /* The handler arrays, the system's zeroed pages: every handler invalid until a method is
  * registered, and only the pages of registered ones touched. */
-template <typename H>
-static H* NewHandlers(u32 count)
+mmio_mapping_t* mmio_mapping_new(void)
 {
-  return static_cast<H*>(Common::AllocateMemoryPages(count * sizeof(H)));
+  mmio_mapping_t* const mmio = (mmio_mapping_t*)calloc(1, sizeof(*mmio));
+  if (!mmio)
+    return NULL;
+  mmio->read8 = (mmio_read8_t*)Common::AllocateMemoryPages(MMIO_NUM_MMIOS * sizeof(mmio_read8_t));
+  mmio->read16 =
+      (mmio_read16_t*)Common::AllocateMemoryPages(MMIO_NUM_MMIOS / 2 * sizeof(mmio_read16_t));
+  mmio->read32 =
+      (mmio_read32_t*)Common::AllocateMemoryPages(MMIO_NUM_MMIOS / 4 * sizeof(mmio_read32_t));
+  mmio->write8 =
+      (mmio_write8_t*)Common::AllocateMemoryPages(MMIO_NUM_MMIOS * sizeof(mmio_write8_t));
+  mmio->write16 =
+      (mmio_write16_t*)Common::AllocateMemoryPages(MMIO_NUM_MMIOS / 2 * sizeof(mmio_write16_t));
+  mmio->write32 =
+      (mmio_write32_t*)Common::AllocateMemoryPages(MMIO_NUM_MMIOS / 4 * sizeof(mmio_write32_t));
+  return mmio;
 }
 
-Mapping::Mapping()
-    : m_read_handlers8(NewHandlers<ReadHandler<u8>>(NUM_MMIOS)),
-      m_read_handlers16(NewHandlers<ReadHandler<u16>>(NUM_MMIOS / 2)),
-      m_read_handlers32(NewHandlers<ReadHandler<u32>>(NUM_MMIOS / 4)),
-      m_write_handlers8(NewHandlers<WriteHandler<u8>>(NUM_MMIOS)),
-      m_write_handlers16(NewHandlers<WriteHandler<u16>>(NUM_MMIOS / 2)),
-      m_write_handlers32(NewHandlers<WriteHandler<u32>>(NUM_MMIOS / 4))
-{
-}
-
-template <typename H>
-static void FreeHandlers(H* handlers, u32 count)
+static void mmio_free_pages(void* handlers, size_t size)
 {
   if (handlers)
-    Common::FreeMemoryPages(handlers, count * sizeof(H));
+    Common::FreeMemoryPages(handlers, size);
 }
 
-Mapping::~Mapping()
+void mmio_mapping_free(mmio_mapping_t* mmio)
 {
-  FreeHandlers(m_read_handlers8, NUM_MMIOS);
-  FreeHandlers(m_read_handlers16, NUM_MMIOS / 2);
-  FreeHandlers(m_read_handlers32, NUM_MMIOS / 4);
-  FreeHandlers(m_write_handlers8, NUM_MMIOS);
-  FreeHandlers(m_write_handlers16, NUM_MMIOS / 2);
-  FreeHandlers(m_write_handlers32, NUM_MMIOS / 4);
+  if (!mmio)
+    return;
+  mmio_free_pages(mmio->read8, MMIO_NUM_MMIOS * sizeof(mmio_read8_t));
+  mmio_free_pages(mmio->read16, MMIO_NUM_MMIOS / 2 * sizeof(mmio_read16_t));
+  mmio_free_pages(mmio->read32, MMIO_NUM_MMIOS / 4 * sizeof(mmio_read32_t));
+  mmio_free_pages(mmio->write8, MMIO_NUM_MMIOS * sizeof(mmio_write8_t));
+  mmio_free_pages(mmio->write16, MMIO_NUM_MMIOS / 2 * sizeof(mmio_write16_t));
+  mmio_free_pages(mmio->write32, MMIO_NUM_MMIOS / 4 * sizeof(mmio_write32_t));
+  free(mmio);
 }
-
-// Define all the public specializations that are exported in MMIOHandlers.h.
-#define MaybeExtern
-MMIO_PUBLIC_SPECIALIZATIONS()
-#undef MaybeExtern
-}  // namespace MMIO

@@ -25,10 +25,7 @@ namespace DiscIO
 class VolumeDisc;
 struct Partition;
 }  // namespace DiscIO
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 namespace DVD
 {
@@ -236,7 +233,7 @@ void dvdi_reset_drive(dvd_interface_t* dvdi, bool spinup);
 void dvdi_shutdown(dvd_interface_t* dvdi);
 void dvdi_do_state(dvd_interface_t* dvdi, PointerWrap& p);
 
-void dvdi_register_mmio(dvd_interface_t* dvdi, MMIO::Mapping* mmio, u32 base, bool is_wii);
+void dvdi_register_mmio(dvd_interface_t* dvdi, mmio_mapping_t* mmio, u32 base, bool is_wii);
 
 /* takes disc; the auto disc change paths are kept when NULL */
 void dvdi_set_disc(dvd_interface_t* dvdi, DiscIO::VolumeDisc* disc,

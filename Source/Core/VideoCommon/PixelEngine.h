@@ -18,10 +18,7 @@ namespace Core
 class System;
 }
 typedef struct ct_event_type ct_event_type_t;
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 /* Register addresses */
 enum
@@ -96,7 +93,7 @@ void pe_construct(pixel_engine_t* pe, Core::System* system);
 void pe_init(pixel_engine_t* pe);
 void pe_do_state(pixel_engine_t* pe, PointerWrap& p);
 
-void pe_register_mmio(pixel_engine_t* pe, MMIO::Mapping* mmio, u32 base);
+void pe_register_mmio(pixel_engine_t* pe, mmio_mapping_t* mmio, u32 base);
 
 /* The video thread */
 void pe_set_token(pixel_engine_t* pe, u16 token, bool interrupt, int cycles_into_future);

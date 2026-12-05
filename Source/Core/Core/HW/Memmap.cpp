@@ -107,7 +107,7 @@ static void mem_remove_large_page_mapping_from(memory_manager_t* mem, u32 logica
 void mem_destroy(memory_manager_t* mem)
 {
   mem_free_page_tables(mem);
-  delete mem->mmio_mapping;
+  mmio_mapping_free(mem->mmio_mapping);
   mem->mmio_mapping = NULL;
   mem_arena_destroy(&mem->arena);
 }
@@ -160,8 +160,8 @@ static mem_logical_view_t* mem_get_page_table_view(memory_manager_t* mem, u32 lo
 
 void mem_init_mmio(memory_manager_t* mem, Core::System& system)
 {
-  delete mem->mmio_mapping;
-  mem->mmio_mapping = new MMIO::Mapping();
+  mmio_mapping_free(mem->mmio_mapping);
+  mem->mmio_mapping = mmio_mapping_new();
 
   cp_register_mmio(&system.GetCommandProcessor(), mem->mmio_mapping, 0x0C000000);
   pe_register_mmio(&system.GetPixelEngine(), mem->mmio_mapping, 0x0C001000);

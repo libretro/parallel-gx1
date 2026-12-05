@@ -14,18 +14,17 @@ using namespace Arm64Gen;
 
 // The store of src_reg to a MMIO register: nothing, a store to the register's backing memory,
 // or a call to its write function.
-template <typename T>
+template <typename T, typename M>
 static void MMIOWrite(Core::System* system, ARM64XEmitter* emit, BitSet32 gprs_in_use,
-                      BitSet32 fprs_in_use, ARM64Reg src_reg, u32 address,
-                      const MMIO::WriteHandlingMethod<T>& m)
+                      BitSet32 fprs_in_use, ARM64Reg src_reg, u32 address, const M& m)
 {
   const int sbits = 8 * sizeof(T);
 
   switch (m.kind)
   {
-  case MMIO::MMIO_HANDLER_NOP:
+  case MMIO_HANDLER_NOP:
     return;
-  case MMIO::MMIO_HANDLER_DIRECT:
+  case MMIO_HANDLER_DIRECT:
   {
     const s32 offset = emit->MOVPage2R(ARM64Reg::X0, m.ptr);
     const u32 all_ones = (1ULL << sbits) - 1;
@@ -68,21 +67,21 @@ static void MMIOWrite(Core::System* system, ARM64XEmitter* emit, BitSet32 gprs_i
 
 // The load from a MMIO register into dst_reg, extended to 32 bits: a constant, a load from the
 // register's backing memory, or a call to its read function.
-template <typename T>
+template <typename T, typename M>
 static void MMIORead(Core::System* system, ARM64XEmitter* emit, BitSet32 gprs_in_use,
                      BitSet32 fprs_in_use, ARM64Reg dst_reg, u32 address, bool sign_extend,
-                     const MMIO::ReadHandlingMethod<T>& m)
+                     const M& m)
 {
   const int sbits = 8 * sizeof(T);
 
   switch (m.kind)
   {
-  case MMIO::MMIO_HANDLER_CONSTANT:
+  case MMIO_HANDLER_CONSTANT:
     emit->MOVI2R(dst_reg, m.value);
     if (sign_extend)
       emit->SBFM(dst_reg, dst_reg, 0, sbits - 1);
     return;
-  case MMIO::MMIO_HANDLER_DIRECT:
+  case MMIO_HANDLER_DIRECT:
   {
     const s32 offset = emit->MOVPage2R(ARM64Reg::X0, m.ptr);
     // If we do not need to mask, we can do the sign extend while loading from memory. If masking
@@ -243,7 +242,7 @@ ARM64Reg ByteswapBeforeStore(ARM64XEmitter* emit, ARM64FloatEmitter* float_emit,
   return dst_reg;
 }
 
-void MMIOLoadToReg(Core::System& system, MMIO::Mapping* mmio, ARM64XEmitter* emit,
+void MMIOLoadToReg(Core::System& system, mmio_mapping_t* mmio, ARM64XEmitter* emit,
                    ARM64FloatEmitter* float_emit, BitSet32 gprs_in_use, BitSet32 fprs_in_use,
                    ARM64Reg dst_reg, u32 address, u32 flags)
 {
@@ -252,18 +251,18 @@ void MMIOLoadToReg(Core::System& system, MMIO::Mapping* mmio, ARM64XEmitter* emi
   const bool sign_extend = (flags & BackPatchInfo::FLAG_EXTEND) != 0;
   if (flags & BackPatchInfo::FLAG_SIZE_8)
     MMIORead<u8>(&system, emit, gprs_in_use, fprs_in_use, dst_reg, address, sign_extend,
-                 mmio->GetHandlerForRead<u8>(address).Method());
+                 *mmio_read8_method(mmio, address));
   else if (flags & BackPatchInfo::FLAG_SIZE_16)
     MMIORead<u16>(&system, emit, gprs_in_use, fprs_in_use, dst_reg, address, sign_extend,
-                  mmio->GetHandlerForRead<u16>(address).Method());
+                  *mmio_read16_method(mmio, address));
   else if (flags & BackPatchInfo::FLAG_SIZE_32)
     MMIORead<u32>(&system, emit, gprs_in_use, fprs_in_use, dst_reg, address, sign_extend,
-                  mmio->GetHandlerForRead<u32>(address).Method());
+                  *mmio_read32_method(mmio, address));
 
   ByteswapAfterLoad(emit, float_emit, dst_reg, dst_reg, flags, false, true);
 }
 
-void MMIOWriteRegToAddr(Core::System& system, MMIO::Mapping* mmio, ARM64XEmitter* emit,
+void MMIOWriteRegToAddr(Core::System& system, mmio_mapping_t* mmio, ARM64XEmitter* emit,
                         ARM64FloatEmitter* float_emit, BitSet32 gprs_in_use, BitSet32 fprs_in_use,
                         ARM64Reg src_reg, u32 address, u32 flags)
 {
@@ -273,11 +272,11 @@ void MMIOWriteRegToAddr(Core::System& system, MMIO::Mapping* mmio, ARM64XEmitter
 
   if (flags & BackPatchInfo::FLAG_SIZE_8)
     MMIOWrite<u8>(&system, emit, gprs_in_use, fprs_in_use, src_reg, address,
-                  mmio->GetHandlerForWrite<u8>(address).Method());
+                  *mmio_write8_method(mmio, address));
   else if (flags & BackPatchInfo::FLAG_SIZE_16)
     MMIOWrite<u16>(&system, emit, gprs_in_use, fprs_in_use, src_reg, address,
-                   mmio->GetHandlerForWrite<u16>(address).Method());
+                   *mmio_write16_method(mmio, address));
   else if (flags & BackPatchInfo::FLAG_SIZE_32)
     MMIOWrite<u32>(&system, emit, gprs_in_use, fprs_in_use, src_reg, address,
-                   mmio->GetHandlerForWrite<u32>(address).Method());
+                   *mmio_write32_method(mmio, address));
 }

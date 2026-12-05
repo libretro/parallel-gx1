@@ -373,8 +373,16 @@ static T mmu_read_from_hardware(mmu_t* mmu, u32 em_address)
     }
     else
     {
-      return static_cast<T>(
-          mmu->memory->mmio_mapping->Read<std::make_unsigned_t<T>>((*mmu->system), em_address));
+      mmio_mapping_t* const mmio = mmu->memory->mmio_mapping;
+      if constexpr (sizeof(T) == 1)
+        return static_cast<T>(mmio_read8(mmio, mmu->system, em_address));
+      else if constexpr (sizeof(T) == 2)
+        return static_cast<T>(mmio_read16(mmio, mmu->system, em_address));
+      else if constexpr (sizeof(T) == 4)
+        return static_cast<T>(mmio_read32(mmio, mmu->system, em_address));
+      /* no 64-bit MMIO access */
+      DEBUG_ASSERT(false);
+      return 0;
     }
   }
 
@@ -539,21 +547,20 @@ static void mmu_write_to_hardware(mmu_t* mmu, u32 em_address, const u32 data, co
     switch (size)
     {
     case 1:
-      mmu->memory->mmio_mapping->Write<u8>((*mmu->system), em_address, static_cast<u8>(data));
+      mmio_write8(mmu->memory->mmio_mapping, mmu->system, em_address, static_cast<u8>(data));
       return;
     case 2:
-      mmu->memory->mmio_mapping->Write<u16>((*mmu->system), em_address, static_cast<u16>(data));
+      mmio_write16(mmu->memory->mmio_mapping, mmu->system, em_address, static_cast<u16>(data));
       return;
     case 4:
-      mmu->memory->mmio_mapping->Write<u32>((*mmu->system), em_address, data);
+      mmio_write32(mmu->memory->mmio_mapping, mmu->system, em_address, data);
       return;
     default:
       // Some kind of misaligned write. TODO: Does this match how the actual hardware handles it?
       for (size_t i = size * 8; i > 0; em_address++)
       {
         i -= 8;
-        mmu->memory->mmio_mapping->Write<u8>((*mmu->system), em_address,
-                                             static_cast<u8>(data >> i));
+        mmio_write8(mmu->memory->mmio_mapping, mmu->system, em_address, static_cast<u8>(data >> i));
       }
       return;
     }
@@ -963,7 +970,7 @@ void mmu_dma_lc_to_memory(mmu_t* mmu, const u32 mem_address, const u32 cache_add
     for (u32 i = 0; i < 32 * num_blocks; i += 4)
     {
       const u32 data = Common::swap32(mmu->memory->l1_cache + ((cache_address + i) & 0x3FFFF));
-      mmu->memory->mmio_mapping->Write((*mmu->system), mem_address + i, data);
+      mmio_write32(mmu->memory->mmio_mapping, mmu->system, mem_address + i, data);
     }
     return;
   }
@@ -994,7 +1001,7 @@ void mmu_dma_memory_to_lc(mmu_t* mmu, const u32 cache_address, const u32 mem_add
     for (u32 i = 0; i < 32 * num_blocks; i += 4)
     {
       const u32 data =
-          Common::swap32(mmu->memory->mmio_mapping->Read<u32>((*mmu->system), mem_address + i));
+          Common::swap32(mmio_read32(mmu->memory->mmio_mapping, mmu->system, mem_address + i));
       std::memcpy(mmu->memory->l1_cache + ((cache_address + i) & 0x3FFFF), &data, sizeof(u32));
     }
     return;
@@ -1129,7 +1136,7 @@ u32 mmu_is_optimizable_mmio_access(const mmu_t* mmu, u32 address, u32 access_siz
 
   // Check whether the address is an aligned address of an MMIO register.
   const bool aligned = (address & ((access_size >> 3) - 1)) == 0;
-  if (!aligned || !MMIO::IsMMIOAddress(address, mmu->system->IsWii()))
+  if (!aligned || !mmio_is_address(address, mmu->system->IsWii()))
     return 0;
 
   return address;

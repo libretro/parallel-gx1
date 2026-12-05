@@ -12,10 +12,7 @@ namespace Core
 class System;
 }
 typedef struct ct_event_type ct_event_type_t;
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 namespace DSP
 {
@@ -146,7 +143,7 @@ void dspi_init(dsp_interface_t* dspi, bool hle);
 void dspi_reinit(dsp_interface_t* dspi, bool hle);
 void dspi_shutdown(dsp_interface_t* dspi);
 void dspi_do_state(dsp_interface_t* dspi, PointerWrap& p);
-void dspi_register_mmio(dsp_interface_t* dspi, MMIO::Mapping* mmio, u32 base);
+void dspi_register_mmio(dsp_interface_t* dspi, mmio_mapping_t* mmio, u32 base);
 
 /* Any thread: the DSP emulator raises @type, a DSP::INT_*, @cycles_into_future from now */
 void dspi_generate_interrupt_from_emu(dsp_interface_t* dspi, int type, int cycles_into_future);

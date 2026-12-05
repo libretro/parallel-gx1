@@ -200,7 +200,7 @@ void exi_do_state(exi_t* exi, PointerWrap& p)
     exi->channels[i]->DoState(p);
 }
 
-void exi_register_mmio(exi_t* exi, MMIO::Mapping* mmio, u32 base)
+void exi_register_mmio(exi_t* exi, mmio_mapping_t* mmio, u32 base)
 {
   u32 i;
   for (i = 0; i < MAX_EXI_CHANNELS; ++i)

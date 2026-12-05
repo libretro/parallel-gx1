@@ -8,10 +8,7 @@
 
 #include "Common/CommonTypes.h"
 
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 class PointerWrap;
 
 typedef struct mi_region
@@ -43,4 +40,4 @@ typedef struct memory_interface
 /* Clears the registers: at init and at shutdown */
 void mi_init(memory_interface_t* mi);
 void mi_do_state(memory_interface_t* mi, PointerWrap& p);
-void mi_register_mmio(memory_interface_t* mi, MMIO::Mapping* mmio, u32 base);
+void mi_register_mmio(memory_interface_t* mi, mmio_mapping_t* mmio, u32 base);

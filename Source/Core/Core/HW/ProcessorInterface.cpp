@@ -102,113 +102,117 @@ static void pi_reset_video_buffer_on_gpu(void* data)
   fifo_reset_video_buffer(&Core::System::GetInstance().GetFifo());
 }
 
-static void pi_interrupt_cause_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void pi_interrupt_cause_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  processor_interface_t* const pi = &system.GetProcessorInterface();
+  processor_interface_t* const pi = &system->GetProcessorInterface();
   pi->interrupt_cause &= ~val;
   pi_update_exception(pi);
 }
 
-static void pi_interrupt_mask_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void pi_interrupt_mask_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  processor_interface_t* const pi = &system.GetProcessorInterface();
+  processor_interface_t* const pi = &system->GetProcessorInterface();
   pi->interrupt_mask = val;
   pi_update_exception(pi);
 }
 
-static void pi_fifo_base_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void pi_fifo_base_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  system.GetProcessorInterface().fifo_cpu_base = val & PI_FIFO_ADDRESS_MASK(system);
+  system->GetProcessorInterface().fifo_cpu_base = val & PI_FIFO_ADDRESS_MASK(*system);
 }
 
-static void pi_fifo_end_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void pi_fifo_end_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  system.GetProcessorInterface().fifo_cpu_end = val & PI_FIFO_ADDRESS_MASK(system);
+  system->GetProcessorInterface().fifo_cpu_end = val & PI_FIFO_ADDRESS_MASK(*system);
 }
 
-static void pi_fifo_write_pointer_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void pi_fifo_write_pointer_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  system.GetProcessorInterface().fifo_cpu_write_pointer = val & PI_FIFO_ADDRESS_MASK(system);
+  system->GetProcessorInterface().fifo_cpu_write_pointer = val & PI_FIFO_ADDRESS_MASK(*system);
 }
 
 /* used by GXAbortFrame */
-static void pi_fifo_reset_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void pi_fifo_reset_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
   INFO_LOG(PROCESSORINTERFACE, "Wrote PI_FIFO_RESET: %08x", val);
   if ((val & 1) == 0)
     return;
   /* CPU state only: reset here. Still needed now that the CP's registers are reset? */
-  gp_fifo_reset_gather_pipe(&system.GetGPFifo());
+  gp_fifo_reset_gather_pipe(&system->GetGPFifo());
   /* some of the CP's registers; may run the GPU for a slice */
-  cp_reset_fifo(&system.GetCommandProcessor());
+  cp_reset_fifo(&system->GetCommandProcessor());
   /* The video buffer's pointers are the video thread's, so it resets them. On one core the
    * requests run where they are made, on the CPU thread. */
   async_requests_push(pi_reset_video_buffer_on_gpu, NULL, 0);
 }
 
-static u32 pi_reset_code_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u32 pi_reset_code_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  const processor_interface_t* const pi = &system.GetProcessorInterface();
+  const processor_interface_t* const pi = &system->GetProcessorInterface();
   DEBUG_LOG(PROCESSORINTERFACE, "Read PI_RESET_CODE: %08x", pi->reset_code);
   return pi->reset_code;
 }
 
-static void pi_reset_code_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void pi_reset_code_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  processor_interface_t* const pi = &system.GetProcessorInterface();
+  processor_interface_t* const pi = &system->GetProcessorInterface();
   pi->reset_code = val;
   INFO_LOG(PROCESSORINTERFACE, "Wrote PI_RESET_CODE: %08x", pi->reset_code);
-  if (!system.IsWii() && (~pi->reset_code & 0x4))
-    dvdi_reset_drive(&system.GetDVDInterface(), true);
+  if (!system->IsWii() && (~pi->reset_code & 0x4))
+    dvdi_reset_drive(&system->GetDVDInterface(), true);
 }
 
-void pi_register_mmio(processor_interface_t* pi, MMIO::Mapping* mmio, u32 base)
+void pi_register_mmio(processor_interface_t* pi, mmio_mapping_t* mmio, u32 base)
 {
   u32 i;
 
-  mmio->Register(base | PI_INTERRUPT_CAUSE, MMIO::DirectRead<u32>(&pi->interrupt_cause),
-                 MMIO::ComplexWrite<u32>(pi_interrupt_cause_write));
+  mmio_register32(mmio, base | PI_INTERRUPT_CAUSE,
+                  mmio_direct_read32(&pi->interrupt_cause, 0xFFFFFFFF),
+                  mmio_complex_write32(pi_interrupt_cause_write, 0));
 
-  mmio->Register(base | PI_INTERRUPT_MASK, MMIO::DirectRead<u32>(&pi->interrupt_mask),
-                 MMIO::ComplexWrite<u32>(pi_interrupt_mask_write));
+  mmio_register32(mmio, base | PI_INTERRUPT_MASK,
+                  mmio_direct_read32(&pi->interrupt_mask, 0xFFFFFFFF),
+                  mmio_complex_write32(pi_interrupt_mask_write, 0));
 
-  mmio->Register(base | PI_FIFO_BASE, MMIO::DirectRead<u32>(&pi->fifo_cpu_base),
-                 MMIO::ComplexWrite<u32>(pi_fifo_base_write));
+  mmio_register32(mmio, base | PI_FIFO_BASE, mmio_direct_read32(&pi->fifo_cpu_base, 0xFFFFFFFF),
+                  mmio_complex_write32(pi_fifo_base_write, 0));
 
-  mmio->Register(base | PI_FIFO_END, MMIO::DirectRead<u32>(&pi->fifo_cpu_end),
-                 MMIO::ComplexWrite<u32>(pi_fifo_end_write));
+  mmio_register32(mmio, base | PI_FIFO_END, mmio_direct_read32(&pi->fifo_cpu_end, 0xFFFFFFFF),
+                  mmio_complex_write32(pi_fifo_end_write, 0));
 
-  mmio->Register(base | PI_FIFO_WPTR, MMIO::DirectRead<u32>(&pi->fifo_cpu_write_pointer),
-                 MMIO::ComplexWrite<u32>(pi_fifo_write_pointer_write));
+  mmio_register32(mmio, base | PI_FIFO_WPTR,
+                  mmio_direct_read32(&pi->fifo_cpu_write_pointer, 0xFFFFFFFF),
+                  mmio_complex_write32(pi_fifo_write_pointer_write, 0));
 
-  mmio->Register(base | PI_FIFO_RESET, MMIO::InvalidRead<u32>(),
-                 MMIO::ComplexWrite<u32>(pi_fifo_reset_write));
+  mmio_register32(mmio, base | PI_FIFO_RESET, mmio_invalid_read32(),
+                  mmio_complex_write32(pi_fifo_reset_write, 0));
 
-  mmio->Register(base | PI_ERROR_CAUSE, MMIO::DirectRead<u32>(&pi->error_cause),
-                 MMIO::DirectWrite<u32>(&pi->error_cause, 0x00000007));
+  mmio_register32(mmio, base | PI_ERROR_CAUSE, mmio_direct_read32(&pi->error_cause, 0xFFFFFFFF),
+                  mmio_direct_write32(&pi->error_cause, 0x00000007));
 
-  mmio->Register(base | PI_ERROR_ADDRESS, MMIO::DirectRead<u32>(&pi->error_address),
-                 MMIO::InvalidWrite<u32>());
+  mmio_register32(mmio, base | PI_ERROR_ADDRESS, mmio_direct_read32(&pi->error_address, 0xFFFFFFFF),
+                  mmio_invalid_write32());
 
-  mmio->Register(base | PI_RESET_CODE, MMIO::ComplexRead<u32>(pi_reset_code_read),
-                 MMIO::ComplexWrite<u32>(pi_reset_code_write));
+  mmio_register32(mmio, base | PI_RESET_CODE, mmio_complex_read32(pi_reset_code_read, 0),
+                  mmio_complex_write32(pi_reset_code_write, 0));
 
-  mmio->Register(base | PI_UNKNOWN, MMIO::DirectRead<u32>(&pi->unknown),
-                 MMIO::DirectWrite<u32>(&pi->unknown, 0x000003FF));
+  mmio_register32(mmio, base | PI_UNKNOWN, mmio_direct_read32(&pi->unknown, 0xFFFFFFFF),
+                  mmio_direct_write32(&pi->unknown, 0x000003FF));
 
-  mmio->Register(base | PI_FLIPPER_REV, MMIO::Constant<u32>(FLIPPER_REV_C),
-                 MMIO::InvalidWrite<u32>());
+  mmio_register32(mmio, base | PI_FLIPPER_REV, mmio_constant32(FLIPPER_REV_C),
+                  mmio_invalid_write32());
 
-  mmio->Register(base | PI_FLIPPER_BUS_STRENGTH, MMIO::DirectRead<u32>(&pi->flipper_bus_strength),
-                 MMIO::DirectWrite<u32>(&pi->flipper_bus_strength, 0x07FFFFFF));
+  mmio_register32(mmio, base | PI_FLIPPER_BUS_STRENGTH,
+                  mmio_direct_read32(&pi->flipper_bus_strength, 0xFFFFFFFF),
+                  mmio_direct_write32(&pi->flipper_bus_strength, 0x07FFFFFF));
 
   /* 16-bit reads are the 32-bit ones' halves */
   for (i = 0; i < 0x1000; i += 4)
   {
-    mmio->Register(base | i, MMIO::ReadToLarger<u16>(mmio, base | i, 16),
-                   MMIO::InvalidWrite<u16>());
-    mmio->Register(base | (i + 2), MMIO::ReadToLarger<u16>(mmio, base | i, 0),
-                   MMIO::InvalidWrite<u16>());
+    mmio_register16(mmio, base | i, mmio_read_to_larger16(mmio, base | i, 16),
+                    mmio_invalid_write16());
+    mmio_register16(mmio, base | (i + 2), mmio_read_to_larger16(mmio, base | i, 0),
+                    mmio_invalid_write16());
   }
 }
 

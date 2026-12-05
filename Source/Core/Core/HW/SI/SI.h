@@ -16,10 +16,7 @@ namespace Core
 class System;
 }
 typedef struct ct_event_type ct_event_type_t;
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 #define SI_MAX_CHANNELS 4
 #define SI_BUFFER_SIZE 128
@@ -97,7 +94,7 @@ void si_destroy(serial_interface_t* si);
 void si_init(serial_interface_t* si);
 void si_shutdown(serial_interface_t* si);
 void si_do_state(serial_interface_t* si, PointerWrap& p);
-void si_register_mmio(serial_interface_t* si, MMIO::Mapping* mmio, u32 base);
+void si_register_mmio(serial_interface_t* si, mmio_mapping_t* mmio, u32 base);
 
 /* A device's own event */
 void si_schedule_event(serial_interface_t* si, int device_number, s64 cycles_into_future,

@@ -17,10 +17,7 @@ namespace Core
 {
 class System;
 }
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 namespace Memory
 {
@@ -125,7 +122,7 @@ typedef struct memory_manager
   bool is_initialized;
 
   /* made at Init, deleted at Shutdown */
-  MMIO::Mapping* mmio_mapping;
+  mmio_mapping_t* mmio_mapping;
 
   mem_arena_t arena;
 

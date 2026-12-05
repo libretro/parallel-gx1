@@ -210,10 +210,10 @@ static void ai_reschedule(audio_interface_t* ai, core_timing_t& core_timing)
   ct_schedule_event(&core_timing, ai_period(ai), ai->event_type_ai, 0, CT_FROM_CPU);
 }
 
-static void ai_control_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void ai_control_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  audio_interface_t* const ai = &system.GetAudioInterface();
-  core_timing_t& core_timing = system.GetCoreTiming();
+  audio_interface_t* const ai = &system->GetAudioInterface();
+  core_timing_t& core_timing = system->GetCoreTiming();
   const u32 changed = (ai->control ^ val);
 
   if (changed & AI_CR_AIINTMSK)
@@ -271,48 +271,48 @@ static void ai_control_write(Core::System& system, uintptr_t ctx, u32 addr, u32 
   ai_update_interrupts(ai);
 }
 
-static void ai_volume_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void ai_volume_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  audio_interface_t* const ai = &system.GetAudioInterface();
+  audio_interface_t* const ai = &system->GetAudioInterface();
   ai->volume = val;
   field_audio_mix_set_volume(FIELD_AUDIO_STREAM, ai->volume & 0xFF, (ai->volume >> 8) & 0xFF);
 }
 
-static u32 ai_sample_counter_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u32 ai_sample_counter_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  const audio_interface_t* const ai = &system.GetAudioInterface();
+  const audio_interface_t* const ai = &system->GetAudioInterface();
   const u64 cycles_streamed = ai_is_playing(ai) ?
-                                  (ct_ticks(&system.GetCoreTiming()) - ai->last_cpu_time) :
+                                  (ct_ticks(&system->GetCoreTiming()) - ai->last_cpu_time) :
                                   ai->last_cpu_time;
   return ai->sample_counter + (u32)(cycles_streamed / ai->cpu_cycles_per_sample);
 }
 
-static void ai_sample_counter_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void ai_sample_counter_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  audio_interface_t* const ai = &system.GetAudioInterface();
-  core_timing_t& core_timing = system.GetCoreTiming();
+  audio_interface_t* const ai = &system->GetAudioInterface();
+  core_timing_t& core_timing = system->GetCoreTiming();
   ai->sample_counter = val;
   ai->last_cpu_time = ct_ticks(&core_timing);
   ai_reschedule(ai, core_timing);
 }
 
-static void ai_interrupt_timing_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void ai_interrupt_timing_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  audio_interface_t* const ai = &system.GetAudioInterface();
-  DEBUG_LOG(AUDIO_INTERFACE, "AI_INTERRUPT_TIMING=%08x at PC: %08x", val,
-            system.GetPPCState().pc);
+  audio_interface_t* const ai = &system->GetAudioInterface();
+  DEBUG_LOG(AUDIO_INTERFACE, "AI_INTERRUPT_TIMING=%08x at PC: %08x", val, system->GetPPCState().pc);
   ai->interrupt_timing = val;
-  ai_reschedule(ai, system.GetCoreTiming());
+  ai_reschedule(ai, system->GetCoreTiming());
 }
 
-void ai_register_mmio(audio_interface_t* ai, MMIO::Mapping* mmio, u32 base)
+void ai_register_mmio(audio_interface_t* ai, mmio_mapping_t* mmio, u32 base)
 {
-  mmio->Register(base | AI_CONTROL_REGISTER, MMIO::DirectRead<u32>(&ai->control),
-                 MMIO::ComplexWrite<u32>(ai_control_write));
-  mmio->Register(base | AI_VOLUME_REGISTER, MMIO::DirectRead<u32>(&ai->volume),
-                 MMIO::ComplexWrite<u32>(ai_volume_write));
-  mmio->Register(base | AI_SAMPLE_COUNTER, MMIO::ComplexRead<u32>(ai_sample_counter_read),
-                 MMIO::ComplexWrite<u32>(ai_sample_counter_write));
-  mmio->Register(base | AI_INTERRUPT_TIMING, MMIO::DirectRead<u32>(&ai->interrupt_timing),
-                 MMIO::ComplexWrite<u32>(ai_interrupt_timing_write));
+  mmio_register32(mmio, base | AI_CONTROL_REGISTER, mmio_direct_read32(&ai->control, 0xFFFFFFFF),
+                  mmio_complex_write32(ai_control_write, 0));
+  mmio_register32(mmio, base | AI_VOLUME_REGISTER, mmio_direct_read32(&ai->volume, 0xFFFFFFFF),
+                  mmio_complex_write32(ai_volume_write, 0));
+  mmio_register32(mmio, base | AI_SAMPLE_COUNTER, mmio_complex_read32(ai_sample_counter_read, 0),
+                  mmio_complex_write32(ai_sample_counter_write, 0));
+  mmio_register32(mmio, base | AI_INTERRUPT_TIMING,
+                  mmio_direct_read32(&ai->interrupt_timing, 0xFFFFFFFF),
+                  mmio_complex_write32(ai_interrupt_timing_write, 0));
 }

@@ -9,10 +9,7 @@
 
 class PointerWrap;
 
-namespace MMIO
-{
-class Mapping;
-}
+typedef struct mmio_mapping mmio_mapping_t;
 
 namespace ExpansionInterface
 {
@@ -29,7 +26,7 @@ public:
   // get device
   IEXIDevice* GetDevice(u8 chip_select);
 
-  void RegisterMMIO(MMIO::Mapping* mmio, u32 base);
+  void RegisterMMIO(mmio_mapping_t* mmio, u32 base);
   // the MMIO registers' accesses
   u32 ReadStatus();
   void WriteStatus(Core::System& system, u32 val);

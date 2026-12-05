@@ -214,9 +214,9 @@ static void vi_refresh_config(video_interface_t* vi)
 }
 
 /* A timing register written: the half-line count and its event made right for it */
-static void vi_timing_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void vi_timing_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  video_interface_t* const vi = &system.GetVideoInterface();
+  video_interface_t* const vi = &system->GetVideoInterface();
   vi_sync(vi);
   *(u16*)ctx = val;
   vi_update_parameters(vi);
@@ -224,18 +224,18 @@ static void vi_timing_write(Core::System& system, uintptr_t ctx, u32 addr, u16 v
 }
 
 /* An interrupt's horizontal count, which picks the half-line it is raised on */
-static void vi_interrupt_lo_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void vi_interrupt_lo_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  video_interface_t* const vi = &system.GetVideoInterface();
+  video_interface_t* const vi = &system->GetVideoInterface();
   vi_sync(vi);
   *(u16*)ctx = val;
   vi_reschedule(vi);
 }
 
 /* An interrupt's vertical count and enable */
-static void vi_interrupt_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void vi_interrupt_hi_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  video_interface_t* const vi = &system.GetVideoInterface();
+  video_interface_t* const vi = &system->GetVideoInterface();
   vi_sync(vi);
   *(u16*)ctx = val;
   vi_update_interrupts(vi);
@@ -243,7 +243,7 @@ static void vi_interrupt_hi_write(Core::System& system, uintptr_t ctx, u32 addr,
 }
 
 /* An XFB's high half: CLRPOFF clears POFF */
-static void vi_xfb_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void vi_xfb_hi_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
   UVIFBInfoRegister* const xfb = (UVIFBInfoRegister*)ctx;
   xfb->Hi = val;
@@ -251,28 +251,28 @@ static void vi_xfb_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 v
     xfb->POFF = 0;
 }
 
-static u16 vi_vertical_beam_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 vi_vertical_beam_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  video_interface_t* const vi = &system.GetVideoInterface();
+  video_interface_t* const vi = &system->GetVideoInterface();
   vi_sync(vi);
   return 1 + (vi->half_line_count) / 2;
 }
 
-static void vi_vertical_beam_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void vi_vertical_beam_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
   WARN_LOG(VIDEOINTERFACE,
            "Changing vertical beam position to %#06x - not documented or implemented yet",
            (unsigned)val);
 }
 
-static u16 vi_horizontal_beam_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 vi_horizontal_beam_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  video_interface_t* const vi = &system.GetVideoInterface();
+  video_interface_t* const vi = &system->GetVideoInterface();
   u16 value;
   u16 most;
   vi_sync(vi);
   value = (u16)(1 + vi->h_timing_0.HLW *
-                        (ct_ticks(&system.GetCoreTiming()) - vi->ticks_last_line_start) /
+                        (ct_ticks(&system->GetCoreTiming()) - vi->ticks_last_line_start) /
                         (vi_ticks_per_half_line(vi)));
   most = (u16)(vi->h_timing_0.HLW * 2);
   if (value < 1)
@@ -280,41 +280,41 @@ static u16 vi_horizontal_beam_read(Core::System& system, uintptr_t ctx, u32 addr
   return value > most ? most : value;
 }
 
-static void vi_horizontal_beam_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void vi_horizontal_beam_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
   WARN_LOG(VIDEOINTERFACE,
            "Changing horizontal beam position to %#06x - not documented or implemented yet",
            (unsigned)val);
 }
 
-static u16 vi_unk_aa_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 vi_unk_aa_hi_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  return system.GetVideoInterface().unknown_aa_register >> 16;
+  return system->GetVideoInterface().unknown_aa_register >> 16;
 }
 
-static void vi_unk_aa_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void vi_unk_aa_hi_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  video_interface_t* const vi = &system.GetVideoInterface();
+  video_interface_t* const vi = &system->GetVideoInterface();
   vi->unknown_aa_register = (vi->unknown_aa_register & 0x0000FFFF) | ((u32)val << 16);
   WARN_LOG(VIDEOINTERFACE, "Writing to the unknown AA register (hi)");
 }
 
-static u16 vi_unk_aa_lo_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u16 vi_unk_aa_lo_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  return system.GetVideoInterface().unknown_aa_register & 0xFFFF;
+  return system->GetVideoInterface().unknown_aa_register & 0xFFFF;
 }
 
-static void vi_unk_aa_lo_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void vi_unk_aa_lo_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  video_interface_t* const vi = &system.GetVideoInterface();
+  video_interface_t* const vi = &system->GetVideoInterface();
   vi->unknown_aa_register = (vi->unknown_aa_register & 0xFFFF0000) | val;
   WARN_LOG(VIDEOINTERFACE, "Writing to the unknown AA register (lo)");
 }
 
 /* Only some bits are written, and a reset asked for clears the interrupts */
-static void vi_control_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+static void vi_control_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  video_interface_t* const vi = &system.GetVideoInterface();
+  video_interface_t* const vi = &system->GetVideoInterface();
   UVIDisplayControlRegister tmpConfig;
   tmpConfig.Hex = val;
   vi_sync(vi);
@@ -344,7 +344,7 @@ typedef struct vi_mapped_var
   u16* ptr;
 } vi_mapped_var_t;
 
-void vi_register_mmio(video_interface_t* vi, MMIO::Mapping* mmio, u32 base)
+void vi_register_mmio(video_interface_t* vi, mmio_mapping_t* mmio, u32 base)
 {
   typedef vi_mapped_var_t MappedVar;
   const MappedVar directly_mapped_vars[42] = {
@@ -433,76 +433,78 @@ void vi_register_mmio(video_interface_t* vi, MMIO::Mapping* mmio, u32 base)
   // Declare all the boilerplate direct MMIOs.
   for (n = 0; n < sizeof(directly_mapped_vars) / sizeof(directly_mapped_vars[0]); n++)
   {
-    mmio->Register(base | directly_mapped_vars[n].addr,
-                   MMIO::DirectRead<u16>(directly_mapped_vars[n].ptr),
-                   MMIO::DirectWrite<u16>(directly_mapped_vars[n].ptr));
+    mmio_register16(mmio, base | directly_mapped_vars[n].addr,
+                    mmio_direct_read16(directly_mapped_vars[n].ptr, 0xFFFFFFFF),
+                    mmio_direct_write16(directly_mapped_vars[n].ptr, 0xFFFFFFFF));
   }
 
   // Declare all the MMIOs that update timing params.
   for (n = 0; n < sizeof(update_params_on_read_vars) / sizeof(update_params_on_read_vars[0]); n++)
   {
     u16* const ptr = update_params_on_read_vars[n].ptr;
-    mmio->Register(base | update_params_on_read_vars[n].addr, MMIO::DirectRead<u16>(ptr),
-                   MMIO::ComplexWrite<u16>(vi_timing_write, (uintptr_t)ptr));
+    mmio_register16(mmio, base | update_params_on_read_vars[n].addr,
+                    mmio_direct_read16(ptr, 0xFFFFFFFF),
+                    mmio_complex_write16(vi_timing_write, (uintptr_t)ptr));
   }
 
   // An interrupt's horizontal count picks the half-line it is raised on.
   for (n = 0; n < 4; n++)
   {
     u16* const ptr = interrupt_lo[n].ptr;
-    mmio->Register(base | interrupt_lo[n].addr, MMIO::DirectRead<u16>(ptr),
-                   MMIO::ComplexWrite<u16>(vi_interrupt_lo_write, (uintptr_t)ptr));
+    mmio_register16(mmio, base | interrupt_lo[n].addr, mmio_direct_read16(ptr, 0xFFFFFFFF),
+                    mmio_complex_write16(vi_interrupt_lo_write, (uintptr_t)ptr));
   }
 
   // XFB related MMIOs that require special handling on writes.
   for (n = 0; n < 4; n++)
   {
-    mmio->Register(base | xfb_hi[n].addr, MMIO::DirectRead<u16>(&xfb_hi[n].xfb->Hi),
-                   MMIO::ComplexWrite<u16>(vi_xfb_hi_write, (uintptr_t)xfb_hi[n].xfb));
+    mmio_register16(mmio, base | xfb_hi[n].addr, mmio_direct_read16(&xfb_hi[n].xfb->Hi, 0xFFFFFFFF),
+                    mmio_complex_write16(vi_xfb_hi_write, (uintptr_t)xfb_hi[n].xfb));
   }
 
   // MMIOs with unimplemented writes that trigger warnings.
-  mmio->Register(base | VI_VERTICAL_BEAM_POSITION, MMIO::ComplexRead<u16>(vi_vertical_beam_read),
-                 MMIO::ComplexWrite<u16>(vi_vertical_beam_write));
-  mmio->Register(base | VI_HORIZONTAL_BEAM_POSITION,
-                 MMIO::ComplexRead<u16>(vi_horizontal_beam_read),
-                 MMIO::ComplexWrite<u16>(vi_horizontal_beam_write));
+  mmio_register16(mmio, base | VI_VERTICAL_BEAM_POSITION,
+                  mmio_complex_read16(vi_vertical_beam_read, 0),
+                  mmio_complex_write16(vi_vertical_beam_write, 0));
+  mmio_register16(mmio, base | VI_HORIZONTAL_BEAM_POSITION,
+                  mmio_complex_read16(vi_horizontal_beam_read, 0),
+                  mmio_complex_write16(vi_horizontal_beam_write, 0));
 
   // The following MMIOs are interrupts related and update interrupt status
   // on writes.
   for (n = 0; n < 4; n++)
   {
     u16* const ptr = interrupt_hi[n].ptr;
-    mmio->Register(base | interrupt_hi[n].addr, MMIO::DirectRead<u16>(ptr),
-                   MMIO::ComplexWrite<u16>(vi_interrupt_hi_write, (uintptr_t)ptr));
+    mmio_register16(mmio, base | interrupt_hi[n].addr, mmio_direct_read16(ptr, 0xFFFFFFFF),
+                    mmio_complex_write16(vi_interrupt_hi_write, (uintptr_t)ptr));
   }
 
   // Unknown anti-aliasing related MMIO register: puts a warning on log and
   // needs to shift/mask when reading/writing.
-  mmio->Register(base | VI_UNK_AA_REG_HI, MMIO::ComplexRead<u16>(vi_unk_aa_hi_read),
-                 MMIO::ComplexWrite<u16>(vi_unk_aa_hi_write));
-  mmio->Register(base | VI_UNK_AA_REG_LO, MMIO::ComplexRead<u16>(vi_unk_aa_lo_read),
-                 MMIO::ComplexWrite<u16>(vi_unk_aa_lo_write));
+  mmio_register16(mmio, base | VI_UNK_AA_REG_HI, mmio_complex_read16(vi_unk_aa_hi_read, 0),
+                  mmio_complex_write16(vi_unk_aa_hi_write, 0));
+  mmio_register16(mmio, base | VI_UNK_AA_REG_LO, mmio_complex_read16(vi_unk_aa_lo_read, 0),
+                  mmio_complex_write16(vi_unk_aa_lo_write, 0));
 
   // Control register writes only updates some select bits, and additional
   // processing needs to be done if a reset is requested.
-  mmio->Register(base | VI_CONTROL_REGISTER,
-                 MMIO::DirectRead<u16>(&vi->display_control_register.Hex),
-                 MMIO::ComplexWrite<u16>(vi_control_write));
+  mmio_register16(mmio, base | VI_CONTROL_REGISTER,
+                  mmio_direct_read16(&vi->display_control_register.Hex, 0xFFFFFFFF),
+                  mmio_complex_write16(vi_control_write, 0));
 
   // Map 8 bit reads (not writes) to 16 bit reads.
   for (i = 0; i < 0x1000; i += 2)
   {
-    mmio->Register(base | i, MMIO::ReadToLarger<u8>(mmio, base | i, 8), MMIO::InvalidWrite<u8>());
-    mmio->Register(base | (i + 1), MMIO::ReadToLarger<u8>(mmio, base | i, 0),
-                   MMIO::InvalidWrite<u8>());
+    mmio_register8(mmio, base | i, mmio_read_to_larger8(mmio, base | i, 8), mmio_invalid_write8());
+    mmio_register8(mmio, base | (i + 1), mmio_read_to_larger8(mmio, base | i, 0),
+                   mmio_invalid_write8());
   }
 
   // Map 32 bit reads and writes to 16 bit reads and writes.
   for (i = 0; i < 0x1000; i += 4)
   {
-    mmio->Register(base | i, MMIO::ReadToSmaller<u32>(mmio, base | i, base | (i + 2)),
-                   MMIO::WriteToSmaller<u32>(mmio, base | i, base | (i + 2)));
+    mmio_register32(mmio, base | i, mmio_read_to_smaller32(mmio, base | i, base | (i + 2)),
+                    mmio_write_to_smaller32(mmio, base | i, base | (i + 2)));
   }
 }
 

@@ -195,14 +195,14 @@ static void wii_ipc_updated(Core::System& system, wii_ipc_t* ipc)
   ct_schedule_event(&system.GetCoreTiming(), 0, ipc->event_type_update_interrupts, 0, CT_FROM_CPU);
 }
 
-static u32 wii_ipc_ppc_ctrl_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u32 wii_ipc_ppc_ctrl_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  return wii_ipc_ctrl_ppc(&system.GetWiiIPC());
+  return wii_ipc_ctrl_ppc(&system->GetWiiIPC());
 }
 
-static void wii_ipc_ppc_ctrl_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void wii_ipc_ppc_ctrl_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  wii_ipc_t* const ipc = &system->GetWiiIPC();
   wii_ipc_ctrl_ppc_write(ipc, val);
   // The IPC interrupt is triggered when IY1/IY2 is set and
   // Y1/Y2 is written to -- even when this results in clearing the bit.
@@ -210,27 +210,27 @@ static void wii_ipc_ppc_ctrl_write(Core::System& system, uintptr_t ctx, u32 addr
       ((val >> 1 & 1) && (ipc->ctrl & WII_IPC_CTRL_IY2)))
     ipc->ppc_irq_flags |= INT_CAUSE_IPC_BROADWAY;
   if (ipc->ctrl & WII_IPC_CTRL_X1)
-    system.GetIOS()->EnqueueIPCRequest(ipc->ppc_msg);
-  wii_ipc_updated(system, ipc);
+    system->GetIOS()->EnqueueIPCRequest(ipc->ppc_msg);
+  wii_ipc_updated(*system, ipc);
 }
 
-static void wii_ipc_ppc_irq_flag_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void wii_ipc_ppc_irq_flag_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  wii_ipc_t* const ipc = &system->GetWiiIPC();
   ipc->ppc_irq_flags &= ~val;
-  wii_ipc_updated(system, ipc);
+  wii_ipc_updated(*system, ipc);
 }
 
-static void wii_ipc_ppc_irq_mask_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void wii_ipc_ppc_irq_mask_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  wii_ipc_t* const ipc = &system->GetWiiIPC();
   ipc->ppc_irq_masks = val;
   if (ipc->ppc_irq_masks & INT_CAUSE_IPC_BROADWAY)  // wtf?
   {
     INFO_LOG(WII_IPC, "Resetting ...");
     wii_ipc_init_state(ipc);
   }
-  wii_ipc_updated(system, ipc);
+  wii_ipc_updated(*system, ipc);
 }
 
 /* @gpio_out written: an eject asked for is done */
@@ -245,41 +245,41 @@ static void wii_ipc_gpio_out_written(Core::System& system, const wii_ipc_t* ipc)
   // TODO: AVE, SLOT_LED
 }
 
-static void wii_ipc_gpiob_out_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void wii_ipc_gpiob_out_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  wii_ipc_t* const ipc = &system->GetWiiIPC();
   ipc->gpio_out = (val & WII_IPC_GPIO_OWNER) | (ipc->gpio_out & ~WII_IPC_GPIO_OWNER);
-  wii_ipc_gpio_out_written(system, ipc);
+  wii_ipc_gpio_out_written(*system, ipc);
 }
 
-static void wii_ipc_gpiob_dir_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void wii_ipc_gpiob_dir_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  wii_ipc_t* const ipc = &system->GetWiiIPC();
   ipc->gpio_dir = (val & WII_IPC_GPIO_OWNER) | (ipc->gpio_dir & ~WII_IPC_GPIO_OWNER);
 }
 
-static u32 wii_ipc_gpio_in_read(Core::System& system, uintptr_t ctx, u32 addr)
+static u32 wii_ipc_gpio_in_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  return dvdi_is_disc_inside(&system.GetDVDInterface()) ? (u32)GPIO::SLOT_IN : 0;
+  return dvdi_is_disc_inside(&system->GetDVDInterface()) ? (u32)GPIO::SLOT_IN : 0;
 }
 
-static void wii_ipc_gpio_out_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void wii_ipc_gpio_out_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  wii_ipc_t* const ipc = &system->GetWiiIPC();
   ipc->gpio_out = (ipc->gpio_out & WII_IPC_GPIO_OWNER) | (val & ~WII_IPC_GPIO_OWNER);
-  wii_ipc_gpio_out_written(system, ipc);
+  wii_ipc_gpio_out_written(*system, ipc);
 }
 
-static void wii_ipc_gpio_dir_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void wii_ipc_gpio_dir_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
-  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  wii_ipc_t* const ipc = &system->GetWiiIPC();
   ipc->gpio_dir = (ipc->gpio_dir & WII_IPC_GPIO_OWNER) | (val & ~WII_IPC_GPIO_OWNER);
 }
 
-static void wii_ipc_resets_write(Core::System& system, uintptr_t ctx, u32 addr, u32 val)
+static void wii_ipc_resets_write(Core::System* system, uintptr_t ctx, u32 addr, u32 val)
 {
   // A reset occurs when the corresponding bit is cleared
-  wii_ipc_t* const ipc = &system.GetWiiIPC();
+  wii_ipc_t* const ipc = &system->GetWiiIPC();
   const bool di_reset_triggered = (ipc->resets & 0x400) && !(val & 0x400);
   ipc->resets = val;
   if (di_reset_triggered)
@@ -287,36 +287,36 @@ static void wii_ipc_resets_write(Core::System& system, uintptr_t ctx, u32 addr, 
     // The GPIO *disables* spinning up the drive
     const bool spinup = !(ipc->gpio_out & (u32)GPIO::DI_SPIN);
     INFO_LOG(WII_IPC, "Resetting DI %s spinup", spinup ? "with" : "without");
-    dvdi_reset_drive(&system.GetDVDInterface(), spinup);
+    dvdi_reset_drive(&system->GetDVDInterface(), spinup);
   }
 }
 
-void wii_ipc_register_mmio(wii_ipc_t* ipc, MMIO::Mapping* mmio, u32 base)
+void wii_ipc_register_mmio(wii_ipc_t* ipc, mmio_mapping_t* mmio, u32 base)
 {
-  mmio->Register(base | IPC_PPCMSG, MMIO::InvalidRead<u32>(),
-                 MMIO::DirectWrite<u32>(&ipc->ppc_msg));
+  mmio_register32(mmio, base | IPC_PPCMSG, mmio_invalid_read32(),
+                  mmio_direct_write32(&ipc->ppc_msg, 0xFFFFFFFF));
 
-  mmio->Register(base | IPC_PPCCTRL, MMIO::ComplexRead<u32>(wii_ipc_ppc_ctrl_read),
-                 MMIO::ComplexWrite<u32>(wii_ipc_ppc_ctrl_write));
+  mmio_register32(mmio, base | IPC_PPCCTRL, mmio_complex_read32(wii_ipc_ppc_ctrl_read, 0),
+                  mmio_complex_write32(wii_ipc_ppc_ctrl_write, 0));
 
-  mmio->Register(base | IPC_ARMMSG, MMIO::DirectRead<u32>(&ipc->arm_msg),
-                 MMIO::InvalidWrite<u32>());
+  mmio_register32(mmio, base | IPC_ARMMSG, mmio_direct_read32(&ipc->arm_msg, 0xFFFFFFFF),
+                  mmio_invalid_write32());
 
-  mmio->Register(base | PPC_IRQFLAG, MMIO::InvalidRead<u32>(),
-                 MMIO::ComplexWrite<u32>(wii_ipc_ppc_irq_flag_write));
+  mmio_register32(mmio, base | PPC_IRQFLAG, mmio_invalid_read32(),
+                  mmio_complex_write32(wii_ipc_ppc_irq_flag_write, 0));
 
-  mmio->Register(base | PPC_IRQMASK, MMIO::InvalidRead<u32>(),
-                 MMIO::ComplexWrite<u32>(wii_ipc_ppc_irq_mask_write));
+  mmio_register32(mmio, base | PPC_IRQMASK, mmio_invalid_read32(),
+                  mmio_complex_write32(wii_ipc_ppc_irq_mask_write, 0));
 
   // Dolphin currently does not emulate any hardware access restrictions.
-  mmio->Register(base | AHBPROT, MMIO::Constant<u32>(0xFFFFFFFF), MMIO::InvalidWrite<u32>());
+  mmio_register32(mmio, base | AHBPROT, mmio_constant32(0xFFFFFFFF), mmio_invalid_write32());
 
-  mmio->Register(base | GPIOB_OUT, MMIO::DirectRead<u32>(&ipc->gpio_out),
-                 MMIO::ComplexWrite<u32>(wii_ipc_gpiob_out_write));
-  mmio->Register(base | GPIOB_DIR, MMIO::DirectRead<u32>(&ipc->gpio_dir),
-                 MMIO::ComplexWrite<u32>(wii_ipc_gpiob_dir_write));
-  mmio->Register(base | GPIOB_IN, MMIO::ComplexRead<u32>(wii_ipc_gpio_in_read),
-                 MMIO::Nop<u32>());
+  mmio_register32(mmio, base | GPIOB_OUT, mmio_direct_read32(&ipc->gpio_out, 0xFFFFFFFF),
+                  mmio_complex_write32(wii_ipc_gpiob_out_write, 0));
+  mmio_register32(mmio, base | GPIOB_DIR, mmio_direct_read32(&ipc->gpio_dir, 0xFFFFFFFF),
+                  mmio_complex_write32(wii_ipc_gpiob_dir_write, 0));
+  mmio_register32(mmio, base | GPIOB_IN, mmio_complex_read32(wii_ipc_gpio_in_read, 0),
+                  mmio_nop32());
   // Starlet GPIO registers, not normally accessible by PPC (but they can be depending on how
   // AHBPROT is set up).  We just always allow access, since some homebrew uses them.
 
@@ -328,22 +328,21 @@ void wii_ipc_register_mmio(wii_ipc_t* ipc, MMIO::Mapping* mmio, u32 base)
   // Also: The HW_GPIO registers always have read access to all pins, but any writes (changes) must
   // go through the HW_GPIOB registers if the corresponding bit is set in the HW_GPIO_OWNER
   // register.
-  mmio->Register(base | GPIO_OUT, MMIO::DirectRead<u32>(&ipc->gpio_out),
-                 MMIO::ComplexWrite<u32>(wii_ipc_gpio_out_write));
-  mmio->Register(base | GPIO_DIR, MMIO::DirectRead<u32>(&ipc->gpio_dir),
-                 MMIO::ComplexWrite<u32>(wii_ipc_gpio_dir_write));
-  mmio->Register(base | GPIO_IN, MMIO::ComplexRead<u32>(wii_ipc_gpio_in_read),
-                 MMIO::Nop<u32>());
+  mmio_register32(mmio, base | GPIO_OUT, mmio_direct_read32(&ipc->gpio_out, 0xFFFFFFFF),
+                  mmio_complex_write32(wii_ipc_gpio_out_write, 0));
+  mmio_register32(mmio, base | GPIO_DIR, mmio_direct_read32(&ipc->gpio_dir, 0xFFFFFFFF),
+                  mmio_complex_write32(wii_ipc_gpio_dir_write, 0));
+  mmio_register32(mmio, base | GPIO_IN, mmio_complex_read32(wii_ipc_gpio_in_read, 0), mmio_nop32());
 
-  mmio->Register(base | HW_RESETS, MMIO::DirectRead<u32>(&ipc->resets),
-                 MMIO::ComplexWrite<u32>(wii_ipc_resets_write));
+  mmio_register32(mmio, base | HW_RESETS, mmio_direct_read32(&ipc->resets, 0xFFFFFFFF),
+                  mmio_complex_write32(wii_ipc_resets_write, 0));
 
   // Register some stubbed/unknown MMIOs required to make Wii games work.
-  mmio->Register(base | PPCSPEED, MMIO::InvalidRead<u32>(), MMIO::Nop<u32>());
-  mmio->Register(base | VISOLID, MMIO::InvalidRead<u32>(), MMIO::Nop<u32>());
-  mmio->Register(base | UNK_180, MMIO::Constant<u32>(0), MMIO::Nop<u32>());
-  mmio->Register(base | UNK_1CC, MMIO::Constant<u32>(0), MMIO::Nop<u32>());
-  mmio->Register(base | UNK_1D0, MMIO::Constant<u32>(0), MMIO::Nop<u32>());
+  mmio_register32(mmio, base | PPCSPEED, mmio_invalid_read32(), mmio_nop32());
+  mmio_register32(mmio, base | VISOLID, mmio_invalid_read32(), mmio_nop32());
+  mmio_register32(mmio, base | UNK_180, mmio_constant32(0), mmio_nop32());
+  mmio_register32(mmio, base | UNK_1CC, mmio_constant32(0), mmio_nop32());
+  mmio_register32(mmio, base | UNK_1D0, mmio_constant32(0), mmio_nop32());
 }
 
 void wii_ipc_clear_x1(wii_ipc_t* ipc)

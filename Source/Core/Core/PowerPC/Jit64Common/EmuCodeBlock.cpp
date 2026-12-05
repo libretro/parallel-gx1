@@ -212,17 +212,16 @@ bool EmuCodeBlock::UnsafeLoadToReg(X64Reg reg_value, OpArg opAddress, int access
 
 // The load from a MMIO register into dst_reg, extended to 32 bits: a constant, a load from the
 // register's backing memory, or a call to its read function.
-template <typename T>
+template <typename T, typename M>
 static void MMIOLoad(Core::System* system, Gen::X64CodeBlock* code, BitSet32 registers_in_use,
-                     Gen::X64Reg dst_reg, u32 address, bool sign_extend,
-                     const MMIO::ReadHandlingMethod<T>& m)
+                     Gen::X64Reg dst_reg, u32 address, bool sign_extend, const M& m)
 {
   const int sbits = 8 * sizeof(T);
   const u32 all_ones = (1ULL << sbits) - 1;
 
   switch (m.kind)
   {
-  case MMIO::MMIO_HANDLER_CONSTANT:
+  case MMIO_HANDLER_CONSTANT:
   {
     // In practice it would be better to avoid using a register for this, but it would require
     // refactoring a lot of JIT code.
@@ -232,7 +231,7 @@ static void MMIOLoad(Core::System* system, Gen::X64CodeBlock* code, BitSet32 reg
     code->MOV(32, R(dst_reg), Gen::Imm32(value));
     return;
   }
-  case MMIO::MMIO_HANDLER_DIRECT:
+  case MMIO_HANDLER_DIRECT:
     code->MOV(64, R(RSCRATCH), ImmPtr(m.ptr));
     // If we do not need to mask, we can do the sign extend while loading from memory. If masking
     // is required, we have to first zero extend, then mask, then sign extend if needed (1 instr
@@ -264,7 +263,7 @@ static void MMIOLoad(Core::System* system, Gen::X64CodeBlock* code, BitSet32 reg
   }
 }
 
-void EmuCodeBlock::MMIOLoadToReg(MMIO::Mapping* mmio, Gen::X64Reg reg_value,
+void EmuCodeBlock::MMIOLoadToReg(mmio_mapping_t* mmio, Gen::X64Reg reg_value,
                                  BitSet32 registers_in_use, u32 address, int access_size,
                                  bool sign_extend)
 {
@@ -272,15 +271,15 @@ void EmuCodeBlock::MMIOLoadToReg(MMIO::Mapping* mmio, Gen::X64Reg reg_value,
   {
   case 8:
     MMIOLoad<u8>(&m_jit.m_system, this, registers_in_use, reg_value, address, sign_extend,
-                 mmio->GetHandlerForRead<u8>(address).Method());
+                 *mmio_read8_method(mmio, address));
     break;
   case 16:
     MMIOLoad<u16>(&m_jit.m_system, this, registers_in_use, reg_value, address, sign_extend,
-                  mmio->GetHandlerForRead<u16>(address).Method());
+                  *mmio_read16_method(mmio, address));
     break;
   case 32:
     MMIOLoad<u32>(&m_jit.m_system, this, registers_in_use, reg_value, address, sign_extend,
-                  mmio->GetHandlerForRead<u32>(address).Method());
+                  *mmio_read32_method(mmio, address));
     break;
   }
 }

@@ -9,10 +9,6 @@
 #include "VideoCommon/PerfQueryBase.h"
 #include "VideoCommon/VideoBackendKind.h"
 
-namespace MMIO
-{
-class Mapping;
-}
 class PointerWrap;
 
 class AbstractGfx;
