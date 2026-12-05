@@ -413,16 +413,6 @@ static void fifop_refresh_config(fifo_player_t* fp)
   fp->early_memory_updates = Config::Get(Config::MAIN_FIFOPLAYER_EARLY_MEMORY_UPDATES);
 }
 
-bool fifop_is_running_with_fake_vi_updates(const fifo_player_t* fp)
-{
-  if (!fp->file || fp->file->num_frames == 0)
-  {
-    return false;
-  }
-
-  return true;
-}
-
 static void fifop_write_frame(fifo_player_t* fp, const fdf_frame_t& frame,
                               const analyzed_frame_info_t& info)
 {

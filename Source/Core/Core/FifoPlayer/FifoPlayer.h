@@ -112,7 +112,11 @@ void fifop_close(fifo_player_t* fp);
  * where none with a frame is. Play/Pause/Stop are controlled via the PowerPC state. */
 cpu_core_t* fifop_cpu_core(fifo_player_t* fp);
 
-bool fifop_is_running_with_fake_vi_updates(const fifo_player_t* fp);
+/* A log with frames is open: every log plays with fake VI updates */
+static inline bool fifop_is_running_with_fake_vi_updates(const fifo_player_t* fp)
+{
+  return fp->file && fp->file->num_frames != 0;
+}
 
 /* Tells why a log did not load, for emulated RAM of mem1_size and mem2_size */
 void fifop_alert_load_error(const fdf_status_t* status, u32 mem1_size, u32 mem2_size);
