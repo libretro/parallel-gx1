@@ -35,18 +35,17 @@ SplitPlainFileReader* SplitPlainFileReader::Create(const char* first_file_path)
   while (index < MAX_FILES)
   {
     snprintf(part_path + base_length, PART_NAME_SIZE, ".part%zu.iso", index);
-    File::DirectIOFile f(part_path, File::AccessMode::Read);
-    if (!f.IsOpen())
+    SingleFile& file = reader->m_files[reader->m_file_count];
+    if (!dfile_open(&file.file, part_path))
       break;
-    const u64 size = f.GetSize();
+    reader->m_file_count++;
+    const u64 size = dfile_size(&file.file);
     if (size == 0)
     {
       std::free(part_path);
       DestroyBlobReader(reader);
       return nullptr;
     }
-    SingleFile& file = reader->m_files[reader->m_file_count++];
-    file.file = std::move(f);
     file.offset = offset;
     file.size = size;
     offset += size;
@@ -64,11 +63,22 @@ SplitPlainFileReader* SplitPlainFileReader::Create(const char* first_file_path)
   return reader;
 }
 
+SplitPlainFileReader::~SplitPlainFileReader()
+{
+  size_t i;
+  for (i = 0; i < m_file_count; i++)
+    dfile_close(&m_files[i].file);
+}
+
 BlobReader* SplitPlainFileReader::CopyReader() const
 {
   SplitPlainFileReader* const reader = new SplitPlainFileReader;
   for (size_t i = 0; i < m_file_count; i++)
-    reader->m_files[i] = m_files[i];
+  {
+    dfile_duplicate(&reader->m_files[i].file, &m_files[i].file);
+    reader->m_files[i].offset = m_files[i].offset;
+    reader->m_files[i].size = m_files[i].size;
+  }
   reader->m_file_count = m_file_count;
   reader->m_size = m_size;
   return reader;
@@ -87,11 +97,10 @@ bool SplitPlainFileReader::Read(u64 offset, u64 nbytes, u8* out_ptr)
     SingleFile& file = m_files[i];
     if (current_offset >= file.offset && current_offset < file.offset + file.size)
     {
-      auto& f = file.file;
       const u64 offset_in_file = current_offset - file.offset;
       const u64 file_left = file.size - offset_in_file;
       const u64 current_read = file_left < rest ? file_left : rest;
-      if (!f.OffsetRead(offset_in_file, out, current_read))
+      if (!dfile_read_at(&file.file, offset_in_file, out, current_read))
         return false;
 
       rest -= current_read;

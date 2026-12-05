@@ -22,13 +22,15 @@ static char* CopyPath(const char* path)
   return copy;
 }
 
-WIARVZFileReader::WIARVZFileReader(File::DirectIOFile file, const char* path, bool rvz)
-    : m_file(std::move(file)), m_path(CopyPath(path)), m_rvz(rvz)
+WIARVZFileReader::WIARVZFileReader(dfile_t* file, const char* path, bool rvz)
+    : m_path(CopyPath(path)), m_rvz(rvz)
 {
+  dfile_move(&m_file, file);
 }
 
 WIARVZFileReader::~WIARVZFileReader()
 {
+  dfile_close(&m_file);
   rvz_free(m_reader);
   std::free(m_path);
 }
@@ -37,7 +39,7 @@ WIARVZFileReader::~WIARVZFileReader()
 // it names; a failed read ends the operation
 bool WIARVZFileReader::Fetch(const rvz_request* req)
 {
-  const bool ok = m_file.OffsetRead(req->offset, req->dst, req->length);
+  const bool ok = dfile_read_at(&m_file, req->offset, req->dst, req->length);
   rvz_feed(m_reader, ok ? req->length : 0);
   return ok;
 }
@@ -69,18 +71,19 @@ bool WIARVZFileReader::RunRead(int armed, u64 size)
   return e == RVZ_OK && rvz_read_progress(m_reader) == size;
 }
 
-WIARVZFileReader* WIARVZFileReader::Create(File::DirectIOFile file, const char* path)
+WIARVZFileReader* WIARVZFileReader::Create(dfile_t* file, const char* path)
 {
   u32 magic;
   bool rvz;
 
-  if (!file.IsOpen() || !file.OffsetRead(0, reinterpret_cast<u8*>(&magic), sizeof(magic)))
+  if (!dfile_read_at(file, 0, &magic, sizeof(magic)) || (magic != WIA_MAGIC && magic != RVZ_MAGIC))
+  {
+    dfile_close(file);
     return nullptr;
-  if (magic != WIA_MAGIC && magic != RVZ_MAGIC)
-    return nullptr;
+  }
   rvz = magic == RVZ_MAGIC;
 
-  WIARVZFileReader* blob = new WIARVZFileReader(std::move(file), path, rvz);
+  WIARVZFileReader* blob = new WIARVZFileReader(file, path, rvz);
   if (!blob->m_path || !(blob->m_reader = rvz_new()) || !blob->Open())
   {
     ERROR_LOG(DISCIO, "Not a WIA or RVZ image this reads: %s", path);
@@ -88,7 +91,7 @@ WIARVZFileReader* WIARVZFileReader::Create(File::DirectIOFile file, const char* 
     return nullptr;
   }
   blob->m_compression = rvz_compression(blob->m_reader, nullptr);
-  blob->m_raw_size = blob->m_file.GetSize();
+  blob->m_raw_size = dfile_size(&blob->m_file);
   blob->m_data_size = rvz_disc_size(blob->m_reader);
   blob->m_block_size = rvz_chunk_size(blob->m_reader);
   return blob;
@@ -96,7 +99,9 @@ WIARVZFileReader* WIARVZFileReader::Create(File::DirectIOFile file, const char* 
 
 BlobReader* WIARVZFileReader::CopyReader() const
 {
-  return Create(m_file, m_path);
+  dfile_t copy{};
+  dfile_duplicate(&copy, &m_file);
+  return Create(&copy, m_path);
 }
 
 std::string WIARVZFileReader::GetCompressionMethod() const

@@ -13,7 +13,7 @@
 
 #include "Common/BitUtils.h"
 #include "Common/CommonTypes.h"
-#include "Common/DirectIOFile.h"
+#include "Common/DFile.h"
 #include "Common/MsgHandler.h"
 
 #include "DiscIO/CISOBlob.h"
@@ -366,10 +366,13 @@ u32 SectorReader::ReadChunk(u8* buffer, u64 chunk_num)
 
 BlobReader* CreateBlobReader(const char* filename)
 {
-  File::DirectIOFile file(filename, File::AccessMode::Read);
+  dfile_t file{};
   u32 magic;
-  if (!file.Read(reinterpret_cast<u8*>(&magic), sizeof(magic)))
+  if (!dfile_open(&file, filename) || !dfile_read(&file, &magic, sizeof(magic)))
+  {
+    dfile_close(&file);
     return nullptr;
+  }
 
   // Conveniently, every supported file format (except for plain disc images and
   // extracted discs) starts with a 4-byte magic number that identifies the format,
@@ -382,25 +385,31 @@ BlobReader* CreateBlobReader(const char* filename)
   switch (magic)
   {
   case CISO_MAGIC:
-    return CISOFileReader::Create(std::move(file));
+    return CISOFileReader::Create(&file);
   case GCZ_MAGIC:
-    return CompressedBlobReader::Create(std::move(file), filename);
+    return CompressedBlobReader::Create(&file, filename);
   case TGC_MAGIC:
-    return TGCFileReader::Create(std::move(file));
+    return TGCFileReader::Create(&file);
   case WBFS_MAGIC:
-    return WbfsFileReader::Create(std::move(file), filename);
+    return WbfsFileReader::Create(&file, filename);
   case WIA_MAGIC:
   case RVZ_MAGIC:
-    return WIARVZFileReader::Create(std::move(file), filename);
+    return WIARVZFileReader::Create(&file, filename);
   case NFS_MAGIC:
-    return NFSFileReader::Create(std::move(file), filename);
+    return NFSFileReader::Create(&file, filename);
   default:
     if (BlobReader* directory_blob = DirectoryBlobReader::Create(filename))
+    {
+      dfile_close(&file);
       return directory_blob;
+    }
     if (BlobReader* split_blob = SplitPlainFileReader::Create(filename))
+    {
+      dfile_close(&file);
       return split_blob;
+    }
 
-    return PlainFileReader::Create(std::move(file));
+    return PlainFileReader::Create(&file);
   }
 }
 

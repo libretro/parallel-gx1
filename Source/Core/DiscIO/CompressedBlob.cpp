@@ -31,7 +31,7 @@ namespace DiscIO
 {
 static constexpr u64 uncompressed_flag = 1ULL << 63;
 
-bool IsGCZBlob(File::DirectIOFile& file);
+bool IsGCZBlob(dfile_t* file);
 
 // A copy of path on the heap, freed with free(); nullptr when out of memory
 static char* CopyPath(const char* path)
@@ -43,17 +43,18 @@ static char* CopyPath(const char* path)
   return copy;
 }
 
-CompressedBlobReader::CompressedBlobReader(File::DirectIOFile file, const char* filename)
-    : m_file(std::move(file)), m_file_name(CopyPath(filename))
+CompressedBlobReader::CompressedBlobReader(dfile_t* file, const char* filename)
+    : m_file_name(CopyPath(filename))
 {
+  dfile_move(&m_file, file);
   m_valid = m_file_name && Initialize();
 }
 
 bool CompressedBlobReader::Initialize()
 {
-  m_file_size = m_file.GetSize();
-  m_file.Seek(0, File::SeekOrigin::Begin);
-  if (!m_file.Read(reinterpret_cast<u8*>(&m_header), sizeof(m_header)))
+  m_file_size = dfile_size(&m_file);
+  dfile_seek(&m_file, 0, RETRO_VFS_SEEK_POSITION_START);
+  if (!dfile_read(&m_file, reinterpret_cast<u8*>(&m_header), sizeof(m_header)))
     return false;
 
   if (m_header.magic_cookie != GCZ_MAGIC)
@@ -88,9 +89,10 @@ bool CompressedBlobReader::Initialize()
   m_hashes = static_cast<u32*>(std::calloc(m_header.num_blocks, sizeof(u32)));
   if (!m_block_pointers || !m_hashes)
     return false;
-  if (!m_file.Read(reinterpret_cast<u8*>(m_block_pointers), m_header.num_blocks * sizeof(u64)))
+  if (!dfile_read(&m_file, reinterpret_cast<u8*>(m_block_pointers),
+                  m_header.num_blocks * sizeof(u64)))
     return false;
-  if (!m_file.Read(reinterpret_cast<u8*>(m_hashes), m_header.num_blocks * sizeof(u32)))
+  if (!dfile_read(&m_file, reinterpret_cast<u8*>(m_hashes), m_header.num_blocks * sizeof(u32)))
     return false;
 
   m_data_offset = header_size;
@@ -112,22 +114,25 @@ bool CompressedBlobReader::Initialize()
   return ValidateBlockPointers();
 }
 
-CompressedBlobReader* CompressedBlobReader::Create(File::DirectIOFile file, const char* filename)
+CompressedBlobReader* CompressedBlobReader::Create(dfile_t* file, const char* filename)
 {
   if (IsGCZBlob(file))
   {
-    CompressedBlobReader* reader = new CompressedBlobReader(std::move(file), filename);
+    CompressedBlobReader* reader = new CompressedBlobReader(file, filename);
 
     if (reader->m_valid)
       return reader;
     DestroyBlobReader(reader);
+    return nullptr;
   }
 
+  dfile_close(file);
   return nullptr;
 }
 
 CompressedBlobReader::~CompressedBlobReader()
 {
+  dfile_close(&m_file);
   rinflate_free(m_inflate);
   std::free(m_zlib_buffer);
   std::free(m_hashes);
@@ -137,7 +142,9 @@ CompressedBlobReader::~CompressedBlobReader()
 
 BlobReader* CompressedBlobReader::CopyReader() const
 {
-  return Create(m_file, m_file_name);
+  dfile_t copy{};
+  dfile_duplicate(&copy, &m_file);
+  return Create(&copy, m_file_name);
 }
 
 // IMPORTANT: Calling this function invalidates all earlier pointers gotten from this function.
@@ -181,7 +188,7 @@ bool CompressedBlobReader::GetBlock(u64 block_num, u8* out_ptr)
     }
   }
 
-  if (!m_file.OffsetRead(offset, m_zlib_buffer, read_size))
+  if (!dfile_read_at(&m_file, offset, m_zlib_buffer, read_size))
   {
     ERROR_LOG(DISCIO, "The disc image \"%s\" is truncated, some of the data is missing.",
               m_file_name);
@@ -273,10 +280,11 @@ bool CompressedBlobReader::ValidateBlockPointers() const
   return invalid_pointers == 0;
 }
 
-bool IsGCZBlob(File::DirectIOFile& file)
+bool IsGCZBlob(dfile_t* file)
 {
   CompressedBlobHeader header;
-  return file.OffsetRead(0, reinterpret_cast<u8*>(&header), sizeof(header)) && header.magic_cookie == GCZ_MAGIC;
+  return dfile_read_at(file, 0, reinterpret_cast<u8*>(&header), sizeof(header)) &&
+         header.magic_cookie == GCZ_MAGIC;
 }
 
 }  // namespace DiscIO

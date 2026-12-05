@@ -7,7 +7,7 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/DirectIOFile.h"
+#include "Common/DFile.h"
 #include "DiscIO/Blob.h"
 
 namespace DiscIO
@@ -32,7 +32,11 @@ struct CISOHeader
 class CISOFileReader final : public BlobReaderOfKind<BlobReaderKind::CISO>
 {
 public:
-  static CISOFileReader* Create(File::DirectIOFile file);
+  // takes file, closed where it is no CISO
+  static CISOFileReader* Create(dfile_t* file);
+  ~CISOFileReader();
+  CISOFileReader(const CISOFileReader&) = delete;
+  CISOFileReader& operator=(const CISOFileReader&) = delete;
 
   BlobType GetBlobType() const { return BlobType::CISO; }
   BlobReader* CopyReader() const;
@@ -48,12 +52,12 @@ public:
   bool Read(u64 offset, u64 nbytes, u8* out_ptr);
 
 private:
-  CISOFileReader(File::DirectIOFile file);
+  CISOFileReader(dfile_t* file);
 
   typedef u16 MapType;
   static constexpr MapType UNUSED_BLOCK_ID = UINT16_MAX;
 
-  File::DirectIOFile m_file;
+  dfile_t m_file{};
   u64 m_size;
   u32 m_block_size;
   MapType m_ciso_map[CISO_MAP_SIZE];

@@ -13,9 +13,9 @@
 
 #include <retro_miscellaneous.h>
 
-#include "Common/DirectIOFile.h"
 #include "Common/FileUtil.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/SmallVector.h"
 #include "Common/StringUtil.h"
 #include "Core/Core.h"
@@ -528,9 +528,9 @@ void MagneticCardReader::ReadCardFile()
   char full_path[PATH_MAX_LENGTH];
   GetCardFilePath(full_path, sizeof(full_path));
 
-  File::DirectIOFile file{full_path, File::AccessMode::Read};
+  RFILE* const file = rfile_open(full_path, "rb");
 
-  const auto file_size = file.GetSize();
+  const u64 file_size = rfile_size(file);
   const auto complete_track_count = file_size / TRACK_SIZE;
   const auto excess_byte_count = file_size % TRACK_SIZE;
 
@@ -548,7 +548,7 @@ void MagneticCardReader::ReadCardFile()
     track_data.present = true;
     std::memset(track_data.data, 0, sizeof(track_data.data));
 
-    if (!file.Read(track_data.data, sizeof(track_data.data)))
+    if (!rfile_read(file, track_data.data, sizeof(track_data.data)))
     {
       ERROR_LOG(SERIALINTERFACE_CARD, "File read failed.");
       track_data.present = false;
@@ -558,6 +558,7 @@ void MagneticCardReader::ReadCardFile()
     DEBUG_LOG(SERIALINTERFACE_CARD, "ReadCardFile: track:%u data:%s", track_num,
               HexDump(track_data.data, sizeof(track_data.data)).c_str());
   }
+  rfile_close(file);
 }
 
 void MagneticCardReader::WriteCardFile()
@@ -571,7 +572,7 @@ void MagneticCardReader::WriteCardFile()
   char full_path[PATH_MAX_LENGTH];
   GetCardFilePath(full_path, sizeof(full_path));
 
-  File::DirectIOFile file{full_path, File::AccessMode::Write};
+  RFILE* const file = rfile_open(full_path, "wb");
 
   for (std::size_t track_num = 0; track_num != NUM_TRACKS; ++track_num)
   {
@@ -590,11 +591,13 @@ void MagneticCardReader::WriteCardFile()
     // FYI: Our simple file format assumes contiguously filled tracks.
     // I don't think games ever just skip the 2nd track,
     //  but we better write out every used tracks at the correct offset in case they do.
-    if (!file.OffsetWrite(track_num * TRACK_SIZE, track_data.data, sizeof(track_data.data)))
+    if (!rfile_seek(file, s64(track_num * TRACK_SIZE), RETRO_VFS_SEEK_POSITION_START) ||
+        !rfile_write(file, track_data.data, sizeof(track_data.data)))
     {
       ERROR_LOG(SERIALINTERFACE_CARD, "File write failed.");
     }
   }
+  rfile_close(file);
 }
 
 void MagneticCardReader::SetPError(P error_code)

@@ -7,7 +7,7 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/DirectIOFile.h"
+#include "Common/DFile.h"
 #include "DiscIO/Blob.h"
 
 namespace DiscIO
@@ -16,6 +16,9 @@ class SplitPlainFileReader final : public BlobReaderOfKind<BlobReaderKind::Split
 {
 public:
   static SplitPlainFileReader* Create(const char* first_file_path);
+  ~SplitPlainFileReader();
+  SplitPlainFileReader(const SplitPlainFileReader&) = delete;
+  SplitPlainFileReader& operator=(const SplitPlainFileReader&) = delete;
 
   BlobType GetBlobType() const { return BlobType::SPLIT_PLAIN; }
   BlobReader* CopyReader() const;
@@ -33,7 +36,7 @@ public:
 private:
   struct SingleFile
   {
-    File::DirectIOFile file;
+    dfile_t file{};
     u64 offset = 0;
     u64 size = 0;
   };

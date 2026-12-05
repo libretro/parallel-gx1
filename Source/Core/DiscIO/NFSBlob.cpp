@@ -16,6 +16,7 @@
 #include "Common/BitUtils.h"
 #include "Common/CommonTypes.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Common/Swap.h"
 
@@ -55,8 +56,7 @@ bool NFSFileReader::ReadKey(const char* path, size_t directory_length, u8* key_o
     return false;
   std::memcpy(key_path, path, parent_length);
   std::memcpy(key_path + parent_length, key_name, sizeof(key_name));
-  File::DirectIOFile key_file(key_path, File::AccessMode::Read);
-  const bool read = key_file.Read(key_out, 16);
+  const bool read = rfile_read_first(key_path, key_out, 16);
   if (!read)
     ERROR_LOG(DISCIO, "Failed to read from %s", key_path);
   std::free(key_path);
@@ -78,8 +78,8 @@ void NFSFileReader::GetLBARanges(const NFSHeader& header)
   }
 }
 
-bool NFSFileReader::OpenFiles(const char* path, size_t directory_length,
-                              File::DirectIOFile first_file, u64 expected_raw_size)
+bool NFSFileReader::OpenFiles(const char* path, size_t directory_length, dfile_t* first_file,
+                              u64 expected_raw_size)
 {
   const int directory_print_length = static_cast<int>(directory_length);
   const u64 file_count = Common::AlignUp(expected_raw_size, MAX_FILE_SIZE) / MAX_FILE_SIZE;
@@ -87,11 +87,12 @@ bool NFSFileReader::OpenFiles(const char* path, size_t directory_length,
   {
     ERROR_LOG(DISCIO, "%.*s needs %" PRIu64 " NFS files, more than %zu", directory_print_length,
               path, file_count, MAX_FILES);
+    dfile_close(first_file);
     return false;
   }
 
-  m_raw_size = first_file.GetSize();
-  m_files[0] = std::move(first_file);
+  m_raw_size = dfile_size(first_file);
+  dfile_move(&m_files[0], first_file);
   m_file_count = 1;
 
   // the directory, then each file's name
@@ -103,16 +104,16 @@ bool NFSFileReader::OpenFiles(const char* path, size_t directory_length,
   for (u64 i = 1; i < file_count; ++i)
   {
     snprintf(child_path + directory_length, CHILD_NAME_SIZE, "hif_%06" PRIu64 ".nfs", i);
-    File::DirectIOFile child(child_path, File::AccessMode::Read);
-    if (!child.IsOpen())
+    dfile_t* const child = &m_files[m_file_count];
+    if (!dfile_open(child, child_path))
     {
       ERROR_LOG(DISCIO, "Failed to open %s", child_path);
       std::free(child_path);
       return false;
     }
 
-    m_raw_size += child.GetSize();
-    m_files[m_file_count++] = std::move(child);
+    m_raw_size += dfile_size(child);
+    m_file_count++;
   }
   std::free(child_path);
 
@@ -150,19 +151,18 @@ u64 NFSFileReader::CalculateExpectedDataSize(const NFSLBARange* lba_ranges, size
   return u64(greatest_block_index) * BLOCK_SIZE;
 }
 
-NFSFileReader* NFSFileReader::Create(File::DirectIOFile first_file, const char* path)
+NFSFileReader* NFSFileReader::Create(dfile_t* first_file, const char* path)
 {
   const size_t directory_length = NameStart(path, std::strlen(path));
-  if (std::strcmp(path + directory_length, "hif_000000.nfs"))
-    return nullptr;
-
   u8 key[16];
-  if (!ReadKey(path, directory_length, key))
-    return nullptr;
-
   NFSHeader header;
-  if (!first_file.OffsetRead(0, reinterpret_cast<u8*>(&header), sizeof(header)) || header.magic != NFS_MAGIC)
+  if (std::strcmp(path + directory_length, "hif_000000.nfs") ||
+      !ReadKey(path, directory_length, key) ||
+      !dfile_read_at(first_file, 0, &header, sizeof(header)) || header.magic != NFS_MAGIC)
+  {
+    dfile_close(first_file);
     return nullptr;
+  }
 
   NFSFileReader* const reader = new NFSFileReader;
   reader->GetLBARanges(header);
@@ -170,7 +170,7 @@ NFSFileReader* NFSFileReader::Create(File::DirectIOFile first_file, const char* 
   const u64 expected_raw_size =
       CalculateExpectedRawSize(reader->m_lba_ranges, reader->m_lba_range_count);
 
-  if (!reader->OpenFiles(path, directory_length, std::move(first_file), expected_raw_size))
+  if (!reader->OpenFiles(path, directory_length, first_file, expected_raw_size))
   {
     DestroyBlobReader(reader);
     return nullptr;
@@ -187,13 +187,20 @@ void NFSFileReader::SetKey(const u8* key)
   m_data_size = CalculateExpectedDataSize(m_lba_ranges, m_lba_range_count);
 }
 
+NFSFileReader::~NFSFileReader()
+{
+  size_t i;
+  for (i = 0; i < m_file_count; i++)
+    dfile_close(&m_files[i]);
+}
+
 BlobReader* NFSFileReader::CopyReader() const
 {
   NFSFileReader* const reader = new NFSFileReader;
   std::memcpy(reader->m_lba_ranges, m_lba_ranges, sizeof(m_lba_ranges));
   reader->m_lba_range_count = m_lba_range_count;
   for (size_t i = 0; i < m_file_count; i++)
-    reader->m_files[i] = m_files[i];
+    dfile_duplicate(&reader->m_files[i], &m_files[i]);
   reader->m_file_count = m_file_count;
   reader->m_raw_size = m_raw_size;
   reader->SetKey(m_key);
@@ -247,13 +254,12 @@ bool NFSFileReader::ReadEncryptedBlock(u64 physical_block_index)
 
     if (file_index + 1 >= m_file_count)
       return false;
-    File::DirectIOFile& file_1 = m_files[file_index];
-    File::DirectIOFile& file_2 = m_files[file_index + 1];
-
-    if (!file_1.OffsetRead(offset_in_file, m_current_block_encrypted, PART_1_SIZE))
+    if (!dfile_read_at(&m_files[file_index], offset_in_file, m_current_block_encrypted,
+                       PART_1_SIZE))
       return false;
 
-    if (!file_2.OffsetRead(0, m_current_block_encrypted + PART_1_SIZE, PART_2_SIZE))
+    if (!dfile_read_at(&m_files[file_index + 1], 0, m_current_block_encrypted + PART_1_SIZE,
+                       PART_2_SIZE))
       return false;
   }
   else
@@ -262,9 +268,7 @@ bool NFSFileReader::ReadEncryptedBlock(u64 physical_block_index)
 
     if (file_index >= m_file_count)
       return false;
-    File::DirectIOFile& file = m_files[file_index];
-
-    if (!file.OffsetRead(offset_in_file, m_current_block_encrypted, BLOCK_SIZE))
+    if (!dfile_read_at(&m_files[file_index], offset_in_file, m_current_block_encrypted, BLOCK_SIZE))
     {
       return false;
     }

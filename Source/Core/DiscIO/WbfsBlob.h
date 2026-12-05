@@ -7,7 +7,7 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/DirectIOFile.h"
+#include "Common/DFile.h"
 #include "DiscIO/Blob.h"
 
 namespace DiscIO
@@ -18,8 +18,11 @@ class WbfsFileReader final : public BlobReaderOfKind<BlobReaderKind::Wbfs>
 {
 public:
   ~WbfsFileReader();
+  WbfsFileReader(const WbfsFileReader&) = delete;
+  WbfsFileReader& operator=(const WbfsFileReader&) = delete;
 
-  static WbfsFileReader* Create(File::DirectIOFile file, const char* path);
+  // takes file, closed where it is no WBFS
+  static WbfsFileReader* Create(dfile_t* file, const char* path);
 
   BlobType GetBlobType() const { return BlobType::WBFS; }
   BlobReader* CopyReader() const;
@@ -36,20 +39,21 @@ public:
 
 private:
   // path names the .wbfs file for its parts
-  WbfsFileReader(File::DirectIOFile file, const char* path);
+  WbfsFileReader(dfile_t* file, const char* path);
   WbfsFileReader() : m_size(0), m_good(false) {}
   // reads the header and the cluster table once the parts are in the list
   void Init();
 
   void OpenAdditionalFiles(const char* path);
-  bool AddFileToList(File::DirectIOFile file);
+  // takes file, closed where it is not added
+  bool AddFileToList(dfile_t* file);
   bool ReadHeader();
 
-  File::DirectIOFile& SeekToCluster(u64 offset, u64* available);
+  dfile_t* SeekToCluster(u64 offset, u64* available);
   bool IsGood() const { return m_good; }
   struct FileEntry
   {
-    File::DirectIOFile file;
+    dfile_t file{};
     u64 base_address = 0;
     u64 size = 0;
   };

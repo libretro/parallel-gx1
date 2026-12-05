@@ -10,7 +10,7 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/DirectIOFile.h"
+#include "Common/DFile.h"
 #include "DiscIO/Blob.h"
 
 // This is the file format used for Wii games released on the Wii U eShop.
@@ -40,7 +40,11 @@ static_assert(sizeof(NFSHeader) == 0x200);
 class NFSFileReader final : public BlobReaderOfKind<BlobReaderKind::NFS>
 {
 public:
-  static NFSFileReader* Create(File::DirectIOFile first_file, const char* path);
+  // takes first_file, closed where it starts no NFS image
+  static NFSFileReader* Create(dfile_t* first_file, const char* path);
+  ~NFSFileReader();
+  NFSFileReader(const NFSFileReader&) = delete;
+  NFSFileReader& operator=(const NFSFileReader&) = delete;
 
   BlobType GetBlobType() const { return BlobType::NFS; }
   BlobReader* CopyReader() const;
@@ -64,8 +68,8 @@ private:
   // The header's ranges, byteswapped, into m_lba_ranges
   void GetLBARanges(const NFSHeader& header);
   // The hif_*.nfs files in the directory, as ReadKey's, into m_files; false if one is missing or
-  // they are too small
-  bool OpenFiles(const char* path, size_t directory_length, File::DirectIOFile first_file,
+  // they are too small. Takes first_file.
+  bool OpenFiles(const char* path, size_t directory_length, dfile_t* first_file,
                  u64 expected_raw_size);
   static u64 CalculateExpectedRawSize(const NFSLBARange* lba_ranges, size_t count);
   static u64 CalculateExpectedDataSize(const NFSLBARange* lba_ranges, size_t count);
@@ -86,7 +90,7 @@ private:
   size_t m_lba_range_count = 0;
   // An 8.5 GB disc needs 35 files of MAX_FILE_SIZE
   static constexpr size_t MAX_FILES = 64;
-  File::DirectIOFile m_files[MAX_FILES];
+  dfile_t m_files[MAX_FILES]{};
   size_t m_file_count = 0;
   struct aes_ctx m_aes_context;
   u64 m_raw_size = 0;

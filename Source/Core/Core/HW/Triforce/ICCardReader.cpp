@@ -12,9 +12,9 @@
 
 #include "Common/BitUtils.h"
 #include "Common/ChunkFile.h"
-#include "Common/DirectIOFile.h"
 #include "Common/FileUtil.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Common/Swap.h"
 
@@ -40,12 +40,11 @@ u8 CheckSumXOR(const u8* data, std::size_t size)
 
 bool LoadCardData(const char* filename, u8* data, std::size_t size)
 {
-  File::DirectIOFile file{filename, File::AccessMode::Read};
-
-  if (!File::Exists(filename))
+  RFILE* const file = rfile_open(filename, "rb");
+  if (!file)
     return false;
 
-  const auto file_size = file.GetSize();
+  const u64 file_size = rfile_size(file);
   if (file_size > size)
   {
     WARN_LOG(SERIALINTERFACE_CARD, "Unexpected size of %" PRIu64 " for file: %s", (u64)file_size,
@@ -54,7 +53,9 @@ bool LoadCardData(const char* filename, u8* data, std::size_t size)
 
   const u64 read_size = file_size < size ? file_size : u64(size);
 
-  if (!file.Read(data, read_size))
+  const bool read = rfile_read(file, data, size_t(read_size));
+  rfile_close(file);
+  if (!read)
   {
     ERROR_LOG(SERIALINTERFACE_CARD, "Failed to read from file: %s", filename);
     return false;
@@ -713,11 +714,16 @@ u16 ICCardReader::ICCard::DecreaseUseCount(u16 page, u16 amount)
 // Games seem to write many chunks when saving.
 void ICCardReader::ICCard::FlushData(u32 byte_offset, u32 byte_count)
 {
-  File::DirectIOFile file{m_filename, File::AccessMode::Write, File::OpenMode::Always};
-  if (!file.OffsetWrite(byte_offset, m_data + byte_offset, byte_count))
+  /* made where it is not there, and otherwise kept: only the range is written */
+  RFILE* file = rfile_open(m_filename, "r+b");
+  if (!file)
+    file = rfile_open(m_filename, "w+b");
+  if (!rfile_seek(file, byte_offset, RETRO_VFS_SEEK_POSITION_START) ||
+      !rfile_write(file, m_data + byte_offset, byte_count))
   {
     ERROR_LOG(SERIALINTERFACE_CARD, "FlushData: Failed to write to: %s", m_filename);
   }
+  rfile_close(file);
 }
 
 void ICCardReader::DoState(PointerWrap& p)

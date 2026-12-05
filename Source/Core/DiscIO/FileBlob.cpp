@@ -14,27 +14,36 @@
 
 namespace DiscIO
 {
-PlainFileReader::PlainFileReader(File::DirectIOFile file) : m_file(std::move(file))
+PlainFileReader::PlainFileReader(dfile_t* file)
 {
-  m_size = m_file.GetSize();
+  dfile_move(&m_file, file);
+  m_size = dfile_size(&m_file);
 }
 
-PlainFileReader* PlainFileReader::Create(File::DirectIOFile file)
+PlainFileReader* PlainFileReader::Create(dfile_t* file)
 {
-  if (file.IsOpen())
-    return new PlainFileReader(std::move(file));
+  if (file->file)
+    return new PlainFileReader(file);
 
+  dfile_close(file);
   return nullptr;
+}
+
+PlainFileReader::~PlainFileReader()
+{
+  dfile_close(&m_file);
 }
 
 BlobReader* PlainFileReader::CopyReader() const
 {
-  return Create(m_file);
+  dfile_t copy{};
+  dfile_duplicate(&copy, &m_file);
+  return Create(&copy);
 }
 
 bool PlainFileReader::Read(u64 offset, u64 nbytes, u8* out_ptr)
 {
-  return m_file.OffsetRead(offset, out_ptr, nbytes);
+  return dfile_read_at(&m_file, offset, out_ptr, nbytes);
 }
 
 }  // namespace DiscIO

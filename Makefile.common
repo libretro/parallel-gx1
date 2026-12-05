@@ -385,6 +385,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Common/ParallelFor.c \
 	$(CORE_DIR)/Source/Core/Common/PathList.c \
 	$(CORE_DIR)/Source/Core/Common/RFile.c \
+	$(CORE_DIR)/Source/Core/Common/DFile.c \
 	$(CORE_DIR)/Source/Core/Common/Hash.c \
 	$(CORE_DIR)/Source/Core/Common/IniData.c \
 	$(CORE_DIR)/Source/Core/Common/HttpService.c \
@@ -410,7 +411,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Common/Config/Config.cpp \
 	$(CORE_DIR)/Source/Core/Common/Config/ConfigInfo.cpp \
 	$(CORE_DIR)/Source/Core/Common/Config/Layer.cpp \
-	$(CORE_DIR)/Source/Core/Common/DirectIOFile.cpp \
 	$(CORE_DIR)/Source/Core/Common/DynamicLibrary.cpp \
 	$(CORE_DIR)/Source/Core/Common/FatFsUtil.cpp \
 	$(CORE_DIR)/Source/Core/Common/FileSearch.cpp \

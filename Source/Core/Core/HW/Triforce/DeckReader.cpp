@@ -460,7 +460,9 @@ void DeckReader::HandleCommand()
     // FYI: It appears to be SuperH4:LE code.
 
     const auto filename = GetFirmwareDumpFilename();
-    if (m_firmware_dump_file.Open(filename, File::AccessMode::Write))
+    CloseFirmwareDump();
+    m_firmware_dump_file = rfile_open(filename.c_str(), "wb");
+    if (m_firmware_dump_file)
     {
       NOTICE_LOG(SERIALINTERFACE_CARD, "Writing firmware to: %s", filename.c_str());
     }
@@ -505,14 +507,14 @@ void DeckReader::HandleFirmwareUpdate()
 
       INFO_LOG(SERIALINTERFACE_CARD, "Fake FirmwareUpdate done.");
 
-      m_firmware_dump_file.Close();
+      CloseFirmwareDump();
     }
   }
   else
   {
-    if (m_firmware_dump_file.IsOpen())
+    if (m_firmware_dump_file)
     {
-      if (!m_firmware_dump_file.Write(input, input_size))
+      if (!rfile_write(m_firmware_dump_file, input, input_size))
       {
         ERROR_LOG(SERIALINTERFACE_CARD, "Failed to write %" PRIu64 " bytes to firmware.",
                   (u64)input_size);
@@ -533,7 +535,18 @@ void DeckReader::DoState(PointerWrap& p)
   p.Do(m_firmware_update_timeout);
 
   if (p.IsReadMode())
-    m_firmware_dump_file.Close();
+    CloseFirmwareDump();
+}
+
+DeckReader::~DeckReader()
+{
+  CloseFirmwareDump();
+}
+
+void DeckReader::CloseFirmwareDump()
+{
+  rfile_close(m_firmware_dump_file);
+  m_firmware_dump_file = nullptr;
 }
 
 }  // namespace Triforce

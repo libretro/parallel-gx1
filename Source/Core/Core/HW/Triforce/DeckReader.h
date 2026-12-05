@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "Common/DirectIOFile.h"
+#include "Common/RFile.h"
 
 #include "Core/HW/Triforce/ICCardReader.h"
 #include "Core/HW/Triforce/SerialDevice.h"
@@ -17,6 +17,11 @@ namespace Triforce
 class DeckReader final : public SerialDevice
 {
 public:
+  DeckReader() = default;
+  ~DeckReader() override;
+  DeckReader(const DeckReader&) = delete;
+  DeckReader& operator=(const DeckReader&) = delete;
+
   void Update() override;
 
   void DoState(PointerWrap& p) override;
@@ -37,7 +42,9 @@ private:
 
   u8 m_firmware_update_timeout = 0;
 
-  File::DirectIOFile m_firmware_dump_file;
+  RFILE* m_firmware_dump_file = nullptr;
+
+  void CloseFirmwareDump();
 };
 
 }  // namespace Triforce

@@ -12,12 +12,13 @@
 
 namespace DiscIO
 {
-CISOFileReader::CISOFileReader(File::DirectIOFile file) : m_file(std::move(file))
+CISOFileReader::CISOFileReader(dfile_t* file)
 {
-  m_size = m_file.GetSize();
+  dfile_move(&m_file, file);
+  m_size = dfile_size(&m_file);
 
   CISOHeader header;
-  m_file.OffsetRead(0, reinterpret_cast<u8*>(&header), sizeof(header));
+  dfile_read_at(&m_file, 0, reinterpret_cast<u8*>(&header), sizeof(header));
 
   m_block_size = header.block_size;
 
@@ -26,20 +27,29 @@ CISOFileReader::CISOFileReader(File::DirectIOFile file) : m_file(std::move(file)
     m_ciso_map[idx] = (1 == header.map[idx]) ? count++ : UNUSED_BLOCK_ID;
 }
 
-CISOFileReader* CISOFileReader::Create(File::DirectIOFile file)
+CISOFileReader* CISOFileReader::Create(dfile_t* file)
 {
   CISOHeader header;
-  if (file.OffsetRead(0, reinterpret_cast<u8*>(&header), sizeof(header)) && header.magic == CISO_MAGIC)
+  if (dfile_read_at(file, 0, reinterpret_cast<u8*>(&header), sizeof(header)) &&
+      header.magic == CISO_MAGIC)
   {
-    return new CISOFileReader(std::move(file));
+    return new CISOFileReader(file);
   }
 
+  dfile_close(file);
   return nullptr;
+}
+
+CISOFileReader::~CISOFileReader()
+{
+  dfile_close(&m_file);
 }
 
 BlobReader* CISOFileReader::CopyReader() const
 {
-  return Create(m_file);
+  dfile_t copy{};
+  dfile_duplicate(&copy, &m_file);
+  return Create(&copy);
 }
 
 u64 CISOFileReader::GetDataSize() const
@@ -69,7 +79,7 @@ bool CISOFileReader::Read(u64 offset, u64 nbytes, u8* out_ptr)
       // calculate the base address
       u64 const file_off = CISO_HEADER_SIZE + m_ciso_map[block] * (u64)m_block_size + data_offset;
 
-      if (!m_file.OffsetRead(file_off, out_ptr, bytes_to_read))
+      if (!dfile_read_at(&m_file, file_off, out_ptr, bytes_to_read))
         return false;
     }
     else

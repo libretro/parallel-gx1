@@ -6,7 +6,7 @@
 #include <memory>
 
 #include "Common/CommonTypes.h"
-#include "Common/DirectIOFile.h"
+#include "Common/DFile.h"
 #include "DiscIO/Blob.h"
 
 namespace DiscIO
@@ -37,7 +37,8 @@ struct TGCHeader
 class TGCFileReader final : public BlobReaderOfKind<BlobReaderKind::TGC>
 {
 public:
-  static TGCFileReader* Create(File::DirectIOFile file);
+  // takes file, closed where it is no TGC
+  static TGCFileReader* Create(dfile_t* file);
   ~TGCFileReader();
   TGCFileReader(const TGCFileReader&) = delete;
   TGCFileReader& operator=(const TGCFileReader&) = delete;
@@ -56,9 +57,9 @@ public:
   bool Read(u64 offset, u64 nbytes, u8* out_ptr);
 
 private:
-  TGCFileReader(File::DirectIOFile file);
+  TGCFileReader(dfile_t* file);
 
-  File::DirectIOFile m_file;
+  dfile_t m_file{};
   u64 m_size;
 
   u8* m_fst = nullptr;

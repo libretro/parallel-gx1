@@ -16,7 +16,7 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/DirectIOFile.h"
+#include "Common/DFile.h"
 #include "DiscIO/Blob.h"
 
 namespace DiscIO
@@ -42,7 +42,8 @@ struct CompressedBlobHeader  // 32 bytes
 class CompressedBlobReader final : public SectorReader
 {
 public:
-  static CompressedBlobReader* Create(File::DirectIOFile file, const char* filename);
+  // takes file, closed where it is no GCZ
+  static CompressedBlobReader* Create(dfile_t* file, const char* filename);
   ~CompressedBlobReader();
   CompressedBlobReader(const CompressedBlobReader&) = delete;
   CompressedBlobReader& operator=(const CompressedBlobReader&) = delete;
@@ -64,7 +65,7 @@ public:
   bool GetBlock(u64 block_num, u8* out_ptr);
 
 private:
-  CompressedBlobReader(File::DirectIOFile file, const char* filename);
+  CompressedBlobReader(dfile_t* file, const char* filename);
   bool Initialize();
   bool ValidateBlockPointers() const;
 
@@ -72,7 +73,7 @@ private:
   u64* m_block_pointers = nullptr;  // num_blocks of each
   u32* m_hashes = nullptr;
   u64 m_data_offset = 0;
-  File::DirectIOFile m_file = {};
+  dfile_t m_file{};
   u64 m_file_size = 0;
   u8* m_zlib_buffer = nullptr;
   u32 m_zlib_buffer_size = 0;

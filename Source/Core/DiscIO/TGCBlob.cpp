@@ -46,32 +46,36 @@ void Replace(u64 offset, u64 size, u8* out_ptr, u64 replace_offset, const T& rep
 
 namespace DiscIO
 {
-TGCFileReader* TGCFileReader::Create(File::DirectIOFile file)
+TGCFileReader* TGCFileReader::Create(dfile_t* file)
 {
   TGCHeader header;
-  if (file.OffsetRead(0, reinterpret_cast<u8*>(&header), sizeof(header)) && header.magic == TGC_MAGIC)
+  if (dfile_read_at(file, 0, reinterpret_cast<u8*>(&header), sizeof(header)) &&
+      header.magic == TGC_MAGIC)
   {
-    return new TGCFileReader(std::move(file));
+    return new TGCFileReader(file);
   }
 
+  dfile_close(file);
   return nullptr;
 }
 
 TGCFileReader::~TGCFileReader()
 {
+  dfile_close(&m_file);
   std::free(m_fst);
 }
 
-TGCFileReader::TGCFileReader(File::DirectIOFile file) : m_file(std::move(file))
+TGCFileReader::TGCFileReader(dfile_t* file)
 {
-  m_file.OffsetRead(0, reinterpret_cast<u8*>(&m_header), sizeof(m_header));
+  dfile_move(&m_file, file);
+  dfile_read_at(&m_file, 0, reinterpret_cast<u8*>(&m_header), sizeof(m_header));
 
-  m_size = m_file.GetSize();
+  m_size = dfile_size(&m_file);
 
   const u32 fst_offset = Common::swap32(m_header.fst_real_offset);
   const u32 fst_size = Common::swap32(m_header.fst_size);
   m_fst = static_cast<u8*>(std::malloc(fst_size ? fst_size : 1));
-  if (m_fst && m_file.OffsetRead(fst_offset, m_fst, fst_size))
+  if (m_fst && dfile_read_at(&m_file, fst_offset, m_fst, fst_size))
     m_fst_size = fst_size;
 
   constexpr size_t FST_ENTRY_SIZE = 12;
@@ -103,7 +107,9 @@ TGCFileReader::TGCFileReader(File::DirectIOFile file) : m_file(std::move(file))
 
 BlobReader* TGCFileReader::CopyReader() const
 {
-  return Create(m_file);
+  dfile_t copy{};
+  dfile_duplicate(&copy, &m_file);
+  return Create(&copy);
 }
 
 u64 TGCFileReader::GetDataSize() const
@@ -115,7 +121,7 @@ bool TGCFileReader::Read(u64 offset, u64 nbytes, u8* out_ptr)
 {
   const u32 tgc_header_size = Common::swap32(m_header.tgc_header_size);
 
-  if (m_file.OffsetRead(offset + tgc_header_size, out_ptr, nbytes))
+  if (dfile_read_at(&m_file, offset + tgc_header_size, out_ptr, nbytes))
   {
     const u32 replacement_dol_offset = SubtractBE32(m_header.dol_real_offset, tgc_header_size);
     const u32 replacement_fst_offset = SubtractBE32(m_header.fst_real_offset, tgc_header_size);

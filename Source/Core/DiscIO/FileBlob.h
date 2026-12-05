@@ -7,7 +7,7 @@
 #include <string>
 
 #include "Common/CommonTypes.h"
-#include "Common/DirectIOFile.h"
+#include "Common/DFile.h"
 #include "DiscIO/Blob.h"
 
 namespace DiscIO
@@ -15,7 +15,11 @@ namespace DiscIO
 class PlainFileReader final : public BlobReaderOfKind<BlobReaderKind::Plain>
 {
 public:
-  static PlainFileReader* Create(File::DirectIOFile file);
+  // takes file, closed where it is not open
+  static PlainFileReader* Create(dfile_t* file);
+  ~PlainFileReader();
+  PlainFileReader(const PlainFileReader&) = delete;
+  PlainFileReader& operator=(const PlainFileReader&) = delete;
 
   BlobType GetBlobType() const { return BlobType::PLAIN; }
   BlobReader* CopyReader() const;
@@ -29,13 +33,13 @@ public:
   std::string GetCompressionMethod() const { return {}; }
 
   bool Read(u64 offset, u64 nbytes, u8* out_ptr);
-  const u8* View(u64 offset, u64 size) const { return m_file.View(offset, size); }
-  void Prefetch(u64 offset, u64 size) const { m_file.Prefetch(offset, size); }
+  const u8* View(u64 offset, u64 size) const { return dfile_view(&m_file, offset, size); }
+  void Prefetch(u64 offset, u64 size) const { dfile_prefetch(&m_file, offset, size); }
 
 private:
-  PlainFileReader(File::DirectIOFile file);
+  PlainFileReader(dfile_t* file);
 
-  File::DirectIOFile m_file;
+  dfile_t m_file{};
   u64 m_size;
 };
 

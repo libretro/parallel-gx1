@@ -15,7 +15,7 @@
 #include "Common/Assert.h"
 #include "Common/CommonPaths.h"
 #include "Common/CommonTypes.h"
-#include "Common/DirectIOFile.h"
+#include "Common/DFile.h"
 #include "Common/FileUtil.h"
 #include "Common/Logging/Log.h"
 #include "Common/StringUtil.h"
@@ -681,8 +681,10 @@ bool DirectoryBlobReader::ReadContentFile(const char* name, size_t name_len, u64
 
   if (name_len >= sizeof(slot->path) || retro_atomic_exchange_int(&slot->busy, 1))
   {
-    File::DirectIOFile file(name, File::AccessMode::Read);
-    return file.OffsetRead(offset, buffer, size);
+    dfile_t file{};
+    const bool read = dfile_open(&file, name) && dfile_read_at(&file, offset, buffer, size);
+    dfile_close(&file);
+    return read;
   }
 
   if (!slot->file || std::strcmp(slot->path, name) != 0)
@@ -1176,11 +1178,13 @@ void DirectoryBlobPartition::SetBI2FromFile(const char* bi2_path)
 
 u64 DirectoryBlobPartition::SetApploaderFromFile(const char* path)
 {
-  File::DirectIOFile file(path, File::AccessMode::Read);
-  const size_t size = size_t(file.GetSize());
+  dfile_t file{};
+  dfile_open(&file, path);
+  const size_t size = size_t(dfile_size(&file));
   ContentBlob* blob = ContentBlobAlloc(size);
-  if (blob && size && !file.OffsetRead(0, ContentBlobData(blob), size))
+  if (blob && size && !dfile_read_at(&file, 0, ContentBlobData(blob), size))
     blob->size = 0;
+  dfile_close(&file);
   return SetApploader(blob, path);
 }
 
@@ -1579,10 +1583,13 @@ void DirectoryBlobPartition::WriteDirectory(u8* fst_data, FSTBuilderNode* entrie
 // Up to size octets of the file at path into buffer; returns how many.
 static size_t ReadFileToBuffer(const char* path, u8* buffer, size_t size)
 {
-  File::DirectIOFile file(path, File::AccessMode::Read);
-  const u64 file_size = file.GetSize();
+  dfile_t file{};
+  dfile_open(&file, path);
+  const u64 file_size = dfile_size(&file);
   const size_t n = file_size < size ? size_t(file_size) : size;
-  return n && file.OffsetRead(0, buffer, n) ? n : 0;
+  const size_t read = n && dfile_read_at(&file, 0, buffer, n) ? n : 0;
+  dfile_close(&file);
+  return read;
 }
 
 static void PadToAddress(u64 start_address, u64* address, u64* length, u8** buffer)
