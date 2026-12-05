@@ -149,8 +149,22 @@ struct System::Impl
     OwnedHSP(const OwnedHSP&) = delete;
     OwnedHSP& operator=(const OwnedHSP&) = delete;
   } m_hsp;
-  IOS::HLE::USB::InfinityBase m_infinity_base;
-  IOS::HLE::USB::SkylanderPortal m_skylander_portal;
+  struct OwnedInfinityBase
+  {
+    infinity_base_t base;
+    OwnedInfinityBase() { infinity_base_init(&base); }
+    ~OwnedInfinityBase() { infinity_base_deinit(&base); }
+    OwnedInfinityBase(const OwnedInfinityBase&) = delete;
+    OwnedInfinityBase& operator=(const OwnedInfinityBase&) = delete;
+  } m_infinity_base;
+  struct OwnedSkylanderPortal
+  {
+    sky_portal_t portal;
+    OwnedSkylanderPortal() { sky_portal_init(&portal); }
+    ~OwnedSkylanderPortal() { sky_portal_deinit(&portal); }
+    OwnedSkylanderPortal(const OwnedSkylanderPortal&) = delete;
+    OwnedSkylanderPortal& operator=(const OwnedSkylanderPortal&) = delete;
+  } m_skylander_portal;
   struct OwnedWiiIPC
   {
     wii_ipc_t ipc;
@@ -324,14 +338,14 @@ JitInterface& System::GetJitInterface() const
   return m_impl->m_jit_interface;
 }
 
-IOS::HLE::USB::SkylanderPortal& System::GetSkylanderPortal() const
+sky_portal_t* System::GetSkylanderPortal() const
 {
-  return m_impl->m_skylander_portal;
+  return &m_impl->m_skylander_portal.portal;
 }
 
-IOS::HLE::USB::InfinityBase& System::GetInfinityBase() const
+infinity_base_t* System::GetInfinityBase() const
 {
-  return m_impl->m_infinity_base;
+  return &m_impl->m_infinity_base.base;
 }
 
 wii_ipc_t& System::GetWiiIPC() const

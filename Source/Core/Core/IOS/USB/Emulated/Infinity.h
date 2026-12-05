@@ -6,15 +6,10 @@
 #include <queues/retro_deque.h>
 #include "Common/CommonTypes.h"
 #include "Core/IOS/USB/Common.h"
+#include "Core/IOS/USB/Emulated/InfinityBase.h"
 
 namespace IOS::HLE::USB
 {
-// A response owed to the next interrupt transfer, and the transfers waiting for one
-struct InfinityQuery
-{
-  u8 bytes[32];
-};
-RETRO_DEQUE_DEFINE(infinity_queries, InfinityQuery);
 RETRO_DEQUE_DEFINE(infinity_waiting, IntrMessage*);
 
 class InfinityUSB final : public Device
@@ -53,28 +48,4 @@ private:
   infinity_waiting_t m_response_list;
 };
 
-class InfinityBase final
-{
-public:
-  void GetBlankResponse(u8 sequence, u8* reply_buf);
-  void GetFigureIdentifier(u8 sequence, u8* reply_buf);
-  void QueryBlock(u8* reply_buf, u8 sequence);
-  void WriteBlock(u8* reply_buf, u8 sequence);
-  void DescrambleAndSeed(u8* buf, u8 sequence, u8* reply_buf);
-  void GetNextAndScramble(u8 sequence, u8* reply_buf);
-
-private:
-  void GenerateSeed(u32 seed);
-  u32 GetNext();
-  u64 Scramble(u32 num_to_scramble, u32 garbage);
-  u32 Descramble(u64 num_to_descramble);
-  u8 GenerateChecksum(const u8* data, int num_of_bytes) const;
-
-  // These 4 variables are state variables used during the seeding and use of the random number
-  // generator.
-  u32 m_random_a;
-  u32 m_random_b;
-  u32 m_random_c;
-  u32 m_random_d;
-};
 }  // namespace IOS::HLE::USB

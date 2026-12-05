@@ -6,11 +6,7 @@
 #include <queues/retro_deque.h>
 #include "Common/CommonTypes.h"
 #include "Core/IOS/USB/Common.h"
-
-// The maximum possible characters the portal can handle.
-// The status array is 32 bits and every character takes 2 bits.
-// 32/2 = 16
-constexpr u8 MAX_SKYLANDERS = 16;
+#include "Core/IOS/USB/Emulated/Skylanders/SkylanderPortal.h"
 
 namespace IOS::HLE::USB
 {
@@ -58,24 +54,6 @@ private:
   DeviceDescriptor m_device_descriptor;
   // made with the portal: answering a query allocates nothing
   skylander_queries_t m_queries;
-};
-
-class SkylanderPortal final
-{
-public:
-  SkylanderPortal() = default;
-  SkylanderPortal(const SkylanderPortal&) = delete;
-  SkylanderPortal& operator=(const SkylanderPortal&) = delete;
-
-  SkylanderQuery GetStatus();
-  void QueryBlock(u8 sky_num, u8 block, u8* reply_buf);
-  void WriteBlock(u8 sky_num, u8 block, u8* reply_buf);
-
-private:
-  static bool IsSkylanderNumberValid(u8 sky_num);
-  static bool IsBlockNumberValid(u8 block);
-
-  u8 m_interrupt_counter = 0;
 };
 
 }  // namespace IOS::HLE::USB

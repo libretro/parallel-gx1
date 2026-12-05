@@ -34,11 +34,8 @@ class EmulationKernel;
 class USBScanner;
 }  // namespace IOS::HLE
 typedef struct hsp hsp_t;
-namespace IOS::HLE::USB
-{
-class SkylanderPortal;
-class InfinityBase;
-}  // namespace IOS::HLE::USB
+typedef struct infinity_base infinity_base_t;
+typedef struct sky_portal sky_portal_t;
 typedef struct memory_interface memory_interface_t;
 typedef struct memory_manager memory_manager_t;
 typedef struct mmu mmu_t;
@@ -112,8 +109,8 @@ public:
   hsp_t& GetHSP() const;
   Interpreter& GetInterpreter() const;
   JitInterface& GetJitInterface() const;
-  IOS::HLE::USB::SkylanderPortal& GetSkylanderPortal() const;
-  IOS::HLE::USB::InfinityBase& GetInfinityBase() const;
+  sky_portal_t* GetSkylanderPortal() const;
+  infinity_base_t* GetInfinityBase() const;
   wii_ipc_t& GetWiiIPC() const;
   memory_manager_t& GetMemory() const;
   memory_interface_t& GetMemoryInterface() const;

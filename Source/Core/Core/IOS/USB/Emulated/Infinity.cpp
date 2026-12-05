@@ -3,7 +3,6 @@
 
 #include "Core/IOS/USB/Emulated/Infinity.h"
 
-#include <bit>
 #include <cstring>
 #include <retro_miscellaneous.h>
 
@@ -139,7 +138,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
 
   auto& system = cmd->GetEmulationKernel().GetSystem();
   auto& memory = system.GetMemory();
-  auto& infinity_base = system.GetInfinityBase();
+  infinity_base_t* const infinity_base = system.GetInfinityBase();
   u8* buf = mem_get_pointer_for_range(&memory, cmd->data_address, cmd->length);
   if (cmd->length != 32 || buf == nullptr)
   {
@@ -149,7 +148,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
   }
 
   u8 data[32] = {};
-  InfinityQuery response = {};
+  infinity_query_t response = {};
   u8* const response_data = response.bytes;
   // First call - constant device response
   if (buf[0] == 0x00)
@@ -160,14 +159,21 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
   // Respond with data requested from FF command
   else if (buf[0] == 0xAA || buf[0] == 0xAB)
   {
-    if (infinity_queries_empty(&m_queries))
+    // If a new figure has been added or removed, get the updated figure response
+    if (infinity_base_has_added_removed(infinity_base))
+    {
+      u8 added_removed[32];
+      infinity_base_pop_added_removed(infinity_base, added_removed);
+      ScheduleTransfer(cmd, added_removed, 1000);
+    }
+    else if (infinity_queries_empty(&m_queries))
     {
       IntrMessage* const waiting = cmd;
       infinity_waiting_push_back_growing(&m_response_list, &waiting);
     }
     else
     {
-      const InfinityQuery query = *infinity_queries_front(&m_queries);
+      const infinity_query_t query = *infinity_queries_front(&m_queries);
       infinity_queries_pop_front(&m_queries);
       ScheduleTransfer(cmd, query.bytes, 1000);
     }
@@ -205,7 +211,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // command in to a u64, and descramble this number, which is then used to generate
       // the seed for the random number generator to align with the game. Finally, respond with a
       // blank packet as this command doesn't need a response.
-      infinity_base.DescrambleAndSeed(buf, sequence, response_data);
+      infinity_base_descramble_and_seed(infinity_base, buf, sequence, response_data);
       break;
     }
     case 0x83:
@@ -213,7 +219,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // Respond with random generated numbers based on the seed from the 0x81 command. The next
       // random number is 4 bytes, which then needs to be scrambled in to an 8 byte unsigned
       // integer, and then passed back as 8 big endian aligned bytes.
-      infinity_base.GetNextAndScramble(sequence, response_data);
+      infinity_base_next_and_scramble(infinity_base, sequence, response_data);
       break;
     }
     case 0x90:
@@ -226,7 +232,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // commands expect a response. Potential commands could include turning the lights on
       // individual sections of the base, flashing lights, setting colors, initiating a color
       // sequence etc.
-      infinity_base.GetBlankResponse(sequence, response_data);
+      infinity_base_blank_response(sequence, response_data);
       break;
     }
     case 0xA1:
@@ -239,8 +245,8 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // This is also added with the order the figure was added, so 22 would indicate player one,
       // which was added 3rd to the base.
       // <unknown> is (for me) always 09. If nothing is on the
-      // infinity base, no data is sent in the response, and nothing ever is.
-      infinity_base.GetBlankResponse(sequence, response_data);
+      // infinity base, no data is sent in the response.
+      infinity_base_present_figures(infinity_base, sequence, response_data);
       break;
     }
     case 0xA2:
@@ -251,7 +257,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // II is the order the figure was added (00 for first, 01 for second and 02 for third etc).
       // BB is the block number. 00 is block 1, 01 is block 4, 02 is block 8, and 03 is block 12).
       // UU is either 00 or 01 -- not exactly sure what it indicates.
-      infinity_base.QueryBlock(response_data, sequence);
+      infinity_base_query_block(infinity_base, buf[4], buf[5], response_data, sequence);
       break;
     }
     case 0xA3:
@@ -263,7 +269,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // BB is the block number. 00 is block 1, 01 is block 4, 02 is block 8, and 03 is block 12).
       // UU is either 00 or 01 -- not exactly sure what it indicates.
       // <16 bytes> is the raw (encrypted) 16 bytes to be sent to the figure.
-      infinity_base.WriteBlock(response_data, sequence);
+      infinity_base_write_block(infinity_base, buf[4], buf[5], &buf[7], response_data, sequence);
       break;
     }
     case 0xB4:
@@ -272,13 +278,13 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // This gets the tag's unique ID for a figure on the infinity base.
       // The first byte is the order the figure was added (00 for first, 01 for second and 02 for
       // third etc). The infinity base will respond with 7 bytes (the tag ID).
-      infinity_base.GetFigureIdentifier(sequence, response_data);
+      infinity_base_figure_identifier(infinity_base, buf[4], sequence, response_data);
       break;
     }
     case 0xB5:
     {
       // Get status?
-      infinity_base.GetBlankResponse(sequence, response_data);
+      infinity_base_blank_response(sequence, response_data);
       break;
     }
     default:
@@ -321,161 +327,6 @@ void InfinityUSB::ScheduleTransfer(TransferCommand* command, const u8* data, u64
   command->FillBuffer(data, 32);
   command->ScheduleTransferCompletion(32, expected_time_us);
   delete command;
-}
-
-u8 InfinityBase::GenerateChecksum(const u8* data, int num_of_bytes) const
-{
-  int checksum = 0;
-  for (int i = 0; i < num_of_bytes; i++)
-  {
-    checksum += data[i];
-  }
-  return (checksum & 0xFF);
-}
-
-void InfinityBase::GetBlankResponse(u8 sequence, u8* reply_buf)
-{
-  reply_buf[0] = 0xaa;
-  reply_buf[1] = 0x01;
-  reply_buf[2] = sequence;
-  reply_buf[3] = GenerateChecksum(reply_buf, 3);
-}
-
-// No figure is ever on the base: a figure's tag ID and blocks are answered with zeroes, and its
-// writes go nowhere
-void InfinityBase::GetFigureIdentifier(u8 sequence, u8* reply_buf)
-{
-  reply_buf[0] = 0xaa;
-  reply_buf[1] = 0x09;
-  reply_buf[2] = sequence;
-  reply_buf[3] = 0x00;
-  reply_buf[11] = GenerateChecksum(reply_buf, 11);
-}
-
-void InfinityBase::QueryBlock(u8* reply_buf, u8 sequence)
-{
-  reply_buf[0] = 0xaa;
-  reply_buf[1] = 0x12;
-  reply_buf[2] = sequence;
-  reply_buf[3] = 0x00;
-  reply_buf[20] = GenerateChecksum(reply_buf, 20);
-}
-
-void InfinityBase::WriteBlock(u8* reply_buf, u8 sequence)
-{
-  reply_buf[0] = 0xaa;
-  reply_buf[1] = 0x02;
-  reply_buf[2] = sequence;
-  reply_buf[3] = 0x00;
-  reply_buf[4] = GenerateChecksum(reply_buf, 4);
-}
-
-void InfinityBase::DescrambleAndSeed(u8* buf, u8 sequence, u8* reply_buf)
-{
-  u64 value = u64(buf[4]) << 56 | u64(buf[5]) << 48 | u64(buf[6]) << 40 | u64(buf[7]) << 32 |
-              u64(buf[8]) << 24 | u64(buf[9]) << 16 | u64(buf[10]) << 8 | u64(buf[11]);
-  u32 seed = Descramble(value);
-  GenerateSeed(seed);
-  GetBlankResponse(sequence, reply_buf);
-}
-
-void InfinityBase::GetNextAndScramble(u8 sequence, u8* reply_buf)
-{
-  u32 next_random = GetNext();
-  u64 scrambled_next_random = Scramble(next_random, 0);
-  std::memset(reply_buf, 0, 32);
-  reply_buf[0] = 0xAA;
-  reply_buf[1] = 0x09;
-  reply_buf[2] = sequence;
-  reply_buf[3] = u8((scrambled_next_random >> 56) & 0xFF);
-  reply_buf[4] = u8((scrambled_next_random >> 48) & 0xFF);
-  reply_buf[5] = u8((scrambled_next_random >> 40) & 0xFF);
-  reply_buf[6] = u8((scrambled_next_random >> 32) & 0xFF);
-  reply_buf[7] = u8((scrambled_next_random >> 24) & 0xFF);
-  reply_buf[8] = u8((scrambled_next_random >> 16) & 0xFF);
-  reply_buf[9] = u8((scrambled_next_random >> 8) & 0xFF);
-  reply_buf[10] = u8(scrambled_next_random & 0xFF);
-  reply_buf[11] = GenerateChecksum(reply_buf, 11);
-}
-
-void InfinityBase::GenerateSeed(u32 seed)
-{
-  m_random_a = 0xF1EA5EED;
-  m_random_b = seed;
-  m_random_c = seed;
-  m_random_d = seed;
-
-  for (int i = 0; i < 23; i++)
-  {
-    GetNext();
-  }
-}
-
-u32 InfinityBase::GetNext()
-{
-  u32 a = m_random_a;
-  u32 b = m_random_b;
-  u32 c = m_random_c;
-  u32 ret = std::rotl(m_random_b, 27);
-
-  u32 temp = (a + ((ret ^ 0xFFFFFFFF) + 1));
-  b ^= std::rotl(c, 17);
-  a = m_random_d;
-  c += a;
-  ret = b + temp;
-  a += temp;
-
-  m_random_c = a;
-  m_random_a = b;
-  m_random_b = c;
-  m_random_d = ret;
-
-  return ret;
-}
-
-u64 InfinityBase::Scramble(u32 num_to_scramble, u32 garbage)
-{
-  u64 mask = 0x8E55AA1B3999E8AA;
-  u64 ret = 0;
-
-  for (int i = 0; i < 64; i++)
-  {
-    ret <<= 1;
-
-    if ((mask & 1) != 0)
-    {
-      ret |= (num_to_scramble & 1);
-      num_to_scramble >>= 1;
-    }
-    else
-    {
-      ret |= (garbage & 1);
-      garbage >>= 1;
-    }
-
-    mask >>= 1;
-  }
-
-  return ret;
-}
-
-u32 InfinityBase::Descramble(u64 num_to_descramble)
-{
-  u64 mask = 0x8E55AA1B3999E8AA;
-  u32 ret = 0;
-
-  for (int i = 0; i < 64; i++)
-  {
-    if (Common::ExtractBit(mask, 63))
-    {
-      ret = (ret << 1) | (num_to_descramble & 0x01);
-    }
-
-    num_to_descramble >>= 1;
-    mask <<= 1;
-  }
-
-  return ret;
 }
 
 }  // namespace IOS::HLE::USB

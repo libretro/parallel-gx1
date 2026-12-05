@@ -216,6 +216,7 @@ int SkylanderUSB::HandleTransfer(CtrlMessage* cmd)
                                0x00, 0x00,   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}};
         skylander_queries_push_back_growing(&m_queries, &interrupt_response);
         expected_count = 10;
+        sky_portal_activate(system.GetSkylanderPortal());
       }
       break;
     }
@@ -234,6 +235,7 @@ int SkylanderUSB::HandleTransfer(CtrlMessage* cmd)
       // is silently ignored and do not require a response.
       if (cmd->length == 4)
       {
+        sky_portal_set_leds(system.GetSkylanderPortal(), 0x01, buf[1], buf[2], buf[3]);
         control_response = {{0x43, buf[1], buf[2], buf[3]}};
         expected_count = 12;
       }
@@ -257,6 +259,7 @@ int SkylanderUSB::HandleTransfer(CtrlMessage* cmd)
         expected_count = 15;
         interrupt_response = {{buf[0]}};
         skylander_queries_push_back_growing(&m_queries, &interrupt_response);
+        sky_portal_set_leds(system.GetSkylanderPortal(), buf[1], buf[2], buf[3], buf[4]);
       }
       break;
     }
@@ -277,6 +280,13 @@ int SkylanderUSB::HandleTransfer(CtrlMessage* cmd)
       {
         control_response = {{buf[0], buf[1], buf[2], buf[3], buf[4]}};
         expected_count = 13;
+
+        u8 side = buf[1];
+        if (side == 0x02)
+        {
+          side = 0x04;
+        }
+        sky_portal_set_leds(system.GetSkylanderPortal(), side, buf[2], buf[3], buf[4]);
       }
       break;
     }
@@ -315,7 +325,8 @@ int SkylanderUSB::HandleTransfer(CtrlMessage* cmd)
       {
         const u8 sky_num = buf[1] & 0xF;
         const u8 block = buf[2];
-        system.GetSkylanderPortal().QueryBlock(sky_num, block, interrupt_response.bytes);
+        sky_portal_query_block(system.GetSkylanderPortal(), sky_num, block,
+                               interrupt_response.bytes);
         skylander_queries_push_back_growing(&m_queries, &interrupt_response);
         control_response = {{buf[0], buf[1], buf[2]}};
         expected_count = 11;
@@ -416,7 +427,8 @@ int SkylanderUSB::HandleTransfer(CtrlMessage* cmd)
       {
         const u8 sky_num = buf[1] & 0xF;
         const u8 block = buf[2];
-        system.GetSkylanderPortal().WriteBlock(sky_num, block, interrupt_response.bytes);
+        sky_portal_write_block(system.GetSkylanderPortal(), sky_num, block, &buf[3],
+                               interrupt_response.bytes);
         skylander_queries_push_back_growing(&m_queries, &interrupt_response);
         control_response = {{buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8],
                              buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15], buf[16],
@@ -493,7 +505,7 @@ int SkylanderUSB::HandleTransfer(IntrMessage* cmd)
   // If there is no relevant data to respond with, respond with the currentstatus of the Portal
   else
   {
-    interrupt_response = system.GetSkylanderPortal().GetStatus();
+    sky_portal_get_status(system.GetSkylanderPortal(), interrupt_response.bytes);
     expected_time_us = 2000;
   }
   expected_count = 32;
@@ -514,48 +526,6 @@ void SkylanderUSB::ScheduleTransfer(TransferCommand* command, const u8* data, s3
 {
   command->FillBuffer(data, expected_count);
   command->ScheduleTransferCompletion(expected_count, expected_time_us);
-}
-
-// Active, and no figure is ever on it: every slot reports removed
-SkylanderQuery SkylanderPortal::GetStatus()
-{
-  SkylanderQuery interrupt_response = {{0x53, 0x00, 0x00, 0x00, 0x00, m_interrupt_counter++,
-                                        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                        0x00, 0x00}};
-  return interrupt_response;
-}
-
-void SkylanderPortal::QueryBlock(u8 sky_num, u8 block, u8* reply_buf)
-{
-  if (!IsSkylanderNumberValid(sky_num) || !IsBlockNumberValid(block))
-    return;
-
-  reply_buf[0] = 'Q';
-  reply_buf[1] = 0x01;
-  reply_buf[2] = block;
-}
-
-void SkylanderPortal::WriteBlock(u8 sky_num, u8 block, u8* reply_buf)
-{
-  if (!IsSkylanderNumberValid(sky_num) || !IsBlockNumberValid(block))
-    return;
-
-  reply_buf[0] = 'W';
-  reply_buf[1] = 0x01;
-  reply_buf[2] = block;
-}
-
-bool SkylanderPortal::IsSkylanderNumberValid(u8 sky_num)
-{
-  return sky_num < MAX_SKYLANDERS;
-}
-
-bool SkylanderPortal::IsBlockNumberValid(u8 block)
-{
-  return block < 64;
 }
 
 }  // namespace IOS::HLE::USB
