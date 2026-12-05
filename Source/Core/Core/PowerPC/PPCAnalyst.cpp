@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "Core/PowerPC/PPCAnalyst.h"
+#include "Common/SymbolDB.h"
 
 #include <cstdio>
 
@@ -68,13 +69,13 @@ static u32 EvaluateBranchTarget(UGeckoInstruction instr, u32 pc)
 // Also collect which internal branch goes the farthest.
 // If any one goes farther than the blr or rfi, assume that there is more than
 // one blr or rfi, and keep scanning.
-bool AnalyzeFunction(u32 startAddr, Common::Symbol& func, u32 max_size)
+bool AnalyzeFunction(u32 startAddr, symbol_t& func, u32 max_size)
 {
   if (!func.name || !*func.name)
   {
     char name[16];
     snprintf(name, sizeof(name), "zz_%08x_", startAddr);
-    func.Rename(name);
+    symbol_rename(&func, name);
   }
   if (func.analyzed)
     return true;  // No error, just already did it.

@@ -27,9 +27,9 @@ static bool IsStackBottom(u32 addr)
 }
 
 // The name of the symbol holding addr, or " --- "
-static const char* GetDescription(const PPCSymbolDB& ppc_symbol_db, u32 addr)
+static const char* GetDescription(const symbol_db_t& ppc_symbol_db, u32 addr)
 {
-  const Common::Symbol* const symbol = ppc_symbol_db.GetSymbolFromAddr(addr);
+  const symbol_t* const symbol = ppc_symbols_from_addr(&ppc_symbol_db, addr);
   return symbol && symbol->name ? symbol->name : " --- ";
 }
 

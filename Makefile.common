@@ -386,6 +386,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Common/PathList.c \
 	$(CORE_DIR)/Source/Core/Common/RFile.c \
 	$(CORE_DIR)/Source/Core/Common/DFile.c \
+	$(CORE_DIR)/Source/Core/Common/SymbolDB.c \
 	$(CORE_DIR)/Source/Core/Common/Hash.c \
 	$(CORE_DIR)/Source/Core/Common/IniData.c \
 	$(CORE_DIR)/Source/Core/Common/HttpService.c \
@@ -438,7 +439,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Common/SettingsHandler.c \
 	$(CORE_DIR)/Source/Core/Common/SocketContext.cpp \
 	$(CORE_DIR)/Source/Core/Common/StringUtil.cpp \
-	$(CORE_DIR)/Source/Core/Common/SymbolDB.cpp \
 	$(CORE_DIR)/Source/Core/Common/Thread.cpp \
 	$(CORE_DIR)/Source/Core/Common/Timer.cpp \
 	$(CORE_DIR)/Source/Core/Common/TimeUtil.cpp \

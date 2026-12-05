@@ -33,7 +33,7 @@ namespace PowerPC
 {
 struct PowerPCState;
 }  // namespace PowerPC
-class PPCSymbolDB;
+typedef struct symbol_db symbol_db_t;
 
 // Use these to control the instruction selection
 // #define INSTRUCTION_START FallBackToInterpreter(inst); return;
@@ -222,7 +222,7 @@ public:
   Core::System& m_system;
   PowerPC::PowerPCState& m_ppc_state;
   mmu_t& m_mmu;
-  PPCSymbolDB& m_ppc_symbol_db;
+  symbol_db_t& m_ppc_symbol_db;
 };
 
 void JitTrampoline(JitBase& jit, u32 em_address);

@@ -592,9 +592,9 @@ void JitBaseBlockCache::FinalizeBlock(JitBlock& block, bool block_link,
     LinkBlock(block);
   }
 
-  const Common::Symbol* symbol = nullptr;
+  const symbol_t* symbol = nullptr;
   if (Common::JitRegister::IsEnabled() &&
-      (symbol = m_jit.m_ppc_symbol_db.GetSymbolFromAddr(block.effectiveAddress)) != nullptr)
+      (symbol = ppc_symbols_from_addr(&m_jit.m_ppc_symbol_db, block.effectiveAddress)) != nullptr)
   {
     Common::JitRegister::Register(block.normalEntry, block.near_end, "JIT_PPC_%.*s_%08x",
                                   static_cast<int>(symbol->function_name_length),

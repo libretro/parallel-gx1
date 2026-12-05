@@ -16,7 +16,7 @@ namespace PowerPC
 {
 struct PowerPCState;
 }  // namespace PowerPC
-class PPCSymbolDB;
+typedef struct symbol_db symbol_db_t;
 
 /* The PowerPC interpreter: a CPU core that runs one instruction at a time. */
 typedef struct interpreter
@@ -25,14 +25,14 @@ typedef struct interpreter
   Core::System* system;
   PowerPC::PowerPCState* ppc_state;
   mmu_t* mmu;
-  PPCSymbolDB* ppc_symbol_db;
+  symbol_db_t* ppc_symbol_db;
   UGeckoInstruction prev_inst;
   u32 last_pc;
   bool end_block;
 } interpreter_t;
 
 void interp_construct(interpreter_t* interpreter, Core::System* system,
-                      PowerPC::PowerPCState* ppc_state, mmu_t* mmu, PPCSymbolDB* ppc_symbol_db);
+                      PowerPC::PowerPCState* ppc_state, mmu_t* mmu, symbol_db_t* ppc_symbol_db);
 
 void interp_init(interpreter_t* interpreter);
 void interp_shutdown(interpreter_t* interpreter);

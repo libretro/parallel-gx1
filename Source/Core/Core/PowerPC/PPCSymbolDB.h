@@ -6,21 +6,16 @@
 #include "Common/CommonTypes.h"
 #include "Common/SymbolDB.h"
 
-class PPCSymbolDB final : public Common::SymbolDB
-{
-public:
-  PPCSymbolDB();
-  ~PPCSymbolDB();
+/* The CPU's symbols, a symbol_db_t: what boot, the map files and the ELF symbols add */
 
-  void AddKnownSymbol(u32 startAddr, u32 size, const char* name,
-                      Common::Symbol::Type type = Common::Symbol::Type::Function);
+/* A function is analyzed for its size where it is new */
+void ppc_symbols_add_known(symbol_db_t* db, u32 start_addr, u32 size, const char* name,
+                           enum symbol_type type);
 
-  const Common::Symbol* GetSymbolFromAddr(u32 addr) const;
+/* The symbol starting at addr, or else the one addr lies in, or NULL */
+const symbol_t* ppc_symbols_from_addr(const symbol_db_t* db, u32 addr);
 
-  bool LoadMapOnBoot();
-  bool LoadMap(const char* filename, bool bad = false);
-
-private:
-  static void AddKnownSymbol(u32 startAddr, u32 size, const char* name, Common::Symbol::Type type,
-                             Common::SymbolList* functions);
-};
+/* The active title's map file, where there is one; whether the symbols changed */
+bool ppc_symbols_load_map_on_boot(symbol_db_t* db);
+/* The symbols of a map file; with bad, every one taken as outside RAM */
+bool ppc_symbols_load_map(symbol_db_t* db, const char* filename, bool bad);

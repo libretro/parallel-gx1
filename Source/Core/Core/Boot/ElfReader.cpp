@@ -237,7 +237,7 @@ SectionID ElfReader::GetSectionByName(const char* name, int firstSection) const
   return -1;
 }
 
-bool ElfReader::LoadSymbols(PPCSymbolDB& ppc_symbol_db) const
+bool ElfReader::LoadSymbols(symbol_db_t& ppc_symbol_db) const
 {
   if (!m_is_valid)
     return false;
@@ -291,19 +291,19 @@ bool ElfReader::LoadSymbols(PPCSymbolDB& ppc_symbol_db) const
       if (bRelocate)
         value += sectionAddrs[sectionIndex];
 
-      auto symtype = Common::Symbol::Type::Data;
+      auto symtype = SYMBOL_DATA;
       switch (type)
       {
       case STT_OBJECT:
-        symtype = Common::Symbol::Type::Data;
+        symtype = SYMBOL_DATA;
         break;
       case STT_FUNC:
-        symtype = Common::Symbol::Type::Function;
+        symtype = SYMBOL_FUNCTION;
         break;
       default:
         continue;
       }
-      ppc_symbol_db.AddKnownSymbol(value, size, name, symtype);
+      ppc_symbols_add_known(&ppc_symbol_db, value, size, name, symtype);
       hasSymbols = true;
     }
   }

@@ -191,8 +191,8 @@ void PatchFunctions(Core::System& system)
 
     const size_t name_length = std::strlen(os_patches[i].name);
     u32 index = 0;
-    while (const Common::Symbol* const symbol =
-               ppc_symbol_db.FindFunctionName(os_patches[i].name, name_length, index, &index))
+    while (const symbol_t* const symbol = symbol_db_find_function_name(
+               &ppc_symbol_db, os_patches[i].name, name_length, index, &index))
     {
       for (u32 addr = symbol->address; addr < symbol->address + symbol->size; addr += 4)
       {
@@ -246,14 +246,14 @@ u32 GetHookByAddress(u32 address)
   return (slot < s_hooked_count && s_hooked[slot].address == address) ? s_hooked[slot].index : 0;
 }
 
-u32 GetHookByFunctionAddress(PPCSymbolDB& ppc_symbol_db, u32 address)
+u32 GetHookByFunctionAddress(symbol_db_t& ppc_symbol_db, u32 address)
 {
   const u32 index = GetHookByAddress(address);
   // Fixed hooks use a fixed address and don't patch the whole function
   if (index == 0 || os_patches[index].flags == HookFlag::Fixed)
     return index;
 
-  const Common::Symbol* const symbol = ppc_symbol_db.GetSymbolFromAddr(address);
+  const symbol_t* const symbol = ppc_symbols_from_addr(&ppc_symbol_db, address);
   return (symbol && symbol->address == address) ? index : 0;
 }
 
@@ -267,7 +267,7 @@ HookFlag GetHookFlagsByIndex(u32 index)
   return os_patches[index].flags;
 }
 
-TryReplaceFunctionResult TryReplaceFunction(PPCSymbolDB& ppc_symbol_db, u32 address,
+TryReplaceFunctionResult TryReplaceFunction(symbol_db_t& ppc_symbol_db, u32 address,
                                             PowerPC::CoreMode mode)
 {
   const u32 hook_index = GetHookByFunctionAddress(ppc_symbol_db, address);
@@ -324,8 +324,8 @@ u32 UnPatch(Core::System& system, std::string_view patch_name)
   }
 
   u32 index;
-  if (const Common::Symbol* const symbol =
-          power_pc->symbol_db.FindFunctionName(patch_name.data(), patch_name.size(), 0, &index))
+  if (const symbol_t* const symbol = symbol_db_find_function_name(
+          &power_pc->symbol_db, patch_name.data(), patch_name.size(), 0, &index))
   {
     for (u32 addr = symbol->address; addr < symbol->address + symbol->size; addr += 4)
     {

@@ -239,7 +239,7 @@ struct System::Impl
   {
     interpreter_t interpreter;
     OwnedInterpreter(System& system, PowerPC::PowerPCState* ppc_state, mmu_t* mmu,
-                     PPCSymbolDB* ppc_symbol_db)
+                     symbol_db_t* ppc_symbol_db)
     {
       interp_construct(&interpreter, &system, ppc_state, mmu, ppc_symbol_db);
     }
@@ -421,7 +421,7 @@ PowerPC::PowerPCState& System::GetPPCState() const
   return m_impl->m_power_pc.ppc.ppc_state;
 }
 
-PPCSymbolDB& System::GetPPCSymbolDB() const
+symbol_db_t& System::GetPPCSymbolDB() const
 {
   return m_impl->m_power_pc.ppc.symbol_db;
 }

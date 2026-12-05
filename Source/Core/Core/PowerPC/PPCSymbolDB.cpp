@@ -19,21 +19,11 @@
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/System.h"
 
-PPCSymbolDB::PPCSymbolDB() = default;
-
-PPCSymbolDB::~PPCSymbolDB() = default;
-
-void PPCSymbolDB::AddKnownSymbol(u32 startAddr, u32 size, const char* name,
-                                 Common::Symbol::Type type)
-{
-  AddKnownSymbol(startAddr, size, name, type, &m_functions);
-}
-
-void PPCSymbolDB::AddKnownSymbol(u32 startAddr, u32 size, const char* name,
-                                 Common::Symbol::Type type, Common::SymbolList* functions)
+static void AddKnownSymbol(u32 startAddr, u32 size, const char* name, enum symbol_type type,
+                           symbol_list_t* functions)
 {
   bool inserted;
-  Common::Symbol* const symbol = functions->FindOrInsert(startAddr, name, &inserted);
+  symbol_t* const symbol = symbol_list_find_or_insert(functions, startAddr, name, &inserted);
   if (!symbol)
     return;
   symbol->type = type;
@@ -41,7 +31,7 @@ void PPCSymbolDB::AddKnownSymbol(u32 startAddr, u32 size, const char* name,
   if (!inserted)
   {
     // already got it, let's just update name & size to be sure.
-    symbol->Rename(name);
+    symbol_rename(symbol, name);
     symbol->size = size;
   }
   else
@@ -49,7 +39,7 @@ void PPCSymbolDB::AddKnownSymbol(u32 startAddr, u32 size, const char* name,
     // new symbol. run analyze.
     symbol->address = startAddr;
 
-    if (symbol->type == Common::Symbol::Type::Function)
+    if (symbol->type == SYMBOL_FUNCTION)
     {
       PPCAnalyst::AnalyzeFunction(startAddr, *symbol, size);
       // Do not truncate symbol when a size is expected
@@ -67,18 +57,24 @@ void PPCSymbolDB::AddKnownSymbol(u32 startAddr, u32 size, const char* name,
   }
 }
 
-const Common::Symbol* PPCSymbolDB::GetSymbolFromAddr(u32 addr) const
+void ppc_symbols_add_known(symbol_db_t* db, u32 start_addr, u32 size, const char* name,
+                           enum symbol_type type)
 {
-  const u32 index = m_functions.LowerBound(addr);
+  AddKnownSymbol(start_addr, size, name, type, &db->functions);
+}
+
+const symbol_t* ppc_symbols_from_addr(const symbol_db_t* db, u32 addr)
+{
+  const u32 index = symbol_list_lower_bound(&db->functions, addr);
 
   // If the address is exactly the start address of a symbol, we're done.
-  if (index < m_functions.count && m_functions.symbols[index].address == addr)
-    return &m_functions.symbols[index];
+  if (index < db->functions.count && db->functions.symbols[index].address == addr)
+    return &db->functions.symbols[index];
 
   // Otherwise, check whether the address is within the bounds of a symbol.
   if (index > 0)
   {
-    const Common::Symbol& symbol = m_functions.symbols[index - 1];
+    const symbol_t& symbol = db->functions.symbols[index - 1];
     if (addr >= symbol.address && addr < symbol.address + symbol.size)
       return &symbol;
   }
@@ -86,8 +82,8 @@ const Common::Symbol* PPCSymbolDB::GetSymbolFromAddr(u32 addr) const
   return nullptr;
 }
 
-// Returns true if m_functions was changed.
-bool PPCSymbolDB::LoadMapOnBoot()
+// Returns true if the symbols changed.
+bool ppc_symbols_load_map_on_boot(symbol_db_t* db)
 {
   // the map file for the active title
   const std::string& maps_directory = File::GetUserPath(D_MAPS_IDX);
@@ -95,17 +91,17 @@ bool PPCSymbolDB::LoadMapOnBoot()
   const size_t path_size = maps_directory.size() + game_id.size() + sizeof(".map");
   char* const existing_map_file = static_cast<char*>(std::malloc(path_size));
   if (!existing_map_file)
-    return Clear();
+    return symbol_db_clear(db);
   snprintf(existing_map_file, path_size, "%s%s.map", maps_directory.c_str(), game_id.c_str());
 
   bool changed;
   if (!File::Exists(existing_map_file))
-    changed = Clear();
+    changed = symbol_db_clear(db);
   // If the map is already loaded (such as restarting the same game), skip reloading.
-  else if (!IsEmpty() && m_map_name && !std::strcmp(existing_map_file, m_map_name))
+  else if (!symbol_db_is_empty(db) && db->map_name && !std::strcmp(existing_map_file, db->map_name))
     changed = false;
-  else if (!LoadMap(existing_map_file))
-    changed = Clear();
+  else if (!ppc_symbols_load_map(db, existing_map_file, false))
+    changed = symbol_db_clear(db);
   else
     changed = true;
 
@@ -210,13 +206,13 @@ static void ParseAlignment(char* name_buf, u32* alignment_buf)
 // This one can load both leftover map files on game discs (like Zelda) and
 // CodeWarrior-style map files.
 // bad=true means carefully load map files that might not be from exactly the right version
-bool PPCSymbolDB::LoadMap(const char* filename, bool bad)
+bool ppc_symbols_load_map(symbol_db_t* db, const char* filename, bool bad)
 {
   File::LineReader f(filename);
   if (!f.IsOpen())
     return false;
 
-  Common::SymbolList new_functions;
+  symbol_list_t new_functions = {};
 
   // Two columns are used by Super Smash Bros. Brawl Korean map file
   // Three columns are commonly used
@@ -394,11 +390,11 @@ bool PPCSymbolDB::LoadMap(const char* filename, bool bad)
 
       bool good;
       // Notes will be treated the same as Data.
-      const Common::Symbol::Type type = !strcmp(section_name, ".text") || !strcmp(section_name, ".init") ?
-                                            Common::Symbol::Type::Function :
-                                            Common::Symbol::Type::Data;
+      const enum symbol_type type =
+          !strcmp(section_name, ".text") || !strcmp(section_name, ".init") ? SYMBOL_FUNCTION :
+                                                                             SYMBOL_DATA;
 
-      if (type == Common::Symbol::Type::Function)
+      if (type == SYMBOL_FUNCTION)
       {
         // Can't compute the checksum if not in RAM
         good = !bad && mmu_host_is_instruction_ram_address(vaddress) &&
@@ -439,14 +435,14 @@ bool PPCSymbolDB::LoadMap(const char* filename, bool bad)
     }
   }
 
-  m_functions.Free();
-  m_functions = new_functions;
+  symbol_list_free(&db->functions);
+  db->functions = new_functions;
   const size_t filename_size = std::strlen(filename) + 1;
   char* const map_name = static_cast<char*>(std::malloc(filename_size));
   if (map_name)
     std::memcpy(map_name, filename, filename_size);
-  std::free(m_map_name);
-  m_map_name = map_name;
+  std::free(db->map_name);
+  db->map_name = map_name;
 
   NOTICE_LOG(SYMBOLS, "%d symbols loaded, %d symbols ignored.", good_count, bad_count);
   return true;

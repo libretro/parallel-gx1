@@ -674,7 +674,7 @@ bool CBoot::BootUp(Core::System& system, BootParameters* boot)
       ppc_state.pc = executable.reader->GetEntryPoint();
 
       auto& ppc_symbol_db = system.GetPPCSymbolDB();
-      ppc_symbol_db.Clear();
+      symbol_db_clear(&ppc_symbol_db);
 
       if (executable.reader->LoadSymbols(ppc_symbol_db))
         HLE::PatchFunctions(system);
@@ -805,7 +805,7 @@ bool BootExecutableReader::LoadIntoMemory(Core::System& system, bool only_in_mem
 }
 
 // A DOL carries no symbols
-bool BootExecutableReader::LoadSymbols(PPCSymbolDB& ppc_symbol_db) const
+bool BootExecutableReader::LoadSymbols(symbol_db_t& ppc_symbol_db) const
 {
   if (executable_kind == BootExecutableKind::Elf)
     return static_cast<const ElfReader*>(this)->LoadSymbols(ppc_symbol_db);

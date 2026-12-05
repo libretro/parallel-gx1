@@ -63,7 +63,7 @@ static void interp_update_pc(interpreter_t* interpreter)
 }
 
 void interp_construct(interpreter_t* interpreter, Core::System* system,
-                      PowerPC::PowerPCState* ppc_state, mmu_t* mmu, PPCSymbolDB* ppc_symbol_db)
+                      PowerPC::PowerPCState* ppc_state, mmu_t* mmu, symbol_db_t* ppc_symbol_db)
 {
   interpreter->base.kind = CPU_CORE_INTERPRETER;
   interpreter->system = system;

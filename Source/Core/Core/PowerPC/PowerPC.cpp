@@ -186,12 +186,14 @@ void ppc_construct(power_pc_t* ppc, Core::System* system)
   ppc->system = system;
   ppc_icache_construct(&ppc->ppc_state.iCache);
   ppc_cache_construct(&ppc->ppc_state.dCache);
+  symbol_db_init(&ppc->symbol_db);
 }
 
 void ppc_destroy(power_pc_t* ppc)
 {
   ppc_icache_destroy(&ppc->ppc_state.iCache);
   ppc_cache_destroy(&ppc->ppc_state.dCache);
+  symbol_db_deinit(&ppc->symbol_db);
 }
 
 void ppc_do_state(power_pc_t* ppc, PointerWrap& p)

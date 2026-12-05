@@ -279,7 +279,7 @@ void SConfig::OnTitleDirectlyBooted()
 
   auto& ppc_symbol_db = system.GetPPCSymbolDB();
 
-  ppc_symbol_db.LoadMapOnBoot();
+  ppc_symbols_load_map_on_boot(&ppc_symbol_db);
   HLE::Reload(system);
 
   PatchEngine::Reload(system);

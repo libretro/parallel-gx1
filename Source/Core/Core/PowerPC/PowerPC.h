@@ -284,7 +284,7 @@ typedef struct power_pc
   bool cpu_core_base_is_injected;
   PowerPC::CoreMode mode;
 
-  PPCSymbolDB symbol_db;
+  symbol_db_t symbol_db;
 
   CPUThreadConfigCallback::ConfigChangedCallbackID registered_config_callback_id;
 
@@ -294,7 +294,7 @@ typedef struct power_pc
 } power_pc_t;
 
 void ppc_construct(power_pc_t* ppc, Core::System* system);
-/* the caches' tables freed */
+/* the caches' tables and the symbols freed */
 void ppc_destroy(power_pc_t* ppc);
 
 void ppc_init(power_pc_t* ppc, PowerPC::CPUCore cpu_core);

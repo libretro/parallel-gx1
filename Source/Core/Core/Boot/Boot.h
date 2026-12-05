@@ -18,7 +18,7 @@
 #include "DiscIO/VolumeDisc.h"
 #include "DiscIO/VolumeWad.h"
 
-class PPCSymbolDB;
+typedef struct symbol_db symbol_db_t;
 
 namespace Core
 {
@@ -174,7 +174,7 @@ public:
   bool IsValid() const;
   bool IsWii() const;
   bool LoadIntoMemory(Core::System& system, bool only_in_mem1 = false) const;
-  bool LoadSymbols(PPCSymbolDB& ppc_symbol_db) const;
+  bool LoadSymbols(symbol_db_t& ppc_symbol_db) const;
 
   const BootExecutableKind executable_kind;
 

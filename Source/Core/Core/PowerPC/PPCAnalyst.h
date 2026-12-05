@@ -11,12 +11,8 @@
 #include "Common/SmallRangeSet.h"
 #include "Core/PowerPC/PPCTables.h"
 
-class PPCSymbolDB;
-
-namespace Common
-{
-struct Symbol;
-}
+typedef struct symbol_db symbol_db_t;
+typedef struct symbol symbol_t;
 
 namespace PPCAnalyst
 {
@@ -208,6 +204,6 @@ private:
   bool m_enable_div_by_zero_exceptions = false;
 };
 
-bool AnalyzeFunction(u32 startAddr, Common::Symbol& func, u32 max_size = 0);
+bool AnalyzeFunction(u32 startAddr, symbol_t& func, u32 max_size = 0);
 
 }  // namespace PPCAnalyst

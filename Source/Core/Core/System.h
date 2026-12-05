@@ -45,7 +45,7 @@ namespace PowerPC
 struct PowerPCState;
 }  // namespace PowerPC
 typedef struct power_pc power_pc_t;
-class PPCSymbolDB;
+typedef struct symbol_db symbol_db_t;
 typedef struct processor_interface processor_interface_t;
 typedef struct serial_interface serial_interface_t;
 typedef struct system_timers system_timers_t;
@@ -119,7 +119,7 @@ public:
   pixel_shader_manager_t& GetPixelShaderManager() const;
   power_pc_t* GetPowerPC() const;
   PowerPC::PowerPCState& GetPPCState() const;
-  PPCSymbolDB& GetPPCSymbolDB() const;
+  symbol_db_t& GetPPCSymbolDB() const;
   processor_interface_t& GetProcessorInterface() const;
   serial_interface_t& GetSerialInterface() const;
   sram_t& GetSRAM() const;
