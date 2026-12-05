@@ -6,65 +6,14 @@
 #include <queues/retro_deque.h>
 #include "Common/CommonTypes.h"
 #include "Core/IOS/USB/Common.h"
-#include "Core/IOS/USB/Emulated/Skylanders/SkylanderFigure.h"
 
 // The maximum possible characters the portal can handle.
 // The status array is 32 bits and every character takes 2 bits.
 // 32/2 = 16
 constexpr u8 MAX_SKYLANDERS = 16;
-constexpr u8 NUM_SKYLANDER_GAMES = 5;
-constexpr u8 NUM_SKYLANDER_TYPES = 10;
-constexpr u8 NUM_SKYLANDER_ELEMENTS = 11;
 
 namespace IOS::HLE::USB
 {
-enum class Game
-{
-  SpyrosAdv,
-  Giants,
-  SwapForce,
-  TrapTeam,
-  Superchargers
-};
-enum class Type : u8
-{
-  Skylander = 1,
-  Giant,
-  Swapper,
-  TrapMaster,
-  Mini,
-  Item,
-  Trophy,
-  Vehicle,
-  Trap,
-  Unknown
-};
-Type NormalizeSkylanderType(Type type);
-enum class Element
-{
-  Magic = 1,
-  Fire,
-  Air,
-  Life,
-  Undead,
-  Earth,
-  Water,
-  Tech,
-  Dark,
-  Light,
-  Other
-};
-
-struct SkyData
-{
-  const char* name = "";
-  Game game = Game::SpyrosAdv;
-  Element element = Element::Other;
-  Type type = Type::Unknown;
-};
-
-// The known figure with this ID and variant, or nullptr
-const SkyData* FindSkylander(u16 figure_id, u16 variant_id);
 // A response the portal owes the next interrupt transfer
 struct SkylanderQuery
 {
@@ -111,59 +60,22 @@ private:
   skylander_queries_t m_queries;
 };
 
-struct Skylander final
-{
-  SkylanderFigure* figure = nullptr;  // owned by the portal
-  u8 status = 0;
-  // The statuses still to report, oldest first; Activate queues two at most
-  u8 queued_status[2] = {};
-  u8 queued_status_count = 0;
-  u32 last_id = 0;
-
-  enum : u8
-  {
-    REMOVED = 0,
-    READY = 1,
-    REMOVING = 2,
-    ADDED = 3
-  };
-};
-
-struct SkylanderLEDColor final
-{
-  u8 red = 0;
-  u8 green = 0;
-  u8 blue = 0;
-};
-
 class SkylanderPortal final
 {
 public:
   SkylanderPortal() = default;
   SkylanderPortal(const SkylanderPortal&) = delete;
   SkylanderPortal& operator=(const SkylanderPortal&) = delete;
-  ~SkylanderPortal();
-
-  void Activate();
-  void Deactivate();
-  bool IsActivated();
-  void SetLEDs(u8 side, u8 r, u8 g, u8 b);
 
   SkylanderQuery GetStatus();
   void QueryBlock(u8 sky_num, u8 block, u8* reply_buf);
-  void WriteBlock(u8 sky_num, u8 block, const u8* to_write_buf, u8* reply_buf);
+  void WriteBlock(u8 sky_num, u8 block, u8* reply_buf);
 
 private:
   static bool IsSkylanderNumberValid(u8 sky_num);
   static bool IsBlockNumberValid(u8 block);
 
-  bool m_activated = true;
   u8 m_interrupt_counter = 0;
-  SkylanderLEDColor m_color_right = {};
-  SkylanderLEDColor m_color_left = {};
-  SkylanderLEDColor m_color_trap = {};
-
-  Skylander skylanders[MAX_SKYLANDERS];
 };
 
 }  // namespace IOS::HLE::USB

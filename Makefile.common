@@ -827,8 +827,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Core/IOS/USB/Emulated/Infinity.cpp \
 	$(CORE_DIR)/Source/Core/Core/IOS/USB/Emulated/Microphone.cpp \
 	$(CORE_DIR)/Source/Core/Core/IOS/USB/Emulated/Skylanders/Skylander.cpp \
-	$(CORE_DIR)/Source/Core/Core/IOS/USB/Emulated/Skylanders/SkylanderCrypto.cpp \
-	$(CORE_DIR)/Source/Core/Core/IOS/USB/Emulated/Skylanders/SkylanderFigure.cpp \
 	$(CORE_DIR)/Source/Core/Core/IOS/USB/Emulated/WiiSpeak.cpp \
 	$(CORE_DIR)/Source/Core/Core/IOS/USB/Emulated/LogitechMic.cpp \
 	$(CORE_DIR)/Source/Core/Core/IOS/USB/Host.cpp \

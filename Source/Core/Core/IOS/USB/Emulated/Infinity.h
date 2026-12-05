@@ -3,32 +3,12 @@
 
 #pragma once
 
-#include <vector>
-
 #include <queues/retro_deque.h>
 #include "Common/CommonTypes.h"
-#include "Common/RFile.h"
 #include "Core/IOS/USB/Common.h"
 
 namespace IOS::HLE::USB
 {
-constexpr u8 INFINITY_NUM_BLOCKS = 0x14;
-constexpr u8 INFINITY_BLOCK_SIZE = 0x10;
-
-struct InfinityFigure final
-{
-  InfinityFigure() = default;
-  InfinityFigure(const InfinityFigure&) = delete;
-  InfinityFigure& operator=(const InfinityFigure&) = delete;
-  ~InfinityFigure() { rfile_close(inf_file); }
-  void Save();
-
-  RFILE* inf_file = nullptr;
-  u8 data[INFINITY_NUM_BLOCKS * INFINITY_BLOCK_SIZE]{};
-  bool present = false;
-  u8 order_added = 255;
-};
-
 // A response owed to the next interrupt transfer, and the transfers waiting for one
 struct InfinityQuery
 {
@@ -73,58 +53,17 @@ private:
   infinity_waiting_t m_response_list;
 };
 
-enum class FigureUIPosition : u8
-{
-  HexagonDiscOne = 0,
-  HexagonDiscTwo = 1,
-  HexagonDiscThree = 2,
-  PlayerOne = 3,
-  P1AbilityOne = 4,
-  P1AbilityTwo = 5,
-  PlayerTwo = 6,
-  P2AbilityOne = 7,
-  P2AbilityTwo = 8
-};
-
-enum class FigureBasePosition : u8
-{
-  Unknown = 0,
-  HexagonSlot = 1,
-  PlayerOneSlot = 2,
-  PlayerTwoSlot = 3
-};
-
 class InfinityBase final
 {
 public:
-  InfinityBase();
-  ~InfinityBase();
-  InfinityBase(const InfinityBase&) = delete;
-  InfinityBase& operator=(const InfinityBase&) = delete;
-
-  bool HasFigureBeenAddedRemoved() const;
-  void PopAddedRemovedResponse(u8* reply_buf);
   void GetBlankResponse(u8 sequence, u8* reply_buf);
-  void GetPresentFigures(u8 sequence, u8* reply_buf);
-  void GetFigureIdentifier(u8 fig_num, u8 sequence, u8* reply_buf);
-  void QueryBlock(u8 fig_num, u8 block, u8* reply_buf, u8 sequence);
-  void WriteBlock(u8 fig_num, u8 block, const u8* to_write_buf, u8* reply_buf, u8 sequence);
+  void GetFigureIdentifier(u8 sequence, u8* reply_buf);
+  void QueryBlock(u8* reply_buf, u8 sequence);
+  void WriteBlock(u8* reply_buf, u8 sequence);
   void DescrambleAndSeed(u8* buf, u8 sequence, u8* reply_buf);
   void GetNextAndScramble(u8 sequence, u8* reply_buf);
-  // Returns Infinity Figure name based on data from in_file param
-  // buf: INFINITY_NUM_BLOCKS * INFINITY_BLOCK_SIZE bytes
-  // takes in_file, closed with the figure
-  std::string LoadFigure(const u8* buf, RFILE* in_file, FigureUIPosition position);
-  std::string FindFigure(u32 character) const;
-
-protected:
-  InfinityFigure m_figures[9];
 
 private:
-  InfinityFigure& GetFigureByOrder(u8 order_added);
-  // key: 16 bytes
-  void GenerateInfinityFigureKey(const std::vector<u8>& sha1_data, u8* key);
-  FigureBasePosition DeriveFigurePosition(FigureUIPosition position);
   void GenerateSeed(u32 seed);
   u32 GetNext();
   u64 Scramble(u32 num_to_scramble, u32 garbage);
@@ -137,8 +76,5 @@ private:
   u32 m_random_b;
   u32 m_random_c;
   u32 m_random_d;
-
-  u8 m_figure_order = 0;
-  infinity_queries_t m_figure_added_removed_response;
 };
 }  // namespace IOS::HLE::USB

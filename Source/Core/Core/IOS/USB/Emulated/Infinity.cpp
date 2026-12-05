@@ -4,139 +4,17 @@
 #include "Core/IOS/USB/Emulated/Infinity.h"
 
 #include <bit>
+#include <cstring>
 #include <retro_miscellaneous.h>
-#include <vector>
-
-#include <crypto/crypto.h>
-
-#include <lrc_hash.h>
 
 #include "Common/BitUtils.h"
 #include "Common/Logging/Log.h"
-#include "Common/Random.h"
-#include "Common/StringUtil.h"
 #include "Core/Core.h"
 #include "Core/HW/Memmap.h"
 #include "Core/System.h"
 
 namespace IOS::HLE::USB
 {
-// Information taken from https://disneyinfinity.fandom.com/wiki/Model_Numbers
-static const struct
-{
-  const char* name;
-  u32 number;
-} list_infinity_figures[] = {
-    {"The Incredibles - Mr. Incredible", 0x0F4241},
-    {"Monsters University - Sulley", 0x0F4242},
-    {"Pirates of the Caribbean - Jack Sparrow", 0x0F4243},
-    {"The Lone Ranger - The Lone Ranger", 0x0F4244},
-    {"The Lone Ranger - Tonto", 0x0F4245},
-    {"Cars - Lightning McQueen", 0x0F4246},
-    {"Cars - Holley Shiftwell", 0x0F4247},
-    {"Toy Story - Buzz Lightyear", 0x0F4248},
-    {"Toy Story - Jessie", 0x0F4249},
-    {"Monsters University - Mike Wazowski", 0x0F424A},
-    {"The Incredibles - Mrs. Incredible", 0x0F424B},
-    {"Pirates of the Caribbean - Barbossa", 0x0F424C},
-    {"Pirates of the Caribbean - Davy Jones", 0x0F424D},
-    {"Monsters University - Randy", 0x0F424E},
-    {"The Incredibles - Syndrome", 0x0F424F},
-    {"Toy Story - Woody", 0x0F4250},
-    {"Cars - Mater", 0x0F4251},
-    {"The Incredibles - Dash", 0x0F4252},
-    {"The Incredibles - Violet", 0x0F4253},
-    {"Cars - Francesco Bernoulli", 0x0F4254},
-    {"Fantasia - Sorcerer's Apprentice Mickey", 0x0F4255},
-    {"The Nightmare Before Christmas - Jack Skellington", 0x0F4256},
-    {"Tangled - Rapunzel", 0x0F4257},
-    {"Frozen - Anna", 0x0F4258},
-    {"Frozen - Elsa", 0x0F4259},
-    {"Phineas and Ferb - Phineas Flynn", 0x0F425A},
-    {"Phineas and Ferb - Agent P", 0x0F425B},
-    {"Wreck-It Ralph - Wreck-It Ralph", 0x0F425C},
-    {"Wreck-It Ralph - Vanellope von Schweetz", 0x0F425D},
-    {"The Incredibles - Mr. Incredible (Crystal)", 0x0F425E},
-    {"Pirates of the Caribbean - Jack Sparrow (Crystal)", 0x0F425F},
-    {"Monsters University - Sulley (Crystal)", 0x0F4260},
-    {"Cars - Lightning McQueen (Crystal)", 0x0F4261},
-    {"The Lone Ranger - The Lone Ranger (Crystal)", 0x0F4262},
-    {"Toy Story - Buzz Lightyear (Crystal)", 0x0F4263},
-    {"Phineas and Ferb - Agent P (Crystal)", 0x0F4264},
-    {"Fantasia - Sorcerer's Apprentice Mickey (Crystal)", 0x0F4265},
-    {"Toy Story - Buzz Lightyear (Glowing)", 0x0F4266},
-    {"The Incredibles - Pirates of the Caribbean - Monsters University Play Set", 0x1E8481},
-    {"The Lone Ranger Play Set", 0x1E8482},
-    {"Cars Play Set", 0x1E8483},
-    {"Toy Story in Space Play Set", 0x1E8484},
-    {"Bolt - Bolt's Super Strength - Ability", 0x2DC6C3},
-    {"Wreck-it Ralph - Ralph's Power of Destruction - Ability", 0x2DC6C4},
-    {"Fantasia - Chernabog's Power - Ability", 0x2DC6C5},
-    {"Cars - C.H.R.O.M.E. Damage Increaser - Ability", 0x2DC6C6},
-    {"Phineas and Ferb - Dr. Doofenshmirtz's Damage-Inator! - Ability", 0x2DC6C7},
-    {"Frankenweenie - Electro-Charge - Ability", 0x2DC6C8},
-    {"Wreck-It Ralph - Fix-It Felix's Repair Power - Ability", 0x2DC6C9},
-    {"Tangled - Rapunzel's Healing - Ability", 0x2DC6CA},
-    {"Cars - C.H.R.O.M.E. Armor Shield - Ability", 0x2DC6CB},
-    {"Toy Story - Star Command Shield - Ability", 0x2DC6CC},
-    {"The Incredibles - Violet's Force Field - Ability", 0x2DC6CD},
-    {"Pirates of the Caribbean - Pieces of Eight - Ability", 0x2DC6CE},
-    {"DuckTales - Scrooge McDuck's Lucky Dime - Ability", 0x2DC6CF},
-    {"TRON - User Control Disc - Ability", 0x2DC6D0},
-    {"Fantasia - Mickey's Sorcerer Hat - Ability", 0x2DC6D1},
-    {"Toy Story - Emperor Zurg's Wrath - Ability", 0x2DC6FE},
-    {"The Sword in the Stone - Merlin's Summon - Ability", 0x2DC6FF},
-    {"Mickey Mouse Universe - Mickey's Car - Toy (Vehicle)", 0x3D0912},
-    {"Cinderella - Cinderella's Coach - Toy (Vehicle)", 0x3D0913},
-    {"The Muppets - Electric Mayhem Bus - Toy (Vehicle)", 0x3D0914},
-    {"101 Dalmatians - Cruella De Vil's Car - Toy (Vehicle)", 0x3D0915},
-    {"Toy Story - Pizza Planet Delivery Truck - Toy (Vehicle)", 0x3D0916},
-    {"Monsters, Inc. - Mike's New Car - Toy (Vehicle)", 0x3D0917},
-    {"Disney Parks - Disney Parks Parking Lot Tram - Toy (Vehicle)", 0x3D0919},
-    {"Peter Pan, Disney Parks - Jolly Roger - Toy (Aircraft)", 0x3D091A},
-    {"Dumbo, Disney Parks - Dumbo the Flying Elephant - Toy (Aircraft)", 0x3D091B},
-    {"Bolt - Calico Helicopter - Toy (Aircraft)", 0x3D091C},
-    {"Tangled - Maximus - Toy (Mount)", 0x3D091D},
-    {"Brave - Angus - Toy (Mount)", 0x3D091E},
-    {"Aladdin - Abu the Elephant - Toy (Mount)", 0x3D091F},
-    {"The Adventures of Ichabod and Mr. Toad - Headless Horseman's Horse - Toy (Mount)", 0x3D0920},
-    {"Beauty and the Beast - Phillipe - Toy (Mount)", 0x3D0921},
-    {"Mulan - Khan - Toy (Mount)", 0x3D0922},
-    {"Tarzan - Tantor - Toy (Mount)", 0x3D0923},
-    {"Mulan - Dragon Firework Cannon - Toy (Weapon)", 0x3D0924},
-    {"Lilo & Stitch - Stitch's Blaster - Toy (Weapon)", 0x3D0925},
-    {"Toy Story, Disney Parks - Toy Story Mania Blaster - Toy (Weapon)", 0x3D0926},
-    {"Alice in Wonderland - Flamingo Croquet Mallet - Toy (Weapon)", 0x3D0927},
-    {"Up - Carl Fredricksen's Cane - Toy (Weapon)", 0x3D0928},
-    {"Lilo & Stitch - Hangin' Ten Stitch With Surfboard - Toy (Hoverboard)", 0x3D0929},
-    {"Condorman - Condorman Glider - Toy (Glider)", 0x3D092A},
-    {"WALL-E - WALL-E's Fire Extinguisher - Toy (Jetpack)", 0x3D092B},
-    {"TRON - On the Grid - Customization (Terrain)", 0x3D092C},
-    {"WALL-E - WALL-E's Collection - Customization (Terrain)", 0x3D092D},
-    {"Wreck-It Ralph - King Candy's Dessert Toppings - Customization (Terrain)", 0x3D092E},
-    {"Frankenweenie - Victor's Experiments - Customization (Terrain)", 0x3D0930},
-    {"The Nightmare Before Christmas - Jack's Scary Decorations - Customization (Terrain)",
-     0x3D0931},
-    {"Frozen - Frozen Flourish - Customization (Terrain)", 0x3D0933},
-    {"Tangled - Rapunzel's Kingdom - Customization (Terrain)", 0x3D0934},
-    {"TRON - TRON Interface - Customization (Skydome)", 0x3D0935},
-    {"WALL-E - Buy N Large Atmosphere - Customization (Skydome)", 0x3D0936},
-    {"Wreck-It Ralph - Sugar Rush Sky - Customization (Skydome)", 0x3D0937},
-    {"The Nightmare Before Christmas - Halloween Town Sky - Customization (Skydome)", 0x3D093A},
-    {"Frozen - Chill in the Air - Customization (Skydome)", 0x3D093C},
-    {"Tangled - Rapunzel's Birthday Sky - Customization (Skydome)", 0x3D093D},
-    {"Toy Story, Disney Parks - Astro Blasters Space Cruiser - Toy (Vehicle)", 0x3D0940},
-    {"Finding Nemo - Marlin's Reef - Customization (Terrain)", 0x3D0941},
-    {"Finding Nemo - Nemo's Seascape - Customization (Skydome)", 0x3D0942},
-    {"Alice in Wonderland - Alice's Wonderland - Customization (Terrain)", 0x3D0943},
-    {"Alice in Wonderland - Tulgey Wood - Customization (Skydome)", 0x3D0944},
-    {"Phineas and Ferb - Tri-State Area Terrain - Customization (Terrain)", 0x3D0945},
-    {"Phineas and Ferb - Danville Sky - Customization (Skydome)", 0x3D0946}};
-
-static constexpr u8 SHA1_CONSTANT[32] = {
-    0xAF, 0x62, 0xD2, 0xEC, 0x04, 0x91, 0x96, 0x8C, 0xC5, 0x2A, 0x1A, 0x71, 0x65, 0xF8, 0x65, 0xFE,
-    0x28, 0x63, 0x29, 0x20, 0x44, 0x69, 0x73, 0x6e, 0x65, 0x79, 0x20, 0x32, 0x30, 0x31, 0x33};
-
 static const ConfigDescriptor INFINITY_CONFIGS[] = {{0x9, 0x2, 0x29, 0x1, 0x1, 0x0, 0x80, 0xFA}};
 static const InterfaceDescriptor INFINITY_INTERFACES[] = {
     {0x9, 0x4, 0x0, 0x0, 0x2, 0x3, 0x0, 0x0, 0x0}};
@@ -282,14 +160,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
   // Respond with data requested from FF command
   else if (buf[0] == 0xAA || buf[0] == 0xAB)
   {
-    // If a new figure has been added or removed, get the updated figure response
-    if (infinity_base.HasFigureBeenAddedRemoved())
-    {
-      u8 added_removed[32];
-      infinity_base.PopAddedRemovedResponse(added_removed);
-      ScheduleTransfer(cmd, added_removed, 1000);
-    }
-    else if (infinity_queries_empty(&m_queries))
+    if (infinity_queries_empty(&m_queries))
     {
       IntrMessage* const waiting = cmd;
       infinity_waiting_push_back_growing(&m_response_list, &waiting);
@@ -368,8 +239,8 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // This is also added with the order the figure was added, so 22 would indicate player one,
       // which was added 3rd to the base.
       // <unknown> is (for me) always 09. If nothing is on the
-      // infinity base, no data is sent in the response.
-      infinity_base.GetPresentFigures(sequence, response_data);
+      // infinity base, no data is sent in the response, and nothing ever is.
+      infinity_base.GetBlankResponse(sequence, response_data);
       break;
     }
     case 0xA2:
@@ -380,7 +251,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // II is the order the figure was added (00 for first, 01 for second and 02 for third etc).
       // BB is the block number. 00 is block 1, 01 is block 4, 02 is block 8, and 03 is block 12).
       // UU is either 00 or 01 -- not exactly sure what it indicates.
-      infinity_base.QueryBlock(buf[4], buf[5], response_data, sequence);
+      infinity_base.QueryBlock(response_data, sequence);
       break;
     }
     case 0xA3:
@@ -392,7 +263,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // BB is the block number. 00 is block 1, 01 is block 4, 02 is block 8, and 03 is block 12).
       // UU is either 00 or 01 -- not exactly sure what it indicates.
       // <16 bytes> is the raw (encrypted) 16 bytes to be sent to the figure.
-      infinity_base.WriteBlock(buf[4], buf[5], &buf[7], response_data, sequence);
+      infinity_base.WriteBlock(response_data, sequence);
       break;
     }
     case 0xB4:
@@ -401,7 +272,7 @@ int InfinityUSB::SubmitTransfer(IntrMessage* cmd)
       // This gets the tag's unique ID for a figure on the infinity base.
       // The first byte is the order the figure was added (00 for first, 01 for second and 02 for
       // third etc). The infinity base will respond with 7 bytes (the tag ID).
-      infinity_base.GetFigureIdentifier(buf[4], sequence, response_data);
+      infinity_base.GetFigureIdentifier(sequence, response_data);
       break;
     }
     case 0xB5:
@@ -452,27 +323,6 @@ void InfinityUSB::ScheduleTransfer(TransferCommand* command, const u8* data, u64
   delete command;
 }
 
-InfinityBase::InfinityBase()
-{
-  infinity_queries_init(&m_figure_added_removed_response, 16);
-}
-
-InfinityBase::~InfinityBase()
-{
-  infinity_queries_free(&m_figure_added_removed_response);
-}
-
-bool InfinityBase::HasFigureBeenAddedRemoved() const
-{
-  return !infinity_queries_empty(&m_figure_added_removed_response);
-}
-
-void InfinityBase::PopAddedRemovedResponse(u8* reply_buf)
-{
-  std::memcpy(reply_buf, infinity_queries_front(&m_figure_added_removed_response)->bytes, 32);
-  infinity_queries_pop_front(&m_figure_added_removed_response);
-}
-
 u8 InfinityBase::GenerateChecksum(const u8* data, int num_of_bytes) const
 {
   int checksum = 0;
@@ -491,213 +341,33 @@ void InfinityBase::GetBlankResponse(u8 sequence, u8* reply_buf)
   reply_buf[3] = GenerateChecksum(reply_buf, 3);
 }
 
-void InfinityBase::GetPresentFigures(u8 sequence, u8* reply_buf)
+// No figure is ever on the base: a figure's tag ID and blocks are answered with zeroes, and its
+// writes go nowhere
+void InfinityBase::GetFigureIdentifier(u8 sequence, u8* reply_buf)
 {
-  int x = 3;
-  for (u8 i = 0; i < ARRAY_SIZE(m_figures); i++)
-  {
-    u8 slot = i == 0 ? 0x10 : (i > 0 && i < 4) ? 0x20 : 0x30;
-    if (m_figures[i].present)
-    {
-      reply_buf[x] = slot + m_figures[i].order_added;
-      reply_buf[x + 1] = 0x09;
-      x = x + 2;
-    }
-  }
-  reply_buf[0] = 0xaa;
-  reply_buf[1] = x - 2;
-  reply_buf[2] = sequence;
-  reply_buf[x] = GenerateChecksum(reply_buf, x);
-}
-
-void InfinityBase::GetFigureIdentifier(u8 fig_num, u8 sequence, u8* reply_buf)
-{
-
-  InfinityFigure& figure = GetFigureByOrder(fig_num);
-
   reply_buf[0] = 0xaa;
   reply_buf[1] = 0x09;
   reply_buf[2] = sequence;
   reply_buf[3] = 0x00;
-
-  if (figure.present)
-  {
-    memcpy(&reply_buf[4], figure.data, 7);
-  }
   reply_buf[11] = GenerateChecksum(reply_buf, 11);
 }
 
-void InfinityBase::QueryBlock(u8 fig_num, u8 block, u8* reply_buf, u8 sequence)
+void InfinityBase::QueryBlock(u8* reply_buf, u8 sequence)
 {
-
-  InfinityFigure& figure = GetFigureByOrder(fig_num);
-
   reply_buf[0] = 0xaa;
   reply_buf[1] = 0x12;
   reply_buf[2] = sequence;
   reply_buf[3] = 0x00;
-  u8 file_block = 0;
-  if (block == 0)
-  {
-    file_block = 1;
-  }
-  else
-  {
-    file_block = block * 4;
-  }
-  if (figure.present && file_block < 20)
-  {
-    memcpy(&reply_buf[4], figure.data + (16 * file_block), 16);
-  }
   reply_buf[20] = GenerateChecksum(reply_buf, 20);
 }
 
-void InfinityBase::WriteBlock(u8 fig_num, u8 block, const u8* to_write_buf, u8* reply_buf,
-                              u8 sequence)
+void InfinityBase::WriteBlock(u8* reply_buf, u8 sequence)
 {
-
-  InfinityFigure& figure = GetFigureByOrder(fig_num);
-
   reply_buf[0] = 0xaa;
   reply_buf[1] = 0x02;
   reply_buf[2] = sequence;
   reply_buf[3] = 0x00;
-  u8 file_block = 0;
-  if (block == 0)
-  {
-    file_block = 1;
-  }
-  else
-  {
-    file_block = block * 4;
-  }
-  if (figure.present && file_block < 20)
-  {
-    memcpy(figure.data + (file_block * 16), to_write_buf, 16);
-    figure.Save();
-  }
   reply_buf[4] = GenerateChecksum(reply_buf, 4);
-}
-
-std::string InfinityBase::LoadFigure(const u8* buf, RFILE* in_file, FigureUIPosition position)
-{
-  u8 order_added;
-
-  std::vector<u8> sha1_calc(SHA1_CONSTANT, SHA1_CONSTANT + sizeof(SHA1_CONSTANT) - 1);
-  for (int i = 0; i < 7; i++)
-  {
-    sha1_calc.push_back(buf[i]);
-  }
-
-  u8 key[16];
-  GenerateInfinityFigureKey(sha1_calc, key);
-
-  struct aes_ctx ctx;
-  u8 infinity_decrypted_block[16] = {};
-  aes_init(&ctx, key, sizeof(key));
-  aes_decrypt_block(&ctx, &buf[16], infinity_decrypted_block);
-
-  u32 number = u32(infinity_decrypted_block[1]) << 16 | u32(infinity_decrypted_block[2]) << 8 |
-               u32(infinity_decrypted_block[3]);
-  DEBUG_LOG(IOS_USB, "Toy Number: %u", number);
-
-  InfinityFigure& figure = m_figures[static_cast<u8>(position)];
-
-  rfile_close(figure.inf_file);
-  figure.inf_file = in_file;
-  memcpy(figure.data, buf, sizeof(figure.data));
-  figure.present = true;
-  if (figure.order_added == 255)
-  {
-    figure.order_added = m_figure_order;
-    m_figure_order++;
-  }
-  order_added = figure.order_added;
-
-  FigureBasePosition derived_position = DeriveFigurePosition(position);
-  if (derived_position == FigureBasePosition::Unknown)
-  {
-    ERROR_LOG(IOS_USB, "Invalid Position for Infinity Figure");
-    return "Unknown Figure";
-  }
-
-  InfinityQuery figure_change_response = {
-      {0xab, 0x04, static_cast<u8>(derived_position), 0x09, order_added, 0x00}};
-  figure_change_response.bytes[6] = GenerateChecksum(figure_change_response.bytes, 6);
-  infinity_queries_push_back_growing(&m_figure_added_removed_response, &figure_change_response);
-
-  return FindFigure(number);
-}
-
-std::string InfinityBase::FindFigure(u32 number) const
-{
-  for (size_t i = 0; i < sizeof(list_infinity_figures) / sizeof(list_infinity_figures[0]); i++)
-  {
-    if (list_infinity_figures[i].number == number)
-      return list_infinity_figures[i].name;
-  }
-  return "Unknown Figure";
-}
-
-FigureBasePosition InfinityBase::DeriveFigurePosition(FigureUIPosition position)
-{
-  // In the added/removed response, position needs to be 1 for the hexagon, 2 for Player 1 and
-  // Player 1's abilities, and 3 for Player 2 and Player 2's abilities. In the UI, positions 0, 1
-  // and 2 represent the hexagon slot, 3, 4 and 5 represent Player 1's slot and 6, 7 and 8 represent
-  // Player 2's slot.
-
-  switch (position)
-  {
-  case FigureUIPosition::HexagonDiscOne:
-  case FigureUIPosition::HexagonDiscTwo:
-  case FigureUIPosition::HexagonDiscThree:
-  {
-    return FigureBasePosition::HexagonSlot;
-  }
-  case FigureUIPosition::PlayerOne:
-  case FigureUIPosition::P1AbilityOne:
-  case FigureUIPosition::P1AbilityTwo:
-  {
-    return FigureBasePosition::PlayerOneSlot;
-  }
-  case FigureUIPosition::PlayerTwo:
-  case FigureUIPosition::P2AbilityOne:
-  case FigureUIPosition::P2AbilityTwo:
-  {
-    return FigureBasePosition::PlayerTwoSlot;
-  }
-  default:
-    return FigureBasePosition::Unknown;
-  }
-}
-
-InfinityFigure& InfinityBase::GetFigureByOrder(u8 order_added)
-{
-  for (u8 i = 0; i < ARRAY_SIZE(m_figures); i++)
-  {
-    if (m_figures[i].order_added == order_added)
-    {
-      return m_figures[i];
-    }
-  }
-  // This should never reach this statement, but return 0 reference to supress warnings
-  ASSERT_MSG(IOS_USB, false, "Unable to find Disney Figure requested by game");
-  return m_figures[0];
-}
-
-void InfinityBase::GenerateInfinityFigureKey(const std::vector<u8>& sha1_data, u8* key)
-{
-  u8 digest[20];
-  SHA1Digest(sha1_data.data(), sha1_data.size(), digest);
-  // Infinity AES keys are the first 16 bytes of the SHA1 Digest, every set of 4 bytes need to be
-  // reversed due to endianness
-  for (int i = 0; i < 4; i++)
-  {
-    for (int x = 3; x >= 0; x--)
-    {
-      key[(3 - x) + (i * 4)] = digest[x + (i * 4)];
-    }
-  }
 }
 
 void InfinityBase::DescrambleAndSeed(u8* buf, u8 sequence, u8* reply_buf)
@@ -808,12 +478,4 @@ u32 InfinityBase::Descramble(u64 num_to_descramble)
   return ret;
 }
 
-void InfinityFigure::Save()
-{
-  if (!inf_file)
-    return;
-
-  rfile_seek(inf_file, 0, RETRO_VFS_SEEK_POSITION_START);
-  rfile_write(inf_file, data, 0x40 * 0x05);
-}
 }  // namespace IOS::HLE::USB
