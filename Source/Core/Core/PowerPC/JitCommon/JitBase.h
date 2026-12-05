@@ -51,7 +51,7 @@ class PPCSymbolDB;
 
 #define JITDISABLE(setting) FALLBACK_IF(bJITOff || setting)
 
-class JitBase : public CPUCoreBase
+class JitBase : public cpu_core_t
 {
 protected:
   enum class CarryFlag
@@ -194,7 +194,7 @@ protected:
   bool ShouldHandleFPExceptionForInstruction(const PPCAnalyst::CodeOp* op) const;
 
 public:
-  JitBase(Core::System& system, CPUCoreKind kind);
+  JitBase(Core::System& system, enum cpu_core_kind core_kind);
   JitBase(const JitBase&) = delete;
   JitBase(JitBase&&) = delete;
   JitBase& operator=(const JitBase&) = delete;

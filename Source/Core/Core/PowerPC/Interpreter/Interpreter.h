@@ -18,7 +18,7 @@ struct PowerPCState;
 }  // namespace PowerPC
 class PPCSymbolDB;
 
-class Interpreter final : public CPUCoreBase
+class Interpreter final : public cpu_core_t
 {
 public:
   Interpreter(Core::System& system, PowerPC::PowerPCState& ppc_state, mmu_t& mmu,

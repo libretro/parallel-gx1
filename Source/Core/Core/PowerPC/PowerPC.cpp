@@ -468,11 +468,11 @@ void ppc_set_mode(power_pc_t* ppc, CoreMode new_mode)
   ppc_apply_mode(ppc);
 }
 
-void ppc_inject_external_cpu_core(power_pc_t* ppc, CPUCoreBase* new_cpu)
+void ppc_inject_external_cpu_core(power_pc_t* ppc, cpu_core_t* new_cpu)
 {
   // Previously injected.
   if (ppc->cpu_core_base_is_injected)
-    ppc->cpu_core_base->Shutdown();
+    cpu_core_shutdown(ppc->cpu_core_base);
 
   // nullptr means just remove
   if (!new_cpu)
@@ -485,19 +485,19 @@ void ppc_inject_external_cpu_core(power_pc_t* ppc, CPUCoreBase* new_cpu)
     return;
   }
 
-  new_cpu->Init();
+  cpu_core_init(new_cpu);
   ppc->cpu_core_base = new_cpu;
   ppc->cpu_core_base_is_injected = true;
 }
 
 void ppc_single_step(power_pc_t* ppc)
 {
-  ppc->cpu_core_base->SingleStep();
+  cpu_core_single_step(ppc->cpu_core_base);
 }
 
 void ppc_run_loop(power_pc_t* ppc)
 {
-  ppc->cpu_core_base->Run();
+  cpu_core_run(ppc->cpu_core_base);
 }
 
 u64 ppc_read_full_time_base_value(const power_pc_t* ppc)

@@ -62,7 +62,7 @@ void Interpreter::UpdatePC()
 
 Interpreter::Interpreter(Core::System& system, PowerPC::PowerPCState& ppc_state, mmu_t& mmu,
                          PPCSymbolDB& ppc_symbol_db)
-    : CPUCoreBase(CPUCoreKind::Interpreter), m_system(system), m_ppc_state(ppc_state), m_mmu(mmu),
+    : cpu_core_t{CPU_CORE_INTERPRETER}, m_system(system), m_ppc_state(ppc_state), m_mmu(mmu),
       m_ppc_symbol_db(ppc_symbol_db)
 {
 }

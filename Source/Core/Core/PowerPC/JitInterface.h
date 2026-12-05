@@ -9,7 +9,7 @@
 #include "Common/CommonTypes.h"
 #include "Core/MachineContext.h"
 
-class CPUCoreBase;
+typedef struct cpu_core cpu_core_t;
 class PointerWrap;
 class JitBase;
 
@@ -34,8 +34,8 @@ public:
 
   void DoState(PointerWrap& p);
 
-  CPUCoreBase* InitJitCore(PowerPC::CPUCore core);
-  CPUCoreBase* GetCore() const;
+  cpu_core_t* InitJitCore(PowerPC::CPUCore core);
+  cpu_core_t* GetCore() const;
 
 #ifdef _ARCH_32
   constexpr bool WantsPageTableMappings() const { return false; }

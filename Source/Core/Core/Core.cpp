@@ -284,7 +284,7 @@ static void CpuThread(Core::System& system)
 /* In single core, the FIFO player's CPU core stays injected after the
  * thread function returns: RunSingleFrame runs it a field at a time, and
  * it is taken out at unload, before the hardware it drives is shut down. */
-static CPUCoreBase* s_fifo_cpu_core;
+static cpu_core_t* s_fifo_cpu_core;
 
 static void DetachFifoCPUCore()
 {
@@ -303,7 +303,7 @@ static void FifoPlayerThread(Core::System& system)
     Common::SetCurrentThreadName("FIFO-GPU thread");
 
   // Enter CPU run loop. When we leave it - we are done.
-  if (CPUCoreBase* const cpu_core = system.GetFifoPlayer().GetCPUCore())
+  if (cpu_core_t* const cpu_core = system.GetFifoPlayer().GetCPUCore())
   {
     ppc_inject_external_cpu_core(system.GetPowerPC(), cpu_core);
 

@@ -21,7 +21,7 @@
 #include "Core/System.h"
 
 CachedInterpreter::CachedInterpreter(Core::System& system)
-    : JitBase(system, CPUCoreKind::CachedInterpreter), m_block_cache(*this)
+    : JitBase(system, CPU_CORE_CACHED_INTERPRETER), m_block_cache(*this)
 {
 }
 

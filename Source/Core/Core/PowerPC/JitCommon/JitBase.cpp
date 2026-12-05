@@ -108,8 +108,8 @@ void JitTrampoline(JitBase& jit, u32 em_address)
   jit.Jit(em_address);
 }
 
-JitBase::JitBase(Core::System& system, CPUCoreKind kind)
-    : CPUCoreBase(kind), m_code_buffer(new PPCAnalyst::CodeOp[code_buffer_size]()),
+JitBase::JitBase(Core::System& system, enum cpu_core_kind core_kind)
+    : cpu_core_t{u8(core_kind)}, m_code_buffer(new PPCAnalyst::CodeOp[code_buffer_size]()),
       m_system(system), m_ppc_state(system.GetPPCState()), m_mmu(system.GetMMU()),
       m_ppc_symbol_db(system.GetPPCSymbolDB())
 {
@@ -120,7 +120,7 @@ JitBase::JitBase(Core::System& system, CPUCoreKind kind)
       [](void* user) {
         JitBase* const jit = static_cast<JitBase*>(user);
         if (jit->DoesConfigNeedRefresh())
-          jit->ClearCache();
+          cpu_core_clear_cache(jit);
       },
       this);
   // The JIT is responsible for calling RefreshConfig on Init and ClearCache
@@ -334,7 +334,7 @@ void JitBase::CleanUpAfterStackFault()
 {
   if (m_cleanup_after_stackfault)
   {
-    ClearCache();
+    cpu_core_clear_cache(this);
     m_cleanup_after_stackfault = false;
 #ifdef _WIN32
     // The stack is in an invalid state with no guard page, reset it.
@@ -362,14 +362,14 @@ bool JitBase::ShouldHandleFPExceptionForInstruction(const PPCAnalyst::CodeOp* op
 
 #ifdef _M_X86_64
 #define JIT_JIT64(call)                                                                            \
-  case CPUCoreKind::Jit64:                                                                         \
+  case CPU_CORE_JIT64:                                                                             \
     return static_cast<Jit64*>(this)->call;
 #else
 #define JIT_JIT64(call)
 #endif
 #ifdef _M_ARM_64
 #define JIT_JITARM64(call)                                                                         \
-  case CPUCoreKind::JitArm64:                                                                      \
+  case CPU_CORE_JITARM64:                                                                          \
     return static_cast<JitArm64*>(this)->call;
 #else
 #define JIT_JITARM64(call)
@@ -377,9 +377,9 @@ bool JitBase::ShouldHandleFPExceptionForInstruction(const PPCAnalyst::CodeOp* op
 
 /* The call made on the JIT this is; @none: what a kind that is no JIT gives */
 #define JIT_CALL(call, none)                                                                       \
-  switch (cpu_core_kind)                                                                           \
+  switch (kind)                                                                                    \
   {                                                                                                \
-  case CPUCoreKind::CachedInterpreter:                                                             \
+  case CPU_CORE_CACHED_INTERPRETER:                                                                \
     return static_cast<CachedInterpreter*>(this)->call;                                            \
     JIT_JIT64(call)                                                                                \
     JIT_JITARM64(call)                                                                             \
@@ -410,7 +410,7 @@ bool JitBase::HandleFault(uintptr_t access_address, SContext* ctx)
 void JitBase::RestoreFastmemAccesses()
 {
 #ifdef _M_X86_64
-  if (cpu_core_kind == CPUCoreKind::Jit64)
+  if (kind == CPU_CORE_JIT64)
     static_cast<Jit64*>(this)->RestoreFastmemAccesses();
 #endif
 }

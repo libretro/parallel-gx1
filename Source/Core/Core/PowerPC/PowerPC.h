@@ -15,7 +15,7 @@
 #include "Core/PowerPC/PPCCache.h"
 #include "Core/PowerPC/PPCSymbolDB.h"
 
-class CPUCoreBase;
+typedef struct cpu_core cpu_core_t;
 class PointerWrap;
 namespace Core
 {
@@ -280,7 +280,7 @@ typedef struct power_pc
 {
   PowerPC::PowerPCState ppc_state;
 
-  CPUCoreBase* cpu_core_base;
+  cpu_core_t* cpu_core_base;
   bool cpu_core_base_is_injected;
   PowerPC::CoreMode mode;
 
@@ -306,12 +306,12 @@ PowerPC::CoreMode ppc_mode(const power_pc_t* ppc);
 void ppc_set_mode(power_pc_t* ppc, PowerPC::CoreMode new_mode);
 
 /* Set the current CPU Core to the given implementation until removed. Remove the current
- * injected CPU Core by passing NULL. While an external CPUCoreBase is injected, ppc_mode will
+ * injected CPU Core by passing NULL. While an external cpu_core_t is injected, ppc_mode will
  * return CoreMode::Interpreter. Init() will be called when added and Shutdown() when removed.
  * [Threadsafety: Same as ppc_set_mode, except it cannot be called from inside the CPU run loop
  * on the CPU Thread - it doesn't make sense for a CPU to remove itself while it is in
  * State::Running] */
-void ppc_inject_external_cpu_core(power_pc_t* ppc, CPUCoreBase* core);
+void ppc_inject_external_cpu_core(power_pc_t* ppc, cpu_core_t* core);
 
 /* CPU Thread only. It's not threadsafe otherwise. The JITs call the two exception checks. */
 void ppc_single_step(power_pc_t* ppc);

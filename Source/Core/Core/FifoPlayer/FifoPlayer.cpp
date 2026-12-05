@@ -313,7 +313,7 @@ cpu_state_t FifoPlayer::AdvanceFrame()
   return CPU_STATE_RUNNING;
 }
 
-CPUCoreBase* FifoPlayer::GetCPUCore()
+cpu_core_t* FifoPlayer::GetCPUCore()
 {
   if (!m_File || m_File->GetFrameCount() == 0)
     return nullptr;

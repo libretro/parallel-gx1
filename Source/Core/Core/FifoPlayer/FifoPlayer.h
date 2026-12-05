@@ -82,11 +82,11 @@ struct AnalyzedFrameInfo
 class FifoPlayer;
 
 // The FIFO player as the CPU core PowerPC runs: it plays the FIFO log back
-class FifoPlayerCPUCore final : public CPUCoreBase
+class FifoPlayerCPUCore final : public cpu_core_t
 {
 public:
   explicit FifoPlayerCPUCore(FifoPlayer* parent)
-      : CPUCoreBase(CPUCoreKind::FifoPlayer), m_parent(parent)
+      : cpu_core_t{CPU_CORE_FIFO_PLAYER}, m_parent(parent)
   {
   }
   FifoPlayerCPUCore(const FifoPlayerCPUCore&) = delete;
@@ -116,12 +116,12 @@ public:
   bool Open(const char* filename);
   void Close();
 
-  // Returns a CPUCoreBase instance that can be injected into PowerPC as a
+  // Returns a cpu_core_t instance that can be injected into PowerPC as a
   // pseudo-CPU. The instance is only valid while the FifoPlayer is Open().
   // Returns nullptr if the FifoPlayer is not initialized correctly.
   // Play/Pause/Stop of the FifoLog can be controlled normally via the
   // PowerPC state.
-  CPUCoreBase* GetCPUCore();
+  cpu_core_t* GetCPUCore();
 
   bool IsPlaying() const;
 

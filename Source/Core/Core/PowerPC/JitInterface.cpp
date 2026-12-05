@@ -47,7 +47,7 @@ void JitInterface::DoState(PointerWrap& p)
     m_jit->GetBlockCache()->SuspendAll(true);
 }
 
-CPUCoreBase* JitInterface::InitJitCore(PowerPC::CPUCore core)
+cpu_core_t* JitInterface::InitJitCore(PowerPC::CPUCore core)
 {
   DestroyJit();
   switch (core)
@@ -72,11 +72,11 @@ CPUCoreBase* JitInterface::InitJitCore(PowerPC::CPUCore core)
     DestroyJit();
     return nullptr;
   }
-  m_jit->Init();
+  cpu_core_init(m_jit);
   return m_jit;
 }
 
-CPUCoreBase* JitInterface::GetCore() const
+cpu_core_t* JitInterface::GetCore() const
 {
   return m_jit;
 }
@@ -84,19 +84,19 @@ CPUCoreBase* JitInterface::GetCore() const
 /* Destroyed as the JIT it is */
 void JitInterface::DestroyJit()
 {
-  switch (m_jit ? m_jit->cpu_core_kind : CPUCoreKind::Interpreter)
+  switch (m_jit ? m_jit->kind : CPU_CORE_INTERPRETER)
   {
 #ifdef _M_X86_64
-  case CPUCoreKind::Jit64:
+  case CPU_CORE_JIT64:
     delete static_cast<Jit64*>(m_jit);
     break;
 #endif
 #ifdef _M_ARM_64
-  case CPUCoreKind::JitArm64:
+  case CPU_CORE_JITARM64:
     delete static_cast<JitArm64*>(m_jit);
     break;
 #endif
-  case CPUCoreKind::CachedInterpreter:
+  case CPU_CORE_CACHED_INTERPRETER:
     delete static_cast<CachedInterpreter*>(m_jit);
     break;
   default:
@@ -168,7 +168,7 @@ bool JitInterface::HandleStackFault()
 void JitInterface::ClearCache()
 {
   if (m_jit)
-    m_jit->ClearCache();
+    cpu_core_clear_cache(m_jit);
 }
 
 void JitInterface::ClearSafe()
@@ -276,7 +276,7 @@ void JitInterface::Shutdown()
 {
   if (m_jit)
   {
-    m_jit->Shutdown();
+    cpu_core_shutdown(m_jit);
     DestroyJit();
   }
 }

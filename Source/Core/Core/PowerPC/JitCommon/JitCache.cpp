@@ -1332,7 +1332,7 @@ u32* JitBaseBlockCache::GetBlockBitSet() const
 
 #ifdef _M_X86_64
 #define BLOCK_CACHE_JIT64(call)                                                                    \
-  case CPUCoreKind::Jit64:                                                                         \
+  case CPU_CORE_JIT64:                                                                             \
     static_cast<JitBlockCache*>(this)->call;                                                       \
     break;
 #else
@@ -1340,7 +1340,7 @@ u32* JitBaseBlockCache::GetBlockBitSet() const
 #endif
 #ifdef _M_ARM_64
 #define BLOCK_CACHE_JITARM64(call)                                                                 \
-  case CPUCoreKind::JitArm64:                                                                      \
+  case CPU_CORE_JITARM64:                                                                          \
     static_cast<JitArm64BlockCache*>(this)->call;                                                  \
     break;
 #else
@@ -1349,9 +1349,9 @@ u32* JitBaseBlockCache::GetBlockBitSet() const
 
 /* The call made on the block cache of the JIT this is */
 #define BLOCK_CACHE_CALL(call)                                                                     \
-  switch (m_jit.cpu_core_kind)                                                                     \
+  switch (m_jit.kind)                                                                              \
   {                                                                                                \
-  case CPUCoreKind::CachedInterpreter:                                                             \
+  case CPU_CORE_CACHED_INTERPRETER:                                                                \
     static_cast<CachedInterpreterBlockCache*>(this)->call;                                         \
     break;                                                                                         \
     BLOCK_CACHE_JIT64(call)                                                                        \
@@ -1380,7 +1380,7 @@ void JitBaseBlockCache::WriteDestroyBlock(const JitBlock& block)
 bool JitBaseBlockCache::WriteCloseEntry(JitBlock& block)
 {
 #ifdef _M_X86_64
-  if (m_jit.cpu_core_kind == CPUCoreKind::Jit64)
+  if (m_jit.kind == CPU_CORE_JIT64)
   {
     static_cast<JitBlockCache*>(this)->WriteCloseEntry(block);
     block.entry_closed = true;
@@ -1393,7 +1393,7 @@ bool JitBaseBlockCache::WriteCloseEntry(JitBlock& block)
 void JitBaseBlockCache::WriteOpenEntry(JitBlock& block)
 {
 #ifdef _M_X86_64
-  if (m_jit.cpu_core_kind == CPUCoreKind::Jit64)
+  if (m_jit.kind == CPU_CORE_JIT64)
     static_cast<JitBlockCache*>(this)->WriteOpenEntry(block);
 #endif
   block.entry_closed = false;

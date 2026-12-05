@@ -17,79 +17,79 @@
 
 #ifdef _M_X86_64
 #define CPU_CORE_JIT64(call)                                                                       \
-  case CPUCoreKind::Jit64:                                                                         \
-    return static_cast<Jit64*>(this)->call;
+  case CPU_CORE_JIT64:                                                                             \
+    return static_cast<Jit64*>(core)->call;
 #else
 #define CPU_CORE_JIT64(call)
 #endif
 
 #ifdef _M_ARM_64
 #define CPU_CORE_JITARM64(call)                                                                    \
-  case CPUCoreKind::JitArm64:                                                                      \
-    return static_cast<JitArm64*>(this)->call;
+  case CPU_CORE_JITARM64:                                                                          \
+    return static_cast<JitArm64*>(core)->call;
 #else
 #define CPU_CORE_JITARM64(call)
 #endif
 
 /* The call made on the core this is */
 #define CPU_CORE_CALL(call)                                                                        \
-  switch (cpu_core_kind)                                                                           \
+  switch (core->kind)                                                                              \
   {                                                                                                \
-  case CPUCoreKind::Interpreter:                                                                   \
-    return static_cast<Interpreter*>(this)->call;                                                  \
-  case CPUCoreKind::CachedInterpreter:                                                             \
-    return static_cast<CachedInterpreter*>(this)->call;                                            \
-  case CPUCoreKind::FifoPlayer:                                                                    \
-    return static_cast<FifoPlayerCPUCore*>(this)->call;                                            \
+  case CPU_CORE_INTERPRETER:                                                                       \
+    return static_cast<Interpreter*>(core)->call;                                                  \
+  case CPU_CORE_CACHED_INTERPRETER:                                                                \
+    return static_cast<CachedInterpreter*>(core)->call;                                            \
+  case CPU_CORE_FIFO_PLAYER:                                                                       \
+    return static_cast<FifoPlayerCPUCore*>(core)->call;                                            \
     CPU_CORE_JIT64(call)                                                                           \
     CPU_CORE_JITARM64(call)                                                                        \
   default:                                                                                         \
     break;                                                                                         \
   }
 
-void CPUCoreBase::Init()
+void cpu_core_init(cpu_core_t* core)
 {
   CPU_CORE_CALL(Init())
 }
 
-void CPUCoreBase::Shutdown()
+void cpu_core_shutdown(cpu_core_t* core)
 {
   CPU_CORE_CALL(Shutdown())
 }
 
-void CPUCoreBase::ClearCache()
+void cpu_core_clear_cache(cpu_core_t* core)
 {
   CPU_CORE_CALL(ClearCache())
 }
 
-void CPUCoreBase::Run()
+void cpu_core_run(cpu_core_t* core)
 {
   CPU_CORE_CALL(Run())
 }
 
-void CPUCoreBase::SingleStep()
+void cpu_core_single_step(cpu_core_t* core)
 {
   CPU_CORE_CALL(SingleStep())
 }
 
-const char* CPUCoreBase::GetName() const
+const char* cpu_core_name(const cpu_core_t* core_const)
 {
-  CPUCoreBase* const self = const_cast<CPUCoreBase*>(this);
-  switch (cpu_core_kind)
+  cpu_core_t* const core = const_cast<cpu_core_t*>(core_const);
+  switch (core->kind)
   {
-  case CPUCoreKind::Interpreter:
-    return static_cast<Interpreter*>(self)->GetName();
-  case CPUCoreKind::CachedInterpreter:
-    return static_cast<CachedInterpreter*>(self)->GetName();
-  case CPUCoreKind::FifoPlayer:
-    return static_cast<FifoPlayerCPUCore*>(self)->GetName();
+  case CPU_CORE_INTERPRETER:
+    return static_cast<Interpreter*>(core)->GetName();
+  case CPU_CORE_CACHED_INTERPRETER:
+    return static_cast<CachedInterpreter*>(core)->GetName();
+  case CPU_CORE_FIFO_PLAYER:
+    return static_cast<FifoPlayerCPUCore*>(core)->GetName();
 #ifdef _M_X86_64
-  case CPUCoreKind::Jit64:
-    return static_cast<Jit64*>(self)->GetName();
+  case CPU_CORE_JIT64:
+    return static_cast<Jit64*>(core)->GetName();
 #endif
 #ifdef _M_ARM_64
-  case CPUCoreKind::JitArm64:
-    return static_cast<JitArm64*>(self)->GetName();
+  case CPU_CORE_JITARM64:
+    return static_cast<JitArm64*>(core)->GetName();
 #endif
   default:
     return "";
