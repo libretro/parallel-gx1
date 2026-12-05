@@ -26,63 +26,82 @@
 #include "DiscIO/Enums.h"
 #include "DiscIO/Volume.h"
 
-namespace DVD
+static void dvdt_free_result_list(mpsc_stack_node_t* node);
+static void dvdt_give_back_results(dvd_thread_t* dvdt, mpsc_stack_node_t* node);
+static void dvdt_free_results(dvd_thread_t* dvdt);
+static void dvdt_keep_result(dvd_thread_t* dvdt, dvd_read_result_t* node);
+static void dvdt_wait_until_idle(dvd_thread_t* dvdt);
+static void dvdt_start_read_internal(dvd_thread_t* dvdt, bool copy_to_ram, u32 output_address,
+                                     u64 dvd_offset, u32 length, const DiscIO::Partition& partition,
+                                     DVD::ReplyType reply_type, s64 ticks_until_completion);
+static void dvdt_materialize_lent_reads(dvd_thread_t* dvdt);
+static void dvdt_global_finish_read(Core::System& system, u64 id, s64 cycles_late);
+static void dvdt_finish_read(dvd_thread_t* dvdt, u64 id, s64 cycles_late);
+static void dvdt_process_read_request(dvd_thread_t* dvdt, const dvd_read_request_t* request);
+
+void dvdt_construct(dvd_thread_t* dvdt, Core::System* system)
 {
-DVDThread::DVDThread(Core::System& system) : m_system(system)
-{
-  mpsc_stack_init(&m_result_queue);
-  mpsc_stack_init(&m_free_results);
-  retro_eventcount_init(&m_result_ready);
+  dvdt->finish_read = NULL;
+  dvdt->next_id = 0;
+  mpsc_stack_init(&dvdt->result_queue);
+  mpsc_stack_init(&dvdt->free_results);
+  retro_eventcount_init(&dvdt->result_ready);
+  dvdt->worker_free = NULL;
+  dvdt->result_chain = NULL;
+  dvdt->kept_results = NULL;
+  dvdt->num_lent_reads = 0;
+  dvdt->disc = NULL;
+  dvdt->system = system;
 }
 
-DVDThread::~DVDThread()
+void dvdt_destroy(dvd_thread_t* dvdt)
 {
-  m_dvd_thread.Shutdown();
-  FreeResults();
-  retro_eventcount_free(&m_result_ready);
-  DiscIO::DestroyVolume(m_disc);
+  dvdt->work_queue.Shutdown();
+  dvdt_free_results(dvdt);
+  retro_eventcount_free(&dvdt->result_ready);
+  DiscIO::DestroyVolume(dvdt->disc);
 }
 
-void DVDThread::FreeResultList(mpsc_stack_node_t* node)
+static void dvdt_free_result_list(mpsc_stack_node_t* node)
 {
   while (node)
   {
     mpsc_stack_node_t* const next = node->next;
-    std::free(reinterpret_cast<ResultNode*>(node)->data);
+    std::free(reinterpret_cast<dvd_read_result_t*>(node)->data);
     std::free(node);
     node = next;
   }
 }
 
-void DVDThread::GiveBackResults(mpsc_stack_node_t* node)
+static void dvdt_give_back_results(dvd_thread_t* dvdt, mpsc_stack_node_t* node)
 {
   while (node)
   {
     mpsc_stack_node_t* const next = node->next;
-    mpsc_stack_push(&m_free_results, node);
+    mpsc_stack_push(&dvdt->free_results, node);
     node = next;
   }
 }
 
 /* The DVD thread is idle and takes nothing from the stack meanwhile: all of it is taken here, one
  * kept, and the rest put back. */
-DVDThread::ResultNode* DVDThread::TakeSpareResult(u32 room)
+static dvd_read_result_t* dvdt_take_spare_result(dvd_thread_t* dvdt, u32 room)
 {
-  mpsc_stack_node_t* const spare = mpsc_stack_drain(&m_free_results);
-  ResultNode* node = reinterpret_cast<ResultNode*>(spare);
+  mpsc_stack_node_t* const spare = mpsc_stack_drain(&dvdt->free_results);
+  dvd_read_result_t* node = reinterpret_cast<dvd_read_result_t*>(spare);
 
   if (spare)
-    GiveBackResults(spare->next);
+    dvdt_give_back_results(dvdt, spare->next);
   else
-    node = static_cast<ResultNode*>(std::calloc(1, sizeof(ResultNode)));
+    node = static_cast<dvd_read_result_t*>(std::calloc(1, sizeof(dvd_read_result_t)));
   if (node && node->capacity < room)
   {
     u8* const grown = static_cast<u8*>(std::realloc(node->data, room));
     if (!grown)
     {
       /* back where it came from, small as it is */
-      mpsc_stack_push(&m_free_results, &node->link);
-      return nullptr;
+      mpsc_stack_push(&dvdt->free_results, &node->link);
+      return NULL;
     }
     node->data = grown;
     node->capacity = room;
@@ -92,134 +111,137 @@ DVDThread::ResultNode* DVDThread::TakeSpareResult(u32 room)
   return node;
 }
 
-void DVDThread::FreeResults()
+static void dvdt_free_results(dvd_thread_t* dvdt)
 {
-  FreeResultList(m_result_chain);
-  m_result_chain = nullptr;
-  FreeResultList(m_kept_results);
-  m_kept_results = nullptr;
-  FreeResultList(mpsc_stack_drain(&m_result_queue));
-  FreeResultList(mpsc_stack_drain(&m_free_results));
-  FreeResultList(m_worker_free);
-  m_worker_free = nullptr;
+  dvdt_free_result_list(dvdt->result_chain);
+  dvdt->result_chain = NULL;
+  dvdt_free_result_list(dvdt->kept_results);
+  dvdt->kept_results = NULL;
+  dvdt_free_result_list(mpsc_stack_drain(&dvdt->result_queue));
+  dvdt_free_result_list(mpsc_stack_drain(&dvdt->free_results));
+  dvdt_free_result_list(dvdt->worker_free);
+  dvdt->worker_free = NULL;
 }
 
 // CPU thread. Unlinks and returns the result with this id, or every result taken so far when
-// id is ~0, without waiting; nullptr when none has arrived.
-DVDThread::ResultNode* DVDThread::TakeResult(u64 id)
+// id is ~0, without waiting; NULL when none has arrived.
+static dvd_read_result_t* dvdt_take_result(dvd_thread_t* dvdt, u64 id)
 {
-  if (!mpsc_stack_empty(&m_result_queue))
+  if (!mpsc_stack_empty(&dvdt->result_queue))
   {
-    mpsc_stack_node_t* const arrived = mpsc_stack_reverse(mpsc_stack_drain(&m_result_queue));
-    mpsc_stack_node_t** tail = &m_result_chain;
+    mpsc_stack_node_t* const arrived = mpsc_stack_reverse(mpsc_stack_drain(&dvdt->result_queue));
+    mpsc_stack_node_t** tail = &dvdt->result_chain;
     while (*tail)
       tail = &(*tail)->next;
     *tail = arrived;
   }
 
-  for (mpsc_stack_node_t** link = &m_result_chain; *link; link = &(*link)->next)
+  for (mpsc_stack_node_t** link = &dvdt->result_chain; *link; link = &(*link)->next)
   {
-    ResultNode* const node = reinterpret_cast<ResultNode*>(*link);
+    dvd_read_result_t* const node = reinterpret_cast<dvd_read_result_t*>(*link);
     if (id == ~u64{0} || node->request.id == id)
     {
       *link = node->link.next;
       return node;
     }
   }
-  return nullptr;
+  return NULL;
 }
 
 // CPU thread. A result goes among those kept, which stay in order of id.
-void DVDThread::KeepResult(ResultNode* node)
+static void dvdt_keep_result(dvd_thread_t* dvdt, dvd_read_result_t* node)
 {
-  mpsc_stack_node_t** link = &m_kept_results;
-  while (*link && reinterpret_cast<ResultNode*>(*link)->request.id < node->request.id)
+  mpsc_stack_node_t** link = &dvdt->kept_results;
+  while (*link && reinterpret_cast<dvd_read_result_t*>(*link)->request.id < node->request.id)
     link = &(*link)->next;
   node->link.next = *link;
   *link = &node->link;
 }
 
-void DVDThread::Start()
+void dvdt_start(dvd_thread_t* dvdt)
 {
-  m_finish_read =
-      ct_register_event(&m_system.GetCoreTiming(), "FinishReadDVDThread", GlobalFinishRead);
+  dvdt->finish_read = ct_register_event(&dvdt->system->GetCoreTiming(), "FinishReadDVDThread",
+                                        dvdt_global_finish_read);
 
   // This is reset on every launch for determinism, but it doesn't matter
   // much, because this will never get exposed to the emulated game.
-  m_next_id = 0;
+  dvdt->next_id = 0;
 
   /* results for a burst of reads, each with room for the most a read into emulated RAM asks
    * for, before the game makes any: none is allocated in play */
   {
     u32 i;
-    for (i = 0; i < RESULTS_START; i++)
+    for (i = 0; i < DVDT_RESULTS_START; i++)
     {
-      ResultNode* const node = static_cast<ResultNode*>(std::calloc(1, sizeof(ResultNode)));
+      dvd_read_result_t* const node =
+          static_cast<dvd_read_result_t*>(std::calloc(1, sizeof(dvd_read_result_t)));
       if (!node)
         break;
-      node->data = static_cast<u8*>(std::malloc(RESULT_ROOM));
-      node->capacity = node->data ? RESULT_ROOM : 0;
-      mpsc_stack_push(&m_free_results, &node->link);
+      node->data = static_cast<u8*>(std::malloc(DVDT_RESULT_ROOM));
+      node->capacity = node->data ? DVDT_RESULT_ROOM : 0;
+      mpsc_stack_push(&dvdt->free_results, &node->link);
     }
   }
 
-  m_dvd_thread.Reserve(RESULTS_START);
-  m_dvd_thread.Reset("DVD thread", std::bind_front(&DVDThread::ProcessReadRequest, this));
+  dvdt->work_queue.Reserve(DVDT_RESULTS_START);
+  dvdt->work_queue.Reset("DVD thread", [dvdt](dvd_read_request_t request) {
+    dvdt_process_read_request(dvdt, &request);
+  });
 }
 
-void DVDThread::Stop()
+void dvdt_stop(dvd_thread_t* dvdt)
 {
-  m_dvd_thread.Cancel();
-  m_dvd_thread.Shutdown();
+  dvdt->work_queue.Cancel();
+  dvdt->work_queue.Shutdown();
 
-  FreeResults();
-  FreeResultList(m_kept_results);
-  m_kept_results = nullptr;
-  m_num_lent_reads = 0;
+  dvdt_free_results(dvdt);
+  dvdt_free_result_list(dvdt->kept_results);
+  dvdt->kept_results = NULL;
+  dvdt->num_lent_reads = 0;
 
-  DiscIO::DestroyVolume(m_disc);
-  m_disc = nullptr;
+  DiscIO::DestroyVolume(dvdt->disc);
+  dvdt->disc = NULL;
 }
 
-void DVDThread::DoState(PointerWrap& p)
+void dvdt_do_state(dvd_thread_t* dvdt, PointerWrap& p)
 {
-  // Ensure all requests are completed with results Push'd to m_result_queue.
-  WaitUntilIdle();
+  // Ensure all requests are completed with results Push'd to dvdt->result_queue.
+  dvdt_wait_until_idle(dvdt);
 
   // The results that arrived are kept, in order of id, with those a state loaded: the state
   // holds them as a count, then each one's id, request, and octets behind their count.
   // This won't affect the behavior of FinishRead.
-  while (ResultNode* const node = TakeResult(~u64{0}))
-    KeepResult(node);
+  while (dvd_read_result_t* const node = dvdt_take_result(dvdt, ~u64{0}))
+    dvdt_keep_result(dvdt, node);
   // Lent reads are saved as the results the DVD thread would have made; a state loaded has
   // only those.
   if (p.IsReadMode())
-    m_num_lent_reads = 0;
+    dvdt->num_lent_reads = 0;
   else
-    MaterializeLentReads();
+    dvdt_materialize_lent_reads(dvdt);
 
   {
     u32 count = 0;
     mpsc_stack_node_t* link;
-    for (link = m_kept_results; link; link = link->next)
+    for (link = dvdt->kept_results; link; link = link->next)
       count++;
     p.Do(count);
     if (p.IsReadMode())
     {
       /* the results this one replaces go back to be filled again, and the state's are read into
        * ones that were handed back: a load allocates none where enough are free */
-      GiveBackResults(m_kept_results);
-      m_kept_results = nullptr;
+      dvdt_give_back_results(dvdt, dvdt->kept_results);
+      dvdt->kept_results = NULL;
       for (; count != 0; --count)
       {
-        ResultNode* node;
+        dvd_read_result_t* node;
         u64 id = 0;
         u32 size = 0;
-        ReadRequest request;
+        dvd_read_request_t request;
         p.Do(id);
         p.Do(request);
         p.Do(size);
-        node = TakeSpareResult(size);
+        node = dvdt_take_spare_result(dvdt, size);
         if (!node)
         {
           /* not kept: its octets are passed over */
@@ -237,14 +259,14 @@ void DVDThread::DoState(PointerWrap& p)
         node->size = size;
         if (size)
           p.DoArray(node->data, size);
-        KeepResult(node);
+        dvdt_keep_result(dvdt, node);
       }
     }
     else
     {
-      for (link = m_kept_results; link; link = link->next)
+      for (link = dvdt->kept_results; link; link = link->next)
       {
-        ResultNode* const node = reinterpret_cast<ResultNode*>(link);
+        dvd_read_result_t* const node = reinterpret_cast<dvd_read_result_t*>(link);
         u64 id = node->request.id;
         u32 size = node->size;
         p.Do(id);
@@ -256,23 +278,23 @@ void DVDThread::DoState(PointerWrap& p)
     }
   }
 
-  p.Do(m_next_id);
+  p.Do(dvdt->next_id);
 
-  // m_disc isn't savestated (because it points to files on the
+  // dvdt->disc isn't savestated (because it points to files on the
   // local system). Instead, we check that the status of the disc
   // is the same as when the savestate was made. This won't catch
   // cases of having the wrong disc inserted, though.
   // TODO: Check the game ID, disc number, revision?
-  bool had_disc = HasDisc();
+  bool had_disc = dvdt_has_disc(dvdt);
   p.Do(had_disc);
-  if (had_disc != HasDisc())
+  if (had_disc != dvdt_has_disc(dvdt))
   {
     if (had_disc)
       PanicAlert("An inserted disc was expected but not found.");
     else
     {
-      DiscIO::DestroyVolume(m_disc);
-      m_disc = nullptr;
+      DiscIO::DestroyVolume(dvdt->disc);
+      dvdt->disc = NULL;
     }
   }
 
@@ -287,108 +309,112 @@ void DVDThread::DoState(PointerWrap& p)
   // was made. Handling that properly may be more effort than it's worth.
 }
 
-void DVDThread::SetDisc(DiscIO::Volume* disc)
+void dvdt_set_disc(dvd_thread_t* dvdt, DiscIO::Volume* disc)
 {
-  WaitUntilIdle();
+  dvdt_wait_until_idle(dvdt);
   // what was read from the disc going away stays read
-  MaterializeLentReads();
-  DiscIO::DestroyVolume(m_disc);
-  m_disc = disc;
+  dvdt_materialize_lent_reads(dvdt);
+  DiscIO::DestroyVolume(dvdt->disc);
+  dvdt->disc = disc;
 }
 
-bool DVDThread::HasDisc() const
+bool dvdt_has_disc(const dvd_thread_t* dvdt)
 {
-  return m_disc != nullptr;
+  return dvdt->disc != NULL;
 }
 
-bool DVDThread::HasWiiHashes() const
+bool dvdt_has_wii_hashes(const dvd_thread_t* dvdt)
 {
   // HasWiiHashes is thread-safe, so calling WaitUntilIdle isn't necessary.
-  return m_disc->HasWiiHashes();
+  return dvdt->disc->HasWiiHashes();
 }
 
-DiscIO::Platform DVDThread::GetDiscType() const
+DiscIO::Platform dvdt_disc_type(const dvd_thread_t* dvdt)
 {
   // GetVolumeType is thread-safe, so calling WaitUntilIdle isn't necessary.
-  return m_disc->GetVolumeType();
+  return dvdt->disc->GetVolumeType();
 }
 
-u64 DVDThread::PartitionOffsetToRawOffset(u64 offset, const DiscIO::Partition& partition)
+u64 dvdt_partition_offset_to_raw_offset(dvd_thread_t* dvdt, u64 offset,
+                                        const DiscIO::Partition& partition)
 {
   // PartitionOffsetToRawOffset is thread-safe, so calling WaitUntilIdle isn't necessary.
-  return m_disc->PartitionOffsetToRawOffset(offset, partition);
+  return dvdt->disc->PartitionOffsetToRawOffset(offset, partition);
 }
 
-IOS::ES::TMDReader DVDThread::GetTMD(const DiscIO::Partition& partition)
+IOS::ES::TMDReader dvdt_get_tmd(dvd_thread_t* dvdt, const DiscIO::Partition& partition)
 {
-  WaitUntilIdle();
-  return m_disc->GetTMD(partition);
+  dvdt_wait_until_idle(dvdt);
+  return dvdt->disc->GetTMD(partition);
 }
 
-IOS::ES::TicketReader DVDThread::GetTicket(const DiscIO::Partition& partition)
+IOS::ES::TicketReader dvdt_get_ticket(dvd_thread_t* dvdt, const DiscIO::Partition& partition)
 {
-  WaitUntilIdle();
-  return m_disc->GetTicket(partition);
+  dvdt_wait_until_idle(dvdt);
+  return dvdt->disc->GetTicket(partition);
 }
 
-bool DVDThread::IsInsertedDiscRunning()
+bool dvdt_is_inserted_disc_running(dvd_thread_t* dvdt)
 {
-  if (!m_disc)
+  if (!dvdt->disc)
     return false;
 
-  WaitUntilIdle();
+  dvdt_wait_until_idle(dvdt);
 
-  return SConfig::GetInstance().GetGameID() == m_disc->GetGameID();
+  return SConfig::GetInstance().GetGameID() == dvdt->disc->GetGameID();
 }
 
-bool DVDThread::UpdateRunningGameMetadata(const DiscIO::Partition& partition, const u64* title_id)
+bool dvdt_update_running_game_metadata(dvd_thread_t* dvdt, const DiscIO::Partition& partition,
+                                       const u64* title_id)
 {
-  if (!m_disc)
+  if (!dvdt->disc)
     return false;
 
-  WaitUntilIdle();
+  dvdt_wait_until_idle(dvdt);
 
   if (title_id)
   {
     u64 volume_title_id;
-    if (!m_disc->GetTitleID(partition, &volume_title_id) || volume_title_id != *title_id)
+    if (!dvdt->disc->GetTitleID(partition, &volume_title_id) || volume_title_id != *title_id)
       return false;
   }
 
-  SConfig::GetInstance().SetRunningGameMetadata(*m_disc, partition);
+  SConfig::GetInstance().SetRunningGameMetadata(*dvdt->disc, partition);
   return true;
 }
 
-void DVDThread::WaitUntilIdle()
+static void dvdt_wait_until_idle(dvd_thread_t* dvdt)
 {
   ASSERT(Core::IsCPUThread());
 
-  m_dvd_thread.WaitForCompletion();
+  dvdt->work_queue.WaitForCompletion();
 }
 
-void DVDThread::StartRead(u64 dvd_offset, u32 length, const DiscIO::Partition& partition,
-                          DVD::ReplyType reply_type, s64 ticks_until_completion)
+void dvdt_start_read(dvd_thread_t* dvdt, u64 dvd_offset, u32 length,
+                     const DiscIO::Partition& partition, DVD::ReplyType reply_type,
+                     s64 ticks_until_completion)
 {
-  StartReadInternal(false, 0, dvd_offset, length, partition, reply_type, ticks_until_completion);
+  dvdt_start_read_internal(dvdt, false, 0, dvd_offset, length, partition, reply_type,
+                           ticks_until_completion);
 }
 
-void DVDThread::StartReadToEmulatedRAM(u32 output_address, u64 dvd_offset, u32 length,
-                                       const DiscIO::Partition& partition,
-                                       DVD::ReplyType reply_type, s64 ticks_until_completion)
+void dvdt_start_read_to_emulated_ram(dvd_thread_t* dvdt, u32 output_address, u64 dvd_offset,
+                                     u32 length, const DiscIO::Partition& partition,
+                                     DVD::ReplyType reply_type, s64 ticks_until_completion)
 {
-  StartReadInternal(true, output_address, dvd_offset, length, partition, reply_type,
-                    ticks_until_completion);
+  dvdt_start_read_internal(dvdt, true, output_address, dvd_offset, length, partition, reply_type,
+                           ticks_until_completion);
 }
 
-void DVDThread::StartReadInternal(bool copy_to_ram, u32 output_address, u64 dvd_offset, u32 length,
-                                  const DiscIO::Partition& partition, DVD::ReplyType reply_type,
-                                  s64 ticks_until_completion)
+static void dvdt_start_read_internal(dvd_thread_t* dvdt, bool copy_to_ram, u32 output_address,
+                                     u64 dvd_offset, u32 length, const DiscIO::Partition& partition,
+                                     DVD::ReplyType reply_type, s64 ticks_until_completion)
 {
   ASSERT(Core::IsCPUThread());
 
-  auto& core_timing = m_system.GetCoreTiming();
+  auto& core_timing = dvdt->system->GetCoreTiming();
 
-  ReadRequest request;
+  dvd_read_request_t request;
 
   request.copy_to_ram = copy_to_ram;
   request.output_address = output_address;
@@ -397,32 +423,33 @@ void DVDThread::StartReadInternal(bool copy_to_ram, u32 output_address, u64 dvd_
   request.partition = partition;
   request.reply_type = reply_type;
 
-  u64 id = m_next_id++;
+  u64 id = dvdt->next_id++;
   request.id = id;
 
   request.time_started_ticks = ct_ticks(&core_timing);
 
-  if (m_num_lent_reads < MAX_LENT_READS && m_disc && m_disc->View(dvd_offset, length, partition))
+  if (dvdt->num_lent_reads < DVDT_MAX_LENT_READS && dvdt->disc &&
+      dvdt->disc->View(dvd_offset, length, partition))
   {
-    m_file_logger.Log(*m_disc, partition, dvd_offset);
-    m_disc->Prefetch(dvd_offset, length, partition);
-    m_lent_reads[m_num_lent_reads++] = request;
+    dvdt->file_logger.Log(*dvdt->disc, partition, dvd_offset);
+    dvdt->disc->Prefetch(dvd_offset, length, partition);
+    dvdt->lent_reads[dvdt->num_lent_reads++] = request;
   }
   else
   {
-    m_dvd_thread.Push(std::move(request));
+    dvdt->work_queue.Push(std::move(request));
   }
-  ct_schedule_event(&core_timing, ticks_until_completion, m_finish_read, id, CT_FROM_CPU);
+  ct_schedule_event(&core_timing, ticks_until_completion, dvdt->finish_read, id, CT_FROM_CPU);
 }
 
-void DVDThread::MaterializeLentReads()
+static void dvdt_materialize_lent_reads(dvd_thread_t* dvdt)
 {
-  for (int i = 0; i < m_num_lent_reads; i++)
+  for (int i = 0; i < dvdt->num_lent_reads; i++)
   {
-    const ReadRequest& request = m_lent_reads[i];
-    const u8* data = m_disc ? m_disc->View(request.dvd_offset, request.length, request.partition) :
-                              nullptr;
-    ResultNode* const node = TakeSpareResult(data ? request.length : 0);
+    const dvd_read_request_t& request = dvdt->lent_reads[i];
+    const u8* data =
+        dvdt->disc ? dvdt->disc->View(request.dvd_offset, request.length, request.partition) : NULL;
+    dvd_read_result_t* const node = dvdt_take_spare_result(dvdt, data ? request.length : 0);
     if (!node)
       continue;
     node->request = request;
@@ -431,69 +458,69 @@ void DVDThread::MaterializeLentReads()
       std::memcpy(node->data, data, request.length);
       node->size = request.length;
     }
-    KeepResult(node);
+    dvdt_keep_result(dvdt, node);
   }
-  m_num_lent_reads = 0;
+  dvdt->num_lent_reads = 0;
 }
 
-void DVDThread::GlobalFinishRead(Core::System& system, u64 id, s64 cycles_late)
+static void dvdt_global_finish_read(Core::System& system, u64 id, s64 cycles_late)
 {
-  system.GetDVDThread().FinishRead(id, cycles_late);
+  dvdt_finish_read(&system.GetDVDThread(), id, cycles_late);
 }
 
-void DVDThread::FinishRead(u64 id, s64 cycles_late)
+static void dvdt_finish_read(dvd_thread_t* dvdt, u64 id, s64 cycles_late)
 {
-  for (int i = 0; i < m_num_lent_reads; i++)
+  for (int i = 0; i < dvdt->num_lent_reads; i++)
   {
-    if (m_lent_reads[i].id != id)
+    if (dvdt->lent_reads[i].id != id)
       continue;
 
-    const ReadRequest request = m_lent_reads[i];
-    m_lent_reads[i] = m_lent_reads[--m_num_lent_reads];
+    const dvd_read_request_t request = dvdt->lent_reads[i];
+    dvdt->lent_reads[i] = dvdt->lent_reads[--dvdt->num_lent_reads];
 
     // the disc is the one the read started on: a change materializes lent reads first
-    const u8* data = m_disc->View(request.dvd_offset, request.length, request.partition);
+    const u8* data = dvdt->disc->View(request.dvd_offset, request.length, request.partition);
     if (request.copy_to_ram)
-      mem_copy_to_emu(&m_system.GetMemory(), request.output_address, data, request.length);
-    dvdi_finish_executing_command(&m_system.GetDVDInterface(), request.reply_type,
+      mem_copy_to_emu(&dvdt->system->GetMemory(), request.output_address, data, request.length);
+    dvdi_finish_executing_command(&dvdt->system->GetDVDInterface(), request.reply_type,
                                   DVD::DIInterruptType::TCINT, cycles_late, data, request.length);
     return;
   }
 
   // The DVD thread may finish reads in a different order than they are wanted, so results
   // are looked up by id: in the map a savestate load filled, else among those that arrived.
-  ResultNode* node = nullptr;
+  dvd_read_result_t* node = NULL;
   mpsc_stack_node_t** link;
-  for (link = &m_kept_results; *link; link = &(*link)->next)
+  for (link = &dvdt->kept_results; *link; link = &(*link)->next)
   {
-    if (reinterpret_cast<ResultNode*>(*link)->request.id == id)
+    if (reinterpret_cast<dvd_read_result_t*>(*link)->request.id == id)
     {
-      node = reinterpret_cast<ResultNode*>(*link);
+      node = reinterpret_cast<dvd_read_result_t*>(*link);
       *link = node->link.next;
       break;
     }
   }
-  while (!node && !(node = TakeResult(id)))
+  while (!node && !(node = dvdt_take_result(dvdt, id)))
   {
-    const int key = retro_eventcount_prepare_wait(&m_result_ready);
-    if (!mpsc_stack_empty(&m_result_queue))
+    const int key = retro_eventcount_prepare_wait(&dvdt->result_ready);
+    if (!mpsc_stack_empty(&dvdt->result_queue))
     {
-      retro_eventcount_cancel_wait(&m_result_ready);
+      retro_eventcount_cancel_wait(&dvdt->result_ready);
       continue;
     }
-    retro_eventcount_commit_wait(&m_result_ready, key);
+    retro_eventcount_commit_wait(&dvdt->result_ready, key);
   }
   // We have now obtained the right ReadResult.
 
-  const ReadRequest& request = node->request;
+  const dvd_read_request_t& request = node->request;
   const u8* const data = node->data;
   const size_t size = node->size;
 
   DEBUG_LOG(DVDINTERFACE, "Disc has been read. Emulated time including delay: %" PRIu64 " us.",
-            (u64)((ct_ticks(&m_system.GetCoreTiming()) - request.time_started_ticks) /
-                  (st_ticks_per_second(&m_system.GetSystemTimers()) / 1000000)));
+            (u64)((ct_ticks(&dvdt->system->GetCoreTiming()) - request.time_started_ticks) /
+                  (st_ticks_per_second(&dvdt->system->GetSystemTimers()) / 1000000)));
 
-  auto& dvd_interface = m_system.GetDVDInterface();
+  auto& dvd_interface = dvdt->system->GetDVDInterface();
   DVD::DIInterruptType interrupt;
   if (size != request.length)
   {
@@ -507,7 +534,7 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
   {
     if (request.copy_to_ram)
     {
-      auto& memory = m_system.GetMemory();
+      auto& memory = dvdt->system->GetMemory();
       mem_copy_to_emu(&memory, request.output_address, data, request.length);
     }
 
@@ -518,46 +545,45 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
   dvdi_finish_executing_command(&dvd_interface, request.reply_type, interrupt, cycles_late, data,
                                 size);
 
-  mpsc_stack_push(&m_free_results, &node->link);
+  mpsc_stack_push(&dvdt->free_results, &node->link);
 }
 
 // DVD thread. A result to fill: one handed back, or a new one while none has been.
-DVDThread::ResultNode* DVDThread::TakeFreeResult()
+static dvd_read_result_t* dvdt_take_free_result(dvd_thread_t* dvdt)
 {
   mpsc_stack_node_t* node;
-  if (!m_worker_free)
-    m_worker_free = mpsc_stack_drain(&m_free_results);
-  node = m_worker_free;
+  if (!dvdt->worker_free)
+    dvdt->worker_free = mpsc_stack_drain(&dvdt->free_results);
+  node = dvdt->worker_free;
   if (!node)
-    return static_cast<ResultNode*>(std::calloc(1, sizeof(ResultNode)));
-  m_worker_free = node->next;
-  return reinterpret_cast<ResultNode*>(node);
+    return static_cast<dvd_read_result_t*>(std::calloc(1, sizeof(dvd_read_result_t)));
+  dvdt->worker_free = node->next;
+  return reinterpret_cast<dvd_read_result_t*>(node);
 }
 
-void DVDThread::ProcessReadRequest(ReadRequest&& request)
+static void dvdt_process_read_request(dvd_thread_t* dvdt, const dvd_read_request_t* request)
 {
-  m_file_logger.Log(*m_disc, request.partition, request.dvd_offset);
+  dvdt->file_logger.Log(*dvdt->disc, request->partition, request->dvd_offset);
 
-  ResultNode* const node = TakeFreeResult();
-  node->request = request;
+  dvd_read_result_t* const node = dvdt_take_free_result(dvdt);
+  node->request = *request;
   node->size = 0;
-  if (node->capacity < request.length)
+  if (node->capacity < request->length)
   {
     // grows to the largest read, then stays
-    u8* const grown = static_cast<u8*>(std::realloc(node->data, request.length));
+    u8* const grown = static_cast<u8*>(std::realloc(node->data, request->length));
     if (grown)
     {
       node->data = grown;
-      node->capacity = request.length;
+      node->capacity = request->length;
     }
   }
-  if (node->capacity >= request.length &&
-      m_disc->Read(request.dvd_offset, request.length, node->data, request.partition))
+  if (node->capacity >= request->length &&
+      dvdt->disc->Read(request->dvd_offset, request->length, node->data, request->partition))
   {
-    node->size = request.length;
+    node->size = request->length;
   }
 
-  mpsc_stack_push(&m_result_queue, &node->link);
-  retro_eventcount_notify(&m_result_ready);
+  mpsc_stack_push(&dvdt->result_queue, &node->link);
+  retro_eventcount_notify(&dvdt->result_ready);
 }
-}  // namespace DVD

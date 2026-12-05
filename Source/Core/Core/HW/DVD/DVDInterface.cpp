@@ -202,7 +202,7 @@ void dvdi_do_state(dvd_interface_t* dvdi, PointerWrap& p)
     p.DoArray(const_cast<char*>(path), path_length);
   }
 
-  dvdi->system->GetDVDThread().DoState(p);
+  dvdt_do_state(&dvdi->system->GetDVDThread(), p);
 
   p.Do(dvdi->adpcm_decoder.histl1);
   p.Do(dvdi->adpcm_decoder.histl2);
@@ -331,8 +331,8 @@ static void dvdi_dtk_streaming_callback(dvd_interface_t* dvdi, DIInterruptType i
   ticks_to_dtk -= cycles_late;
   if (read_length > 0)
   {
-    dvdi->system->GetDVDThread().StartRead(read_offset, read_length, DiscIO::PARTITION_NONE,
-                                           ReplyType::DTK, ticks_to_dtk);
+    dvdt_start_read(&dvdi->system->GetDVDThread(), read_offset, read_length, DiscIO::PARTITION_NONE,
+                    ReplyType::DTK, ticks_to_dtk);
   }
   else
   {
@@ -347,7 +347,7 @@ void dvdi_init(dvd_interface_t* dvdi)
 {
   ASSERT(!dvdi_is_disc_inside(dvdi));
 
-  dvdi->system->GetDVDThread().Start();
+  dvdt_start(&dvdi->system->GetDVDThread());
 
   dvdi->DISR.Hex = 0;
   dvdi->DICVR.Hex = 1;  // Disc Channel relies on cover being open when no disc is inserted
@@ -434,7 +434,7 @@ void dvdi_reset_drive(dvd_interface_t* dvdi, bool spinup)
 
 void dvdi_shutdown(dvd_interface_t* dvdi)
 {
-  dvdi->system->GetDVDThread().Stop();
+  dvdt_stop(&dvdi->system->GetDVDThread());
 
   if (dvdi->system->IsTriforce())
   {
@@ -511,7 +511,7 @@ void dvdi_set_disc(dvd_interface_t* dvdi, DiscIO::VolumeDisc* disc,
   if (had_disc != has_disc)
     ExpansionInterface::g_rtc_flags[ExpansionInterface::RTCFlag::DiscChanged] = true;
 
-  dvdi->system->GetDVDThread().SetDisc(disc);
+  dvdt_set_disc(&dvdi->system->GetDVDThread(), disc);
   dvdi_set_lid_open(dvdi);
 
   dvdi_reset_drive(dvdi, false);
@@ -519,7 +519,7 @@ void dvdi_set_disc(dvd_interface_t* dvdi, DiscIO::VolumeDisc* disc,
 
 bool dvdi_is_disc_inside(const dvd_interface_t* dvdi)
 {
-  return dvdi->system->GetDVDThread().HasDisc();
+  return dvdt_has_disc(&dvdi->system->GetDVDThread());
 }
 
 static void dvdi_auto_change_disc_callback(Core::System& system, u64 userdata, s64 cyclesLate)
@@ -611,10 +611,11 @@ bool dvdi_update_running_game_metadata(dvd_interface_t* dvdi, const u64* title_i
 {
   auto& dvd_thread = dvdi->system->GetDVDThread();
 
-  if (!dvd_thread.HasDisc())
+  if (!dvdt_has_disc(&dvd_thread))
     return false;
 
-  return dvd_thread.UpdateRunningGameMetadata(IOS::HLE::DIDevice::GetCurrentPartition(), title_id);
+  return dvdt_update_running_game_metadata(&dvd_thread, IOS::HLE::DIDevice::GetCurrentPartition(),
+                                           title_id);
 }
 
 static void dvdi_status_write(Core::System& system, uintptr_t, u32, u32 val)
@@ -1212,7 +1213,8 @@ void dvdi_execute_command(dvd_interface_t* dvdi, ReplyType reply_type)
     const bool force_eject = eject && !kill;
 
     if (Config::Get(Config::MAIN_AUTO_DISC_CHANGE) &&
-        dvdi->system->GetDVDThread().IsInsertedDiscRunning() && dvdi->auto_disc_change_paths.count)
+        dvdt_is_inserted_disc_running(&dvdi->system->GetDVDThread()) &&
+        dvdi->auto_disc_change_paths.count)
     {
       ct_schedule_event(&dvdi->system->GetCoreTiming(),
                         force_eject ? 0 : st_ticks_per_second(&dvdi->system->GetSystemTimers()) / 2,
@@ -1459,7 +1461,7 @@ static void dvdi_schedule_reads(dvd_interface_t* dvdi, u64 offset, u32 length,
   const u64 current_time = ct_ticks(&core_timing);
   const u32 ticks_per_second = st_ticks_per_second(&dvdi->system->GetSystemTimers());
   auto& dvd_thread = dvdi->system->GetDVDThread();
-  const bool wii_disc = dvd_thread.GetDiscType() == DiscIO::Platform::WiiDisc;
+  const bool wii_disc = dvdt_disc_type(&dvd_thread) == DiscIO::Platform::WiiDisc;
 
   // Whether we have performed a seek.
   bool seek = false;
@@ -1476,7 +1478,7 @@ static void dvdi_schedule_reads(dvd_interface_t* dvdi, u64 offset, u32 length,
   // The variable dvd_offset tracks the actual offset on the DVD
   // that the disc drive starts reading at, which differs in two ways:
   // It's rounded to a whole ECC block and never uses Wii partition addressing.
-  u64 dvd_offset = dvd_thread.PartitionOffsetToRawOffset(offset, partition);
+  u64 dvd_offset = dvdt_partition_offset_to_raw_offset(&dvd_thread, offset, partition);
   dvd_offset = Common::AlignDown(dvd_offset, DVD_ECC_BLOCK_SIZE);
   const u64 first_block = dvd_offset;
 
@@ -1543,9 +1545,10 @@ static void dvdi_schedule_reads(dvd_interface_t* dvdi, u64 offset, u32 length,
   u32 buffered_blocks = 0;
   u32 unbuffered_blocks = 0;
 
-  const u32 bytes_per_chunk = partition != DiscIO::PARTITION_NONE && dvd_thread.HasWiiHashes() ?
-                                  DiscIO::VolumeWii::BLOCK_DATA_SIZE :
-                                  DVD_ECC_BLOCK_SIZE;
+  const u32 bytes_per_chunk =
+      partition != DiscIO::PARTITION_NONE && dvdt_has_wii_hashes(&dvd_thread) ?
+          DiscIO::VolumeWii::BLOCK_DATA_SIZE :
+          DVD_ECC_BLOCK_SIZE;
 
   do
   {
@@ -1604,8 +1607,8 @@ static void dvdi_schedule_reads(dvd_interface_t* dvdi, u64 offset, u32 length,
 
     // Schedule this read to complete at the appropriate time
     const ReplyType chunk_reply_type = chunk_length == length ? reply_type : ReplyType::NoReply;
-    dvd_thread.StartReadToEmulatedRAM(output_address, offset, chunk_length, partition,
-                                      chunk_reply_type, ticks_until_completion);
+    dvdt_start_read_to_emulated_ram(&dvd_thread, output_address, offset, chunk_length, partition,
+                                    chunk_reply_type, ticks_until_completion);
 
     // Advance the read window
     output_address += chunk_length;

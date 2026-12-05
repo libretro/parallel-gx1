@@ -24,10 +24,7 @@ typedef struct dsp_interface dsp_interface_t;
 typedef struct exi exi_t;
 typedef struct wii_ipc wii_ipc_t;
 typedef struct dvd_interface dvd_interface_t;
-namespace DVD
-{
-class DVDThread;
-}  // namespace DVD
+typedef struct dvd_thread dvd_thread_t;
 typedef struct fifo_manager fifo_manager_t;
 class FifoPlayer;
 typedef struct gp_fifo gp_fifo_t;
@@ -106,7 +103,7 @@ public:
   command_processor_t& GetCommandProcessor() const;
   dsp_interface_t& GetDSP() const;
   dvd_interface_t& GetDVDInterface() const;
-  DVD::DVDThread& GetDVDThread() const;
+  dvd_thread_t& GetDVDThread() const;
   exi_t& GetExpansionInterface() const;
   fifo_manager_t& GetFifo() const;
   FifoPlayer& GetFifoPlayer() const;

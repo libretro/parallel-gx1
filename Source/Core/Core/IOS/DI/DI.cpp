@@ -732,13 +732,13 @@ IPCReply DIDevice::IOCtlV(const IOCtlVRequest& request)
 
     // Read TMD to the buffer
     auto& dvd_thread = system.GetDVDThread();
-    const ES::TMDReader tmd = dvd_thread.GetTMD(m_current_partition);
+    const ES::TMDReader tmd = dvdt_get_tmd(&dvd_thread, m_current_partition);
     size_t raw_tmd_size;
     const u8* const raw_tmd = tmd.GetBytes(&raw_tmd_size);
     mem_copy_to_emu(&memory, request.io_vectors[0].address, raw_tmd, raw_tmd_size);
 
     ReturnCode es_result = GetEmulationKernel().GetESDevice()->DIVerify(
-        tmd, dvd_thread.GetTicket(m_current_partition));
+        tmd, dvdt_get_ticket(&dvd_thread, m_current_partition));
     mem_write_u32(&memory, es_result, request.io_vectors[1].address);
 
     return_value = DIResult::Success;

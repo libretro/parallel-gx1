@@ -110,7 +110,14 @@ struct System::Impl
     OwnedDVDInterface(const OwnedDVDInterface&) = delete;
     OwnedDVDInterface& operator=(const OwnedDVDInterface&) = delete;
   } m_dvd_interface;
-  DVD::DVDThread m_dvd_thread;
+  struct OwnedDVDThread
+  {
+    dvd_thread_t dvdt;
+    explicit OwnedDVDThread(System& system) { dvdt_construct(&dvdt, &system); }
+    ~OwnedDVDThread() { dvdt_destroy(&dvdt); }
+    OwnedDVDThread(const OwnedDVDThread&) = delete;
+    OwnedDVDThread& operator=(const OwnedDVDThread&) = delete;
+  } m_dvd_thread;
   struct OwnedEXI
   {
     exi_t exi;
@@ -272,9 +279,9 @@ dvd_interface_t& System::GetDVDInterface() const
   return m_impl->m_dvd_interface.dvdi;
 }
 
-DVD::DVDThread& System::GetDVDThread() const
+dvd_thread_t& System::GetDVDThread() const
 {
-  return m_impl->m_dvd_thread;
+  return m_impl->m_dvd_thread.dvdt;
 }
 
 exi_t& System::GetExpansionInterface() const
