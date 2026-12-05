@@ -35,7 +35,7 @@ static Config::ConfigChangedCallbackID s_config_callback_id;
 // the CPU thread tells it from: queued at most once at a time, the frontend not waiting on it.
 static retro_atomic_int_t s_sources_to_update;
 static retro_atomic_int_t s_update_job_queued;
-static CPU::Job s_update_job;
+static cpu_job_t s_update_job;
 
 // CPU thread
 static void UpdateChangedSources(void*)
@@ -81,7 +81,7 @@ void OnSourceChanged(unsigned int index, WiimoteSource source)
     s_update_job.run = UpdateChangedSources;
     s_update_job.context = nullptr;
     s_update_job.done = nullptr;
-    system.GetCPU().AddCPUThreadJob(&s_update_job);
+    cpu_add_job(&system.GetCPU(), &s_update_job);
   }
 }
 

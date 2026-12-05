@@ -345,7 +345,7 @@ void JitBase::CleanUpAfterStackFault()
 
 bool JitBase::CanMergeNextInstructions(int count) const
 {
-  if (m_system.GetCPU().IsStepping() || js.instructionsLeft < count)
+  if (cpu_is_stepping(&m_system.GetCPU()) || js.instructionsLeft < count)
     return false;
   return true;
 }

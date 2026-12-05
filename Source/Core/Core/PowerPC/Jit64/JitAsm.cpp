@@ -218,8 +218,8 @@ void Jit64AsmRoutineManager::Generate()
 
   // Check the state pointer to see if we are exiting
   // Gets checked on at the end of every slice
-  MOV(64, R(RSCRATCH), ImmPtr(system.GetCPU().GetStatePtr()));
-  CMP(32, MatR(RSCRATCH), Imm32(std::to_underlying(CPU::State::Running)));
+  MOV(64, R(RSCRATCH), ImmPtr(cpu_state_ptr(&system.GetCPU())));
+  CMP(32, MatR(RSCRATCH), Imm32(CPU_STATE_RUNNING));
   J_CC(CC_E, outerLoop);
 
   // Landing pad for drec space

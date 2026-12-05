@@ -351,7 +351,7 @@ T MMU::ReadFromHardware(u32 em_address)
     PanicAlert("Unable to resolve read address %x PC %x", em_address, m_ppc_state.pc);
     if (m_system.IsPauseOnPanicMode())
     {
-      m_system.GetCPU().Break();
+      cpu_break(&m_system.GetCPU());
       m_ppc_state.Exceptions |= EXCEPTION_DSI | EXCEPTION_FAKE_MEMCHECK_HIT;
     }
   }
@@ -547,7 +547,7 @@ void MMU::WriteToHardware(u32 em_address, const u32 data, const u32 size)
   PanicAlert("Unable to resolve write address %x PC %x", em_address, m_ppc_state.pc);
   if (m_system.IsPauseOnPanicMode())
   {
-    m_system.GetCPU().Break();
+    cpu_break(&m_system.GetCPU());
     m_ppc_state.Exceptions |= EXCEPTION_DSI | EXCEPTION_FAKE_MEMCHECK_HIT;
   }
 }
@@ -1038,7 +1038,7 @@ void MMU::GenerateDSIException(u32 effective_address, bool write)
     }
     if (m_system.IsPauseOnPanicMode())
     {
-      m_system.GetCPU().Break();
+      cpu_break(&m_system.GetCPU());
       m_ppc_state.Exceptions |= EXCEPTION_DSI | EXCEPTION_FAKE_MEMCHECK_HIT;
     }
     return;

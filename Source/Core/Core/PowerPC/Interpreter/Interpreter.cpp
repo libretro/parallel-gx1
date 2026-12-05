@@ -177,8 +177,8 @@ void Interpreter::SingleStep()
 void Interpreter::Run()
 {
   auto& core_timing = m_system.GetCoreTiming();
-  auto& cpu = m_system.GetCPU();
-  while (cpu.GetState() == CPU::State::Running)
+  cpu_manager_t* const cpu = &m_system.GetCPU();
+  while (cpu_state(cpu) == CPU_STATE_RUNNING)
   {
     // CoreTiming Advance() ends the previous slice and declares the start of the next
     // one so it must always be called at the start. At boot, we are in slice -1 and must
@@ -220,7 +220,7 @@ void Interpreter::unknown_instruction(Interpreter& interpreter, UGeckoInstructio
              "\nIntCPU: Unknown instruction %08x at PC = %08x  last_PC = %08x  LR = %08x\n",
              inst.hex, ppc_state.pc, last_pc, LR(ppc_state));
   if (system.IsPauseOnPanicMode())
-    system.GetCPU().Break();
+    cpu_break(&system.GetCPU());
 }
 
 void Interpreter::ClearCache()

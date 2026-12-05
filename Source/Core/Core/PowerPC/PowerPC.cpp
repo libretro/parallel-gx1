@@ -294,9 +294,9 @@ void PowerPCManager::Reset()
 
 void PowerPCManager::ScheduleInvalidateCacheThreadSafe(u32 address)
 {
-  auto& cpu = m_system.GetCPU();
+  cpu_manager_t* const cpu = &m_system.GetCPU();
 
-  if (cpu.GetState() == CPU::State::Running && !Core::IsCPUThread())
+  if (cpu_state(cpu) == CPU_STATE_RUNNING && !Core::IsCPUThread())
   {
     m_system.GetCoreTiming().ScheduleEvent(0, m_invalidate_cache_thread_safe, address,
                                            CoreTiming::FromThread::NON_CPU);

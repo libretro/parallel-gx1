@@ -87,8 +87,8 @@ void CachedInterpreter::Run()
 {
   auto& core_timing = m_system.GetCoreTiming();
 
-  const CPU::State* state_ptr = m_system.GetCPU().GetStatePtr();
-  while (*state_ptr == CPU::State::Running)
+  const cpu_state_t* state_ptr = cpu_state_ptr(&m_system.GetCPU());
+  while (*state_ptr == CPU_STATE_RUNNING)
   {
     // Start new timing slice
     // NOTE: Exceptions may change PC
@@ -97,7 +97,7 @@ void CachedInterpreter::Run()
     do
     {
       ExecuteOneBlock();
-    } while (m_ppc_state.downcount > 0 && *state_ptr == CPU::State::Running);
+    } while (m_ppc_state.downcount > 0 && *state_ptr == CPU_STATE_RUNNING);
   }
 }
 

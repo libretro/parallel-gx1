@@ -221,7 +221,7 @@ void Stop(Core::System& system)  // - Hammertime!
 
   // Stop the CPU
   INFO_LOG(CONSOLE, "%s", StopMessage(true, "Stop CPU").c_str());
-  system.GetCPU().Stop();
+  cpu_stop(&system.GetCPU());
 }
 
 void DeclareAsCPUThread()
@@ -275,7 +275,7 @@ static void CpuThread(Core::System& system)
   if (!system.IsDualCoreMode())
     return;
   // Enter CPU run loop. When we leave it - we are done.
-  system.GetCPU().Run();
+  cpu_run(&system.GetCPU());
 
   if (exception_handler)
     EMM::UninstallExceptionHandler();
@@ -318,7 +318,7 @@ static void FifoPlayerThread(Core::System& system)
       return;
     }
 
-    system.GetCPU().Run();
+    cpu_run(&system.GetCPU());
 
     system.GetPowerPC().InjectExternalCPUCore(nullptr);
     system.GetFifoPlayer().Close();
@@ -507,7 +507,7 @@ void EmuThread(Core::System& system, BootParameters* boot)
   }
 
   // Set execution state to known values (CPU/FIFO/Audio Paused)
-  system.GetCPU().Break();
+  cpu_break(&system.GetCPU());
 
   // Load GCM/DOL/ELF whatever ... we boot with the interpreter core
   system.GetPowerPC().SetMode(PowerPC::CoreMode::Interpreter);
@@ -567,13 +567,13 @@ void SetState(Core::System& system, State state, bool report_state_change,
     case State::Paused:
       // NOTE: GetState() will return State::Paused immediately, even before anything has
       //   stopped (including the CPU).
-      system.GetCPU().SetStepping(true);  // Break
+      cpu_set_stepping(&system.GetCPU(), true);  // Break
       Wiimote::Pause();
       ResetRumble();
       break;
     case State::Running:
     {
-      system.GetCPU().SetStepping(false);
+      cpu_set_stepping(&system.GetCPU(), false);
       /* a frame step runs for one frame only: nothing for the remotes to
        * resume, and nothing posted to their manager every frame */
       if (report_state_change)
@@ -590,7 +590,7 @@ void SetState(Core::System& system, State state, bool report_state_change,
 State GetState(Core::System& system)
 {
   const State state = LoadState();
-  if (state == State::Running && system.GetCPU().IsStepping())
+  if (state == State::Running && cpu_is_stepping(&system.GetCPU()))
     return State::Paused;
   else
     return state;
@@ -599,7 +599,7 @@ State GetState(Core::System& system)
 void RunOnCPUThread(Core::System& system, void (*run)(void* context), void* context)
 {
   retro_atomic_int_t done;
-  CPU::Job job;
+  cpu_job_t job;
 
   // With no CPU thread, nothing runs it but the caller.
   if (IsCPUThread() || !IsRunning(system))
@@ -613,8 +613,8 @@ void RunOnCPUThread(Core::System& system, void (*run)(void* context), void* cont
   job.run = run;
   job.context = context;
   job.done = &done;
-  system.GetCPU().AddCPUThreadJob(&job);
-  system.GetCPU().WaitForJob(&done);
+  cpu_add_job(&system.GetCPU(), &job);
+  cpu_wait_for_job(&system.GetCPU(), &done);
 }
 
 // --- Callbacks for backends / engine ---
@@ -654,7 +654,7 @@ void Callback_NewField(Core::System& system)
   if (s_frame_step)
   {
     s_frame_step = false;
-    system.GetCPU().Break();
+    cpu_break(&system.GetCPU());
   }
 
 
@@ -665,7 +665,7 @@ void Callback_NewField(Core::System& system)
   {
     /* fields before the CPU thread reaches its run loop are boot work
      * (the FIFO player clearing the EFB), not the frontend's frames */
-    const bool gated = system.GetCPU().HasCPURunStateBeenReached();
+    const bool gated = cpu_run_state_reached(&system.GetCPU());
     /* Counted ended before the GPU loop is let go: the frontend's thread
      * learns of the field from the GPU loop, and the next retro_run must
      * find it ended, or it grants nothing and waits for a field the CPU
@@ -685,7 +685,7 @@ void Callback_NewField(Core::System& system)
  * state behind and a job only this thread can run. */
 void FrameGateWait(Core::System& system, bool leave_for_jobs)
 {
-  auto& cpu = system.GetCPU();
+  cpu_manager_t* const cpu = &system.GetCPU();
   if (!s_frame_gate_ready)
     return;
   for (;;)
@@ -696,14 +696,14 @@ void FrameGateWait(Core::System& system, bool leave_for_jobs)
       s_frame_gate_owed = false;
       return;
     }
-    if (cpu.GetState() != CPU::State::Running || (leave_for_jobs && cpu.HasPendingJobs()))
+    if (cpu_state(cpu) != CPU_STATE_RUNNING || (leave_for_jobs && cpu_has_pending_jobs(cpu)))
     {
       s_frame_gate_owed = true;
       return;
     }
     key = retro_eventcount_prepare_wait(&s_frame_gate);
-    if (FieldGranted() || cpu.GetState() != CPU::State::Running ||
-        (leave_for_jobs && cpu.HasPendingJobs()))
+    if (FieldGranted() || cpu_state(cpu) != CPU_STATE_RUNNING ||
+        (leave_for_jobs && cpu_has_pending_jobs(cpu)))
     {
       retro_eventcount_cancel_wait(&s_frame_gate);
       continue;

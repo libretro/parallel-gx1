@@ -47,7 +47,7 @@ void Init(Core::System& system, const Sram* override_sram)
   dspi_init(&system.GetDSP(), Config::Get(Config::MAIN_DSP_HLE));
   system.GetDVDInterface().Init();
   gp_fifo_init(&system.GetGPFifo());
-  system.GetCPU().Init(Config::Get(Config::MAIN_CPU_CORE));
+  cpu_init(&system.GetCPU(), Config::Get(Config::MAIN_CPU_CORE));
   st_init(&system.GetSystemTimers());
 
   if (system.IsWii())
@@ -66,7 +66,7 @@ void Shutdown(Core::System& system)
   system.GetWiiIPC().Shutdown();
 
   st_shutdown(&system.GetSystemTimers());
-  system.GetCPU().Shutdown();
+  cpu_shutdown(&system.GetCPU());
   system.GetDVDInterface().Shutdown();
   dspi_shutdown(&system.GetDSP());
   mi_init(&system.GetMemoryInterface());

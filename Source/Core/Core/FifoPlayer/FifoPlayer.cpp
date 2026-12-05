@@ -247,7 +247,7 @@ void FifoPlayerCPUCore::Init()
   IsPlayingBackFifologWithBrokenEFBCopies = m_parent->m_File->HasBrokenEFBCopies();
   // Without this call, we deadlock in initialization in dual core, as the FIFO is disabled and
   // thus ClearEfb()'s call to WaitForGPUInactive() never returns
-  m_parent->m_system.GetCPU().SetStepping(false);
+  cpu_set_stepping(&m_parent->m_system.GetCPU(), false);
 
   m_parent->m_CurrentFrame = m_parent->m_FrameRangeStart;
   m_parent->LoadMemory();
@@ -261,39 +261,39 @@ void FifoPlayerCPUCore::Shutdown()
 void FifoPlayerCPUCore::SingleStep()
 {
   // NOTE: AdvanceFrame() will get stuck forever in Dual Core because the FIFO
-  //   is disabled by CPU::SetStepping(true) so the frame never gets displayed.
+  //   is disabled by cpu_set_stepping(true) so the frame never gets displayed.
   PanicAlert("Cannot SingleStep the FIFO. Use Frame Advance instead.");
 }
 
 void FifoPlayerCPUCore::Run()
 {
-  auto& cpu = m_parent->m_system.GetCPU();
-  while (cpu.GetState() == CPU::State::Running)
+  cpu_manager_t* const cpu = &m_parent->m_system.GetCPU();
+  while (cpu_state(cpu) == CPU_STATE_RUNNING)
   {
     switch (m_parent->AdvanceFrame())
     {
-    case CPU::State::PowerDown:
-      cpu.Break();
+    case CPU_STATE_POWER_DOWN:
+      cpu_break(cpu);
       Host_Message(HostMessageID::WMUserStop);
       break;
 
-    case CPU::State::Stepping:
-      cpu.Break();
+    case CPU_STATE_STEPPING:
+      cpu_break(cpu);
       break;
 
-    case CPU::State::Running:
-    case CPU::State::RunJobs:
+    case CPU_STATE_RUNNING:
+    case CPU_STATE_RUN_JOBS:
       break;
     }
   }
 }
 
-CPU::State FifoPlayer::AdvanceFrame()
+cpu_state_t FifoPlayer::AdvanceFrame()
 {
   if (m_CurrentFrame > m_FrameRangeEnd)
   {
     if (!m_Loop)
-      return CPU::State::PowerDown;
+      return CPU_STATE_POWER_DOWN;
 
     // When looping, reload the contents of all the BP/CP/CF registers.
     // This ensures that each time the first frame is played back, the state of the
@@ -310,7 +310,7 @@ CPU::State FifoPlayer::AdvanceFrame()
   WriteFrame(m_File->GetFrame(m_CurrentFrame), m_FrameInfo[m_CurrentFrame]);
 
   ++m_CurrentFrame;
-  return CPU::State::Running;
+  return CPU_STATE_RUNNING;
 }
 
 CPUCoreBase* FifoPlayer::GetCPUCore()
@@ -445,7 +445,7 @@ void FifoPlayer::WriteFifo(const u8* data, u32 start, u32 end)
   u32 written = start;
   u32 lastBurstEnd = end - 1;
 
-  auto& cpu = m_system.GetCPU();
+  cpu_manager_t* const cpu = &m_system.GetCPU();
   auto& core_timing = m_system.GetCoreTiming();
   gp_fifo_t* const gpfifo = &m_system.GetGPFifo();
   auto& ppc_state = m_system.GetPPCState();
@@ -455,7 +455,7 @@ void FifoPlayer::WriteFifo(const u8* data, u32 start, u32 end)
   {
     while (IsHighWatermarkSet())
     {
-      if (cpu.GetState() != CPU::State::Running)
+      if (cpu_state(cpu) != CPU_STATE_RUNNING)
         break;
       core_timing.Idle();
       core_timing.Advance();
@@ -677,11 +677,11 @@ void FifoPlayer::FlushWGP()
 void FifoPlayer::WaitForGPUInactive()
 {
   auto& core_timing = m_system.GetCoreTiming();
-  auto& cpu = m_system.GetCPU();
+  cpu_manager_t* const cpu = &m_system.GetCPU();
 
   // Idle while the GPU is active, and not once the CPU is asked to stop running: a pause (a
   // savestate, say) waits for this thread while the GPU loop it would wait for is held with it.
-  while (!IsIdleSet() && cpu.GetState() == CPU::State::Running)
+  while (!IsIdleSet() && cpu_state(cpu) == CPU_STATE_RUNNING)
   {
     core_timing.Idle();
     core_timing.Advance();

@@ -407,7 +407,7 @@ void retro_run(void)
        * FIFO player clearing the EFB does */
       Libretro::Video::D3D11Lock();
       /* the CPU thread interrupts the loop as it gets there */
-      while (!system.GetCPU().HasCPURunStateBeenReached() &&
+      while (!cpu_run_state_reached(&system.GetCPU()) &&
              Core::GetState(system) != Core::State::Uninitialized)
         fifo_run_gpu_loop(&system.GetFifo(), Libretro::Video::FIELD_WEDGE_US);
       Libretro::Video::D3D11Unlock();
@@ -717,7 +717,7 @@ void retro_run(void)
   {
     Libretro::Video::D3D11Lock();
     VideoCommon::g_frontend_takes_frames = true;
-    system.GetCPU().RunSingleFrame();
+    cpu_run_single_frame(&system.GetCPU());
     VideoCommon::g_frontend_takes_frames = false;
     Libretro::Video::D3D11Unlock();
   }

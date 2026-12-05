@@ -16,340 +16,297 @@
 #include "VideoCommon/Fifo.h"
 #include "VideoCommon/AsyncRequests.h"
 
-namespace CPU
-{
+static_assert(sizeof(retro_atomic_int_t) == sizeof(cpu_state_t), "the JITs read the state");
 
-CPUManager::CPUManager(Core::System& system) : m_system(system)
+void cpu_construct(cpu_manager_t* cpu, Core::System* system)
 {
-  retro_atomic_int_init(&m_state, static_cast<int>(State::PowerDown));
-  retro_atomic_int_init(&m_stepping_claimed, 0);
-  retro_atomic_int_init(&m_cpu_thread_active, 0);
-  mpsc_stack_init(&m_pending_jobs);
-  retro_eventcount_init(&m_stepping_released);
-  retro_eventcount_init(&m_cpu_wake);
-  retro_eventcount_init(&m_jobs_done);
-  retro_eventcount_init(&m_cpu_idle);
-  retro_atomic_int_init(&m_cpu_run_state_reached, 0);
+  cpu->system = system;
+  retro_atomic_int_init(&cpu->state, CPU_STATE_POWER_DOWN);
+  retro_atomic_int_init(&cpu->stepping_claimed, 0);
+  retro_atomic_int_init(&cpu->cpu_thread_active, 0);
+  mpsc_stack_init(&cpu->pending_jobs);
+  retro_eventcount_init(&cpu->stepping_released);
+  retro_eventcount_init(&cpu->cpu_wake);
+  retro_eventcount_init(&cpu->jobs_done);
+  retro_eventcount_init(&cpu->cpu_idle);
+  retro_atomic_int_init(&cpu->cpu_run_state_reached, 0);
 }
 
-CPUManager::~CPUManager()
-{
-  DropPendingJobs();
-  retro_eventcount_free(&m_jobs_done);
-  retro_eventcount_free(&m_cpu_idle);
-  retro_eventcount_free(&m_cpu_wake);
-  retro_eventcount_free(&m_stepping_released);
-}
-
-State CPUManager::LoadState() const
-{
-  return static_cast<State>(retro_atomic_load_seq_cst_int(&m_state));
-}
-
-void CPUManager::Init(PowerPC::CPUCore cpu_core)
-{
-  m_system.GetPowerPC().Init(cpu_core);
-  retro_atomic_store_release_int(&m_state, static_cast<int>(State::Stepping));
-}
-
-void CPUManager::Shutdown()
-{
-  Stop();
-  // The CPU thread is gone: a job queued as it went is not run, its waiter let go.
-  DropPendingJobs();
-  retro_atomic_store_release_int(&m_cpu_run_state_reached, 0);
-  m_system.GetPowerPC().Shutdown();
-}
-
-void CPUManager::FinishJob(Job* job)
+static void cpu_finish_job(cpu_manager_t* cpu, cpu_job_t* job)
 {
   retro_atomic_int_t* const done = job->done;
   if (done)
   {
     retro_atomic_store_release_int(done, 1);
-    retro_eventcount_notify(&m_jobs_done);
+    retro_eventcount_notify(&cpu->jobs_done);
   }
 }
 
-void CPUManager::ExecutePendingJobs()
+static void cpu_drop_pending_jobs(cpu_manager_t* cpu)
 {
-  // Back to running first: a job queued after the drain below finds it running and asks again.
-  retro_atomic_cas_int(&m_state, static_cast<int>(State::RunJobs),
-                       static_cast<int>(State::Running));
-
-  // The stack hands them back newest first; run them in the order they were added.
-  mpsc_stack_node_t* node = mpsc_stack_reverse(mpsc_stack_drain(&m_pending_jobs));
+  mpsc_stack_node_t* node = mpsc_stack_drain(&cpu->pending_jobs);
   while (node)
   {
-    Job* job = reinterpret_cast<Job*>(node);
+    cpu_job_t* const job = (cpu_job_t*)node;
+    node = node->next;
+    cpu_finish_job(cpu, job);
+  }
+}
+
+void cpu_destroy(cpu_manager_t* cpu)
+{
+  cpu_drop_pending_jobs(cpu);
+  retro_eventcount_free(&cpu->jobs_done);
+  retro_eventcount_free(&cpu->cpu_idle);
+  retro_eventcount_free(&cpu->cpu_wake);
+  retro_eventcount_free(&cpu->stepping_released);
+}
+
+void cpu_init(cpu_manager_t* cpu, PowerPC::CPUCore cpu_core)
+{
+  cpu->system->GetPowerPC().Init(cpu_core);
+  retro_atomic_store_release_int(&cpu->state, CPU_STATE_STEPPING);
+}
+
+void cpu_shutdown(cpu_manager_t* cpu)
+{
+  cpu_stop(cpu);
+  cpu_drop_pending_jobs(cpu);
+  retro_atomic_store_release_int(&cpu->cpu_run_state_reached, 0);
+  cpu->system->GetPowerPC().Shutdown();
+}
+
+static void cpu_execute_pending_jobs(cpu_manager_t* cpu)
+{
+  mpsc_stack_node_t* node;
+
+  retro_atomic_cas_int(&cpu->state, CPU_STATE_RUN_JOBS, CPU_STATE_RUNNING);
+
+  node = mpsc_stack_reverse(mpsc_stack_drain(&cpu->pending_jobs));
+  while (node)
+  {
+    cpu_job_t* const job = (cpu_job_t*)node;
     node = node->next;
     job->run(job->context);
-    FinishJob(job);
+    cpu_finish_job(cpu, job);
   }
 }
 
-void CPUManager::DropPendingJobs()
+static void cpu_leave_active(cpu_manager_t* cpu)
 {
-  mpsc_stack_node_t* node = mpsc_stack_drain(&m_pending_jobs);
-  while (node)
-  {
-    Job* job = reinterpret_cast<Job*>(node);
-    node = node->next;
-    FinishJob(job);
-  }
+  retro_atomic_fetch_add_seq_cst_int(&cpu->cpu_thread_active, -1);
+  retro_eventcount_notify(&cpu->cpu_idle);
 }
 
-bool CPUManager::TryEnterActive(State expected)
+/* Marks the CPU thread active unless the state it is about to run in was changed or a pause
+ * asked for meanwhile; false means it backed off and must look again. */
+static bool cpu_try_enter_active(cpu_manager_t* cpu, cpu_state_t expected)
 {
-  // Dekker with the stepping side, which stores its state and then reads this flag: either
-  // the state is seen here, or the flag is seen there and the stepper waits for it to drop.
-  retro_atomic_fetch_add_seq_cst_int(&m_cpu_thread_active, 1);
+  retro_atomic_fetch_add_seq_cst_int(&cpu->cpu_thread_active, 1);
   retro_atomic_thread_fence_seq_cst();
-  if (LoadState() == expected)
+  if (cpu_state(cpu) == expected)
     return true;
-  LeaveActive();
+  cpu_leave_active(cpu);
   return false;
 }
 
-void CPUManager::LeaveActive()
-{
-  retro_atomic_fetch_add_seq_cst_int(&m_cpu_thread_active, -1);
-  retro_eventcount_notify(&m_cpu_idle);
-}
-
-void CPUManager::WaitForIdle()
+/* Waits for the CPU thread to leave the state it was running in */
+static void cpu_wait_for_idle(cpu_manager_t* cpu)
 {
   retro_atomic_thread_fence_seq_cst();
   for (;;)
   {
-    if (!retro_atomic_load_seq_cst_int(&m_cpu_thread_active))
+    int key;
+    if (!retro_atomic_load_seq_cst_int(&cpu->cpu_thread_active))
       return;
-    const int key = retro_eventcount_prepare_wait(&m_cpu_idle);
-    if (!retro_atomic_load_seq_cst_int(&m_cpu_thread_active))
+    key = retro_eventcount_prepare_wait(&cpu->cpu_idle);
+    if (!retro_atomic_load_seq_cst_int(&cpu->cpu_thread_active))
     {
-      retro_eventcount_cancel_wait(&m_cpu_idle);
+      retro_eventcount_cancel_wait(&cpu->cpu_idle);
       return;
     }
-    retro_eventcount_commit_wait(&m_cpu_idle, key);
+    retro_eventcount_commit_wait(&cpu->cpu_idle, key);
   }
 }
 
-void CPUManager::ClaimStepping()
+static void cpu_claim_stepping(cpu_manager_t* cpu)
 {
   for (;;)
   {
-    if (retro_atomic_cas_int(&m_stepping_claimed, 0, 1))
+    int key;
+    if (retro_atomic_cas_int(&cpu->stepping_claimed, 0, 1))
       return;
-    const int key = retro_eventcount_prepare_wait(&m_stepping_released);
-    if (!retro_atomic_load_seq_cst_int(&m_stepping_claimed))
+    key = retro_eventcount_prepare_wait(&cpu->stepping_released);
+    if (!retro_atomic_load_seq_cst_int(&cpu->stepping_claimed))
     {
-      retro_eventcount_cancel_wait(&m_stepping_released);
+      retro_eventcount_cancel_wait(&cpu->stepping_released);
       continue;
     }
-    retro_eventcount_commit_wait(&m_stepping_released, key);
+    retro_eventcount_commit_wait(&cpu->stepping_released, key);
   }
 }
 
-void CPUManager::ReleaseStepping()
+static void cpu_release_stepping(cpu_manager_t* cpu)
 {
-  retro_atomic_store_release_int(&m_stepping_claimed, 0);
-  retro_eventcount_notify(&m_stepping_released);
+  retro_atomic_store_release_int(&cpu->stepping_claimed, 0);
+  retro_eventcount_notify(&cpu->stepping_released);
 }
 
-void CPUManager::Run()
+static void cpu_wake_cpu(cpu_manager_t* cpu)
 {
-  auto& power_pc = m_system.GetPowerPC();
+  retro_eventcount_notify(&cpu->cpu_wake);
+}
 
-  retro_atomic_store_release_int(&m_cpu_run_state_reached, 1);
-  // A thread running the GPU until this one got here (the frontend's, at boot) looks again.
-  fifo_interrupt_gpu_loop(&m_system.GetFifo());
-  while (LoadState() != State::PowerDown)
+void cpu_run(cpu_manager_t* cpu)
+{
+  Core::System& system = *cpu->system;
+  PowerPC::PowerPCManager& power_pc = system.GetPowerPC();
+
+  retro_atomic_store_release_int(&cpu->cpu_run_state_reached, 1);
+  fifo_interrupt_gpu_loop(&system.GetFifo());
+  while (cpu_state(cpu) != CPU_STATE_POWER_DOWN)
   {
-    ExecutePendingJobs();
+    cpu_execute_pending_jobs(cpu);
     CPUThreadConfigCallback::CheckForConfigChanges();
 
-    switch (LoadState())
+    switch (cpu_state(cpu))
     {
-    case State::RunJobs:
-      // A job queued as the ones above were taken: back for it.
+    case CPU_STATE_RUN_JOBS:
       break;
 
-    case State::Running:
-      // Stopped at the frame gate before its field was granted: back to the gate first.
+    case CPU_STATE_RUNNING:
       if (Core::FrameGateOwed())
       {
-        Core::FrameGateWait(m_system, true);
+        Core::FrameGateWait(system, true);
         if (Core::FrameGateOwed())
           break;
       }
-      if (!TryEnterActive(State::Running))
+      if (!cpu_try_enter_active(cpu, CPU_STATE_RUNNING))
         break;
 
-      // Enter a fast runloop
       power_pc.RunLoop();
 
-      LeaveActive();
+      cpu_leave_active(cpu);
       break;
 
-    case State::Stepping:
-      // Paused: wait for the state to change.
+    case CPU_STATE_STEPPING:
       for (;;)
       {
-        ExecutePendingJobs();
+        int key;
+        cpu_execute_pending_jobs(cpu);
         CPUThreadConfigCallback::CheckForConfigChanges();
-        if (!IsStepping())
+        if (!cpu_is_stepping(cpu))
           break;
-        const int key = retro_eventcount_prepare_wait(&m_cpu_wake);
-        if (!IsStepping() || HasPendingJobs())
+        key = retro_eventcount_prepare_wait(&cpu->cpu_wake);
+        if (!cpu_is_stepping(cpu) || cpu_has_pending_jobs(cpu))
         {
-          retro_eventcount_cancel_wait(&m_cpu_wake);
+          retro_eventcount_cancel_wait(&cpu->cpu_wake);
           break;
         }
-        retro_eventcount_commit_wait(&m_cpu_wake, key);
+        retro_eventcount_commit_wait(&cpu->cpu_wake, key);
       }
       break;
 
-    case State::PowerDown:
+    case CPU_STATE_POWER_DOWN:
       break;
     }
   }
 }
 
-void CPUManager::RunSingleFrame()
+void cpu_run_single_frame(cpu_manager_t* cpu)
 {
-  auto& system = Core::System::GetInstance();
-  auto& power_pc = system.GetPowerPC();
+  Core::System& system = *cpu->system;
 
-  // What other threads queued for this one, which runs the CPU only inside its frames.
-  ExecutePendingJobs();
+  cpu_execute_pending_jobs(cpu);
 
   Core::s_frame_step = true;
 
-  SetState(system, Core::State::Running, false, true);
+  Core::SetState(system, Core::State::Running, false, true);
 
-  power_pc.RunLoop();
+  system.GetPowerPC().RunLoop();
 
   async_requests_pull();
 }
 
-void CPUManager::RunAdjacentSystems(bool running)
+void cpu_stop(cpu_manager_t* cpu)
 {
-  // NOTE: We're assuming these will not try to call Break or SetStepping.
-  fifo_emulator_state(&m_system.GetFifo(), running);
-}
-
-void CPUManager::Stop()
-{
-  // Change state and wait for it to be acknowledged.
-  // We don't need the stepping claim because State::PowerDown is a priority state which
-  // will stick permanently.
-  retro_atomic_exchange_int(&m_state, static_cast<int>(State::PowerDown));
+  retro_atomic_exchange_int(&cpu->state, CPU_STATE_POWER_DOWN);
   Core::FrameGateKick();
-  WakeCPU();
-  WaitForIdle();
+  cpu_wake_cpu(cpu);
+  cpu_wait_for_idle(cpu);
 
-  RunAdjacentSystems(false);
+  fifo_emulator_state(&cpu->system->GetFifo(), false);
 }
 
-bool CPUManager::IsStepping() const
+/* @s, unless powered down */
+static bool cpu_set_state_checked(cpu_manager_t* cpu, cpu_state_t s)
 {
-  return LoadState() == State::Stepping;
-}
-
-State CPUManager::GetState() const
-{
-  return LoadState();
-}
-
-const State* CPUManager::GetStatePtr() const
-{
-  // The JIT reads the word directly; the atomic has the layout of the int it holds.
-  static_assert(sizeof(m_state) == sizeof(State));
-  return reinterpret_cast<const State*>(&m_state);
-}
-
-void CPUManager::Reset()
-{
-}
-
-// PowerDown sticks: a state change after it is refused.
-bool CPUManager::SetStateChecked(State s)
-{
-  int cur = retro_atomic_load_seq_cst_int(&m_state);
+  int cur = retro_atomic_load_seq_cst_int(&cpu->state);
   for (;;)
   {
-    if (cur == static_cast<int>(State::PowerDown))
+    if (cur == CPU_STATE_POWER_DOWN)
       return false;
-    if (retro_atomic_cas_int(&m_state, cur, static_cast<int>(s)))
+    if (retro_atomic_cas_int(&cpu->state, cur, s))
       break;
-    cur = retro_atomic_load_seq_cst_int(&m_state);
+    cur = retro_atomic_load_seq_cst_int(&cpu->state);
   }
   return true;
 }
 
-void CPUManager::SetStepping(bool stepping)
+void cpu_set_stepping(cpu_manager_t* cpu, bool stepping)
 {
-  ClaimStepping();
+  cpu_claim_stepping(cpu);
 
   if (stepping)
   {
-    SetStateChecked(State::Stepping);
+    cpu_set_state_checked(cpu, CPU_STATE_STEPPING);
     Core::FrameGateKick();
 
     if (!Core::IsCPUThread())
-      WaitForIdle();
+      cpu_wait_for_idle(cpu);
 
-    RunAdjacentSystems(false);
+    fifo_emulator_state(&cpu->system->GetFifo(), false);
   }
-  else if (SetStateChecked(State::Running))
+  else if (cpu_set_state_checked(cpu, CPU_STATE_RUNNING))
   {
     if (!Core::IsCPUThread())
-      WakeCPU();
-    RunAdjacentSystems(true);
+      cpu_wake_cpu(cpu);
+    fifo_emulator_state(&cpu->system->GetFifo(), true);
   }
 
-  ReleaseStepping();
+  cpu_release_stepping(cpu);
 }
 
-void CPUManager::Break()
+void cpu_break(cpu_manager_t* cpu)
 {
-  // We'll deadlock if we synchronize, the CPU may block waiting for our caller to
-  // finish resulting in the CPU loop never terminating.
-  SetStateChecked(State::Stepping);
-  RunAdjacentSystems(false);
+  cpu_set_state_checked(cpu, CPU_STATE_STEPPING);
+  fifo_emulator_state(&cpu->system->GetFifo(), false);
 }
 
-void CPUManager::AddCPUThreadJob(Job* job)
+void cpu_add_job(cpu_manager_t* cpu, cpu_job_t* job)
 {
-  mpsc_stack_push(&m_pending_jobs, &job->link);
+  mpsc_stack_push(&cpu->pending_jobs, &job->link);
   /* Out of the run loop at the slice's end, or off the frame gate, for it. In single core the
    * thread runs the CPU only inside its frames, and takes the jobs as the next one starts. */
-  if (m_system.IsDualCoreMode())
-    retro_atomic_cas_int(&m_state, static_cast<int>(State::Running),
-                         static_cast<int>(State::RunJobs));
+  if (cpu->system->IsDualCoreMode())
+    retro_atomic_cas_int(&cpu->state, CPU_STATE_RUNNING, CPU_STATE_RUN_JOBS);
   Core::FrameGateKick();
-  WakeCPU();
+  cpu_wake_cpu(cpu);
 }
 
-void CPUManager::WaitForJob(retro_atomic_int_t* done)
+void cpu_wait_for_job(cpu_manager_t* cpu, retro_atomic_int_t* done)
 {
   for (;;)
   {
+    int key;
     if (retro_atomic_load_acquire_int(done))
       return;
-    const int key = retro_eventcount_prepare_wait(&m_jobs_done);
+    key = retro_eventcount_prepare_wait(&cpu->jobs_done);
     if (retro_atomic_load_acquire_int(done))
     {
-      retro_eventcount_cancel_wait(&m_jobs_done);
+      retro_eventcount_cancel_wait(&cpu->jobs_done);
       return;
     }
-    retro_eventcount_commit_wait(&m_jobs_done, key);
+    retro_eventcount_commit_wait(&cpu->jobs_done, key);
   }
 }
-
-bool CPUManager::HasPendingJobs()
-{
-  return !mpsc_stack_empty(&m_pending_jobs);
-}
-
-}  // namespace CPU

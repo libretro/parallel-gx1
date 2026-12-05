@@ -70,7 +70,7 @@ void JitArm64::GenerateAsm()
   //   } while (m_ppc_state.downcount > 0);
   // do_timing:
   //   NPC = PC = DISPATCHER_PC;
-  // } while (CPU::GetState() == CPU::State::Running);
+  // } while (cpu_state(cpu) == CPU_STATE_RUNNING);
   AlignCodePage();
   dispatcher = GetCodePtr();
   WARN_LOG(DYNA_REC, "Dispatcher is %p", static_cast<const void*>(dispatcher));
@@ -81,7 +81,7 @@ void JitArm64::GenerateAsm()
 
   dispatcher_no_timing_check = GetCodePtr();
 
-  auto& cpu = m_system.GetCPU();
+  cpu_manager_t* const cpu = &m_system.GetCPU();
 
   dispatcher_no_check = GetCodePtr();
 
@@ -186,8 +186,8 @@ void JitArm64::GenerateAsm()
 
   // Check the state pointer to see if we are exiting
   // Gets checked on at the end of every slice
-  LDR(IndexType::Unsigned, ARM64Reg::W8, ARM64Reg::X8, MOVPage2R(ARM64Reg::X8, cpu.GetStatePtr()));
-  static_assert(std::to_underlying(CPU::State::Running) == 0);
+  LDR(IndexType::Unsigned, ARM64Reg::W8, ARM64Reg::X8, MOVPage2R(ARM64Reg::X8, cpu_state_ptr(cpu)));
+  static_assert(CPU_STATE_RUNNING == 0);
   FixupBranch exit = CBNZ(ARM64Reg::W8);
 
   SetJumpTarget(to_start_of_timing_slice);

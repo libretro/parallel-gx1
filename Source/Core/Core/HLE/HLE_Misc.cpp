@@ -27,7 +27,7 @@ void HBReload()
 {
   // There isn't much we can do. Just stop cleanly.
   auto& system = Core::System::GetInstance();
-  system.GetCPU().Break();
+  cpu_break(&system.GetCPU());
   Host_Message(HostMessageID::WMUserStop);
 }
 

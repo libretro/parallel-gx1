@@ -78,7 +78,14 @@ struct System::Impl
     command_processor_t cp;
     explicit OwnedCommandProcessor(System& system) { cp_construct(&cp, &system); }
   } m_command_processor;
-  CPU::CPUManager m_cpu;
+  struct OwnedCPU
+  {
+    cpu_manager_t cpu;
+    explicit OwnedCPU(System& system) { cpu_construct(&cpu, &system); }
+    ~OwnedCPU() { cpu_destroy(&cpu); }
+    OwnedCPU(const OwnedCPU&) = delete;
+    OwnedCPU& operator=(const OwnedCPU&) = delete;
+  } m_cpu;
   struct OwnedDSP
   {
     dsp_interface_t dspi;
@@ -197,9 +204,9 @@ audio_interface_t& System::GetAudioInterface() const
   return m_impl->m_audio_interface.ai;
 }
 
-CPU::CPUManager& System::GetCPU() const
+cpu_manager_t& System::GetCPU() const
 {
-  return m_impl->m_cpu;
+  return m_impl->m_cpu.cpu;
 }
 
 CoreTiming::CoreTimingManager& System::GetCoreTiming() const

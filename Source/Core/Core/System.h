@@ -17,10 +17,7 @@ struct VideoEvents;
 typedef struct xf_state xf_state_t;
 
 typedef struct audio_interface audio_interface_t;
-namespace CPU
-{
-class CPUManager;
-}
+typedef struct cpu_manager cpu_manager_t;
 typedef struct command_processor command_processor_t;
 namespace CoreTiming
 {
@@ -116,7 +113,7 @@ public:
   void SetIOS(IOS::HLE::EmulationKernel* ios);
 
   audio_interface_t& GetAudioInterface() const;
-  CPU::CPUManager& GetCPU() const;
+  cpu_manager_t& GetCPU() const;
   CoreTiming::CoreTimingManager& GetCoreTiming() const;
   command_processor_t& GetCommandProcessor() const;
   dsp_interface_t& GetDSP() const;

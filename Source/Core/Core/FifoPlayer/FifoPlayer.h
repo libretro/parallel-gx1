@@ -10,6 +10,7 @@
 #include "Common/Assert.h"
 #include "Common/Config/Config.h"
 #include "Core/FifoPlayer/FifoDataFile.h"
+#include "Core/HW/CPU.h"
 #include "Core/PowerPC/CPUCoreBase.h"
 #include "VideoCommon/CPMemory.h"
 #include "VideoCommon/OpcodeDecoding.h"
@@ -20,10 +21,6 @@ struct MemoryUpdate;
 namespace Core
 {
 class System;
-}
-namespace CPU
-{
-enum class State;
 }
 
 // Story time:
@@ -149,7 +146,7 @@ private:
 
   FifoPlayerCPUCore m_cpu_core{this};
 
-  CPU::State AdvanceFrame();
+  cpu_state_t AdvanceFrame();
 
   void WriteFrame(const FifoFrameInfo& frame, const AnalyzedFrameInfo& info);
   void WriteFramePart(const FramePart& part, u32* next_mem_update, const FifoFrameInfo& frame);
