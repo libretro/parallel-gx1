@@ -79,7 +79,14 @@ struct System::Impl
     explicit OwnedCommandProcessor(System& system) { cp_construct(&cp, &system); }
   } m_command_processor;
   CPU::CPUManager m_cpu;
-  DSP::DSPManager m_dsp;
+  struct OwnedDSP
+  {
+    dsp_interface_t dspi;
+    explicit OwnedDSP(System& system) { dspi_construct(&dspi, &system); }
+    ~OwnedDSP() { dspi_destroy(&dspi); }
+    OwnedDSP(const OwnedDSP&) = delete;
+    OwnedDSP& operator=(const OwnedDSP&) = delete;
+  } m_dsp;
   DVD::DVDInterface m_dvd_interface;
   DVD::DVDThread m_dvd_thread;
   ExpansionInterface::ExpansionInterfaceManager m_expansion_interface;
@@ -191,9 +198,9 @@ command_processor_t& System::GetCommandProcessor() const
   return m_impl->m_command_processor.cp;
 }
 
-DSP::DSPManager& System::GetDSP() const
+dsp_interface_t& System::GetDSP() const
 {
-  return m_impl->m_dsp;
+  return m_impl->m_dsp.dspi;
 }
 
 DVD::DVDInterface& System::GetDVDInterface() const

@@ -7,11 +7,6 @@
 #include "Core/DSP/DSPAccelerator.h"
 #include "Core/HW/DSPHLE/UCodes/UCodes.h"
 
-namespace DSP
-{
-class DSPManager;
-}
-
 namespace DSP::HLE
 {
 class DSPHLE;

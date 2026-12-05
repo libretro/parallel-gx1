@@ -68,9 +68,9 @@ static void st_dsp_callback(Core::System& system, u64 userdata, s64 cycles_late)
 {
   // splits up the cycle budget in case lle is used
   // for hle, just gives all of the slice to hle
-  DSP::DSPManager& dsp = system.GetDSP();
-  dsp.UpdateDSPSlice((int)(dsp.GetDSPEmulator()->DSP_UpdateRate() - cycles_late));
-  system.GetCoreTiming().ScheduleEvent(dsp.GetDSPEmulator()->DSP_UpdateRate() - cycles_late,
+  dsp_interface_t* const dsp = &system.GetDSP();
+  dspi_update_dsp_slice(dsp, (int)(dsp->dsp_emulator->DSP_UpdateRate() - cycles_late));
+  system.GetCoreTiming().ScheduleEvent(dsp->dsp_emulator->DSP_UpdateRate() - cycles_late,
                                        system.GetSystemTimers().event_type_dsp);
 }
 
@@ -84,7 +84,7 @@ static void st_audio_dma_callback(Core::System& system, u64 userdata, s64 cycles
 {
   system_timers_t* const st = &system.GetSystemTimers();
   int callback_period;
-  system.GetDSP().UpdateAudioDMA();  // Push audio to speakers.
+  dspi_update_audio_dma(&system.GetDSP());  // Push audio to speakers.
   callback_period = st_audio_dma_period(st->cpu_core_clock,
                                         ai_aid_sample_rate_divisor(&system.GetAudioInterface()));
   system.GetCoreTiming().ScheduleEvent(callback_period - cycles_late, st->event_type_audio_dma);

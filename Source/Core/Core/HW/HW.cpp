@@ -43,7 +43,7 @@ void Init(Core::System& system, const Sram* override_sram)
   system.GetHSP().Init();
   system.GetMemory().Init();
   mi_init(&system.GetMemoryInterface());
-  system.GetDSP().Init(Config::Get(Config::MAIN_DSP_HLE));
+  dspi_init(&system.GetDSP(), Config::Get(Config::MAIN_DSP_HLE));
   system.GetDVDInterface().Init();
   gp_fifo_init(&system.GetGPFifo());
   system.GetCPU().Init(Config::Get(Config::MAIN_CPU_CORE));
@@ -67,7 +67,7 @@ void Shutdown(Core::System& system)
   st_shutdown(&system.GetSystemTimers());
   system.GetCPU().Shutdown();
   system.GetDVDInterface().Shutdown();
-  system.GetDSP().Shutdown();
+  dspi_shutdown(&system.GetDSP());
   mi_init(&system.GetMemoryInterface());
   system.GetMemory().Shutdown();
   system.GetHSP().Shutdown();
@@ -89,7 +89,7 @@ void DoState(Core::System& system, PointerWrap& p)
   p.DoMarker("SerialInterface");
   pi_do_state(&system.GetProcessorInterface(), p);
   p.DoMarker("ProcessorInterface");
-  system.GetDSP().DoState(p);
+  dspi_do_state(&system.GetDSP(), p);
   p.DoMarker("DSP");
   system.GetDVDInterface().DoState(p);
   p.DoMarker("DVDInterface");

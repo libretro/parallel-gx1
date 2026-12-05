@@ -86,7 +86,7 @@ void GBAUCode::Update()
   // check if we have something to send
   if (m_mail_handler.HasPending())
   {
-    m_dsphle->GetSystem().GetDSP().GenerateDSPInterruptFromDSPEmu(INT_DSP);
+    dspi_generate_interrupt_from_emu(&m_dsphle->GetSystem().GetDSP(), INT_DSP, 0);
   }
 }
 

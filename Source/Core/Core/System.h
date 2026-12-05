@@ -26,10 +26,7 @@ namespace CoreTiming
 {
 class CoreTimingManager;
 }
-namespace DSP
-{
-class DSPManager;
-}
+typedef struct dsp_interface dsp_interface_t;
 namespace DVD
 {
 class DVDInterface;
@@ -128,7 +125,7 @@ public:
   CPU::CPUManager& GetCPU() const;
   CoreTiming::CoreTimingManager& GetCoreTiming() const;
   command_processor_t& GetCommandProcessor() const;
-  DSP::DSPManager& GetDSP() const;
+  dsp_interface_t& GetDSP() const;
   DVD::DVDInterface& GetDVDInterface() const;
   DVD::DVDThread& GetDVDThread() const;
   ExpansionInterface::ExpansionInterfaceManager& GetExpansionInterface() const;

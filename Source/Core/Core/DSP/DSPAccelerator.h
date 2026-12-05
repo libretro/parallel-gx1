@@ -7,10 +7,10 @@
 #include "Common/CommonTypes.h"
 
 class PointerWrap;
+typedef struct dsp_interface dsp_interface_t;
 
 namespace DSP
 {
-class DSPManager;
 struct SDSP;
 
 // Whose accelerator it is, which decides what its end exceptions do
@@ -27,12 +27,12 @@ class Accelerator
 public:
   /* @aram: where every accelerator reads and writes, LLE's and the HLE microcodes' alike; @dsp:
    * the LLE DSP an exception is raised in */
-  Accelerator(DSPManager* aram, AcceleratorKind kind, SDSP* dsp = nullptr)
+  Accelerator(dsp_interface_t* aram, AcceleratorKind kind, SDSP* dsp = nullptr)
   {
     Init(aram, kind, dsp);
   }
   // As made anew: its registers cleared
-  void Init(DSPManager* aram, AcceleratorKind kind, SDSP* dsp = nullptr);
+  void Init(dsp_interface_t* aram, AcceleratorKind kind, SDSP* dsp = nullptr);
 
   u16 ReadSample(const s16* coefs);
   // Zelda ucode reads ARAM through 0xffd3.
@@ -71,7 +71,7 @@ protected:
   void WriteMemory(u32 address, u8 value);
   u16 GetCurrentSample();
 
-  DSPManager* m_aram;
+  dsp_interface_t* m_aram;
   SDSP* m_dsp;
 
   // DSP accelerator registers.

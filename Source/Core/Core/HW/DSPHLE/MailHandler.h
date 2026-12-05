@@ -7,10 +7,7 @@
 
 #include "Common/CommonTypes.h"
 
-namespace DSP
-{
-class DSPManager;
-}
+typedef struct dsp_interface dsp_interface_t;
 class PointerWrap;
 
 namespace DSP::HLE
@@ -25,7 +22,7 @@ RETRO_DEQUE_DEFINE(pending_mails, PendingMail);
 class CMailHandler
 {
 public:
-  explicit CMailHandler(DSP::DSPManager& dsp);
+  explicit CMailHandler(dsp_interface_t* dsp);
   CMailHandler(const CMailHandler& other) = delete;
   CMailHandler(CMailHandler&& other) = delete;
   CMailHandler& operator=(const CMailHandler& other) = delete;
@@ -60,6 +57,6 @@ private:
   // When halted, the DSP itself is not running, but the last mail can be read.
   bool m_halted = false;
 
-  DSP::DSPManager& m_dsp;
+  dsp_interface_t* m_dsp;
 };
 }  // namespace DSP::HLE

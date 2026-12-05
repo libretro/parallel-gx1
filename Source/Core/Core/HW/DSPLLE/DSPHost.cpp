@@ -44,7 +44,7 @@ bool OnThread()
 void InterruptRequest()
 {
   // Fire an interrupt on the PPC ASAP.
-  Core::System::GetInstance().GetDSP().GenerateDSPInterruptFromDSPEmu(DSP::INT_DSP);
+  dspi_generate_interrupt_from_emu(&Core::System::GetInstance().GetDSP(), DSP::INT_DSP, 0);
 }
 
 void CodeLoaded(DSPCore& dsp, u32 addr, size_t size)

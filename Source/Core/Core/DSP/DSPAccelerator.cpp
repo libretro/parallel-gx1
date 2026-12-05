@@ -13,7 +13,7 @@
 
 namespace DSP
 {
-void Accelerator::Init(DSPManager* aram, AcceleratorKind kind, SDSP* dsp)
+void Accelerator::Init(dsp_interface_t* aram, AcceleratorKind kind, SDSP* dsp)
 {
   pb = nullptr;
   m_aram = aram;
@@ -33,12 +33,12 @@ void Accelerator::Init(DSPManager* aram, AcceleratorKind kind, SDSP* dsp)
 
 u8 Accelerator::ReadMemory(u32 address)
 {
-  return m_aram->ReadARAM(address);
+  return dspi_read_aram(m_aram, address);
 }
 
 void Accelerator::WriteMemory(u32 address, u8 value)
 {
-  m_aram->WriteARAM(value, address);
+  dspi_write_aram(m_aram, value, address);
 }
 
 void Accelerator::OnRawReadEndException()

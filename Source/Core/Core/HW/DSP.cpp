@@ -23,11 +23,14 @@
 
 #include "Core/HW/DSP.h"
 
+#include <string.h>
+
 #include "AudioCommon/FieldAudio.h"
 
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
 #include "Common/MemoryUtil.h"
+#include "Common/Swap.h"
 
 #include "Core/CoreTiming.h"
 #include "Core/DSPEmulator.h"
@@ -38,9 +41,11 @@
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/System.h"
 
-namespace DSP
-{
-// register offsets
+using DSP::INT_AID;
+using DSP::INT_ARAM;
+using DSP::INT_DSP;
+
+/* the registers, from the interface's base */
 enum
 {
   DSP_MAIL_TO_DSP_HI = 0x5000,
@@ -65,391 +70,415 @@ enum
   AUDIO_DMA_BLOCKS_LEFT = 0x503A,
 };
 
-DSPManager::DSPManager(Core::System& system) : m_system(system)
+#define DSP_MAIL_SLICE 72
+
+/* savestates copy the DMA registers as they are */
+static_assert(sizeof(dspi_audio_dma_t) == 16, "the audio DMA's state changed size");
+static_assert(sizeof(dspi_aram_dma_t) == 12, "the ARAM DMA's state changed size");
+
+void dspi_construct(dsp_interface_t* dspi, Core::System* system)
 {
+  dspi->system = system;
+  dspi->aram.wii_mode = false;
+  dspi->aram.size = DSP::ARAM_SIZE;
+  dspi->aram.mask = DSP::ARAM_MASK;
+  dspi->aram.ptr = NULL;
+  memset(&dspi->audio_dma, 0, sizeof(dspi->audio_dma));
+  memset(&dspi->aram_dma, 0, sizeof(dspi->aram_dma));
+  dspi->dsp_control = 0;
+  dspi->aram_info = 0;
+  dspi->aram_mode = 0;
+  dspi->aram_refresh = 0;
+  dspi->dsp_slice = 0;
+  dspi->dsp_emulator = NULL;
+  dspi->is_lle = false;
+  dspi->event_type_generate_dsp_interrupt = NULL;
+  dspi->event_type_complete_aram = NULL;
 }
 
-DSPManager::~DSPManager()
+void dspi_destroy(dsp_interface_t* dspi)
 {
-  DestroyDSPEmulator(m_dsp_emulator);
+  DestroyDSPEmulator(dspi->dsp_emulator);
 }
 
-// time given to LLE DSP on every read of the high bits in a mailbox
-constexpr int DSP_MAIL_SLICE = 72;
-
-void DSPManager::DoState(PointerWrap& p)
+void dspi_do_state(dsp_interface_t* dspi, PointerWrap& p)
 {
-  if (!m_aram.wii_mode)
-    p.DoArray(m_aram.ptr, m_aram.size);
-  p.Do(m_dsp_control);
-  p.Do(m_audio_dma);
-  p.Do(m_aram_dma);
-  p.Do(m_aram_info);
-  p.Do(m_aram_mode);
-  p.Do(m_aram_refresh);
-  p.Do(m_dsp_slice);
+  if (!dspi->aram.wii_mode)
+    p.DoArray(dspi->aram.ptr, dspi->aram.size);
+  p.Do(dspi->dsp_control);
+  p.Do(dspi->audio_dma);
+  p.Do(dspi->aram_dma);
+  p.Do(dspi->aram_info);
+  p.Do(dspi->aram_mode);
+  p.Do(dspi->aram_refresh);
+  p.Do(dspi->dsp_slice);
 
-  m_dsp_emulator->DoState(p);
+  dspi->dsp_emulator->DoState(p);
 }
 
-void DSPManager::GlobalCompleteARAM(Core::System& system, u64 userdata, s64 cyclesLate)
+static void dspi_update_interrupts(dsp_interface_t* dspi)
 {
-  system.GetDSP().CompleteARAM(userdata, cyclesLate);
+  // For each interrupt bit in DSP_CONTROL, the interrupt enablemask is the bit directly
+  // to the left of it. By doing:
+  // (DSP_CONTROL>>1) & DSP_CONTROL & MASK_OF_ALL_INTERRUPT_BITS
+  // We can check if any of the interrupts are enabled and active, all at once.
+  const bool ints_set =
+      (((dspi->dsp_control >> 1) & dspi->dsp_control & (INT_DSP | INT_ARAM | INT_AID)) != 0);
+
+  pi_set_interrupt(&dspi->system->GetProcessorInterface(), PI_INT_CAUSE_DSP, ints_set);
 }
 
-void DSPManager::CompleteARAM(u64 userdata, s64 cyclesLate)
+static void dspi_generate_interrupt(dsp_interface_t* dspi, u64 type)
 {
-  m_dsp_control.DMAState = 0;
-  GenerateDSPInterrupt(INT_ARAM, 0);
+  // The INT_* enumeration members have values that reflect their bit positions in
+  // DSP_CONTROL - we mask by (INT_DSP | INT_ARAM | INT_AID) just to ensure people
+  // don't call this with bogus values.
+  dspi->dsp_control |= (u16)(type & (INT_DSP | INT_ARAM | INT_AID));
+  dspi_update_interrupts(dspi);
 }
 
-DSPEmulator* DSPManager::GetDSPEmulator()
+static void dspi_generate_interrupt_callback(Core::System& system, u64 type, s64 cycles_late)
 {
-  return m_dsp_emulator;
+  dspi_generate_interrupt(&system.GetDSP(), type);
 }
 
-void DSPManager::Init(bool hle)
+static void dspi_complete_aram_callback(Core::System& system, u64 userdata, s64 cycles_late)
 {
-  Reinit(hle);
-  auto& core_timing = m_system.GetCoreTiming();
-  m_event_type_generate_dsp_interrupt =
-      core_timing.RegisterEvent("DSPint", GlobalGenerateDSPInterrupt);
-  m_event_type_complete_aram = core_timing.RegisterEvent("ARAMint", GlobalCompleteARAM);
+  dsp_interface_t* const dspi = &system.GetDSP();
+  dspi->dsp_control &= ~DSPI_CR_DMA_STATE;
+  dspi_generate_interrupt(dspi, INT_ARAM);
 }
 
-void DSPManager::Reinit(bool hle)
+void dspi_init(dsp_interface_t* dspi, bool hle)
 {
-  DestroyDSPEmulator(m_dsp_emulator);
-  m_dsp_emulator = CreateDSPEmulator(m_system, hle);
-  m_is_lle = m_dsp_emulator->IsLLE();
+  CoreTiming::CoreTimingManager& core_timing = dspi->system->GetCoreTiming();
+  dspi_reinit(dspi, hle);
+  dspi->event_type_generate_dsp_interrupt =
+      core_timing.RegisterEvent("DSPint", dspi_generate_interrupt_callback);
+  dspi->event_type_complete_aram =
+      core_timing.RegisterEvent("ARAMint", dspi_complete_aram_callback);
+}
 
-  if (m_system.IsWii())
+void dspi_reinit(dsp_interface_t* dspi, bool hle)
+{
+  DestroyDSPEmulator(dspi->dsp_emulator);
+  dspi->dsp_emulator = CreateDSPEmulator(*dspi->system, hle);
+  dspi->is_lle = dspi->dsp_emulator->IsLLE();
+
+  if (dspi->system->IsWii())
   {
-    auto& memory = m_system.GetMemory();
-    m_aram.wii_mode = true;
-    m_aram.size = memory.GetExRamSizeReal();
-    m_aram.mask = memory.GetExRamMask();
-    m_aram.ptr = memory.GetEXRAM();
+    Memory::MemoryManager& memory = dspi->system->GetMemory();
+    dspi->aram.wii_mode = true;
+    dspi->aram.size = memory.GetExRamSizeReal();
+    dspi->aram.mask = memory.GetExRamMask();
+    dspi->aram.ptr = memory.GetEXRAM();
   }
   else
   {
     // On the GameCube, ARAM is accessible only through this interface.
-    m_aram.wii_mode = false;
-    m_aram.size = ARAM_SIZE;
-    m_aram.mask = ARAM_MASK;
-    m_aram.ptr = static_cast<u8*>(Common::AllocateMemoryPages(m_aram.size));
+    dspi->aram.wii_mode = false;
+    dspi->aram.size = DSP::ARAM_SIZE;
+    dspi->aram.mask = DSP::ARAM_MASK;
+    dspi->aram.ptr = (u8*)Common::AllocateMemoryPages(dspi->aram.size);
   }
 
-  m_audio_dma = {};
-  m_aram_dma = {};
+  memset(&dspi->audio_dma, 0, sizeof(dspi->audio_dma));
+  memset(&dspi->aram_dma, 0, sizeof(dspi->aram_dma));
 
-  m_dsp_control.Hex = 0;
-  m_dsp_control.DSPHalt = 1;
+  dspi->dsp_control = DSPI_CR_HALT;
 
-  m_aram_info.Hex = 0;
-  m_aram_mode = 1;       // ARAM Controller has init'd
-  m_aram_refresh = 156;  // 156MHz
+  dspi->aram_info = 0;
+  dspi->aram_mode = 1;       // ARAM Controller has init'd
+  dspi->aram_refresh = 156;  // 156MHz
 }
 
-void DSPManager::Shutdown()
+void dspi_shutdown(dsp_interface_t* dspi)
 {
-  if (!m_aram.wii_mode)
+  if (!dspi->aram.wii_mode)
   {
-    Common::FreeMemoryPages(m_aram.ptr, m_aram.size);
-    m_aram.ptr = nullptr;
+    Common::FreeMemoryPages(dspi->aram.ptr, dspi->aram.size);
+    dspi->aram.ptr = NULL;
   }
 
-  m_dsp_emulator->Shutdown();
-  DestroyDSPEmulator(m_dsp_emulator);
-  m_dsp_emulator = nullptr;
+  dspi->dsp_emulator->Shutdown();
+  DestroyDSPEmulator(dspi->dsp_emulator);
+  dspi->dsp_emulator = NULL;
 }
 
-void DSPManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+/* In LLE, the DSP is run up to the mail the CPU reads */
+static void dspi_catch_up_for_mail(dsp_interface_t* dspi)
 {
-  static constexpr u16 WMASK_NONE = 0x0000;
-  static constexpr u16 WMASK_AR_INFO = 0x007f;
-  static constexpr u16 WMASK_AR_REFRESH = 0x07ff;
-  static constexpr u16 WMASK_AR_HI_RESTRICT = 0x03ff;
-  static constexpr u16 WMASK_AR_CNT_DIR_BIT = 0x8000;
-  static constexpr u16 WMASK_AUDIO_HI_RESTRICT_GCN = 0x03ff;
-  static constexpr u16 WMASK_AUDIO_HI_RESTRICT_WII = 0x1fff;
-  static constexpr u16 WMASK_LO_ALIGN_32BIT = 0xffe0;
+  if (dspi->dsp_slice > DSP_MAIL_SLICE && dspi->is_lle)
+  {
+    dspi->dsp_emulator->DSP_Update(DSP_MAIL_SLICE);
+    dspi->dsp_slice -= DSP_MAIL_SLICE;
+  }
+}
+
+static u16 dspi_mail_to_dsp_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  dsp_interface_t* const dspi = &system.GetDSP();
+  dspi_catch_up_for_mail(dspi);
+  return dspi->dsp_emulator->DSP_ReadMailBoxHigh(true);
+}
+
+static void dspi_mail_to_dsp_hi_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  system.GetDSP().dsp_emulator->DSP_WriteMailBoxHigh(true, val);
+}
+
+static u16 dspi_mail_to_dsp_lo_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  return system.GetDSP().dsp_emulator->DSP_ReadMailBoxLow(true);
+}
+
+static void dspi_mail_to_dsp_lo_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  system.GetDSP().dsp_emulator->DSP_WriteMailBoxLow(true, val);
+}
+
+static u16 dspi_mail_from_dsp_hi_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  dsp_interface_t* const dspi = &system.GetDSP();
+  dspi_catch_up_for_mail(dspi);
+  return dspi->dsp_emulator->DSP_ReadMailBoxHigh(false);
+}
+
+static u16 dspi_mail_from_dsp_lo_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  return system.GetDSP().dsp_emulator->DSP_ReadMailBoxLow(false);
+}
+
+static u16 dspi_control_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  const dsp_interface_t* const dspi = &system.GetDSP();
+  return (dspi->dsp_control & ~DSP::DSP_CONTROL_MASK) |
+         (dspi->dsp_emulator->DSP_ReadControlRegister() & DSP::DSP_CONTROL_MASK);
+}
+
+static void dspi_control_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  /* what a write sets: the DSP's flags, the interrupt masks and the padding */
+  const u16 written = DSPI_CR_RESET | DSPI_CR_ASSERT_INT | DSPI_CR_HALT | DSPI_CR_INIT_CODE |
+                      DSPI_CR_INIT | DSPI_CR_AID_MASK | DSPI_CR_ARAM_MASK | DSPI_CR_DSP_MASK |
+                      DSPI_CR_PAD;
+  dsp_interface_t* const dspi = &system.GetDSP();
+  const u16 tmp = (val & ~DSP::DSP_CONTROL_MASK) |
+                  (dspi->dsp_emulator->DSP_WriteControlRegister(val) & DSP::DSP_CONTROL_MASK);
+
+  // Not really sure if this is correct, but it works...
+  // Kind of a hack because DSP_CONTROL_MASK should make this bit
+  // only viewable to DSP emulator
+  if (val & DSPI_CR_RESET)
+    dspi->audio_dma.control = 0;
+
+  dspi->dsp_control = (dspi->dsp_control & ~written) | (tmp & written);
+
+  /* the interrupts written 1 cleared */
+  dspi->dsp_control &= ~(tmp & (DSPI_CR_AID | DSPI_CR_ARAM | DSPI_CR_DSP));
+
+  // unknown
+  if (dspi->dsp_control & DSPI_CR_PAD)
+  {
+    PanicAlert("DSPInterface (w) DSP state (CC00500A) gets a value with junk in the padding %08x",
+               (unsigned)val);
+  }
+
+  dspi_update_interrupts(dspi);
+}
+
+static void dspi_do_aram_dma(dsp_interface_t* dspi);
+
+static void dspi_aram_dma_cnt_lo_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  dsp_interface_t* const dspi = &system.GetDSP();
+  dspi->aram_dma.cnt = (dspi->aram_dma.cnt & 0xFFFF0000) | (val & 0xffe0);
+  dspi_do_aram_dma(dspi);
+}
+
+static void dspi_audio_dma_start_hi_write(Core::System& system, uintptr_t ctx, u32 addr,
+                                          u16 val)
+{
+  /* only bits 0x03ff can be set on GameCube, 0x1fff on Wii */
+  *MMIO::Utils::HighPart(&system.GetDSP().audio_dma.source_address) =
+      val & (system.IsWii() ? 0x1fff : 0x03ff);
+}
+
+static void dspi_audio_dma_control_write(Core::System& system, uintptr_t ctx, u32 addr, u16 val)
+{
+  dsp_interface_t* const dspi = &system.GetDSP();
+  dspi_audio_dma_t* const dma = &dspi->audio_dma;
+  const bool already_enabled = (dma->control & DSPI_AUDIO_DMA_ENABLE) != 0;
+  dma->control = val;
+
+  // Only load new values if we're not already doing a DMA transfer,
+  // otherwise just let the new values be autoloaded in when the
+  // current transfer ends.
+  if (!already_enabled && (dma->control & DSPI_AUDIO_DMA_ENABLE))
+  {
+    dma->current_source_address = dma->source_address;
+    dma->remaining_blocks_count = dma->control & DSPI_AUDIO_DMA_BLOCKS;
+
+    INFO_LOG(AUDIO_INTERFACE, "Audio DMA configured: %u blocks from %#010x",
+             (unsigned)(dma->control & DSPI_AUDIO_DMA_BLOCKS), dma->source_address);
+
+    // TODO: need hardware tests for the timing of this interrupt.
+    // Sky Crawlers crashes at boot if this is scheduled less than 87 cycles in the future.
+    // Other Namco games crash too, see issue 9509. For now we will just push it to 200 cycles
+    system.GetCoreTiming().ScheduleEvent(200, dspi->event_type_generate_dsp_interrupt, INT_AID);
+  }
+}
+
+static u16 dspi_audio_dma_blocks_left_read(Core::System& system, uintptr_t ctx, u32 addr)
+{
+  // remaining_blocks_count is zero-based.  DreamMix World Fighters will hang if it
+  // never reaches zero.
+  const dspi_audio_dma_t* const dma = &system.GetDSP().audio_dma;
+  return (dma->remaining_blocks_count > 0 ? dma->remaining_blocks_count - 1 : 0);
+}
+
+typedef struct dspi_direct_mmio
+{
+  u32 addr;
+  u16* ptr;
+  u16 wmask;
+} dspi_direct_mmio_t;
+
+void dspi_register_mmio(dsp_interface_t* dspi, MMIO::Mapping* mmio, u32 base)
+{
+  const u16 WMASK_NONE = 0x0000;
+  const u16 WMASK_AR_INFO = 0x007f;
+  const u16 WMASK_AR_REFRESH = 0x07ff;
+  const u16 WMASK_AR_HI_RESTRICT = 0x03ff;
+  const u16 WMASK_AR_CNT_DIR_BIT = 0x8000;
+  const u16 WMASK_LO_ALIGN_32BIT = 0xffe0;
 
   // Declare all the boilerplate direct MMIOs.
-  struct
-  {
-    u32 addr;
-    u16* ptr;
-    u16 wmask;
-  } directly_mapped_vars[] = {
+  const dspi_direct_mmio_t directly_mapped_vars[] = {
       // This register is read-only
-      {AR_MODE, &m_aram_mode, WMASK_NONE},
+      {AR_MODE, &dspi->aram_mode, WMASK_NONE},
 
       // For these registers, only some bits can be set
-      {AR_INFO, &m_aram_info.Hex, WMASK_AR_INFO},
-      {AR_REFRESH, &m_aram_refresh, WMASK_AR_REFRESH},
+      {AR_INFO, &dspi->aram_info, WMASK_AR_INFO},
+      {AR_REFRESH, &dspi->aram_refresh, WMASK_AR_REFRESH},
 
       // For AR_DMA_*_H registers, only bits 0x03ff can be set
       // For AR_DMA_*_L registers, only bits 0xffe0 can be set
-      {AR_DMA_MMADDR_H, MMIO::Utils::HighPart(&m_aram_dma.MMAddr), WMASK_AR_HI_RESTRICT},
-      {AR_DMA_MMADDR_L, MMIO::Utils::LowPart(&m_aram_dma.MMAddr), WMASK_LO_ALIGN_32BIT},
-      {AR_DMA_ARADDR_H, MMIO::Utils::HighPart(&m_aram_dma.ARAddr), WMASK_AR_HI_RESTRICT},
-      {AR_DMA_ARADDR_L, MMIO::Utils::LowPart(&m_aram_dma.ARAddr), WMASK_LO_ALIGN_32BIT},
+      {AR_DMA_MMADDR_H, MMIO::Utils::HighPart(&dspi->aram_dma.mm_addr), WMASK_AR_HI_RESTRICT},
+      {AR_DMA_MMADDR_L, MMIO::Utils::LowPart(&dspi->aram_dma.mm_addr), WMASK_LO_ALIGN_32BIT},
+      {AR_DMA_ARADDR_H, MMIO::Utils::HighPart(&dspi->aram_dma.ar_addr), WMASK_AR_HI_RESTRICT},
+      {AR_DMA_ARADDR_L, MMIO::Utils::LowPart(&dspi->aram_dma.ar_addr), WMASK_LO_ALIGN_32BIT},
       // For this register, the topmost (dir) bit can also be set
-      {AR_DMA_CNT_H, MMIO::Utils::HighPart(&m_aram_dma.Cnt.Hex),
-       WMASK_AR_HI_RESTRICT | WMASK_AR_CNT_DIR_BIT},
+      {AR_DMA_CNT_H, MMIO::Utils::HighPart(&dspi->aram_dma.cnt),
+       (u16)(WMASK_AR_HI_RESTRICT | WMASK_AR_CNT_DIR_BIT)},
       // AR_DMA_CNT_L triggers DMA
 
       // For AUDIO_DMA_START_HI, only bits 0x03ff can be set on GCN and 0x1fff on Wii
       // For AUDIO_DMA_START_LO, only bits 0xffe0 can be set
       // AUDIO_DMA_START_HI requires a complex write handler
-      {AUDIO_DMA_START_LO, MMIO::Utils::LowPart(&m_audio_dma.SourceAddress), WMASK_LO_ALIGN_32BIT},
+      {AUDIO_DMA_START_LO, MMIO::Utils::LowPart(&dspi->audio_dma.source_address),
+       WMASK_LO_ALIGN_32BIT},
   };
-  for (auto& mapped_var : directly_mapped_vars)
+  size_t n;
+  u32 i;
+
+  for (n = 0; n < sizeof(directly_mapped_vars) / sizeof(directly_mapped_vars[0]); n++)
   {
-    mmio->Register(base | mapped_var.addr, MMIO::DirectRead<u16>(mapped_var.ptr),
-                   mapped_var.wmask != WMASK_NONE ?
-                       MMIO::DirectWrite<u16>(mapped_var.ptr, mapped_var.wmask) :
-                       MMIO::InvalidWrite<u16>());
+    const dspi_direct_mmio_t* const var = &directly_mapped_vars[n];
+    mmio->Register(base | var->addr, MMIO::DirectRead<u16>(var->ptr),
+                   var->wmask != WMASK_NONE ? MMIO::DirectWrite<u16>(var->ptr, var->wmask) :
+                                              MMIO::InvalidWrite<u16>());
   }
 
   // DSP mail MMIOs call DSP emulator functions to get results or write data.
-  mmio->Register(base | DSP_MAIL_TO_DSP_HI, MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t, u32) -> u16 {
-                   auto& dsp = system.GetDSP();
-                   if (dsp.m_dsp_slice > DSP_MAIL_SLICE && dsp.m_is_lle)
-                   {
-                     dsp.m_dsp_emulator->DSP_Update(DSP_MAIL_SLICE);
-                     dsp.m_dsp_slice -= DSP_MAIL_SLICE;
-                   }
-                   return dsp.m_dsp_emulator->DSP_ReadMailBoxHigh(true);
-                 }),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& dsp = system.GetDSP();
-                   dsp.m_dsp_emulator->DSP_WriteMailBoxHigh(true, val);
-                 }));
-  mmio->Register(base | DSP_MAIL_TO_DSP_LO, MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t, u32) -> u16 {
-                   auto& dsp = system.GetDSP();
-                   return dsp.m_dsp_emulator->DSP_ReadMailBoxLow(true);
-                 }),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& dsp = system.GetDSP();
-                   dsp.m_dsp_emulator->DSP_WriteMailBoxLow(true, val);
-                 }));
-  mmio->Register(base | DSP_MAIL_FROM_DSP_HI, MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t, u32) -> u16 {
-                   auto& dsp = system.GetDSP();
-                   if (dsp.m_dsp_slice > DSP_MAIL_SLICE && dsp.m_is_lle)
-                   {
-                     dsp.m_dsp_emulator->DSP_Update(DSP_MAIL_SLICE);
-                     dsp.m_dsp_slice -= DSP_MAIL_SLICE;
-                   }
-                   return dsp.m_dsp_emulator->DSP_ReadMailBoxHigh(false);
-                 }),
-                 MMIO::InvalidWrite<u16>());
-  mmio->Register(base | DSP_MAIL_FROM_DSP_LO, MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t, u32) -> u16 {
-                   auto& dsp = system.GetDSP();
-                   return dsp.m_dsp_emulator->DSP_ReadMailBoxLow(false);
-                 }),
-                 MMIO::InvalidWrite<u16>());
+  mmio->Register(base | DSP_MAIL_TO_DSP_HI, MMIO::ComplexRead<u16>(dspi_mail_to_dsp_hi_read),
+                 MMIO::ComplexWrite<u16>(dspi_mail_to_dsp_hi_write));
+  mmio->Register(base | DSP_MAIL_TO_DSP_LO, MMIO::ComplexRead<u16>(dspi_mail_to_dsp_lo_read),
+                 MMIO::ComplexWrite<u16>(dspi_mail_to_dsp_lo_write));
+  mmio->Register(base | DSP_MAIL_FROM_DSP_HI,
+                 MMIO::ComplexRead<u16>(dspi_mail_from_dsp_hi_read), MMIO::InvalidWrite<u16>());
+  mmio->Register(base | DSP_MAIL_FROM_DSP_LO,
+                 MMIO::ComplexRead<u16>(dspi_mail_from_dsp_lo_read), MMIO::InvalidWrite<u16>());
 
-  mmio->Register(
-      base | DSP_CONTROL, MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t, u32) -> u16 {
-        auto& dsp = system.GetDSP();
-        return (dsp.m_dsp_control.Hex & ~DSP_CONTROL_MASK) |
-               (dsp.m_dsp_emulator->DSP_ReadControlRegister() & DSP_CONTROL_MASK);
-      }),
-      MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-        auto& dsp = system.GetDSP();
-
-        UDSPControl tmpControl;
-        tmpControl.Hex = (val & ~DSP_CONTROL_MASK) |
-                         (dsp.m_dsp_emulator->DSP_WriteControlRegister(val) & DSP_CONTROL_MASK);
-
-        // Not really sure if this is correct, but it works...
-        // Kind of a hack because DSP_CONTROL_MASK should make this bit
-        // only viewable to DSP emulator
-        if (val & 1 /*DSPReset*/)
-        {
-          dsp.m_audio_dma.AudioDMAControl.Hex = 0;
-        }
-
-        // Update DSP related flags
-        dsp.m_dsp_control.DSPReset = tmpControl.DSPReset;
-        dsp.m_dsp_control.DSPAssertInt = tmpControl.DSPAssertInt;
-        dsp.m_dsp_control.DSPHalt = tmpControl.DSPHalt;
-        dsp.m_dsp_control.DSPInitCode = tmpControl.DSPInitCode;
-        dsp.m_dsp_control.DSPInit = tmpControl.DSPInit;
-
-        // Interrupt (mask)
-        dsp.m_dsp_control.AID_mask = tmpControl.AID_mask;
-        dsp.m_dsp_control.ARAM_mask = tmpControl.ARAM_mask;
-        dsp.m_dsp_control.DSP_mask = tmpControl.DSP_mask;
-
-        // Interrupt
-        if (tmpControl.AID)
-          dsp.m_dsp_control.AID = 0;
-        if (tmpControl.ARAM)
-          dsp.m_dsp_control.ARAM = 0;
-        if (tmpControl.DSP)
-          dsp.m_dsp_control.DSP = 0;
-
-        // unknown
-        dsp.m_dsp_control.pad = tmpControl.pad;
-        if (dsp.m_dsp_control.pad != 0)
-        {
-          PanicAlert(
-              "DSPInterface (w) DSP state (CC00500A) gets a value with junk in the padding %08x",
-              (unsigned)val);
-        }
-
-        dsp.UpdateInterrupts();
-      }));
+  mmio->Register(base | DSP_CONTROL, MMIO::ComplexRead<u16>(dspi_control_read),
+                 MMIO::ComplexWrite<u16>(dspi_control_write));
 
   // ARAM MMIO controlling the DMA start.
   mmio->Register(base | AR_DMA_CNT_L,
-                 MMIO::DirectRead<u16>(MMIO::Utils::LowPart(&m_aram_dma.Cnt.Hex)),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& dsp = system.GetDSP();
-                   dsp.m_aram_dma.Cnt.Hex =
-                       (dsp.m_aram_dma.Cnt.Hex & 0xFFFF0000) | (val & WMASK_LO_ALIGN_32BIT);
-                   dsp.Do_ARAM_DMA();
-                 }));
+                 MMIO::DirectRead<u16>(MMIO::Utils::LowPart(&dspi->aram_dma.cnt)),
+                 MMIO::ComplexWrite<u16>(dspi_aram_dma_cnt_lo_write));
 
   mmio->Register(base | AUDIO_DMA_START_HI,
-                 MMIO::DirectRead<u16>(MMIO::Utils::HighPart(&m_audio_dma.SourceAddress)),
-                 MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-                   auto& dsp = system.GetDSP();
-                   *MMIO::Utils::HighPart(&dsp.m_audio_dma.SourceAddress) =
-                       val &
-                       (system.IsWii() ? WMASK_AUDIO_HI_RESTRICT_WII : WMASK_AUDIO_HI_RESTRICT_GCN);
-                 }));
+                 MMIO::DirectRead<u16>(MMIO::Utils::HighPart(&dspi->audio_dma.source_address)),
+                 MMIO::ComplexWrite<u16>(dspi_audio_dma_start_hi_write));
 
   // Audio DMA MMIO controlling the DMA start.
-  mmio->Register(
-      base | AUDIO_DMA_CONTROL_LEN, MMIO::DirectRead<u16>(&m_audio_dma.AudioDMAControl.Hex),
-      MMIO::ComplexWrite<u16>([](Core::System& system, uintptr_t, u32, u16 val) {
-        auto& dsp = system.GetDSP();
-        bool already_enabled = dsp.m_audio_dma.AudioDMAControl.Enable;
-        dsp.m_audio_dma.AudioDMAControl.Hex = val;
-
-        // Only load new values if we're not already doing a DMA transfer,
-        // otherwise just let the new values be autoloaded in when the
-        // current transfer ends.
-        if (!already_enabled && dsp.m_audio_dma.AudioDMAControl.Enable)
-        {
-          dsp.m_audio_dma.current_source_address = dsp.m_audio_dma.SourceAddress;
-          dsp.m_audio_dma.remaining_blocks_count = dsp.m_audio_dma.AudioDMAControl.NumBlocks;
-
-          INFO_LOG(AUDIO_INTERFACE, "Audio DMA configured: %u blocks from %#010x",
-                   (unsigned)dsp.m_audio_dma.AudioDMAControl.NumBlocks,
-                   dsp.m_audio_dma.SourceAddress);
-
-          // TODO: need hardware tests for the timing of this interrupt.
-          // Sky Crawlers crashes at boot if this is scheduled less than 87 cycles in the future.
-          // Other Namco games crash too, see issue 9509. For now we will just push it to 200 cycles
-          system.GetCoreTiming().ScheduleEvent(200, dsp.m_event_type_generate_dsp_interrupt,
-                                               INT_AID);
-        }
-      }));
+  mmio->Register(base | AUDIO_DMA_CONTROL_LEN, MMIO::DirectRead<u16>(&dspi->audio_dma.control),
+                 MMIO::ComplexWrite<u16>(dspi_audio_dma_control_write));
 
   // Audio DMA blocks remaining is invalid to write to, and requires logic on
   // the read side.
   mmio->Register(base | AUDIO_DMA_BLOCKS_LEFT,
-                 MMIO::ComplexRead<u16>([](Core::System& system, uintptr_t, u32) -> u16 {
-                   // remaining_blocks_count is zero-based.  DreamMix World Fighters will hang if it
-                   // never reaches zero.
-                   auto& dsp = system.GetDSP();
-                   return (dsp.m_audio_dma.remaining_blocks_count > 0 ?
-                               dsp.m_audio_dma.remaining_blocks_count - 1 :
-                               0);
-                 }),
+                 MMIO::ComplexRead<u16>(dspi_audio_dma_blocks_left_read),
                  MMIO::InvalidWrite<u16>());
 
   // 32 bit reads/writes are a combination of two 16 bit accesses.
-  for (u32 i = 0; i < 0x1000; i += 4)
+  for (i = 0; i < 0x1000; i += 4)
   {
     mmio->Register(base | i, MMIO::ReadToSmaller<u32>(mmio, base | i, base | (i + 2)),
                    MMIO::WriteToSmaller<u32>(mmio, base | i, base | (i + 2)));
   }
 }
 
-// UpdateInterrupts
-void DSPManager::UpdateInterrupts()
+void dspi_generate_interrupt_from_emu(dsp_interface_t* dspi, int type, int cycles_into_future)
 {
-  // For each interrupt bit in DSP_CONTROL, the interrupt enablemask is the bit directly
-  // to the left of it. By doing:
-  // (DSP_CONTROL>>1) & DSP_CONTROL & MASK_OF_ALL_INTERRUPT_BITS
-  // We can check if any of the interrupts are enabled and active, all at once.
-  bool ints_set =
-      (((m_dsp_control.Hex >> 1) & m_dsp_control.Hex & (INT_DSP | INT_ARAM | INT_AID)) != 0);
-
-  pi_set_interrupt(&m_system.GetProcessorInterface(), PI_INT_CAUSE_DSP, ints_set);
+  dspi->system->GetCoreTiming().ScheduleEvent(cycles_into_future,
+                                              dspi->event_type_generate_dsp_interrupt, type,
+                                              CoreTiming::FromThread::ANY);
 }
 
-void DSPManager::GlobalGenerateDSPInterrupt(Core::System& system, u64 DSPIntType, s64 cyclesLate)
+void dspi_update_dsp_slice(dsp_interface_t* dspi, int cycles)
 {
-  system.GetDSP().GenerateDSPInterrupt(DSPIntType, cyclesLate);
-}
-
-void DSPManager::GenerateDSPInterrupt(u64 DSPIntType, s64 cyclesLate)
-{
-  // The INT_* enumeration members have values that reflect their bit positions in
-  // DSP_CONTROL - we mask by (INT_DSP | INT_ARAM | INT_AID) just to ensure people
-  // don't call this with bogus values.
-  m_dsp_control.Hex |= (DSPIntType & (INT_DSP | INT_ARAM | INT_AID));
-  UpdateInterrupts();
-}
-
-// CALLED FROM DSP EMULATOR, POSSIBLY THREADED
-void DSPManager::GenerateDSPInterruptFromDSPEmu(DSPInterruptType type, int cycles_into_future)
-{
-  auto& core_timing = m_system.GetCoreTiming();
-  core_timing.ScheduleEvent(cycles_into_future, m_event_type_generate_dsp_interrupt, type,
-                            CoreTiming::FromThread::ANY);
-}
-
-// called whenever SystemTimers thinks the DSP deserves a few more cycles
-void DSPManager::UpdateDSPSlice(int cycles)
-{
-  if (m_is_lle)
+  if (dspi->is_lle)
   {
     // use up the rest of the slice(if any)
-    m_dsp_emulator->DSP_Update(m_dsp_slice);
-    m_dsp_slice %= 6;
+    dspi->dsp_emulator->DSP_Update(dspi->dsp_slice);
+    dspi->dsp_slice %= 6;
     // note the new budget
-    m_dsp_slice += cycles;
+    dspi->dsp_slice += cycles;
   }
   else
   {
-    m_dsp_emulator->DSP_Update(cycles);
+    dspi->dsp_emulator->DSP_Update(cycles);
   }
 }
 
-// This happens at 4 khz, since 32 bytes at 4khz = 4 bytes at 32 khz (16bit stereo pcm)
-void DSPManager::UpdateAudioDMA()
+void dspi_update_audio_dma(dsp_interface_t* dspi)
 {
   static const s16 zero_samples[8 * 2] = {0};
-  if (m_audio_dma.AudioDMAControl.Enable)
+  dspi_audio_dma_t* const dma = &dspi->audio_dma;
+  if (dma->control & DSPI_AUDIO_DMA_ENABLE)
   {
     // Read audio at g_audioDMA.current_source_address in RAM and push onto an
     // external audio fifo in the emulator, to be mixed with the disc
     // streaming output.
-    auto& memory = m_system.GetMemory();
-    void* address = memory.GetPointerForRange(m_audio_dma.current_source_address, 32);
+    const void* const address =
+        dspi->system->GetMemory().GetPointerForRange(dma->current_source_address, 32);
     // a block that is not in emulated memory plays as silence
-    field_audio_push_dma(address ? static_cast<const s16*>(address) : zero_samples, 8);
+    field_audio_push_dma(address ? (const s16*)address : zero_samples, 8);
 
-    if (m_audio_dma.remaining_blocks_count != 0)
+    if (dma->remaining_blocks_count != 0)
     {
-      m_audio_dma.remaining_blocks_count--;
-      m_audio_dma.current_source_address += 32;
+      dma->remaining_blocks_count--;
+      dma->current_source_address += 32;
     }
 
-    if (m_audio_dma.remaining_blocks_count == 0)
+    if (dma->remaining_blocks_count == 0)
     {
-      m_audio_dma.current_source_address = m_audio_dma.SourceAddress;
-      m_audio_dma.remaining_blocks_count = m_audio_dma.AudioDMAControl.NumBlocks;
+      dma->current_source_address = dma->source_address;
+      dma->remaining_blocks_count = dma->control & DSPI_AUDIO_DMA_BLOCKS;
 
-      GenerateDSPInterrupt(DSP::INT_AID, 0);
+      dspi_generate_interrupt(dspi, INT_AID);
     }
   }
   else
@@ -458,69 +487,67 @@ void DSPManager::UpdateAudioDMA()
   }
 }
 
-void DSPManager::Do_ARAM_DMA()
+static u32 dspi_aram_dma_count(const dsp_interface_t* dspi)
 {
-  auto& core_timing = m_system.GetCoreTiming();
-  auto& memory = m_system.GetMemory();
+  return dspi->aram_dma.cnt & DSPI_ARAM_CNT_COUNT;
+}
 
-  m_dsp_control.DMAState = 1;
+/* The count, @bytes less; the direction kept */
+static void dspi_aram_dma_counted(dsp_interface_t* dspi, u32 bytes)
+{
+  dspi->aram_dma.cnt = (dspi->aram_dma.cnt & DSPI_ARAM_CNT_DIR) |
+                       ((dspi->aram_dma.cnt - bytes) & DSPI_ARAM_CNT_COUNT);
+}
 
+static void dspi_do_aram_dma(dsp_interface_t* dspi)
+{
+  Core::System& system = *dspi->system;
+  Memory::MemoryManager& memory = system.GetMemory();
+  dspi_aram_dma_t* const dma = &dspi->aram_dma;
+  const dspi_aram_t* const aram = &dspi->aram;
   // ARAM DMA transfer rate has been measured on real hw
-  int ticksToTransfer = (m_aram_dma.Cnt.count / 32) * 246;
-  core_timing.ScheduleEvent(ticksToTransfer, m_event_type_complete_aram);
+  const int ticks_to_transfer = (dspi_aram_dma_count(dspi) / 32) * 246;
+
+  dspi->dsp_control |= DSPI_CR_DMA_STATE;
+
+  system.GetCoreTiming().ScheduleEvent(ticks_to_transfer, dspi->event_type_complete_aram);
 
   // Real hardware DMAs in 32byte chunks, but we can get by with 8byte chunks
-  if (m_aram_dma.Cnt.dir)
+  if (dma->cnt & DSPI_ARAM_CNT_DIR)
   {
     // ARAM -> MRAM
     DEBUG_LOG(DSPINTERFACE, "DMA %08x bytes from ARAM %08x to MRAM %08x PC: %08x",
-              m_aram_dma.Cnt.count, m_aram_dma.ARAddr, m_aram_dma.MMAddr,
-              m_system.GetPPCState().pc);
+              dspi_aram_dma_count(dspi), dma->ar_addr, dma->mm_addr, system.GetPPCState().pc);
 
     // Outgoing data from ARAM is mirrored every 64MB (verified on real HW)
-    m_aram_dma.ARAddr &= 0x3ffffff;
-    m_aram_dma.MMAddr &= 0x3ffffff;
+    dma->ar_addr &= 0x3ffffff;
+    dma->mm_addr &= 0x3ffffff;
 
-    if (m_aram_dma.ARAddr < m_aram.size)
+    if (dma->ar_addr < aram->size)
     {
-      while (m_aram_dma.Cnt.count)
+      while (dspi_aram_dma_count(dspi))
       {
-        // These are logically separated in code to show that a memory map has been set up
-        // See below in the write section for more information
-        if ((m_aram_info.Hex & 0xf) == 3)
-        {
-          memory.Write_U64_Swap(*(u64*)&m_aram.ptr[m_aram_dma.ARAddr & m_aram.mask],
-                                m_aram_dma.MMAddr);
-        }
-        else if ((m_aram_info.Hex & 0xf) == 4)
-        {
-          memory.Write_U64_Swap(*(u64*)&m_aram.ptr[m_aram_dma.ARAddr & m_aram.mask],
-                                m_aram_dma.MMAddr);
-        }
-        else
-        {
-          memory.Write_U64_Swap(*(u64*)&m_aram.ptr[m_aram_dma.ARAddr & m_aram.mask],
-                                m_aram_dma.MMAddr);
-        }
+        /* the ARAM info's memory maps 3 and 4 read the same */
+        memory.Write_U64_Swap(*(u64*)&aram->ptr[dma->ar_addr & aram->mask], dma->mm_addr);
 
-        m_aram_dma.MMAddr += 8;
-        m_aram_dma.ARAddr += 8;
-        m_aram_dma.Cnt.count -= 8;
+        dma->mm_addr += 8;
+        dma->ar_addr += 8;
+        dspi_aram_dma_counted(dspi, 8);
       }
     }
-    else if (!m_aram.wii_mode)
+    else if (!aram->wii_mode)
     {
-      auto* mm_ptr = memory.GetPointerForRange(m_aram_dma.MMAddr, m_aram_dma.Cnt.count);
-      if (mm_ptr != nullptr)
+      u8* mm_ptr = memory.GetPointerForRange(dma->mm_addr, dspi_aram_dma_count(dspi));
+      if (mm_ptr != NULL)
       {
-        auto& hsp = m_system.GetHSP();
-        while (m_aram_dma.Cnt.count)
+        HSP::HSPManager& hsp = system.GetHSP();
+        while (dspi_aram_dma_count(dspi))
         {
-          hsp.Read(m_aram_dma.ARAddr, mm_ptr);
+          hsp.Read(dma->ar_addr, mm_ptr);
 
-          m_aram_dma.MMAddr += HSP::TRANSFER_SIZE;
-          m_aram_dma.ARAddr += HSP::TRANSFER_SIZE;
-          m_aram_dma.Cnt.count -= HSP::TRANSFER_SIZE;
+          dma->mm_addr += HSP::TRANSFER_SIZE;
+          dma->ar_addr += HSP::TRANSFER_SIZE;
+          dspi_aram_dma_counted(dspi, HSP::TRANSFER_SIZE);
           mm_ptr += HSP::TRANSFER_SIZE;
         }
       }
@@ -530,56 +557,43 @@ void DSPManager::Do_ARAM_DMA()
   {
     // MRAM -> ARAM
     DEBUG_LOG(DSPINTERFACE, "DMA %08x bytes from MRAM %08x to ARAM %08x PC: %08x",
-              m_aram_dma.Cnt.count, m_aram_dma.MMAddr, m_aram_dma.ARAddr,
-              m_system.GetPPCState().pc);
+              dspi_aram_dma_count(dspi), dma->mm_addr, dma->ar_addr, system.GetPPCState().pc);
 
     // Incoming data into ARAM is mirrored every 64MB (verified on real HW)
-    m_aram_dma.ARAddr &= 0x3ffffff;
-    m_aram_dma.MMAddr &= 0x3ffffff;
+    dma->ar_addr &= 0x3ffffff;
+    dma->mm_addr &= 0x3ffffff;
 
-    if (m_aram_dma.ARAddr < m_aram.size)
+    if (dma->ar_addr < aram->size)
     {
-      while (m_aram_dma.Cnt.count)
+      while (dspi_aram_dma_count(dspi))
       {
-        if ((m_aram_info.Hex & 0xf) == 3)
+        /* memory map 4 also writes the first 4MB to the next */
+        if ((dspi->aram_info & 0xf) == 4 && dma->ar_addr < 0x400000)
         {
-          *(u64*)&m_aram.ptr[m_aram_dma.ARAddr & m_aram.mask] =
-              Common::swap64(memory.Read_U64(m_aram_dma.MMAddr));
+          *(u64*)&aram->ptr[(dma->ar_addr + 0x400000) & aram->mask] =
+              Common::swap64(memory.Read_U64(dma->mm_addr));
         }
-        else if ((m_aram_info.Hex & 0xf) == 4)
-        {
-          if (m_aram_dma.ARAddr < 0x400000)
-          {
-            *(u64*)&m_aram.ptr[(m_aram_dma.ARAddr + 0x400000) & m_aram.mask] =
-                Common::swap64(memory.Read_U64(m_aram_dma.MMAddr));
-          }
-          *(u64*)&m_aram.ptr[m_aram_dma.ARAddr & m_aram.mask] =
-              Common::swap64(memory.Read_U64(m_aram_dma.MMAddr));
-        }
-        else
-        {
-          *(u64*)&m_aram.ptr[m_aram_dma.ARAddr & m_aram.mask] =
-              Common::swap64(memory.Read_U64(m_aram_dma.MMAddr));
-        }
+        *(u64*)&aram->ptr[dma->ar_addr & aram->mask] =
+            Common::swap64(memory.Read_U64(dma->mm_addr));
 
-        m_aram_dma.MMAddr += 8;
-        m_aram_dma.ARAddr += 8;
-        m_aram_dma.Cnt.count -= 8;
+        dma->mm_addr += 8;
+        dma->ar_addr += 8;
+        dspi_aram_dma_counted(dspi, 8);
       }
     }
-    else if (!m_aram.wii_mode)
+    else if (!aram->wii_mode)
     {
-      auto* mm_ptr = memory.GetPointerForRange(m_aram_dma.MMAddr, m_aram_dma.Cnt.count);
-      if (mm_ptr != nullptr)
+      u8* mm_ptr = memory.GetPointerForRange(dma->mm_addr, dspi_aram_dma_count(dspi));
+      if (mm_ptr != NULL)
       {
-        auto& hsp = m_system.GetHSP();
-        while (m_aram_dma.Cnt.count)
+        HSP::HSPManager& hsp = system.GetHSP();
+        while (dspi_aram_dma_count(dspi))
         {
-          hsp.Write(m_aram_dma.ARAddr, mm_ptr);
+          hsp.Write(dma->ar_addr, mm_ptr);
 
-          m_aram_dma.MMAddr += HSP::TRANSFER_SIZE;
-          m_aram_dma.ARAddr += HSP::TRANSFER_SIZE;
-          m_aram_dma.Cnt.count -= HSP::TRANSFER_SIZE;
+          dma->mm_addr += HSP::TRANSFER_SIZE;
+          dma->ar_addr += HSP::TRANSFER_SIZE;
+          dspi_aram_dma_counted(dspi, HSP::TRANSFER_SIZE);
           mm_ptr += HSP::TRANSFER_SIZE;
         }
       }
@@ -587,43 +601,18 @@ void DSPManager::Do_ARAM_DMA()
   }
 }
 
-// (shuffle2) I still don't believe that this hack is actually needed... :(
-// Maybe the Wii Sports ucode is processed incorrectly?
-// (LM) It just means that DSP reads via '0xffdd' on Wii can end up in EXRAM or main RAM
-u8 DSPManager::ReadARAM(u32 address) const
+u8 dspi_read_aram(const dsp_interface_t* dspi, u32 address)
 {
-  if (m_aram.wii_mode)
+  if (dspi->aram.wii_mode && !(address & 0x10000000))
   {
-    if (address & 0x10000000)
-    {
-      return m_aram.ptr[address & m_aram.mask];
-    }
-    else
-    {
-      auto& memory = m_system.GetMemory();
-      return memory.Read_U8(address & memory.GetRamMask());
-    }
+    const Memory::MemoryManager& memory = dspi->system->GetMemory();
+    return memory.Read_U8(address & memory.GetRamMask());
   }
-  else
-  {
-    return m_aram.ptr[address & m_aram.mask];
-  }
+  return dspi->aram.ptr[address & dspi->aram.mask];
 }
 
-void DSPManager::WriteARAM(u8 value, u32 address)
+void dspi_write_aram(dsp_interface_t* dspi, u8 value, u32 address)
 {
   // TODO: verify this on Wii
-  m_aram.ptr[address & m_aram.mask] = value;
+  dspi->aram.ptr[address & dspi->aram.mask] = value;
 }
-
-u8* DSPManager::GetARAMPtr() const
-{
-  return m_aram.ptr;
-}
-
-u32 DSPManager::GetARAMSize() const
-{
-  return m_aram.size;
-}
-
-}  // end of namespace DSP

@@ -395,7 +395,7 @@ void ZeldaUCode::HandleMailLight(u32 mail)
     for (size_t i = 0; i < sizeof(m_sync_voice_skip_flags) / sizeof(u16); ++i)
       m_sync_voice_skip_flags[i] = 0xFFFF;
     RenderAudio();
-    m_dsphle->GetSystem().GetDSP().GenerateDSPInterruptFromDSPEmu(INT_DSP);
+    dspi_generate_interrupt_from_emu(&m_dsphle->GetSystem().GetDSP(), INT_DSP, 0);
     break;
 
   case MailState::HALTED:
@@ -1728,10 +1728,10 @@ static u8* GetARAMPointerForRange(const Core::System& system, u32 aram_base_addr
   }
   else
   {
-    const auto& dsp = system.GetDSP();
-    if (offset >= dsp.GetARAMSize() || size > dsp.GetARAMSize() - offset)
+    const dsp_interface_t* const dsp = &system.GetDSP();
+    if (offset >= dsp->aram.size || size > dsp->aram.size - offset)
       return nullptr;
-    return system.GetDSP().GetARAMPtr() + offset;
+    return dsp->aram.ptr + offset;
   }
 }
 

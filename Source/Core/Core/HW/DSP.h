@@ -66,126 +66,97 @@ union UDSPControl
   UDSPControl(u16 hex = 0) : Hex(hex) {}
 };
 
-class DSPManager
-{
-public:
-  explicit DSPManager(Core::System& system);
-  DSPManager(const DSPManager&) = delete;
-  DSPManager(DSPManager&&) = delete;
-  DSPManager& operator=(const DSPManager&) = delete;
-  DSPManager& operator=(DSPManager&&) = delete;
-  ~DSPManager();
-
-  void Init(bool hle);
-  void Reinit(bool hle);
-  void Shutdown();
-
-  void RegisterMMIO(MMIO::Mapping* mmio, u32 base);
-
-  DSPEmulator* GetDSPEmulator();
-
-  void DoState(PointerWrap& p);
-
-  // TODO: Maybe rethink this? The timing is unpredictable.
-  void GenerateDSPInterruptFromDSPEmu(DSPInterruptType type, int cycles_into_future = 0);
-
-  // Audio/DSP Helper
-  u8 ReadARAM(u32 address) const;
-  void WriteARAM(u8 value, u32 address);
-
-  // Debugger Helper
-  u8* GetARAMPtr() const;
-  u32 GetARAMSize() const;
-
-  void UpdateAudioDMA();
-  void UpdateDSPSlice(int cycles);
-
-private:
-  void GenerateDSPInterrupt(u64 DSPIntType, s64 cyclesLate);
-  static void GlobalGenerateDSPInterrupt(Core::System& system, u64 DSPIntType, s64 cyclesLate);
-  void CompleteARAM(u64 userdata, s64 cyclesLate);
-  static void GlobalCompleteARAM(Core::System& system, u64 userdata, s64 cyclesLate);
-  void UpdateInterrupts();
-  void Do_ARAM_DMA();
-
-  // UARAMCount
-  union UARAMCount
-  {
-    u32 Hex = 0;
-    struct
-    {
-      u32 count : 31;
-      u32 dir : 1;  // 0: MRAM -> ARAM 1: ARAM -> MRAM
-    };
-  };
-
-  // Blocks are 32 bytes.
-  union UAudioDMAControl
-  {
-    u16 Hex = 0;
-    struct
-    {
-      u16 NumBlocks : 15;
-      u16 Enable : 1;
-    };
-  };
-
-  // AudioDMA
-  struct AudioDMA
-  {
-    u32 current_source_address = 0;
-    u16 remaining_blocks_count = 0;
-    u32 SourceAddress = 0;
-    UAudioDMAControl AudioDMAControl;
-  };
-
-  // ARAM_DMA
-  struct ARAM_DMA
-  {
-    u32 MMAddr = 0;
-    u32 ARAddr = 0;
-    UARAMCount Cnt;
-  };
-
-  // So we may abstract GC/Wii differences a little
-  struct ARAMInfo
-  {
-    bool wii_mode = false;  // Wii EXRAM is managed in Memory:: so we need to skip statesaving, etc
-    u32 size = ARAM_SIZE;
-    u32 mask = ARAM_MASK;
-    u8* ptr = nullptr;  // aka audio ram, auxiliary ram, MEM2, EXRAM, etc...
-  };
-
-  union ARAM_Info
-  {
-    u16 Hex = 0;
-    struct
-    {
-      u16 size : 6;
-      u16 unk : 1;
-      u16 : 9;
-    };
-  };
-
-  ARAMInfo m_aram;
-  AudioDMA m_audio_dma;
-  ARAM_DMA m_aram_dma;
-  UDSPControl m_dsp_control;
-  ARAM_Info m_aram_info;
-  // Contains bitfields for some stuff we don't care about (and nothing ever reads):
-  //  CAS latency/burst length/addressing mode/write mode
-  // We care about the LSB tho. It indicates that the ARAM controller has finished initializing
-  u16 m_aram_mode = 0;
-  u16 m_aram_refresh = 0;
-  int m_dsp_slice = 0;
-
-  DSPEmulator* m_dsp_emulator = nullptr;
-
-  bool m_is_lle = false;
-
-  CoreTiming::EventType* m_event_type_generate_dsp_interrupt = nullptr;
-  CoreTiming::EventType* m_event_type_complete_aram = nullptr;
-
-  Core::System& m_system;
-};
 }  // namespace DSP
+
+/* The DSP interface: the mailboxes and control register in front of the DSP emulator, ARAM and
+ * its DMA, and the audio DMA. A plain struct and functions on it, as everything here is to be;
+ * the DSP emulators stay C++. */
+
+/* The control register: an interrupt's mask is the bit above it (DSP::INT_*) */
+#define DSPI_CR_RESET 0x0001u /* write 1 to reset and waits for 0 */
+#define DSPI_CR_ASSERT_INT 0x0002u
+#define DSPI_CR_HALT 0x0004u
+#define DSPI_CR_AID 0x0008u
+#define DSPI_CR_AID_MASK 0x0010u
+#define DSPI_CR_ARAM 0x0020u
+#define DSPI_CR_ARAM_MASK 0x0040u
+#define DSPI_CR_DSP 0x0080u
+#define DSPI_CR_DSP_MASK 0x0100u
+#define DSPI_CR_DMA_STATE 0x0200u /* DSPGetDMAStatus() and __ARWaitForDMA() read it */
+#define DSPI_CR_INIT_CODE 0x0400u /* the DSP was initialized? */
+#define DSPI_CR_INIT 0x0800u      /* DSPInit() writes it */
+#define DSPI_CR_PAD 0xF000u
+
+/* The ARAM DMA count */
+#define DSPI_ARAM_CNT_COUNT 0x7FFFFFFFu
+#define DSPI_ARAM_CNT_DIR 0x80000000u /* 0: MRAM -> ARAM 1: ARAM -> MRAM */
+
+/* The audio DMA control */
+#define DSPI_AUDIO_DMA_BLOCKS 0x7FFFu
+#define DSPI_AUDIO_DMA_ENABLE 0x8000u
+
+/* Laid out as savestates have them */
+typedef struct dspi_audio_dma
+{
+  u32 current_source_address;
+  u16 remaining_blocks_count;
+  u32 source_address;
+  u16 control; /* DSPI_AUDIO_DMA_* */
+} dspi_audio_dma_t;
+
+typedef struct dspi_aram_dma
+{
+  u32 mm_addr;
+  u32 ar_addr;
+  u32 cnt; /* DSPI_ARAM_CNT_* */
+} dspi_aram_dma_t;
+
+typedef struct dspi_aram
+{
+  /* Wii EXRAM is managed in Memory, so is neither saved nor freed here */
+  bool wii_mode;
+  u32 size;
+  u32 mask;
+  u8* ptr; /* aka audio ram, auxiliary ram, MEM2, EXRAM, etc... */
+} dspi_aram_t;
+
+typedef struct dsp_interface
+{
+  Core::System* system;
+
+  dspi_aram_t aram;
+  dspi_audio_dma_t audio_dma;
+  dspi_aram_dma_t aram_dma;
+  u16 dsp_control; /* DSPI_CR_* */
+  u16 aram_info;   /* bits 0-5: size, bit 6 unknown */
+  u16 aram_mode;
+  u16 aram_refresh;
+  int dsp_slice;
+
+  DSPEmulator* dsp_emulator;
+  bool is_lle;
+
+  CoreTiming::EventType* event_type_generate_dsp_interrupt;
+  CoreTiming::EventType* event_type_complete_aram;
+} dsp_interface_t;
+
+/* Made with the system; gone with it, the emulator too */
+void dspi_construct(dsp_interface_t* dspi, Core::System* system);
+void dspi_destroy(dsp_interface_t* dspi);
+
+void dspi_init(dsp_interface_t* dspi, bool hle);
+/* A new DSP emulator, and the interface as at init */
+void dspi_reinit(dsp_interface_t* dspi, bool hle);
+void dspi_shutdown(dsp_interface_t* dspi);
+void dspi_do_state(dsp_interface_t* dspi, PointerWrap& p);
+void dspi_register_mmio(dsp_interface_t* dspi, MMIO::Mapping* mmio, u32 base);
+
+/* Any thread: the DSP emulator raises @type, a DSP::INT_*, @cycles_into_future from now */
+void dspi_generate_interrupt_from_emu(dsp_interface_t* dspi, int type, int cycles_into_future);
+
+u8 dspi_read_aram(const dsp_interface_t* dspi, u32 address);
+void dspi_write_aram(dsp_interface_t* dspi, u8 value, u32 address);
+
+/* CoreTiming's: a block of audio DMA pushed, and a slice of the DSP's time run */
+void dspi_update_audio_dma(dsp_interface_t* dspi);
+void dspi_update_dsp_slice(dsp_interface_t* dspi, int cycles);

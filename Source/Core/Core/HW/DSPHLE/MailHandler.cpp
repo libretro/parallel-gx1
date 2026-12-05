@@ -10,7 +10,7 @@
 
 namespace DSP::HLE
 {
-CMailHandler::CMailHandler(DSP::DSPManager& dsp) : m_dsp(dsp)
+CMailHandler::CMailHandler(dsp_interface_t* dsp) : m_dsp(dsp)
 {
   pending_mails_init(&m_pending_mails, 64);
 }
@@ -27,7 +27,7 @@ void CMailHandler::PushMail(u32 mail, bool interrupt, int cycles_into_future)
   {
     if (pending_mails_empty(&m_pending_mails))
     {
-      m_dsp.GenerateDSPInterruptFromDSPEmu(DSP::INT_DSP, cycles_into_future);
+      dspi_generate_interrupt_from_emu(m_dsp, DSP::INT_DSP, cycles_into_future);
     }
     else
     {
@@ -61,7 +61,7 @@ u16 CMailHandler::ReadDSPMailboxLow()
 
     if (generate_interrupt)
     {
-      m_dsp.GenerateDSPInterruptFromDSPEmu(DSP::INT_DSP);
+      dspi_generate_interrupt_from_emu(m_dsp, DSP::INT_DSP, 0);
     }
   }
   // Clear the top bit of the high mail word after the mail has been read.
