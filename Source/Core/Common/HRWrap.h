@@ -1,19 +1,27 @@
-// Copyright 2021 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2021 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_HRWRAP_H
+#define COMMON_HRWRAP_H
 
-#include <winerror.h>
+#include <windows.h>
 
-#include "Common/CommonTypes.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-namespace Common
+/* An HRESULT as text, "message (0x........)", returned whole: C++ callers pass
+ * common_hr_text(hr).text to a printf-style log or alert; C callers keep the struct in a
+ * local first. */
+typedef struct common_hresult_text
 {
-/* An HRESULT as text, "message (0x........)", returned whole: pass
- * HRText(hr).text to a printf-style log or alert. */
-struct HResultText
-{
-  char text[384];
-};
-HResultText HRText(HRESULT hr);
-}  // namespace Common
+   char text[384];
+} common_hresult_text_t;
+
+common_hresult_text_t common_hr_text(HRESULT hr);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

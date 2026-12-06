@@ -536,15 +536,15 @@ bool DXContext::CreateWithExternalDevice(ID3D12Device* device, ID3D12CommandQueu
   return true;
 }
 
-Common::HResultText HRText(HRESULT hr)
+common_hresult_text_t HRText(HRESULT hr)
 {
-  Common::HResultText out = Common::HRText(hr);
+  common_hresult_text_t out = common_hr_text(hr);
   if (hr == DXGI_ERROR_DEVICE_REMOVED && g_dx_context != nullptr &&
       g_dx_context->GetDevice() != nullptr)
   {
     const size_t len = strlen(out.text);
     snprintf(out.text + len, sizeof(out.text) - len, "\nDevice removal reason: %s",
-             Common::HRText(g_dx_context->GetDevice()->GetDeviceRemovedReason()).text);
+             common_hr_text(g_dx_context->GetDevice()->GetDeviceRemovedReason()).text);
   }
   return out;
 }

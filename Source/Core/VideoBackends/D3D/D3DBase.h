@@ -34,7 +34,7 @@ bool SupportsLogicOp();
 
 }  // namespace D3D
 
-// Common::HRText, with the device's removal reason after a device removed error.
-Common::HResultText HRText(HRESULT hr);
+// common_hr_text, with the device's removal reason after a device removed error.
+common_hresult_text_t HRText(HRESULT hr);
 
 }  // namespace DX11

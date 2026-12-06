@@ -215,7 +215,7 @@ extern DXContext* g_dx_context;
 // Whether the queue passed fence_value; never waits.
 bool FenceValueDone(u64 fence_value);
 
-// Common::HRText, with the device's removal reason after a device removed error.
-Common::HResultText HRText(HRESULT hr);
+// common_hr_text, with the device's removal reason after a device removed error.
+common_hresult_text_t HRText(HRESULT hr);
 
 }  // namespace DX12

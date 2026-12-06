@@ -99,14 +99,14 @@ bool SupportsLogicOp()
 
 }  // namespace D3D
 
-Common::HResultText HRText(HRESULT hr)
+common_hresult_text_t HRText(HRESULT hr)
 {
-  Common::HResultText out = Common::HRText(hr);
+  common_hresult_text_t out = common_hr_text(hr);
   if (hr == DXGI_ERROR_DEVICE_REMOVED && D3D::device != nullptr)
   {
     const size_t len = strlen(out.text);
     snprintf(out.text + len, sizeof(out.text) - len, "\nDevice removal reason: %s",
-             Common::HRText(D3D::device->GetDeviceRemovedReason()).text);
+             common_hr_text(D3D::device->GetDeviceRemovedReason()).text);
   }
   return out;
 }
