@@ -78,13 +78,13 @@ GBAUCode::GBAUCode(DSPHLE* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
 
 void GBAUCode::Initialize()
 {
-  m_mail_handler.PushMail(DSP_INIT);
+  dsp_mail_push(m_mail_handler, DSP_INIT, false, 0);
 }
 
 void GBAUCode::Update()
 {
   // check if we have something to send
-  if (m_mail_handler.HasPending())
+  if (dsp_mail_has_pending(m_mail_handler))
   {
     dspi_generate_interrupt_from_emu(&m_dsphle->GetSystem().GetDSP(), INT_DSP, 0);
   }
@@ -122,7 +122,7 @@ void GBAUCode::HandleMail(u32 mail)
 
     ProcessGBACrypto(m_dsphle->GetSystem().GetMemory(), address);
 
-    m_mail_handler.PushMail(DSP_DONE);
+    dsp_mail_push(m_mail_handler, DSP_DONE, false, 0);
     m_mail_state = MailState::WaitingForNextTask;
     break;
   }

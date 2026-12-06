@@ -643,7 +643,7 @@ void AXWiiUCode::OutputSamples(u32 lr_addr, u32 surround_addr, u16 volume, bool 
   }
 
   mem_copy_to_emu(&memory, lr_addr, buffer, sizeof(buffer));
-  m_mail_handler.PushMail(DSP_SYNC, true);
+  dsp_mail_push(m_mail_handler, DSP_SYNC, true, 0);
 }
 
 void AXWiiUCode::OutputWMSamples(u32* addresses)

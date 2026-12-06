@@ -18,7 +18,7 @@ INITUCode::INITUCode(DSPHLE* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
 
 void INITUCode::Initialize()
 {
-  m_mail_handler.PushMail(0x80544348);
+  dsp_mail_push(m_mail_handler, 0x80544348, false, 0);
 }
 
 void INITUCode::Update()

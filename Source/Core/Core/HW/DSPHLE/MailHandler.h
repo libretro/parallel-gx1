@@ -10,53 +10,60 @@
 typedef struct dsp_interface dsp_interface_t;
 class PointerWrap;
 
-namespace DSP::HLE
-{
-struct PendingMail
+/* A mail the HLE microcode wrote, and whether reading it raises the DSP interrupt */
+typedef struct dsp_pending_mail
 {
   u32 mail;
-  bool interrupt;  // when it is read
-};
-RETRO_DEQUE_DEFINE(pending_mails, PendingMail);
+  bool interrupt; /* when it is read */
+} dsp_pending_mail_t;
+RETRO_DEQUE_DEFINE(dsp_pending_mails, dsp_pending_mail_t);
 
-class CMailHandler
+/* The mails of an HLE microcode, as the CPU reads them.
+ *
+ * The actual DSP only has a single pair of mail registers, and doesn't keep track of pending
+ * mails. But for HLE, it's a lot easier to write all the mails that will be read ahead of time,
+ * and then give them to the CPU in the requested order. One block, made with the handler: a burst
+ * of mails is pushed and read back without allocating. */
+typedef struct dsp_mail_handler
 {
-public:
-  explicit CMailHandler(dsp_interface_t* dsp);
-  CMailHandler(const CMailHandler& other) = delete;
-  CMailHandler(CMailHandler&& other) = delete;
-  CMailHandler& operator=(const CMailHandler& other) = delete;
-  CMailHandler& operator=(CMailHandler&& other) = delete;
-  ~CMailHandler();
+  dsp_pending_mails_t pending_mails;
+  /* If no pending mail exists, the last mail that was read is returned, but with the top bit
+   * (0x80000000) cleared. */
+  u32 last_mail;
+  /* When halted, the DSP itself is not running, but the last mail can be read. */
+  bool halted;
+  dsp_interface_t* dsp;
+} dsp_mail_handler_t;
 
-  // TODO: figure out correct timing for interrupts rather than defaulting to "immediately."
-  void PushMail(u32 mail, bool interrupt = false, int cycles_into_future = 0);
-  void SetHalted(bool halt);
-  void DoState(PointerWrap& p);
-  bool HasPending() const;
+void dsp_mail_init(dsp_mail_handler_t* mh, dsp_interface_t* dsp);
+void dsp_mail_deinit(dsp_mail_handler_t* mh);
 
-  // Clear any pending mail from the current uCode.  This is called by DSPHLE::SetUCode and
-  // DSPHLE::SwapUCode. Since pending mail is an abstraction for DSPHLE and not something that
-  // actually exists on real hardware, HLE implementations do not need to call this directly.
-  // Note that this function does not reset m_last_mail, which will continue to read the same value
-  // until the new uCode sends mail.
-  void ClearPending();
+/* A mail for the CPU; with interrupt, the DSP interrupt raised cycles_into_future from now if it
+ * is the next to be read, or when the one before it is read.
+ * TODO: figure out correct timing for interrupts rather than defaulting to "immediately." */
+void dsp_mail_push(dsp_mail_handler_t* mh, u32 mail, bool interrupt, int cycles_into_future);
 
-  u16 ReadDSPMailboxHigh();
-  u16 ReadDSPMailboxLow();
+static inline void dsp_mail_set_halted(dsp_mail_handler_t* mh, bool halt)
+{
+  mh->halted = halt;
+}
 
-private:
-  // The actual DSP only has a single pair of mail registers, and doesn't keep track of pending
-  // mails. But for HLE, it's a lot easier to write all the mails that will be read ahead of time,
-  // and then give them to the CPU in the requested order.
-  // One block, made with the handler: a burst of mails is pushed and read back without allocating.
-  pending_mails_t m_pending_mails;
-  // If no pending mail exists, the last mail that was read is returned,
-  // but with the top bit (0x80000000) cleared.
-  u32 m_last_mail = 0;
-  // When halted, the DSP itself is not running, but the last mail can be read.
-  bool m_halted = false;
+static inline bool dsp_mail_has_pending(const dsp_mail_handler_t* mh)
+{
+  return !dsp_pending_mails_empty(&mh->pending_mails);
+}
 
-  dsp_interface_t* m_dsp;
-};
-}  // namespace DSP::HLE
+/* Clear any pending mail from the current uCode. This is called by DSPHLE::SetUCode and
+ * DSPHLE::SwapUCode. Since pending mail is an abstraction for DSPHLE and not something that
+ * actually exists on real hardware, HLE implementations do not need to call this directly.
+ * Note that this function does not reset last_mail, which will continue to read the same value
+ * until the new uCode sends mail. */
+static inline void dsp_mail_clear_pending(dsp_mail_handler_t* mh)
+{
+  dsp_pending_mails_clear(&mh->pending_mails);
+}
+
+u16 dsp_mail_read_high(dsp_mail_handler_t* mh);
+u16 dsp_mail_read_low(dsp_mail_handler_t* mh);
+
+void dsp_mail_do_state(dsp_mail_handler_t* mh, PointerWrap& p);

@@ -44,7 +44,7 @@ void AXUCode::Initialize()
 
 void AXUCode::InitializeShared()
 {
-  m_mail_handler.PushMail(DSP_INIT, true);
+  dsp_mail_push(m_mail_handler, DSP_INIT, true, 0);
 
   LoadResamplingCoefficients(false, 0);
 }
@@ -103,7 +103,7 @@ void AXUCode::SignalWorkEnd()
   // For more information, see https://bugs.dolphin-emu.org/issues/10265.
   constexpr int AX_EMPTY_COMMAND_LIST_CYCLES = 2500;
 
-  m_mail_handler.PushMail(DSP_YIELD, true, AX_EMPTY_COMMAND_LIST_CYCLES);
+  dsp_mail_push(m_mail_handler, DSP_YIELD, true, AX_EMPTY_COMMAND_LIST_CYCLES);
 }
 
 void AXUCode::HandleCommandList()
@@ -768,7 +768,7 @@ void AXUCode::HandleMail(u32 mail)
     {
     case MAIL_RESUME:
       // Acknowledge the resume request
-      m_mail_handler.PushMail(DSP_RESUME, true);
+      dsp_mail_push(m_mail_handler, DSP_RESUME, true, 0);
       m_mail_state = MailState::WaitingForCmdListSize;
       break;
 
@@ -815,7 +815,7 @@ void AXUCode::Update()
   // Used for UCode switching.
   if (NeedsResumeMail())
   {
-    m_mail_handler.PushMail(DSP_RESUME, true);
+    dsp_mail_push(m_mail_handler, DSP_RESUME, true, 0);
   }
 }
 

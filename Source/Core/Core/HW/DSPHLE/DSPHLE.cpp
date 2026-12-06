@@ -16,9 +16,9 @@
 
 namespace DSP::HLE
 {
-DSPHLE::DSPHLE(Core::System& system)
-    : DSPEmulator(false), m_mail_handler(&system.GetDSP()), m_system(system)
+DSPHLE::DSPHLE(Core::System& system) : DSPEmulator(false), m_system(system)
 {
+  dsp_mail_init(&m_mail_handler, &system.GetDSP());
   m_ucode_slot_size = UCodeStorageSize();
   m_ucode_storage = static_cast<u8*>(::operator new(2 * m_ucode_slot_size));
 }
@@ -28,6 +28,7 @@ DSPHLE::~DSPHLE()
   DestroyUCode(m_ucode);
   DestroyUCode(m_last_ucode);
   ::operator delete(m_ucode_storage);
+  dsp_mail_deinit(&m_mail_handler);
 }
 
 // in the slot neither live ucode is in
@@ -57,7 +58,7 @@ bool DSPHLE::Initialize(bool wii, bool dsp_thread)
   m_dsp_control.Hex = 0;
   m_dsp_control.DSPHalt = 1;
   m_dsp_control.DSPInit = 1;
-  m_mail_handler.SetHalted(m_dsp_control.DSPHalt);
+  dsp_mail_set_halted(&m_mail_handler, m_dsp_control.DSPHalt);
 
   m_dsp_state.Reset();
 
@@ -97,7 +98,7 @@ void DSPHLE::SendMailToDSP(u32 mail)
 
 void DSPHLE::SetUCode(u32 crc)
 {
-  m_mail_handler.ClearPending();
+  dsp_mail_clear_pending(&m_mail_handler);
   DestroyUCode(m_ucode);
   m_ucode = BuildUCode(crc);
   m_ucode->Initialize();
@@ -108,7 +109,7 @@ void DSPHLE::SetUCode(u32 crc)
 // Even callers are deleted.
 void DSPHLE::SwapUCode(u32 crc)
 {
-  m_mail_handler.ClearPending();
+  dsp_mail_clear_pending(&m_mail_handler);
 
   if (m_last_ucode && UCodeInterface::GetCRC(m_last_ucode) == crc)
   {
@@ -171,7 +172,7 @@ void DSPHLE::DoState(PointerWrap& p)
   if (m_last_ucode)
     m_last_ucode->DoState(p);
 
-  m_mail_handler.DoState(p);
+  dsp_mail_do_state(&m_mail_handler, p);
 }
 
 // Mailbox functions
@@ -183,7 +184,7 @@ u16 DSPHLE::DSP_ReadMailBoxHigh(bool cpu_mailbox)
   }
   else
   {
-    return AccessMailHandler().ReadDSPMailboxHigh();
+    return dsp_mail_read_high(&m_mail_handler);
   }
 }
 
@@ -195,7 +196,7 @@ u16 DSPHLE::DSP_ReadMailBoxLow(bool cpu_mailbox)
   }
   else
   {
-    return AccessMailHandler().ReadDSPMailboxLow();
+    return dsp_mail_read_low(&m_mail_handler);
   }
 }
 
@@ -235,7 +236,7 @@ u16 DSPHLE::DSP_WriteControlRegister(u16 value)
   {
     INFO_LOG(DSPHLE, "DSP_CONTROL halt bit changed: %04x -> %04x", (unsigned)m_dsp_control.Hex,
              (unsigned)value);
-    m_mail_handler.SetHalted(temp.DSPHalt);
+    dsp_mail_set_halted(&m_mail_handler, temp.DSPHalt);
   }
 
   if (temp.DSPReset)

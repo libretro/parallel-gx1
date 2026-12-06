@@ -9,10 +9,10 @@
 
 typedef struct memory_manager memory_manager_t;
 class PointerWrap;
+typedef struct dsp_mail_handler dsp_mail_handler_t;
 
 namespace DSP::HLE
 {
-class CMailHandler;
 class DSPHLE;
 
 #define UCODE_ROM 0x00000000
@@ -48,7 +48,7 @@ protected:
 
   void DoStateShared(PointerWrap& p);
 
-  CMailHandler& m_mail_handler;
+  dsp_mail_handler_t* const m_mail_handler;
 
   static constexpr u32 TASK_MAIL_MASK = 0xFFFF'0000;
   // Task-management mails, used for uCode switching. The DSP sends mail with 0xDCD1 in the high

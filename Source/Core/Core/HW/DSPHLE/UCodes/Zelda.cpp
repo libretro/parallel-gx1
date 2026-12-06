@@ -159,12 +159,12 @@ void ZeldaUCode::Initialize()
 {
   if (m_flags & LIGHT_PROTOCOL)
   {
-    m_mail_handler.PushMail(0x88881111);
+    dsp_mail_push(m_mail_handler, 0x88881111, false, 0);
   }
   else
   {
-    m_mail_handler.PushMail(DSP_INIT, true);
-    m_mail_handler.PushMail(0xF3551111);  // handshake
+    dsp_mail_push(m_mail_handler, DSP_INIT, true, 0);
+    dsp_mail_push(m_mail_handler, 0xF3551111, false, 0);  // handshake
   }
 }
 
@@ -172,7 +172,7 @@ void ZeldaUCode::Update()
 {
   if (NeedsResumeMail())
   {
-    m_mail_handler.PushMail(DSP_RESUME, true);
+    dsp_mail_push(m_mail_handler, DSP_RESUME, true, 0);
   }
 }
 
@@ -624,7 +624,7 @@ void ZeldaUCode::SendCommandAck(CommandAck ack_type, u16 sync_value)
     // DSP code instead of the command id... go figure.
     // FIXME: LLE returns a different value
     sync_value = 2 * ((sync_value >> 8) & 0x7F) + 0x62;
-    m_mail_handler.PushMail(0x80000000 | sync_value);
+    dsp_mail_push(m_mail_handler, 0x80000000 | sync_value, false, 0);
   }
   else
   {
@@ -638,10 +638,10 @@ void ZeldaUCode::SendCommandAck(CommandAck ack_type, u16 sync_value)
       ack_mail = DSP_FRAME_END;
       break;
     }
-    m_mail_handler.PushMail(ack_mail, true);
+    dsp_mail_push(m_mail_handler, ack_mail, true, 0);
 
     if (ack_type == CommandAck::STANDARD)
-      m_mail_handler.PushMail(0xF3550000 | sync_value);
+      dsp_mail_push(m_mail_handler, 0xF3550000 | sync_value, false, 0);
   }
 }
 

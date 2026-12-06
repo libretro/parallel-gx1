@@ -30,7 +30,7 @@ ROMUCode::ROMUCode(DSPHLE* dsphle, u32 crc)
 
 void ROMUCode::Initialize()
 {
-  m_mail_handler.PushMail(0x8071FEED);
+  dsp_mail_push(m_mail_handler, 0x8071FEED, false, 0);
 }
 
 void ROMUCode::Update()
@@ -45,7 +45,7 @@ void ROMUCode::HandleMail(u32 mail)
     if ((mail & 0xFFFF0000) != 0x80F30000)
     {
       u32 Message = 0xFEEE0000 | (mail & 0xFFFF);
-      m_mail_handler.PushMail(Message);
+      dsp_mail_push(m_mail_handler, Message, false, 0);
     }
     else
     {

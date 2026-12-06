@@ -42,7 +42,7 @@ public:
   void DSP_StopSoundStream();
   u32 DSP_UpdateRate();
 
-  CMailHandler& AccessMailHandler() { return m_mail_handler; }
+  dsp_mail_handler_t* AccessMailHandler() { return &m_mail_handler; }
   void SetUCode(u32 crc);
   void SwapUCode(u32 crc);
 
@@ -80,7 +80,7 @@ private:
 
   DSP::UDSPControl m_dsp_control;
   u64 m_control_reg_init_code_clear_time = 0;
-  CMailHandler m_mail_handler;
+  dsp_mail_handler_t m_mail_handler;
 
   Core::System& m_system;
 };

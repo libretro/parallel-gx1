@@ -88,13 +88,13 @@ AESndUCode::AESndUCode(DSPHLE* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
 
 void AESndUCode::Initialize()
 {
-  m_mail_handler.PushMail(DSP_INIT);
+  dsp_mail_push(m_mail_handler, DSP_INIT, false, 0);
 }
 
 void AESndUCode::Update()
 {
   // This is dubious in general, since we set the interrupt parameter on m_mail_handler.PushMail
-  if (m_mail_handler.HasPending())
+  if (dsp_mail_has_pending(m_mail_handler))
   {
     dspi_generate_interrupt_from_emu(&m_dsphle->GetSystem().GetDSP(), INT_DSP, 0);
   }
@@ -161,7 +161,7 @@ void AESndUCode::HandleMail(u32 mail)
       auto& memory = m_dsphle->GetSystem().GetMemory();
       mem_copy_to_emu_swapped16(&memory, m_parameter_block.out_buf, m_output_buffer,
                                 sizeof(m_output_buffer));
-      m_mail_handler.PushMail(DSP_SYNC, true);
+      dsp_mail_push(m_mail_handler, DSP_SYNC, true, 0);
       break;
     }
     case MAIL_TERMINATE:
@@ -187,7 +187,7 @@ void AESndUCode::HandleMail(u32 mail)
                          "uCode; this will hang on real hardware or with DSP LLE");
       }
       // This doesn't actually change the state of the DSP code.
-      m_mail_handler.PushMail(DSP_DONE, true);
+      dsp_mail_push(m_mail_handler, DSP_DONE, true, 0);
       break;
     default:
       WARN_LOG(DSPHLE, "AESndUCode - unknown command: %08x", mail);
@@ -413,7 +413,7 @@ void AESndUCode::DoMixing()
   // finish_voice
   m_parameter_block.flags |= VOICE_FINISHED;
   DMAOutParameterBlock();  // dma_pb_block
-  m_mail_handler.PushMail(DSP_SYNC, true);
+  dsp_mail_push(m_mail_handler, DSP_SYNC, true, 0);
 }
 
 void AESndUCode::DoState(PointerWrap& p)

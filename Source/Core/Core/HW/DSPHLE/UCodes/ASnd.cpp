@@ -75,13 +75,13 @@ ASndUCode::ASndUCode(DSPHLE* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
 
 void ASndUCode::Initialize()
 {
-  m_mail_handler.PushMail(DSP_INIT);
+  dsp_mail_push(m_mail_handler, DSP_INIT, false, 0);
 }
 
 void ASndUCode::Update()
 {
   // This is dubious in general, since we set the interrupt parameter on m_mail_handler.PushMail
-  if (m_mail_handler.HasPending())
+  if (dsp_mail_has_pending(m_mail_handler))
   {
     dspi_generate_interrupt_from_emu(&m_dsphle->GetSystem().GetDSP(), INT_DSP, 0);
   }
@@ -162,37 +162,37 @@ void ASndUCode::HandleMail(u32 mail)
       auto& memory = m_dsphle->GetSystem().GetMemory();
       mem_copy_to_emu_swapped16(&memory, m_current_voice.out_buf, m_output_buffer,
                                 sizeof(m_output_buffer));
-      m_mail_handler.PushMail(DSP_SYNC, true);
+      dsp_mail_push(m_mail_handler, DSP_SYNC, true, 0);
       break;
     }
     case MAIL_ROM_DUMP_WORD:
       WARN_LOG(DSPHLE, "ASndUCode - MAIL_ROM_DUMP_WORD: %08x - not normally used", mail);
       // Reads instruction at 0x8000 | (mail >> 16), and sends it back in DMBL. DMBH is 0.
-      m_mail_handler.PushMail(0x0000'0000, false);  // DIRQ is not set
+      dsp_mail_push(m_mail_handler, 0x0000'0000, false, 0);  // DIRQ is not set
       break;
     case MAIL_TEST:
       WARN_LOG(DSPHLE, "ASndUCode - MAIL_TEST: %08x - not normally used", mail);
       // Runs `lri $ac0.m, #0x0` and `andf $ac0.m, #0x1`
       // and then sends $sr in DMBH and $ac0.m in DMBL
       // The exact value of $sr will vary, but this isn't used by anything in practice.
-      m_mail_handler.PushMail(0x2264'0000, false);  // DIRQ is not set
+      dsp_mail_push(m_mail_handler, 0x2264'0000, false, 0);  // DIRQ is not set
       break;
     case MAIL_TERMINATE:
       if (m_crc != HASH_2008)
       {
         INFO_LOG(DSPHLE, "ASndUCode - MAIL_TERMINATE: %08x", mail);
         // This doesn't actually change the state of the system.
-        m_mail_handler.PushMail(DSP_DONE, true);
+        dsp_mail_push(m_mail_handler, DSP_DONE, true, 0);
       }
       else
       {
         WARN_LOG(DSPHLE, "ASndUCode - MAIL_TERMINATE is not supported in this version: %08x", mail);
-        m_mail_handler.PushMail(DSP_SYNC, true);
+        dsp_mail_push(m_mail_handler, DSP_SYNC, true, 0);
       }
       break;
     default:
       WARN_LOG(DSPHLE, "ASndUCode - unknown command: %08x", mail);
-      m_mail_handler.PushMail(DSP_SYNC, true);
+      dsp_mail_push(m_mail_handler, DSP_SYNC, true, 0);
       break;
     }
   }
@@ -425,7 +425,7 @@ void ASndUCode::DoMixing(u32 return_mail)
 end_main:  // end_main
   DMAOutVoiceData();
 
-  m_mail_handler.PushMail(return_mail, true);
+  dsp_mail_push(m_mail_handler, return_mail, true, 0);
 }
 
 void ASndUCode::ChangeBuffer()
