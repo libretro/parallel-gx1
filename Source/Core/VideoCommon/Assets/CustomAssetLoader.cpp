@@ -79,7 +79,7 @@ void CustomAssetLoader::StopWorkerThreads()
 
   // Wait for worker threads to exit.
   for (u32 i = 0; i < m_num_worker_threads; i++)
-    Common::JoinThread(m_worker_threads[i].thread);
+    common_join_thread(&m_worker_threads[i].thread);
   m_num_worker_threads = 0;
   m_exit_flag.Clear();
 }
@@ -103,7 +103,7 @@ void CustomAssetLoader::WorkerThreadRun(u32 thread_index)
 #endif
   char thread_name[32];
   snprintf(thread_name, sizeof(thread_name), "Asset Loader %d", static_cast<int>(thread_index));
-  Common::SetCurrentThreadName(thread_name);
+  common_set_current_thread_name(thread_name);
 
   while (!m_exit_flag.IsSet())
   {

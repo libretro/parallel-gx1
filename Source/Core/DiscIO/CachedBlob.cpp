@@ -32,7 +32,7 @@ public:
   ~CacheFiller()
   {
     retro_atomic_store_relaxed_int(&m_stop_thread, 1);
-    Common::JoinThread(m_thread);
+    common_join_thread(&m_thread);
     // the thread's reader, when the thread never ran
     DestroyBlobReader(m_thread_reader);
     lazy_region_destroy(&m_memory_region);

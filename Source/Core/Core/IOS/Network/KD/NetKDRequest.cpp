@@ -207,7 +207,7 @@ NetKDRequestDevice::~NetKDRequestDevice()
   m_scheduler_running.Clear();
   frame_clock_wake_all();
 
-  Common::JoinThread(m_scheduler_timer_thread);
+  common_join_thread(&m_scheduler_timer_thread);
   m_scheduler_work_queue.Shutdown();
   m_work_queue.Shutdown();
 
@@ -260,7 +260,7 @@ void NetKDRequestDevice::SchedulerTimer()
 #endif
   u32 mail_time_state = 0;
   u32 download_time_state = 0;
-  Common::SetCurrentThreadName("KD Scheduler Timer");
+  common_set_current_thread_name("KD Scheduler Timer");
   while (true)
   {
     {

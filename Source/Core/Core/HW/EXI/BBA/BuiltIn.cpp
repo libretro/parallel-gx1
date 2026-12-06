@@ -111,7 +111,7 @@ void CEXIETHERNET::BuiltInBBAInterface::Deactivate()
   m_active = false;
 
   // Wait for read thread to exit; the network stack is this thread's again after.
-  Common::JoinThread(m_read_thread);
+  common_join_thread(&m_read_thread);
 
   RunRequests();
   m_network_ref.Clear();

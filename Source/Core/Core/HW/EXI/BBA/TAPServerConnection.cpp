@@ -158,7 +158,7 @@ void TAPServerConnection::Deactivate()
 {
   m_read_enabled.Clear();
   m_read_shutdown.Set();
-  Common::JoinThread(m_read_thread);
+  common_join_thread(&m_read_thread);
   m_read_shutdown.Clear();
 
   if (m_fd >= 0)

@@ -1175,7 +1175,7 @@ void retro_unload_game(void)
     Core::SingleCorePostRunShutdown();
 
     // otherwise it is still called CPU-GPU Thread
-    Common::SetCurrentThreadName("retroarch");
+    common_set_current_thread_name("retroarch");
   }
 
   Core::UndeclareAsCPUThread();

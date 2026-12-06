@@ -125,7 +125,7 @@ static thread_local bool tls_is_gpu_thread = false;
 std::string StopMessage(bool main_thread, std::string_view message)
 {
   return StringFromFormat("Stop [%s %d]\t%.*s", main_thread ? "Main Thread" : "Video Thread",
-                          Common::CurrentThreadId(), static_cast<int>(message.size()),
+                          common_current_thread_id(), static_cast<int>(message.size()),
                           message.data());
 }
 
@@ -175,7 +175,7 @@ bool Init(Core::System& system, BootParameters* boot)
     }
 
     // The Emu Thread was stopped, synchronize with it.
-    Common::JoinThread(s_emu_thread);
+    common_join_thread(&s_emu_thread);
   }
 
   INFO_LOG(BOOT, "Starting core = %s mode", system.IsWii() ? "Wii" : "GameCube");
@@ -255,9 +255,9 @@ static void CPUSetInitialExecutionState(Core::System& system)
 static void CpuThread(Core::System& system)
 {
   if (system.IsDualCoreMode())
-    Common::SetCurrentThreadName("CPU thread");
+    common_set_current_thread_name("CPU thread");
   else
-    Common::SetCurrentThreadName("CPU-GPU thread");
+    common_set_current_thread_name("CPU-GPU thread");
 
   // Clear performance data collected from previous threads.
 
@@ -297,9 +297,9 @@ static void DetachFifoCPUCore()
 static void FifoPlayerThread(Core::System& system)
 {
   if (system.IsDualCoreMode())
-    Common::SetCurrentThreadName("FIFO player thread");
+    common_set_current_thread_name("FIFO player thread");
   else
-    Common::SetCurrentThreadName("FIFO-GPU thread");
+    common_set_current_thread_name("FIFO-GPU thread");
 
   // Enter CPU run loop. When we leave it - we are done.
   if (cpu_core_t* const cpu_core = fifop_cpu_core(system.GetFifoPlayer()))
@@ -457,7 +457,7 @@ void EmuThread(Core::System& system, BootParameters* boot)
   emu.stages.system = &system;
   emu.stages.state = true;
 
-  Common::SetCurrentThreadName("Emuthread - Starting");
+  common_set_current_thread_name("Emuthread - Starting");
 
   // This will become the CPU thread.
   DeclareAsCPUThread();
@@ -730,7 +730,7 @@ void Shutdown(Core::System& system)
   // shut down.
   // For more info read "DirectX Graphics Infrastructure (DXGI): Best Practices"
   // on MSDN.
-  Common::JoinThread(s_emu_thread);
+  common_join_thread(&s_emu_thread);
   if (s_fifo_cpu_core)
     DetachFifoCPUCore();
   if (s_emu_thread_stages.system)

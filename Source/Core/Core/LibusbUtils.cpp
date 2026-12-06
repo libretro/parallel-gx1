@@ -48,7 +48,7 @@ public:
 #if defined(LIBUSB_API_VERSION) && LIBUSB_API_VERSION >= 0x01000105
     libusb_interrupt_event_handler(m_context);
 #endif
-    Common::JoinThread(m_event_thread);
+    common_join_thread(&m_event_thread);
     libusb_exit(m_context);
   }
 
@@ -59,7 +59,7 @@ public:
 #if defined(LIBUSB_API_VERSION) && LIBUSB_API_VERSION >= 0x01000105
     libusb_interrupt_event_handler(m_context);
 #endif
-    Common::JoinThread(m_event_thread);
+    common_join_thread(&m_event_thread);
     libusb_exit(m_context);
     m_context = nullptr; // clear this so it no longer fires in deconstructor again
   }
@@ -86,7 +86,7 @@ public:
 private:
   void EventThread()
   {
-    Common::SetCurrentThreadName("libusb thread");
+    common_set_current_thread_name("libusb thread");
     timeval tv{5, 0};
     while (m_event_thread_running.IsSet())
     {

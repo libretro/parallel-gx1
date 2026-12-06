@@ -224,7 +224,7 @@ void USBScanner::StartScanning()
 
 void USBScanner::ScanThread()
 {
-  Common::SetCurrentThreadName("USB Scan Thread");
+  common_set_current_thread_name("USB Scan Thread");
   while (m_thread_running.IsSet())
   {
     if (UpdateDevices())
@@ -245,7 +245,7 @@ void USBScanner::StopScanning()
   if (m_thread_running.TestAndClear())
   {
     frame_clock_wake_all();
-    Common::JoinThread(m_thread);
+    common_join_thread(&m_thread);
   }
 }
 

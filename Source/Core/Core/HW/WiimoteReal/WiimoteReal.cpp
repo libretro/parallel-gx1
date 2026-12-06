@@ -776,7 +776,7 @@ void WiimoteScanner::StopThread()
 
     m_scan_thread_running.Clear();
     frame_clock_wake_all();
-    Common::JoinThread(m_scan_thread);
+    common_join_thread(&m_scan_thread);
   }
 }
 
@@ -863,7 +863,7 @@ static void RunManagerCommands()
 
 void WiimoteScanner::PoolThreadFunc()
 {
-  Common::SetCurrentThreadName("Wiimote Pool Thread");
+  common_set_current_thread_name("Wiimote Pool Thread");
 
   // Toggle between 1010 and 0101.
   u8 led_value = 0b1010;
@@ -963,7 +963,7 @@ void WiimoteScanner::ThreadFunc()
   sthread_t* pool_thread =
       sthread_create(Common::ThreadEntry<&WiimoteScanner::PoolThreadFunc>, this);
 
-  Common::SetCurrentThreadName("Wiimote Scanning Thread");
+  common_set_current_thread_name("Wiimote Scanning Thread");
 
   NOTICE_LOG(WIIMOTE, "Wiimote scanning thread has started.");
 
@@ -1047,7 +1047,7 @@ void WiimoteScanner::ThreadFunc()
   for (u32 i = 0; i < backends.count; i++)
     delete backends.backends[i];
 
-  Common::JoinThread(pool_thread);
+  common_join_thread(&pool_thread);
   retro_atomic_store_release_int(&s_manager_running, 0);
 
   NOTICE_LOG(WIIMOTE, "Wiimote scanning thread has stopped.");
@@ -1081,12 +1081,12 @@ void Wiimote::StopThread()
   retro_eventcount_notify(&m_write_event);
 
   // Note that the write thread stops the read thread.
-  Common::JoinThread(m_write_thread);
+  common_join_thread(&m_write_thread);
 }
 
 void Wiimote::ReadThreadFunc()
 {
-  Common::SetCurrentThreadName("Wiimote Read Thread");
+  common_set_current_thread_name("Wiimote Read Thread");
 
   while (m_run_thread.IsSet())
   {
@@ -1102,7 +1102,7 @@ void Wiimote::ReadThreadFunc()
 
 void Wiimote::WriteThreadFunc()
 {
-  Common::SetCurrentThreadName("Wiimote Write Thread");
+  common_set_current_thread_name("Wiimote Write Thread");
 
   bool ok = ConnectInternal();
 
@@ -1173,7 +1173,7 @@ void Wiimote::WriteThreadFunc()
   }
 
   IOWakeup();
-  Common::JoinThread(read_thread);
+  common_join_thread(&read_thread);
 
   NOTICE_LOG(WIIMOTE, "Disconnecting Wiimote %d.", m_index + 1);
   DisconnectInternal();

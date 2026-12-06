@@ -266,7 +266,7 @@ void GCMemcardDirectory::FlushThread()
   char thread_name[32];
   snprintf(thread_name, sizeof(thread_name), "Memcard %s flushing thread",
            ExpansionInterface::SlotName(m_card_slot));
-  Common::SetCurrentThreadName(thread_name);
+  common_set_current_thread_name(thread_name);
 
   // About a second of frontend frames.
   constexpr u64 FLUSH_QUIET_FRAMES = 60;
@@ -298,7 +298,7 @@ GCMemcardDirectory::~GCMemcardDirectory()
   frame_clock_wake_all();
 
   if (m_flush_thread)
-    Common::JoinThread(m_flush_thread);
+    common_join_thread(&m_flush_thread);
 
   FlushToFile();
   std::free(m_blocks);

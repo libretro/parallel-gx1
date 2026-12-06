@@ -85,7 +85,7 @@ void CEXIETHERNET::TAPNetworkInterface::Deactivate()
 
   readEnabled.Clear();
   readThreadShutdown.Set();
-  Common::JoinThread(readThread);
+  common_join_thread(&readThread);
 #else
   NOTIMPLEMENTED("Deactivate");
 #endif

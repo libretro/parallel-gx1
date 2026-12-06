@@ -1,37 +1,42 @@
-// Copyright 2008 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2008 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_THREAD_H
+#define COMMON_THREAD_H
 
-#ifndef _WIN32
-#include <cstddef>
-#endif
+#include <stddef.h>
 
+#include <boolean.h>
 #include <rthreads/rthreads.h>
 
-// Don't include Common.h here as it will break LogManager
-#include "Common/CommonTypes.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-// This may not be defined outside _WIN32
+/* The host's id of the calling thread where it has one cheaply (Windows, macOS); 0 elsewhere */
+int common_current_thread_id(void);
+
+void common_set_current_thread_name(const char *name);
+
+void common_lower_current_thread_priority(void);
+
+/* A thread running entry(data) that nobody joins; false where none could be made */
+bool common_start_detached_thread(void (*entry)(void *), void *data);
+
+/* Joins *thread, if there is one, and forgets it */
+void common_join_thread(sthread_t **thread);
+
 #ifndef _WIN32
-#ifndef INFINITE
-#define INFINITE 0xffffffff
+/* The calling thread's stack, lowest address and size */
+void common_get_current_thread_stack(void **stack_addr, size_t *stack_size);
 #endif
-#endif
+
+#ifdef __cplusplus
+}
 
 namespace Common
 {
-int CurrentThreadId();
-
-void SetCurrentThreadName(const char* name);
-
-// Below the threads that emulate, where the OS allows it: Windows and Linux.
-// For background work, which then takes no time from a frame while one is
-// being emulated, only what is left over.
-void LowerCurrentThreadPriority();
-
-// An sthread entry point that calls F on the object passed as the thread's userdata:
-//   m_thread = sthread_create(Common::ThreadEntry<&Foo::Run>, this);
+/* A thread entry that runs a member function on the object it is given */
 template <auto F>
 struct ThreadEntryOf;
 template <typename C, void (C::*F)()>
@@ -44,30 +49,7 @@ inline void ThreadEntry(void* data)
 {
   ThreadEntryOf<F>::Run(data);
 }
-
-// Starts a thread nobody joins. Returns false if it couldn't be started.
-inline bool StartDetachedThread(void (*entry)(void*), void* data)
-{
-  sthread_t* const thread = sthread_create(entry, data);
-  if (!thread)
-    return false;
-  sthread_detach(thread);
-  return true;
-}
-
-// Joins and clears an sthread handle; does nothing for a null one.
-inline void JoinThread(sthread_t*& thread)
-{
-  if (thread)
-  {
-    sthread_join(thread);
-    thread = nullptr;
-  }
-}
-
-#ifndef _WIN32
-// The lowest address of the stack into *stack_addr and its size into *stack_size
-void GetCurrentThreadStack(void** stack_addr, size_t* stack_size);
+}  // namespace Common
 #endif
 
-}  // namespace Common
+#endif

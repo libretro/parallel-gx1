@@ -44,14 +44,14 @@ GeckoSockServer::~GeckoSockServer()
 
     client_running.Clear();
     frame_clock_wake_all();
-    Common::JoinThread(clientThread);
+    common_join_thread(&clientThread);
   }
 
   if (client_count <= 0 && connectionThread)
   {
     server_running.Clear();
     frame_clock_wake_all();
-    Common::JoinThread(connectionThread);
+    common_join_thread(&connectionThread);
   }
 
   retro_spsc_free(&send_fifo);
@@ -60,7 +60,7 @@ GeckoSockServer::~GeckoSockServer()
 
 void GeckoSockServer::GeckoConnectionWaiter(void*)
 {
-  Common::SetCurrentThreadName("Gecko Connection Waiter");
+  common_set_current_thread_name("Gecko Connection Waiter");
 
   int server = -1;
   server_port = 0xd6ec;  // "dolphin gecko"
@@ -115,7 +115,7 @@ bool GeckoSockServer::GetAvailableSock()
     if (clientThread)
     {
       client_running.Clear();
-      Common::JoinThread(clientThread);
+      common_join_thread(&clientThread);
 
       // Both ends are quiet now.
       retro_spsc_clear(&recv_fifo);
@@ -139,7 +139,7 @@ void GeckoSockServer::ClientThread()
 {
   client_running.Set();
 
-  Common::SetCurrentThreadName("Gecko Client");
+  common_set_current_thread_name("Gecko Client");
 
   net_set_blocking(client, false);
 

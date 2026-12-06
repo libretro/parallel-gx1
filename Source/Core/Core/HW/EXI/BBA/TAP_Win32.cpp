@@ -257,7 +257,7 @@ void CEXIETHERNET::TAPNetworkInterface::Deactivate()
   CancelIoEx(mHAdapter, nullptr);
 
   // Wait for read thread to exit.
-  Common::JoinThread(readThread);
+  common_join_thread(&readThread);
 
   // Clean-up handles
   CloseHandle(mReadOverlapped.hEvent);

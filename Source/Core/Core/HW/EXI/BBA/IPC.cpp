@@ -83,7 +83,7 @@ void CEXIETHERNET::IPCBBAInterface::Deactivate()
     sockaddr_in self;
     LoopbackAddress(&self, m_port);
     sendto(m_fd, "", 0, 0, reinterpret_cast<const sockaddr*>(&self), sizeof(self));
-    Common::JoinThread(m_read_thread);
+    common_join_thread(&m_read_thread);
     m_read_thread = nullptr;
   }
 

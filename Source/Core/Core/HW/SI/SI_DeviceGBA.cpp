@@ -87,7 +87,7 @@ static void GBAConnectionWaiter(void*)
 {
   s_server_running.Set();
 
-  Common::SetCurrentThreadName("GBA Connection Waiter");
+  common_set_current_thread_name("GBA Connection Waiter");
 
   // "dolphin gba"
   const int server = net_tcp_listen(0xd6ba);
@@ -122,7 +122,7 @@ void GBAConnectionWaiter_Shutdown()
 {
   s_server_running.Clear();
   frame_clock_wake_all();
-  Common::JoinThread(s_connection_thread);
+  common_join_thread(&s_connection_thread);
 }
 
 static int GetNextSock()

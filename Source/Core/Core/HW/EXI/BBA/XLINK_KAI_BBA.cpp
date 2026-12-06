@@ -27,7 +27,7 @@ bool CEXIETHERNET::XLinkNetworkInterface::Activate()
   // A reader that ended on the client's disconnect has nothing left to do.
   if (m_read_thread)
   {
-    Common::JoinThread(m_read_thread);
+    common_join_thread(&m_read_thread);
     m_read_thread = nullptr;
   }
 
@@ -96,7 +96,7 @@ void CEXIETHERNET::XLinkNetworkInterface::Deactivate()
   if (m_read_thread)
   {
     net_udp_sendto(m_fd, "", 0, net_loopback_ipv4(), net_local_port(m_fd));
-    Common::JoinThread(m_read_thread);
+    common_join_thread(&m_read_thread);
     m_read_thread = nullptr;
   }
 

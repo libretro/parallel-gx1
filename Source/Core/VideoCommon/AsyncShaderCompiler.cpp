@@ -362,7 +362,7 @@ void AsyncShaderCompiler::StopWorkerThreads()
   {
     Worker* worker = &m_workers[w];
     size_t s;
-    Common::JoinThread(worker->thread);
+    common_join_thread(&worker->thread);
     retro_eventcount_free(&worker->wake);
     for (s = 0; s < SLOTS; s++)
     {
@@ -384,10 +384,10 @@ void AsyncShaderCompiler::StopWorkerThreads()
 void AsyncShaderCompiler::WorkerThreadStart(void* worker)
 {
   Worker* const w = static_cast<Worker*>(worker);
-  Common::SetCurrentThreadName("AsyncShaderCompiler Worker");
+  common_set_current_thread_name("AsyncShaderCompiler Worker");
   /* what is compiled in the background waits; the frame being emulated
    * does not, on a machine with fewer cores than busy threads */
-  Common::LowerCurrentThreadPriority();
+  common_lower_current_thread_priority();
   // its compile memory, now at boot: a pipeline's stages are alive at once
   shader_arena_prepare(SHADER_TEXT_HEAD_ROOM + SHADER_TEXT_FIRST_CAP, 3);
   w->owner->WorkerThreadRun(w);

@@ -101,7 +101,7 @@ MemoryCard::~MemoryCard()
     m_flush_running.Clear();
     frame_clock_wake_all();
 
-    Common::JoinThread(m_flush_thread);
+    common_join_thread(&m_flush_thread);
   }
   std::free(m_change_pool);
   std::free(m_memcard_data);
@@ -236,7 +236,7 @@ void MemoryCard::FlushThread()
   char thread_name[32];
   snprintf(thread_name, sizeof(thread_name), "Memcard %s flushing thread",
            ExpansionInterface::SlotName(m_card_slot));
-  Common::SetCurrentThreadName(thread_name);
+  common_set_current_thread_name(thread_name);
 
   // About fifteen seconds of frontend frames.
   constexpr u64 FLUSH_INTERVAL_FRAMES = 15 * 60;
