@@ -75,6 +75,6 @@ void CodeLoaded(DSPCore& dsp, const u8* ptr, size_t size)
   NOTICE_LOG(DSPLLE, "g_dsp.iram_crc: %08x", iram_crc);
 
   dsp.ClearIRAM();
-  state.GetAnalyzer().Analyze(state);
+  dsp_analyzer_analyze(state.GetAnalyzer(), &state);
 }
 }  // namespace DSP::Host

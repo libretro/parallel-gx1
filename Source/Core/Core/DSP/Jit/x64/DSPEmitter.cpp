@@ -194,9 +194,10 @@ void DSPEmitter::checkExceptions(u32 retval)
 
 bool DSPEmitter::FlagsNeeded() const
 {
-  const auto& analyzer = m_dsp_core.DSPState().GetAnalyzer();
+  const dsp_analyzer_t* const analyzer = m_dsp_core.DSPState().GetAnalyzer();
 
-  return !analyzer.IsStartOfInstruction(m_compile_pc) || analyzer.IsUpdateSR(m_compile_pc);
+  return !dsp_analyzer_is_start_of_instruction(analyzer, m_compile_pc) ||
+         dsp_analyzer_is_update_sr(analyzer, m_compile_pc);
 }
 
 void DSPEmitter::FallBackToInterpreter(UDSPInstruction inst)
@@ -293,10 +294,10 @@ void DSPEmitter::Compile(u16 start_addr)
   bool fixup_pc = false;
   m_block_size[start_addr] = 0;
 
-  auto& analyzer = m_dsp_core.DSPState().GetAnalyzer();
+  const dsp_analyzer_t* const analyzer = m_dsp_core.DSPState().GetAnalyzer();
   while (m_compile_pc < start_addr + MAX_BLOCK_SIZE)
   {
-    if (analyzer.IsCheckExceptions(m_compile_pc))
+    if (dsp_analyzer_is_check_exceptions(analyzer, m_compile_pc))
       checkExceptions(m_block_size[start_addr]);
 
     const UDSPInstruction inst = m_dsp_core.DSPState().ReadIMEM(m_compile_pc);
@@ -314,7 +315,7 @@ void DSPEmitter::Compile(u16 start_addr)
 
     // Handle loop condition, only if current instruction was flagged as a loop destination
     // by the analyzer.
-    if (analyzer.IsLoopEnd(static_cast<u16>(m_compile_pc - 1u)))
+    if (dsp_analyzer_is_loop_end(analyzer, static_cast<u16>(m_compile_pc - 1u)))
     {
       MOVZX(32, 16, EAX, M_SDSP_r_st(2));
       TEST(32, R(EAX), R(EAX));
@@ -335,7 +336,7 @@ void DSPEmitter::Compile(u16 start_addr)
       DSPJitRegCache c(m_gpr);
       HandleLoop();
       m_gpr.SaveRegs();
-      if (!Host::OnThread() && analyzer.IsIdleSkip(start_addr))
+      if (!Host::OnThread() && dsp_analyzer_is_idle_skip(analyzer, start_addr))
       {
         MOV(16, R(EAX), Imm16(DSP_IDLE_SKIP_CYCLES));
       }
@@ -371,7 +372,7 @@ void DSPEmitter::Compile(u16 start_addr)
         DSPJitRegCache c(m_gpr);
         // don't update g_dsp.pc -- the branch insn already did
         m_gpr.SaveRegs();
-        if (!Host::OnThread() && analyzer.IsIdleSkip(start_addr))
+        if (!Host::OnThread() && dsp_analyzer_is_idle_skip(analyzer, start_addr))
         {
           MOV(16, R(EAX), Imm16(DSP_IDLE_SKIP_CYCLES));
         }
@@ -388,7 +389,7 @@ void DSPEmitter::Compile(u16 start_addr)
     }
 
     // End the block if we're before an idle skip address
-    if (analyzer.IsIdleSkip(m_compile_pc))
+    if (dsp_analyzer_is_idle_skip(analyzer, m_compile_pc))
     {
       break;
     }
@@ -432,7 +433,7 @@ void DSPEmitter::Compile(u16 start_addr)
   }
 
   m_gpr.SaveRegs();
-  if (!Host::OnThread() && analyzer.IsIdleSkip(start_addr))
+  if (!Host::OnThread() && dsp_analyzer_is_idle_skip(analyzer, start_addr))
   {
     MOV(16, R(EAX), Imm16(DSP_IDLE_SKIP_CYCLES));
   }

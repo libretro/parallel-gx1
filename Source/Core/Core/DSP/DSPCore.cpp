@@ -458,7 +458,7 @@ int DSPCore::RunCycles(int cycles)
 void DSPCore::Reset()
 {
   m_dsp.Reset();
-  m_dsp.GetAnalyzer().Analyze(m_dsp);
+  dsp_analyzer_analyze(m_dsp.GetAnalyzer(), &m_dsp);
 }
 
 void DSPCore::ClearIRAM()

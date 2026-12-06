@@ -81,7 +81,7 @@ void dspint_step(dsp_interpreter_t* in)
   dspint_execute_instruction(in, UDSPInstruction{opc});
 
   const auto pc = state->pc;
-  if (state->GetAnalyzer().IsLoopEnd((u16)(pc - 1)))
+  if (dsp_analyzer_is_loop_end(state->GetAnalyzer(), (u16)(pc - 1)))
     dspint_handle_loop(in);
 }
 
@@ -135,7 +135,7 @@ int dspint_run_cycles(dsp_interpreter_t* in, int cycles)
       if ((state->control_reg & CR_HALT) != 0)
         return 0;
 
-      if (state->GetAnalyzer().IsIdleSkip(state->pc))
+      if (dsp_analyzer_is_idle_skip(state->GetAnalyzer(), state->pc))
         return 0;
 
       dspint_step(in);

@@ -3,9 +3,9 @@
 
 #include "Core/DSP/DSPAnalyzer.h"
 
-#include <cinttypes>
-#include <cstddef>
-#include <cstring>
+#include <inttypes.h>
+#include <stddef.h>
+#include <string.h>
 
 #include "Common/Logging/Log.h"
 
@@ -19,11 +19,11 @@ namespace DSP
 // as well give up its time slice immediately, after executing once.
 
 // Max signature length is 6. A 0 in a signature is ignored.
-constexpr size_t NUM_IDLE_SIGS = 8;
-constexpr size_t MAX_IDLE_SIG_SIZE = 6;
+#define NUM_IDLE_SIGS 8
+#define MAX_IDLE_SIG_SIZE 6
 
 // 0xFFFF means ignore.
-constexpr u16 idle_skip_sigs[NUM_IDLE_SIGS][MAX_IDLE_SIG_SIZE + 1] = {
+static const u16 idle_skip_sigs[NUM_IDLE_SIGS][MAX_IDLE_SIG_SIZE + 1] = {
     // From AX:
     {0x26fc,          // LRS   $30, @DMBH
      0x02c0, 0x8000,  // ANDCF $30, #0x8000
@@ -61,63 +61,41 @@ constexpr u16 idle_skip_sigs[NUM_IDLE_SIGS][MAX_IDLE_SIG_SIZE + 1] = {
      0, 0},
 };
 
-Analyzer::Analyzer() = default;
-Analyzer::~Analyzer() = default;
-
-void Analyzer::Analyze(const SDSP& dsp)
+/* Finds addresses in the range [start_addr, end_addr) that are the start of an instruction. During
+ * this process other attributes may be detected as well for relevant instructions (loop start/end,
+ * etc). */
+static void dsp_analyzer_find_instruction_starts(dsp_analyzer_t* analyzer, const SDSP* dsp,
+                                                 u16 start_addr, u16 end_addr)
 {
-  Reset();
-  AnalyzeRange(dsp, 0x0000, 0x1000);  // IRAM
-  AnalyzeRange(dsp, 0x8000, 0x9000);  // IROM
-}
-
-void Analyzer::Reset()
-{
-  memset(m_code_flags, 0, sizeof(m_code_flags));
-}
-
-void Analyzer::AnalyzeRange(const SDSP& dsp, u16 start_addr, u16 end_addr)
-{
-  // First we run an extremely simplified version of a disassembler to find
-  // where all instructions start.
-  FindInstructionStarts(dsp, start_addr, end_addr);
-
-  // Next, we'll scan for potential idle skips.
-  FindIdleSkips(dsp, start_addr, end_addr);
-
-  INFO_LOG(DSPLLE, "Finished analysis.");
-}
-
-void Analyzer::FindInstructionStarts(const SDSP& dsp, u16 start_addr, u16 end_addr)
-{
+  u16 addr;
   // This may not be 100% accurate in case of jump tables!
   // It could get desynced, which would be bad. We'll see if that's an issue.
 #ifndef DISABLE_UPDATE_SR_ANALYSIS
   u16 last_arithmetic = 0;
 #endif
-  for (u16 addr = start_addr; addr < end_addr;)
+  for (addr = start_addr; addr < end_addr;)
   {
-    const UDSPInstruction inst = dsp.ReadIMEM(addr);
+    const UDSPInstruction inst = dsp->ReadIMEM(addr);
     const DSPOPCTemplate* opcode = GetOpTemplate(inst);
     if (!opcode)
     {
       addr++;
       continue;
     }
-    m_code_flags[addr] |= CODE_START_OF_INST;
+    analyzer->code_flags[addr] |= DSP_CODE_START_OF_INST;
     // Look for loops.
     if ((inst & 0xffe0) == 0x0060 || (inst & 0xff00) == 0x1100)
     {
       // BLOOP, BLOOPI
-      const u16 loop_end = dsp.ReadIMEM(addr + 1);
-      m_code_flags[addr] |= CODE_LOOP_START;
-      m_code_flags[loop_end] |= CODE_LOOP_END;
+      const u16 loop_end = dsp->ReadIMEM(addr + 1);
+      analyzer->code_flags[addr] |= DSP_CODE_LOOP_START;
+      analyzer->code_flags[loop_end] |= DSP_CODE_LOOP_END;
     }
     else if ((inst & 0xffe0) == 0x0040 || (inst & 0xff00) == 0x1000)
     {
       // LOOP, LOOPI
-      m_code_flags[addr] |= CODE_LOOP_START;
-      m_code_flags[static_cast<u16>(addr + 1u)] |= CODE_LOOP_END;
+      analyzer->code_flags[addr] |= DSP_CODE_LOOP_START;
+      analyzer->code_flags[(u16)(addr + 1u)] |= DSP_CODE_LOOP_END;
     }
 
 #ifndef DISABLE_UPDATE_SR_ANALYSIS
@@ -130,7 +108,7 @@ void Analyzer::FindInstructionStarts(const SDSP& dsp, u16 start_addr, u16 end_ad
 
     if (opcode->branch && !opcode->uncond_branch)
     {
-      m_code_flags[last_arithmetic] |= CODE_UPDATE_SR;
+      analyzer->code_flags[last_arithmetic] |= DSP_CODE_UPDATE_SR;
     }
 #endif
 
@@ -142,36 +120,63 @@ void Analyzer::FindInstructionStarts(const SDSP& dsp, u16 start_addr, u16 end_ad
         opcode->opcode == 0x1b00 || opcode->opcode == 0x1b80 || opcode->opcode == 0x2000 ||
         opcode->opcode == 0x2800 || opcode->opcode == 0x2c00 || opcode->extended)
     {
-      m_code_flags[static_cast<u16>(addr + opcode->size)] |= CODE_CHECK_EXC;
+      analyzer->code_flags[(u16)(addr + opcode->size)] |= DSP_CODE_CHECK_EXC;
     }
 
     addr += opcode->size;
   }
 }
 
-void Analyzer::FindIdleSkips(const SDSP& dsp, u16 start_addr, u16 end_addr)
+/* Finds locations within the range [start_addr, end_addr) that may contain idle skips. */
+static void dsp_analyzer_find_idle_skips(dsp_analyzer_t* analyzer, const SDSP* dsp, u16 start_addr,
+                                         u16 end_addr)
 {
-  for (size_t s = 0; s < NUM_IDLE_SIGS; s++)
+  size_t s;
+  for (s = 0; s < NUM_IDLE_SIGS; s++)
   {
-    for (u16 addr = start_addr; addr < end_addr; addr++)
+    u16 addr;
+    for (addr = start_addr; addr < end_addr; addr++)
     {
       bool found = false;
-      for (size_t i = 0; i < MAX_IDLE_SIG_SIZE + 1; i++)
+      size_t i;
+      for (i = 0; i < MAX_IDLE_SIG_SIZE + 1; i++)
       {
         if (idle_skip_sigs[s][i] == 0)
           found = true;
         if (idle_skip_sigs[s][i] == 0xFFFF)
           continue;
-        if (idle_skip_sigs[s][i] != dsp.ReadIMEM(static_cast<u16>(addr + i)))
+        if (idle_skip_sigs[s][i] != dsp->ReadIMEM((u16)(addr + i)))
           break;
       }
       if (found)
       {
         INFO_LOG(DSPLLE, "Idle skip location found at %02x (sigNum:%" PRIu64 ")", (unsigned)addr,
                  (u64)(s + 1));
-        m_code_flags[addr] |= CODE_IDLE_SKIP;
+        analyzer->code_flags[addr] |= DSP_CODE_IDLE_SKIP;
       }
     }
   }
+}
+
+/* Analyzes a region of DSP memory. Note: start is inclusive, end is exclusive. */
+static void dsp_analyzer_analyze_range(dsp_analyzer_t* analyzer, const SDSP* dsp, u16 start_addr,
+                                       u16 end_addr)
+{
+  /* First we run an extremely simplified version of a disassembler to find where all instructions
+   * start. */
+  dsp_analyzer_find_instruction_starts(analyzer, dsp, start_addr, end_addr);
+
+  /* Next, we'll scan for potential idle skips. */
+  dsp_analyzer_find_idle_skips(analyzer, dsp, start_addr, end_addr);
+
+  INFO_LOG(DSPLLE, "Finished analysis.");
+}
+
+void dsp_analyzer_analyze(dsp_analyzer_t* analyzer, const SDSP* dsp)
+{
+  /* all old analysis thrown away */
+  memset(analyzer->code_flags, 0, sizeof(analyzer->code_flags));
+  dsp_analyzer_analyze_range(analyzer, dsp, 0x0000, 0x1000); /* IRAM */
+  dsp_analyzer_analyze_range(analyzer, dsp, 0x8000, 0x9000); /* IROM */
 }
 }  // namespace DSP

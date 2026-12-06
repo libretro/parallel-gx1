@@ -101,7 +101,7 @@ void DSPEmitter::WriteBranchExit()
 {
   DSPJitRegCache c(m_gpr);
   m_gpr.SaveRegs();
-  if (m_dsp_core.DSPState().GetAnalyzer().IsIdleSkip(m_start_address))
+  if (dsp_analyzer_is_idle_skip(m_dsp_core.DSPState().GetAnalyzer(), m_start_address))
   {
     MOV(16, R(EAX), Imm16(0x1000));
   }

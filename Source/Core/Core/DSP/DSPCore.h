@@ -403,8 +403,7 @@ struct SDSP
   void DoState(PointerWrap& p);
 
   // DSP static analyzer.
-  Analyzer& GetAnalyzer() { return m_analyzer; }
-  const Analyzer& GetAnalyzer() const { return m_analyzer; }
+  dsp_analyzer_t* GetAnalyzer() { return &m_analyzer; }
 
   DSP_Regs r{};
   u16 pc = 0;
@@ -464,7 +463,7 @@ private:
   dsp_accelerator_t m_accelerator{};
   retro_atomic_int_t m_mailbox[2]{}; /* u32 values */
   DSPCore& m_dsp_core;
-  Analyzer m_analyzer;
+  dsp_analyzer_t m_analyzer;
 };
 
 enum class State
