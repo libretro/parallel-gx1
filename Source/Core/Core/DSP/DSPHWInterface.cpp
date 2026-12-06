@@ -319,9 +319,9 @@ static const u8* dsp_dma_data(const u16* mem, u32 words, u16 dsp_addr, u32 size)
 
 const u8* SDSP::IDMAIn(u16 dsp_addr, u32 addr, u32 size)
 {
-  Common::UnWriteProtectMemory(iram, DSP_IRAM_BYTE_SIZE, false);
+  common_unwrite_protect_memory(iram, DSP_IRAM_BYTE_SIZE, false);
   dsp_dma_to_dsp(iram, DSP_IRAM_SIZE, dsp_addr, addr, size);
-  Common::WriteProtectMemory(iram, DSP_IRAM_BYTE_SIZE, false);
+  common_write_protect_memory(iram, DSP_IRAM_BYTE_SIZE, false);
 
   Host::CodeLoaded(m_dsp_core, addr, size);
   NOTICE_LOG(DSPLLE, "*** Copy new UCode from %#010x to %#06x (crc: %#08x)", addr,

@@ -1,46 +1,40 @@
-// Copyright 2022 DolphiniOS Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2022 DolphiniOS Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_JITMEMORYTRACKER_H
+#define COMMON_JITMEMORYTRACKER_H
 
-#include <cstddef>
+#include <stddef.h>
 
 #include <retro_atomic.h>
 
 #include "Common/Quiesce.h"
 
-namespace Common
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* JIT regions whose write and execute permissions are switched by hand, with nesting: on iOS
+ * without a dual mapping. A zeroed tracker is empty. */
+#define COMMON_JIT_TRACKER_MAX_REGIONS 64
+
+typedef struct common_jit_tracker
 {
-// Tracks the JIT code regions whose write and execute permissions are toggled around code
-// emission. Each JIT emits into its own region on its own thread, so a region's nest count is
-// that thread's alone; the set of regions is shared, and kept in atomic slots.
-class JITMemoryTracker final
-{
-public:
-  JITMemoryTracker();
-  ~JITMemoryTracker();
+   /* common_jit_region_t pointers, read inside quiesce */
+   retro_atomic_ptr_t regions[COMMON_JIT_TRACKER_MAX_REGIONS];
+   quiesce_t quiesce;
+} common_jit_tracker_t;
 
-  void RegisterJITRegion(void* ptr, size_t size);
-  void UnregisterJITRegion(void* ptr);
+void common_jit_tracker_register(common_jit_tracker_t *tracker, void *ptr, size_t size);
+void common_jit_tracker_unregister(common_jit_tracker_t *tracker, void *ptr);
 
-  void JITRegionWriteEnableExecuteDisable(void* ptr);
-  void JITRegionWriteDisableExecuteEnable(void* ptr);
+/* For the region holding ptr: the first enable makes it writable and not executable, the last
+ * disable executable and not writable */
+void common_jit_tracker_write_enable_execute_disable(common_jit_tracker_t *tracker, void *ptr);
+void common_jit_tracker_write_disable_execute_enable(common_jit_tracker_t *tracker, void *ptr);
 
-private:
-  struct JITRegionInfo
-  {
-    quiesce_node_t node;  // first: the free callback casts it back
-    void* start_ptr;
-    size_t size;
-    int nest_counter;
-  };
-  static void FreeRegion(quiesce_node_t* node);
+#ifdef __cplusplus
+}
+#endif
 
-  // Only inside m_quiesce.
-  JITRegionInfo* FindRegion(void* ptr);
-
-  static constexpr size_t MAX_REGIONS = 64;
-  retro_atomic_ptr_t m_jit_regions[MAX_REGIONS]{};
-  quiesce_t m_quiesce{};
-};
-}  // namespace Common
+#endif

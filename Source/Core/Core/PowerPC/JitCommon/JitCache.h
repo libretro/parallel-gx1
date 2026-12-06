@@ -239,14 +239,14 @@ public:
 
   ValidBlockBitSet()
       : m_valid_block(static_cast<u32*>(
-            Common::AllocateMemoryPages(VALID_BLOCK_ALLOC_ELEMENTS * sizeof(u32)))),
+            common_allocate_memory_pages(VALID_BLOCK_ALLOC_ELEMENTS * sizeof(u32)))),
         m_lo(VALID_BLOCK_ALLOC_ELEMENTS), m_hi(0)
   {
   }
   ~ValidBlockBitSet()
   {
     if (m_valid_block)
-      Common::FreeMemoryPages(m_valid_block, VALID_BLOCK_ALLOC_ELEMENTS * sizeof(u32));
+      common_free_memory_pages(m_valid_block, VALID_BLOCK_ALLOC_ELEMENTS * sizeof(u32));
   }
   ValidBlockBitSet(const ValidBlockBitSet&) = delete;
   ValidBlockBitSet& operator=(const ValidBlockBitSet&) = delete;

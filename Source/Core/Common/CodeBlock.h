@@ -72,14 +72,14 @@ public:
     total_region_size = size;
     m_dirty_size = 0;
     if constexpr (executable)
-      region = static_cast<u8*>(Common::AllocateExecutableMemory(total_region_size));
+      region = static_cast<u8*>(common_allocate_executable_memory(total_region_size));
     else
-      region = static_cast<u8*>(Common::AllocateMemoryPages(total_region_size));
+      region = static_cast<u8*>(common_allocate_memory_pages(total_region_size));
     T::SetCodePtr(region, region + size);
 
 #ifdef IPHONEOS
     if constexpr (executable)
-      writable_region_diff = Common::AllocateWritableRegionAndGetDiff(region, size);
+      writable_region_diff = common_allocate_writable_region_and_get_diff(region, size);
 #endif
 
     T::SetWritableRegionDiff(writable_region_diff);
@@ -119,13 +119,13 @@ public:
 #ifdef IPHONEOS
     if constexpr (executable)
     {
-      Common::FreeWritableRegion(region, total_region_size, writable_region_diff);
-      Common::FreeExecutableMemory(region, total_region_size);
+      common_free_writable_region(region, total_region_size, writable_region_diff);
+      common_free_executable_memory(region, total_region_size);
     }
     else
 #endif
     {
-      Common::FreeMemoryPages(region, total_region_size);
+      common_free_memory_pages(region, total_region_size);
     }
     region = nullptr;
     region_size = 0;
@@ -149,11 +149,11 @@ public:
   ptrdiff_t GetWritableRegionDiff() const { return writable_region_diff; }
   void WriteProtect(bool allow_execute)
   {
-    Common::WriteProtectMemory(region, region_size, allow_execute);
+    common_write_protect_memory(region, region_size, allow_execute);
   }
   void UnWriteProtect(bool allow_execute)
   {
-    Common::UnWriteProtectMemory(region, region_size, allow_execute);
+    common_unwrite_protect_memory(region, region_size, allow_execute);
   }
   void ResetCodePtr()
   {

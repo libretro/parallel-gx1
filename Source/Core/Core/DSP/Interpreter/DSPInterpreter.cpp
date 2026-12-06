@@ -189,9 +189,9 @@ void dspint_write_control_register(dsp_interpreter_t* in, u16 val)
     // TODO: Determine exactly how this initialization works
     state->pc = 0;
 
-    Common::UnWriteProtectMemory(state->iram, DSP_IRAM_BYTE_SIZE, false);
+    common_unwrite_protect_memory(state->iram, DSP_IRAM_BYTE_SIZE, false);
     Host::DMAToDSP(state->iram, 0x81000000, 0x1000);
-    Common::WriteProtectMemory(state->iram, DSP_IRAM_BYTE_SIZE, false);
+    common_write_protect_memory(state->iram, DSP_IRAM_BYTE_SIZE, false);
 
     Host::CodeLoaded(*in->dsp_core, 0x81000000, 0x1000);
 

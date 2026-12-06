@@ -102,7 +102,7 @@ void CEXIIPL::Descrambler(u8* data, u32 size)
 CEXIIPL::CEXIIPL(Core::System& system) : IEXIDevice(system, EXIDeviceClass::IPL)
 {
   // Fill the ROM: the system's zeroed pages, touched only where the dump or the fonts go
-  m_rom = static_cast<u8*>(Common::AllocateMemoryPages(ROM_SIZE));
+  m_rom = static_cast<u8*>(common_allocate_memory_pages(ROM_SIZE));
 
   // Load whole ROM dump
   // Note: The Wii doesn't have a copy of the IPL, only fonts.
@@ -146,7 +146,7 @@ CEXIIPL::CEXIIPL(Core::System& system) : IEXIDevice(system, EXIDeviceClass::IPL)
 CEXIIPL::~CEXIIPL()
 {
   if (m_rom)
-    Common::FreeMemoryPages(m_rom, ROM_SIZE);
+    common_free_memory_pages(m_rom, ROM_SIZE);
 }
 
 void CEXIIPL::DoState(PointerWrap& p)

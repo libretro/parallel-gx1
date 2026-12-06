@@ -118,10 +118,10 @@ bool SDSP::Initialize(const DSPInitOptions& opts)
   /* the ARAM, through the DSP manager */
   dsp_accel_init(&m_accelerator, &Core::System::GetInstance().GetDSP(), DSP_ACCEL_LLE, this);
 
-  irom = static_cast<u16*>(Common::AllocateMemoryPages(DSP_IROM_BYTE_SIZE));
-  iram = static_cast<u16*>(Common::AllocateMemoryPages(DSP_IRAM_BYTE_SIZE));
-  dram = static_cast<u16*>(Common::AllocateMemoryPages(DSP_DRAM_BYTE_SIZE));
-  coef = static_cast<u16*>(Common::AllocateMemoryPages(DSP_COEF_BYTE_SIZE));
+  irom = static_cast<u16*>(common_allocate_memory_pages(DSP_IROM_BYTE_SIZE));
+  iram = static_cast<u16*>(common_allocate_memory_pages(DSP_IRAM_BYTE_SIZE));
+  dram = static_cast<u16*>(common_allocate_memory_pages(DSP_DRAM_BYTE_SIZE));
+  coef = static_cast<u16*>(common_allocate_memory_pages(DSP_COEF_BYTE_SIZE));
 
   std::memcpy(irom, opts.irom_contents, DSP_IROM_BYTE_SIZE);
   std::memcpy(coef, opts.coef_contents, DSP_COEF_BYTE_SIZE);
@@ -157,7 +157,7 @@ bool SDSP::Initialize(const DSPInitOptions& opts)
   InitializeIFX();
   // Mostly keep IRAM write protected. We unprotect only when DMA-ing
   // in new ucodes.
-  Common::WriteProtectMemory(iram, DSP_IRAM_BYTE_SIZE, false);
+  common_write_protect_memory(iram, DSP_IRAM_BYTE_SIZE, false);
   return true;
 }
 
@@ -174,10 +174,10 @@ void SDSP::Shutdown()
 
 void SDSP::FreeMemoryPages()
 {
-  Common::FreeMemoryPages(irom, DSP_IROM_BYTE_SIZE);
-  Common::FreeMemoryPages(iram, DSP_IRAM_BYTE_SIZE);
-  Common::FreeMemoryPages(dram, DSP_DRAM_BYTE_SIZE);
-  Common::FreeMemoryPages(coef, DSP_COEF_BYTE_SIZE);
+  common_free_memory_pages(irom, DSP_IROM_BYTE_SIZE);
+  common_free_memory_pages(iram, DSP_IRAM_BYTE_SIZE);
+  common_free_memory_pages(dram, DSP_DRAM_BYTE_SIZE);
+  common_free_memory_pages(coef, DSP_COEF_BYTE_SIZE);
   irom = nullptr;
   iram = nullptr;
   dram = nullptr;
@@ -388,9 +388,9 @@ void SDSP::DoState(PointerWrap& p)
   dsp_accel_do_state(&m_accelerator, p);
   p.Do(m_mailbox[0]);
   p.Do(m_mailbox[1]);
-  Common::UnWriteProtectMemory(iram, DSP_IRAM_BYTE_SIZE, false);
+  common_unwrite_protect_memory(iram, DSP_IRAM_BYTE_SIZE, false);
   p.DoArray(iram, DSP_IRAM_SIZE);
-  Common::WriteProtectMemory(iram, DSP_IRAM_BYTE_SIZE, false);
+  common_write_protect_memory(iram, DSP_IRAM_BYTE_SIZE, false);
   // TODO: This uses the wrong endianness (producing bad disassembly)
   // and a bogus byte count (producing bad hashes)
   if (p.IsReadMode())

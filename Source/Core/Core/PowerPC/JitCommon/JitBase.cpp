@@ -283,7 +283,7 @@ void JitBase::ProtectStack()
   }
 
   m_stack_guard = reinterpret_cast<u8*>(stack_guard_addr);
-  if (!Common::ReadProtectMemory(m_stack_guard, GUARD_SIZE))
+  if (!common_read_protect_memory(m_stack_guard, GUARD_SIZE))
   {
     m_stack_guard = nullptr;
     m_enable_blr_optimization = false;
@@ -297,7 +297,7 @@ void JitBase::UnprotectStack()
 #ifndef _WIN32
   if (m_stack_guard)
   {
-    Common::UnWriteProtectMemory(m_stack_guard, GUARD_SIZE);
+    common_unwrite_protect_memory(m_stack_guard, GUARD_SIZE, false);
     m_stack_guard = nullptr;
   }
 #endif

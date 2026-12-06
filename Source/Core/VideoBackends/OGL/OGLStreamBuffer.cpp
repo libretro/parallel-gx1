@@ -185,7 +185,7 @@ StreamBuffer::StreamBuffer(Kind kind, u32 type, u32 size, bool coherent, bool cl
     break;
   case PINNED_MEMORY:
     CreateFences();
-    m_pointer = static_cast<u8*>(Common::AllocateAlignedMemory(
+    m_pointer = static_cast<u8*>(common_allocate_aligned_memory(
         Common::AlignUp(m_size, ALIGN_PINNED_MEMORY), ALIGN_PINNED_MEMORY));
     glBindBuffer(GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD, m_buffer);
     glBufferData(GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD,
@@ -223,7 +223,7 @@ StreamBuffer::~StreamBuffer()
     DeleteFences();
     glBindBuffer(m_buffertype, 0);
     glFinish();  // ogl pipeline must be flushed, else this buffer can be in use
-    Common::FreeAlignedMemory(m_pointer);
+    common_free_aligned_memory(m_pointer);
     break;
   case BUFFER_SUB_DATA:
   case BUFFER_DATA:

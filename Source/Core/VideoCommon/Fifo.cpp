@@ -160,7 +160,7 @@ void fifo_init(fifo_manager_t* fifo)
   fifo_refresh_config(fifo);
 
   /* padded so that SIMD overreads in the vertex loader are safe */
-  fifo->video_buffer = (u8*)Common::AllocateMemoryPages(FIFO_VIDEO_BUFFER_SIZE + 4);
+  fifo->video_buffer = (u8*)common_allocate_memory_pages(FIFO_VIDEO_BUFFER_SIZE + 4);
   fifo_reset_video_buffer(fifo);
   if (fifo->system->IsDualCoreMode())
     gpu_loop_arm(&fifo->gpu_loop);
@@ -172,7 +172,7 @@ void fifo_shutdown(fifo_manager_t* fifo)
   if (gpu_loop_running(&fifo->gpu_loop))
     PanicAlert("FIFO shutting down while active");
 
-  Common::FreeMemoryPages(fifo->video_buffer, FIFO_VIDEO_BUFFER_SIZE + 4);
+  common_free_memory_pages(fifo->video_buffer, FIFO_VIDEO_BUFFER_SIZE + 4);
   fifo->video_buffer = NULL;
   fifo_set_write_ptr(fifo, NULL);
   fifo->video_buffer_pp_read_ptr = NULL;

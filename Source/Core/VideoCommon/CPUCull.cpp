@@ -120,7 +120,7 @@ static Common::EnumMap<CPUCull::CullFunction, CullMode::All> GetCullFunction1()
 
 CPUCull::~CPUCull()
 {
-  Common::FreeAlignedMemory(m_transform_buffer);
+  common_free_aligned_memory(m_transform_buffer);
 }
 
 void CPUCull::Init()
@@ -128,7 +128,7 @@ void CPUCull::Init()
   if (!m_transform_buffer)
   {
     m_transform_buffer = static_cast<TransformedVertex*>(
-        Common::AllocateAlignedMemory(MAX_VERTICES * sizeof(TransformedVertex), 32));
+        common_allocate_aligned_memory(MAX_VERTICES * sizeof(TransformedVertex), 32));
   }
   m_transform_table[false][false] = GetTransformFunction<false, false>();
   m_transform_table[false][true] = GetTransformFunction<false, true>();

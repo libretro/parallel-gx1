@@ -171,16 +171,16 @@ void mmu_destroy(mmu_t* mmu)
 {
   address_map_free(&mmu->page_mappings);
   std::free(mmu->removed_mappings);
-  Common::FreeAlignedMemory(mmu->page_table.data);
-  Common::FreeAlignedMemory(mmu->temp_page_table.data);
+  common_free_aligned_memory(mmu->page_table.data);
+  common_free_aligned_memory(mmu->temp_page_table.data);
 }
 
 static void mmu_resize_page_table(mmu_page_table_t* table, u32 size)
 {
   if (size > table->capacity)
   {
-    u8* const data = static_cast<u8*>(Common::AllocateAlignedMemory(size, 16));
-    Common::FreeAlignedMemory(table->data);
+    u8* const data = static_cast<u8*>(common_allocate_aligned_memory(size, 16));
+    common_free_aligned_memory(table->data);
     table->data = data;
     table->capacity = data ? size : 0;
     if (!data)

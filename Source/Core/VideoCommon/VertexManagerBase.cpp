@@ -85,18 +85,18 @@ static float CalculateProjectionViewportRatio(const float* projection, const Vie
 }
 
 VertexManagerBase::VertexManagerBase()
-    : m_cpu_vertex_buffer(static_cast<u8*>(Common::AllocateMemoryPages(MAXVBUFFERSIZE))),
+    : m_cpu_vertex_buffer(static_cast<u8*>(common_allocate_memory_pages(MAXVBUFFERSIZE))),
       m_cpu_index_buffer(
-          static_cast<u16*>(Common::AllocateMemoryPages(MAXIBUFFERSIZE * sizeof(u16))))
+          static_cast<u16*>(common_allocate_memory_pages(MAXIBUFFERSIZE * sizeof(u16))))
 {
 }
 
 VertexManagerBase::~VertexManagerBase()
 {
   if (m_cpu_vertex_buffer)
-    Common::FreeMemoryPages(m_cpu_vertex_buffer, MAXVBUFFERSIZE);
+    common_free_memory_pages(m_cpu_vertex_buffer, MAXVBUFFERSIZE);
   if (m_cpu_index_buffer)
-    Common::FreeMemoryPages(m_cpu_index_buffer, MAXIBUFFERSIZE * sizeof(u16));
+    common_free_memory_pages(m_cpu_index_buffer, MAXIBUFFERSIZE * sizeof(u16));
 }
 
 bool VertexManagerBase::BaseInitialize()

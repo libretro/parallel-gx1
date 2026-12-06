@@ -467,8 +467,8 @@ void TextureCacheBase::CheckTempSize(size_t required_size)
     return;
 
   m_temp_size = required_size;
-  Common::FreeAlignedMemory(m_temp);
-  m_temp = static_cast<u8*>(Common::AllocateAlignedMemory(m_temp_size, 16));
+  common_free_aligned_memory(m_temp);
+  m_temp = static_cast<u8*>(common_allocate_aligned_memory(m_temp_size, 16));
 }
 
 TextureCacheBase::TextureCacheBase()
@@ -476,7 +476,7 @@ TextureCacheBase::TextureCacheBase()
   SetBackupConfig(g_ActiveConfig);
 
   m_temp_size = 2048 * 2048 * 4;
-  m_temp = static_cast<u8*>(Common::AllocateAlignedMemory(m_temp_size, 16));
+  m_temp = static_cast<u8*>(common_allocate_aligned_memory(m_temp_size, 16));
 
   // Room from the start for the textures the heaviest games keep pooled
   m_texture_pool = static_cast<TexPoolSlot*>(malloc(TEXTURE_POOL_START * sizeof(*m_texture_pool)));
@@ -525,7 +525,7 @@ TextureCacheBase::~TextureCacheBase()
   free(m_stitch_candidates);
   ClearPendingEFBCopies();
   free(m_pending_efb_copies);
-  Common::FreeAlignedMemory(m_temp);
+  common_free_aligned_memory(m_temp);
   m_temp = nullptr;
   FreeReadbackTextures();
   while (m_num_efb_copy_staging_textures)

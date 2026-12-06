@@ -1,80 +1,86 @@
-// Copyright 2008 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2008 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_MEMORYUTIL_H
+#define COMMON_MEMORYUTIL_H
 
-#include <cstddef>
-#include <string>
+#include <stddef.h>
+#include <stdint.h>
 
-#include "Common/CommonTypes.h"
+#include <boolean.h>
 
 #ifdef __APPLE__
 #include <TargetConditionals.h>
 #endif
+#ifdef IPHONEOS
+#include <libretro.h>
+#endif
 
-namespace Common
-{
-void* AllocateExecutableMemory(size_t size);
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* This is purposely not a full wrapper for virtualalloc/mmap, but it provides exactly the
+ * primitive operations that Dolphin needs. */
+
+void *common_allocate_executable_memory(size_t size);
 
 #ifdef IPHONEOS
-// Which of the executable-memory strategies is in use. Dual-mapped modes write
-// through an alias, so the W^X toggling below must not run for them.
-enum class JitType
-{
-  Legacy,
-  LuckNoTXM,
-  LuckTXM
-};
-
-void SetJitType(JitType type);
+/* Where executable memory is asked of the frontend */
+void common_memory_set_environment(retro_environment_t cb);
 #endif
 
 #if defined(IPHONEOS) || (defined(__APPLE__) && defined(__aarch64__) && !TARGET_OS_IPHONE)
-ptrdiff_t AllocateWritableRegionAndGetDiff(void* rx_ptr, size_t size);
-void FreeWritableRegion(void* rx_ptr, size_t size, ptrdiff_t diff);
-void FreeExecutableMemory(void* ptr, size_t size);
+ptrdiff_t common_allocate_writable_region_and_get_diff(void *rx_ptr, size_t size);
+void common_free_writable_region(void *rx_ptr, size_t size, ptrdiff_t diff);
+void common_free_executable_memory(void *ptr, size_t size);
 #endif
 
-// These two functions control the executable/writable state of the W^X memory
-// allocations. More detailed documentation about them is in the .cpp file.
-// In general where applicable the ScopedJITPageWriteAndNoExecute wrapper
-// should be used to prevent bugs from not pairing up the calls properly.
+/* Certain platforms (Mac OS on ARM) enforce that a single thread can only have write or
+ * execute permissions to pages at any given point of time; on iOS a JIT region without a
+ * dual mapping is switched as a whole. These two toggle between them for the JIT region
+ * holding ptr (ptr only matters on iOS).
+ *
+ * The default state of these allocations in Dolphin is for them to be executable, but not
+ * writeable. So, functions that are updating these pages should wrap their writes like below:
+ *
+ *   common_jit_page_write_enable_execute_disable(ptr);
+ *   PrepareInstructionStreamForJIT();
+ *   common_jit_page_write_disable_execute_enable(ptr);
+ *
+ * These can be nested, in which case execution will only be enabled after the call to
+ * common_jit_page_write_disable_execute_enable from the top most nesting level. */
+void common_jit_page_write_enable_execute_disable(void *ptr);
+void common_jit_page_write_disable_execute_enable(void *ptr);
 
-#ifndef IPHONEOS
-// Allows a thread to write to executable memory, but not execute the data.
-void JITPageWriteEnableExecuteDisable();
-// Allows a thread to execute memory allocated for execution, but not write to it.
-void JITPageWriteDisableExecuteEnable();
-// RAII Wrapper around JITPageWrite*Execute*(). When this is in scope the thread can
-// write to executable memory but not execute it.
+void *common_allocate_memory_pages(size_t size);
+bool common_free_memory_pages(void *ptr, size_t size);
+void *common_allocate_aligned_memory(size_t size, size_t alignment);
+void common_free_aligned_memory(void *ptr);
+bool common_read_protect_memory(void *ptr, size_t size);
+bool common_write_protect_memory(void *ptr, size_t size, bool allow_execute);
+bool common_unwrite_protect_memory(void *ptr, size_t size, bool allow_execute);
+size_t common_mem_physical(void);
+
+#ifdef __cplusplus
+}
+
+namespace Common
+{
+/* Writes to the JIT region holding region allowed, and execution not, for as long as it lives */
 struct ScopedJITPageWriteAndNoExecute
 {
-  ScopedJITPageWriteAndNoExecute(u8*) { JITPageWriteEnableExecuteDisable(); }
-  ~ScopedJITPageWriteAndNoExecute() { JITPageWriteDisableExecuteEnable(); }
-};
-#else
-void JITPageWriteEnableExecuteDisable(void* ptr);
-void JITPageWriteDisableExecuteEnable(void* ptr);
-
-struct ScopedJITPageWriteAndNoExecute
-{
-  ScopedJITPageWriteAndNoExecute(u8* region)
+  explicit ScopedJITPageWriteAndNoExecute(uint8_t* region) : ptr(region)
   {
-    ptr = reinterpret_cast<void*>(region);
-    JITPageWriteEnableExecuteDisable(ptr);
+    common_jit_page_write_enable_execute_disable(ptr);
   }
-  ~ScopedJITPageWriteAndNoExecute() { JITPageWriteDisableExecuteEnable(ptr); }
+  ~ScopedJITPageWriteAndNoExecute() { common_jit_page_write_disable_execute_enable(ptr); }
+  ScopedJITPageWriteAndNoExecute(const ScopedJITPageWriteAndNoExecute&) = delete;
+  ScopedJITPageWriteAndNoExecute& operator=(const ScopedJITPageWriteAndNoExecute&) = delete;
 
   void* ptr;
 };
-#endif
-void* AllocateMemoryPages(size_t size);
-bool FreeMemoryPages(void* ptr, size_t size);
-void* AllocateAlignedMemory(size_t size, size_t alignment);
-void FreeAlignedMemory(void* ptr);
-bool ReadProtectMemory(void* ptr, size_t size);
-bool WriteProtectMemory(void* ptr, size_t size, bool executable = false);
-bool UnWriteProtectMemory(void* ptr, size_t size, bool allowExecute = false);
-size_t MemPhysical();
-
 }  // namespace Common
+#endif
+
+#endif

@@ -15,6 +15,7 @@
 #include "Common/HttpService.h"
 #include "Common/IniFile.h"
 #include "Common/Logging/LogManager.h"
+#include "Common/MemoryUtil.h"
 #include "Common/ParallelFor.h"
 #include "Common/Thread.h"
 #include "Common/scmrev.h"
@@ -162,6 +163,9 @@ void retro_set_environment(retro_environment_t cb)
 {
   Libretro::environ_cb = cb;
   gbp_hle_set_environment(cb);
+#ifdef IPHONEOS
+  common_memory_set_environment(cb);
+#endif
 #ifdef PERF_TEST
   cb(RETRO_ENVIRONMENT_GET_PERF_INTERFACE, &perf_cb);
 #endif

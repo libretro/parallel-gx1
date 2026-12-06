@@ -179,7 +179,7 @@ void dspi_reinit(dsp_interface_t* dspi, bool hle)
     dspi->aram.wii_mode = false;
     dspi->aram.size = DSP::ARAM_SIZE;
     dspi->aram.mask = DSP::ARAM_MASK;
-    dspi->aram.ptr = (u8*)Common::AllocateMemoryPages(dspi->aram.size);
+    dspi->aram.ptr = (u8*)common_allocate_memory_pages(dspi->aram.size);
   }
 
   memset(&dspi->audio_dma, 0, sizeof(dspi->audio_dma));
@@ -196,7 +196,7 @@ void dspi_shutdown(dsp_interface_t* dspi)
 {
   if (!dspi->aram.wii_mode)
   {
-    Common::FreeMemoryPages(dspi->aram.ptr, dspi->aram.size);
+    common_free_memory_pages(dspi->aram.ptr, dspi->aram.size);
     dspi->aram.ptr = NULL;
   }
 

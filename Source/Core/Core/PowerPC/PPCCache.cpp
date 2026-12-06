@@ -57,7 +57,7 @@ void ppc_cache_construct(ppc_cache_t* cache)
 void ppc_cache_destroy(ppc_cache_t* cache)
 {
   if (cache->lookup_table)
-    Common::FreeMemoryPages(cache->lookup_table, cache->lookup_size);
+    common_free_memory_pages(cache->lookup_table, cache->lookup_size);
   cache->lookup_table = nullptr;
   cache->lookup_table_ex = nullptr;
   cache->lookup_table_vmem = nullptr;
@@ -128,8 +128,8 @@ void ppc_cache_init(ppc_cache_t* cache, memory_manager_t& memory)
   else
   {
     if (cache->lookup_table)
-      Common::FreeMemoryPages(cache->lookup_table, cache->lookup_size);
-    cache->lookup_table = static_cast<u8*>(Common::AllocateMemoryPages(size));
+      common_free_memory_pages(cache->lookup_table, cache->lookup_size);
+    cache->lookup_table = static_cast<u8*>(common_allocate_memory_pages(size));
     cache->lookup_size = cache->lookup_table ? size : 0;
   }
   cache->lookup_table_ex = cache->lookup_table ? cache->lookup_table + ram : nullptr;
