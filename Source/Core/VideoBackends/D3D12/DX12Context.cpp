@@ -27,7 +27,7 @@ namespace DX12
 DXContext* g_dx_context = nullptr;
 
 // Private D3D12 state
-static Common::DynamicLibrary s_d3d12_library;
+static common_dynamic_library_t s_d3d12_library;
 static decltype(&D3D12SerializeRootSignature) s_d3d12_serialize_root_signature;
 
 DXContext::DXContext() = default;
@@ -90,7 +90,7 @@ void DXContext::Destroy()
   g_dx_context = nullptr;
 
   s_d3d12_serialize_root_signature = nullptr;
-  s_d3d12_library.Close();
+  common_dynamic_library_close(&s_d3d12_library);
 }
 
 bool DXContext::CreateFence()
@@ -503,11 +503,13 @@ bool DXContext::CreateWithExternalDevice(ID3D12Device* device, ID3D12CommandQueu
 {
   ASSERT(!g_dx_context);
 
-  if (!s_d3d12_library.Open("d3d12.dll") ||
-      !s_d3d12_library.GetSymbol("D3D12SerializeRootSignature", &s_d3d12_serialize_root_signature))
+  if (!common_dynamic_library_open(&s_d3d12_library, "d3d12.dll") ||
+      !(s_d3d12_serialize_root_signature =
+            reinterpret_cast<decltype(s_d3d12_serialize_root_signature)>(
+                common_dynamic_library_symbol(&s_d3d12_library, "D3D12SerializeRootSignature"))))
   {
     ERROR_LOG(VIDEO, "d3d12.dll could not be loaded.");
-    s_d3d12_library.Close();
+    common_dynamic_library_close(&s_d3d12_library);
     return false;
   }
 

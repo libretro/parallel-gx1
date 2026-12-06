@@ -202,7 +202,7 @@ void init_lib()
     return;
 
   static bool initialized = false;
-  static Common::DynamicLibrary bt_api_lib;
+  static common_dynamic_library_t bt_api_lib;
 
   if (!initialized)
   {
@@ -219,7 +219,7 @@ void init_lib()
 
     // Try to incref on this dll to prevent it being reloaded continuously (caused by
     // BluetoothFindFirstRadio)
-    bt_api_lib.Open("BluetoothApis.dll");
+    common_dynamic_library_open(&bt_api_lib, "BluetoothApis.dll");
 
     s_loaded_ok = true;
   }

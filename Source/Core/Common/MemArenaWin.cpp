@@ -51,35 +51,48 @@ struct WindowsMemoryRegion
   bool m_is_mapped;
 };
 
+// The libraries InitWindowsMemoryFunctions opened, closed once nothing calls into them
+static void FreeWindowsMemoryFunctions(WindowsMemoryFunctions* functions)
+{
+  common_dynamic_library_close(&functions->m_api_ms_win_core_memory_l1_1_6_handle);
+  common_dynamic_library_close(&functions->m_kernel32_handle);
+  functions->m_address_UnmapViewOfFileEx = nullptr;
+  functions->m_address_VirtualAlloc2 = nullptr;
+  functions->m_address_MapViewOfFile3 = nullptr;
+}
+
 static bool InitWindowsMemoryFunctions(WindowsMemoryFunctions* functions)
 {
-  DynamicLibrary kernelBase{"KernelBase.dll"};
-  if (!kernelBase.IsOpen())
+  common_dynamic_library_t kernel_base = {};
+  if (!common_dynamic_library_open(&kernel_base, "KernelBase.dll"))
     return false;
 
-  void* const ptr_IsApiSetImplemented = kernelBase.GetSymbolAddress("IsApiSetImplemented");
-  if (!ptr_IsApiSetImplemented)
-    return false;
-  if (!reinterpret_cast<PIsApiSetImplemented>(ptr_IsApiSetImplemented)(
-          "api-ms-win-core-memory-l1-1-6"))
+  void* const ptr_IsApiSetImplemented =
+      common_dynamic_library_symbol(&kernel_base, "IsApiSetImplemented");
+  const bool implemented =
+      ptr_IsApiSetImplemented && reinterpret_cast<PIsApiSetImplemented>(ptr_IsApiSetImplemented)(
+                                     "api-ms-win-core-memory-l1-1-6");
+  common_dynamic_library_close(&kernel_base);
+  if (!implemented)
     return false;
 
-  functions->m_api_ms_win_core_memory_l1_1_6_handle.Open("api-ms-win-core-memory-l1-1-6.dll");
-  functions->m_kernel32_handle.Open("Kernel32.dll");
-  if (!functions->m_api_ms_win_core_memory_l1_1_6_handle.IsOpen() ||
-      !functions->m_kernel32_handle.IsOpen())
+  common_dynamic_library_open(&functions->m_api_ms_win_core_memory_l1_1_6_handle,
+                              "api-ms-win-core-memory-l1-1-6.dll");
+  common_dynamic_library_open(&functions->m_kernel32_handle, "Kernel32.dll");
+  if (!functions->m_api_ms_win_core_memory_l1_1_6_handle.handle ||
+      !functions->m_kernel32_handle.handle)
   {
-    functions->m_api_ms_win_core_memory_l1_1_6_handle.Close();
-    functions->m_kernel32_handle.Close();
+    common_dynamic_library_close(&functions->m_api_ms_win_core_memory_l1_1_6_handle);
+    common_dynamic_library_close(&functions->m_kernel32_handle);
     return false;
   }
 
-  void* const address_VirtualAlloc2 =
-      functions->m_api_ms_win_core_memory_l1_1_6_handle.GetSymbolAddress("VirtualAlloc2FromApp");
-  void* const address_MapViewOfFile3 =
-      functions->m_api_ms_win_core_memory_l1_1_6_handle.GetSymbolAddress("MapViewOfFile3FromApp");
+  void* const address_VirtualAlloc2 = common_dynamic_library_symbol(
+      &functions->m_api_ms_win_core_memory_l1_1_6_handle, "VirtualAlloc2FromApp");
+  void* const address_MapViewOfFile3 = common_dynamic_library_symbol(
+      &functions->m_api_ms_win_core_memory_l1_1_6_handle, "MapViewOfFile3FromApp");
   void* const address_UnmapViewOfFileEx =
-      functions->m_kernel32_handle.GetSymbolAddress("UnmapViewOfFileEx");
+      common_dynamic_library_symbol(&functions->m_kernel32_handle, "UnmapViewOfFileEx");
   if (address_VirtualAlloc2 && address_MapViewOfFile3 && address_UnmapViewOfFileEx)
   {
     functions->m_address_VirtualAlloc2 = address_VirtualAlloc2;
@@ -89,8 +102,8 @@ static bool InitWindowsMemoryFunctions(WindowsMemoryFunctions* functions)
   }
 
   // at least one function is not available, use legacy logic
-  functions->m_api_ms_win_core_memory_l1_1_6_handle.Close();
-  functions->m_kernel32_handle.Close();
+  common_dynamic_library_close(&functions->m_api_ms_win_core_memory_l1_1_6_handle);
+  common_dynamic_library_close(&functions->m_kernel32_handle);
   return false;
 }
 
@@ -162,6 +175,7 @@ void mem_arena_destroy(mem_arena_t* arena)
 {
   mem_arena_release_memory_region(arena);
   mem_arena_release_shm_segment(arena);
+  FreeWindowsMemoryFunctions(&arena->memory_functions);
 }
 
 void mem_arena_grab_shm_segment(mem_arena_t* arena, size_t size, const char* base_name)
@@ -203,7 +217,7 @@ u8* mem_arena_reserve_memory_region(mem_arena_t* arena, size_t memory_size)
   }
 
   u8* base;
-  if (arena->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.IsOpen())
+  if (arena->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.handle)
   {
     base = static_cast<u8*>(reinterpret_cast<PVirtualAlloc2>(
         arena->memory_functions.m_address_VirtualAlloc2)(nullptr, nullptr, memory_size,
@@ -235,7 +249,7 @@ u8* mem_arena_reserve_memory_region(mem_arena_t* arena, size_t memory_size)
 
 void mem_arena_release_memory_region(mem_arena_t* arena)
 {
-  if (arena->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.IsOpen() &&
+  if (arena->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.handle &&
       arena->reserved_region)
   {
     // user should have unmapped everything by this point, check if that's true and yell if not
@@ -414,7 +428,7 @@ void* mem_arena_map_in_memory_region(mem_arena_t* arena, s64 offset, size_t size
 {
   void* result;
 
-  if (arena->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.IsOpen())
+  if (arena->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.handle)
   {
     WindowsMemoryRegion* const region = mem_arena_ensure_split_region(arena, base, size);
     if (!region)
@@ -536,7 +550,7 @@ static bool mem_arena_join_regions_after_unmap(mem_arena_t* arena, void* start_a
 
 void mem_arena_unmap_from_memory_region(mem_arena_t* arena, void* view, size_t size)
 {
-  if (arena->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.IsOpen())
+  if (arena->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.handle)
   {
     if (reinterpret_cast<PUnmapViewOfFileEx>(arena->memory_functions.m_address_UnmapViewOfFileEx)(
             view, MEM_PRESERVE_PLACEHOLDER))
@@ -585,6 +599,7 @@ void lazy_region_construct(lazy_region_t* region)
 void lazy_region_destroy(lazy_region_t* region)
 {
   lazy_region_release(region);
+  FreeWindowsMemoryFunctions(&region->memory_functions);
 }
 
 void* lazy_region_create(lazy_region_t* region, size_t size)
@@ -594,7 +609,7 @@ void* lazy_region_create(lazy_region_t* region, size_t size)
   if (size == 0)
     return nullptr;
 
-  if (!region->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.IsOpen())
+  if (!region->memory_functions.m_api_ms_win_core_memory_l1_1_6_handle.handle)
     return nullptr;
 
   // reserve block of memory

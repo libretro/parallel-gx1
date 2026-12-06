@@ -29,30 +29,33 @@ static void ResetVulkanLibraryFunctionPointers()
 #undef VULKAN_MODULE_ENTRY_POINT
 }
 
-static Common::DynamicLibrary s_vulkan_module;
+static common_dynamic_library_t s_vulkan_module;
 
 static bool OpenVulkanLibrary()
 {
-  std::string filename = Common::DynamicLibrary::GetVersionedFilename("vulkan", 1);
-  if (s_vulkan_module.Open(filename.c_str()))
+  char filename[64];
+  common_dynamic_library_versioned_filename(filename, sizeof(filename), "vulkan", 1, -1);
+  if (common_dynamic_library_open(&s_vulkan_module, filename))
     return true;
 
   // Android devices may not have libvulkan.so.1, only libvulkan.so.
-  filename = Common::DynamicLibrary::GetVersionedFilename("vulkan");
-  return s_vulkan_module.Open(filename.c_str());
+  common_dynamic_library_versioned_filename(filename, sizeof(filename), "vulkan", -1, -1);
+  return common_dynamic_library_open(&s_vulkan_module, filename);
 }
 
 bool LoadVulkanLibrary()
 {
-  if (!s_vulkan_module.IsOpen() && !OpenVulkanLibrary())
+  if (!s_vulkan_module.handle && !OpenVulkanLibrary())
     return false;
 
 #define VULKAN_MODULE_ENTRY_POINT(name, required)                                                  \
-  if (!s_vulkan_module.GetSymbol(#name, &name) && required)                                        \
+  if (!(name = reinterpret_cast<decltype(name)>(                                                   \
+            common_dynamic_library_symbol(&s_vulkan_module, #name))) &&                            \
+      required)                                                                                    \
   {                                                                                                \
     ERROR_LOG(VIDEO, "Vulkan: Failed to load required module function %s", #name);                 \
     ResetVulkanLibraryFunctionPointers();                                                          \
-    s_vulkan_module.Close();                                                                       \
+    common_dynamic_library_close(&s_vulkan_module);                                                \
     return false;                                                                                  \
   }
 #include "VideoBackends/Vulkan/VulkanEntryPoints.inl"
@@ -63,8 +66,8 @@ bool LoadVulkanLibrary()
 
 void UnloadVulkanLibrary()
 {
-  s_vulkan_module.Close();
-  if (!s_vulkan_module.IsOpen())
+  common_dynamic_library_close(&s_vulkan_module);
+  if (!s_vulkan_module.handle)
     ResetVulkanLibraryFunctionPointers();
 }
 

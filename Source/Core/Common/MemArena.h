@@ -20,8 +20,8 @@ struct WindowsMemoryRegion;
 
 struct WindowsMemoryFunctions
 {
-  Common::DynamicLibrary m_kernel32_handle;
-  Common::DynamicLibrary m_api_ms_win_core_memory_l1_1_6_handle;
+  common_dynamic_library_t m_kernel32_handle{};
+  common_dynamic_library_t m_api_ms_win_core_memory_l1_1_6_handle{};
   void* m_address_UnmapViewOfFileEx = nullptr;
   void* m_address_VirtualAlloc2 = nullptr;
   void* m_address_MapViewOfFile3 = nullptr;
