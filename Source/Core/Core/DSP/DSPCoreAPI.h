@@ -24,6 +24,21 @@ typedef struct dsp_core dsp_core_t;
 /* An exception, a DSP_EXCEPTION_*, raised in dsp, the state of an LLE DSP (a DSP::SDSP) */
 void dsp_sdsp_set_exception(void *dsp, int type);
 
+/* An instruction's opcode, as the tables have it (DSPTables.cpp) */
+typedef struct dsp_opcode_info
+{
+   uint16_t opcode;
+   uint8_t size;
+   bool extended;
+   bool branch;
+   bool uncond_branch;
+   bool updates_sr;
+} dsp_opcode_info_t;
+
+/* false when inst is no opcode; the instruction tables are made first
+ * (DSP::InitInstructionTable) */
+bool dsp_opcode_lookup(uint16_t inst, dsp_opcode_info_t *info);
+
 /* NULL when out of memory; made stopped */
 dsp_core_t *dsp_core_new(void);
 void dsp_core_delete(dsp_core_t *core);

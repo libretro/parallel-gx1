@@ -5,6 +5,8 @@
 
 #include "Core/DSP/DSPTables.h"
 
+#include "Core/DSP/DSPCoreAPI.h"
+
 #include <cinttypes>
 #include <cstddef>
 #include <cstdio>
@@ -591,3 +593,17 @@ void InitInstructionTable()
   }
 }
 }  // namespace DSP
+
+bool dsp_opcode_lookup(uint16_t inst, dsp_opcode_info_t* info)
+{
+  const DSP::DSPOPCTemplate* const opcode = DSP::GetOpTemplate(inst);
+  if (!opcode)
+    return false;
+  info->opcode = opcode->opcode;
+  info->size = opcode->size;
+  info->extended = opcode->extended;
+  info->branch = opcode->branch;
+  info->uncond_branch = opcode->uncond_branch;
+  info->updates_sr = opcode->updates_sr;
+  return true;
+}
