@@ -282,7 +282,7 @@ FailWrite:
   rfile_close(file);
   ERROR_LOG(COMMON, "Could not write to '%s', aborting...", filename.c_str());
   if (unlink(filename.c_str()) < 0)
-    ERROR_LOG(COMMON, "unlink(%s) failed: %s", filename.c_str(), LastStrerrorString().c_str());
+    ERROR_LOG(COMMON, "unlink(%s) failed: %s", filename.c_str(), common_last_strerror().str);
   return false;
 }
 }  // namespace Common

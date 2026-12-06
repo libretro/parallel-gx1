@@ -320,7 +320,7 @@ void InstallExceptionHandler()
   signal_stack.ss_size = SIGSTKSZ;
   signal_stack.ss_flags = 0;
   if (sigaltstack(&signal_stack, nullptr) != 0)
-    PanicAlert("sigaltstack failed: %s", Common::LastStrerrorString().c_str());
+    PanicAlert("sigaltstack failed: %s", common_last_strerror().str);
   struct sigaction sa{};
   sa.sa_sigaction = &sigsegv_handler;
   sa.sa_flags = SA_SIGINFO;

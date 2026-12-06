@@ -84,7 +84,7 @@ u8* mem_arena_reserve_memory_region(mem_arena_t* arena, size_t memory_size)
   void* base = mmap(nullptr, memory_size, PROT_NONE, flags, -1, 0);
   if (base == MAP_FAILED)
   {
-    PanicAlert("Failed to map enough memory space: %s", Common::LastStrerrorString().c_str());
+    PanicAlert("Failed to map enough memory space: %s", common_last_strerror().str);
     return nullptr;
   }
   arena->reserved_region = base;

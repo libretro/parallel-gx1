@@ -174,7 +174,7 @@ void Gfx::SetPipeline(const AbstractPipeline* pipeline)
                       DirtyState_GS_CBV | DirtyState_SRV_Descriptor |
                       DirtyState_Sampler_Descriptor | DirtyState_UAV_Descriptor |
                       DirtyState_VS_SRV_Descriptor;
-      if (!Common::is_uwp())
+      if (!common_is_uwp())
         m_dirty_bits |= DirtyState_CUS_CBV;
     }
     if (dx_pipeline->UseIntegerRTV() != m_state.using_integer_rtv)
@@ -517,7 +517,7 @@ bool Gfx::ApplyState()
         DirtyState_GS_CBV | DirtyState_SRV_Descriptor | DirtyState_Sampler_Descriptor |
         DirtyState_UAV_Descriptor | DirtyState_VertexBuffer | DirtyState_IndexBuffer |
         DirtyState_PrimitiveTopology | DirtyState_VS_SRV_Descriptor);
-  if (!Common::is_uwp())
+  if (!common_is_uwp())
     m_dirty_bits &= ~DirtyState_CUS_CBV;
 
   auto* const cmdlist = g_dx_context->GetCommandList();

@@ -216,7 +216,7 @@ u8* mem_arena_reserve_memory_region(mem_arena_t* arena, size_t memory_size)
     }
     else
     {
-      PanicAlert("Failed to map enough memory space: %s", GetLastErrorString().c_str());
+      PanicAlert("Failed to map enough memory space: %s", common_last_error_string().str);
     }
   }
   else
@@ -227,7 +227,7 @@ u8* mem_arena_reserve_memory_region(mem_arena_t* arena, size_t memory_size)
     if (base)
       VirtualFree(base, 0, MEM_RELEASE);
     else
-      PanicAlert("Failed to find enough memory space: %s", GetLastErrorString().c_str());
+      PanicAlert("Failed to find enough memory space: %s", common_last_error_string().str);
   }
 
   return base;
@@ -290,7 +290,7 @@ static bool mem_arena_coalesce_free_regions(mem_arena_t* arena, size_t index, co
     return true;
   if (!VirtualFree(regions[index].m_start, total, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS))
   {
-    NOTICE_LOG(MEMMAP, "Region coalescing failed: %s", GetLastErrorString().c_str());
+    NOTICE_LOG(MEMMAP, "Region coalescing failed: %s", common_last_error_string().str);
     return false;
   }
   regions[index].m_size = total;
@@ -370,7 +370,7 @@ static Common::WindowsMemoryRegion* mem_arena_ensure_split_region(mem_arena_t* a
     // split region
     if (!VirtualFree(address, size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
     {
-      NOTICE_LOG(MEMMAP, "Region splitting failed: %s", GetLastErrorString().c_str());
+      NOTICE_LOG(MEMMAP, "Region splitting failed: %s", common_last_error_string().str);
       return nullptr;
     }
 
@@ -397,7 +397,7 @@ static Common::WindowsMemoryRegion* mem_arena_ensure_split_region(mem_arena_t* a
   // split region
   if (!VirtualFree(address, size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
   {
-    NOTICE_LOG(MEMMAP, "Region splitting failed: %s", GetLastErrorString().c_str());
+    NOTICE_LOG(MEMMAP, "Region splitting failed: %s", common_last_error_string().str);
     return nullptr;
   }
 
@@ -432,7 +432,7 @@ void* mem_arena_map_in_memory_region(mem_arena_t* arena, s64 offset, size_t size
     }
     else
     {
-      PanicAlert("Mapping memory region failed: %s", GetLastErrorString().c_str());
+      PanicAlert("Mapping memory region failed: %s", common_last_error_string().str);
 
       // revert the split, if any
       mem_arena_join_regions_after_unmap(arena, base, size, true);
@@ -466,7 +466,7 @@ bool mem_arena_change_mapping_protection(mem_arena_t* arena, void* view, size_t 
   const int retval =
       VirtualProtect(view, size, writeable ? PAGE_READWRITE : PAGE_READONLY, &old_protect);
   if (retval == 0)
-    PanicAlert("VirtualProtect failed: %s", GetLastErrorString().c_str());
+    PanicAlert("VirtualProtect failed: %s", common_last_error_string().str);
   return retval != 0;
 }
 
@@ -526,7 +526,7 @@ static bool mem_arena_join_regions_after_unmap(mem_arena_t* arena, void* start_a
   if (!VirtualFree(arena->regions[first].m_start, total_size,
                    MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS))
   {
-    NOTICE_LOG(MEMMAP, "Region coalescing failed: %s", GetLastErrorString().c_str());
+    NOTICE_LOG(MEMMAP, "Region coalescing failed: %s", common_last_error_string().str);
     return false;
   }
   arena->regions[first].m_size = total_size;
@@ -549,7 +549,7 @@ void mem_arena_unmap_from_memory_region(mem_arena_t* arena, void* view, size_t s
     }
     else
     {
-      PanicAlert("Unmapping memory region failed: %s", GetLastErrorString().c_str());
+      PanicAlert("Unmapping memory region failed: %s", common_last_error_string().str);
     }
     return;
   }
@@ -616,7 +616,7 @@ void* lazy_region_create(lazy_region_t* region, size_t size)
     if (!VirtualFree(memory + i * LAZY_REGION_BLOCK_SIZE, LAZY_REGION_BLOCK_SIZE,
                      MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
     {
-      NOTICE_LOG(MEMMAP, "Region splitting failed: %s", GetLastErrorString().c_str());
+      NOTICE_LOG(MEMMAP, "Region splitting failed: %s", common_last_error_string().str);
 
       // release every split block as well as the remaining unsplit one
       for (size_t j = 0; j < i + 1; ++j)
@@ -636,7 +636,7 @@ void* lazy_region_create(lazy_region_t* region, size_t size)
   if (zero_block == nullptr)
   {
     NOTICE_LOG(MEMMAP, "CreateFileMapping() failed for zero block: %s",
-               GetLastErrorString().c_str());
+               common_last_error_string().str);
     lazy_region_release(region);
     return nullptr;
   }
@@ -652,7 +652,7 @@ void* lazy_region_create(lazy_region_t* region, size_t size)
             MEM_REPLACE_PLACEHOLDER, PAGE_READONLY, nullptr, 0);
     if (!result)
     {
-      NOTICE_LOG(MEMMAP, "Mapping the zero block failed: %s", GetLastErrorString().c_str());
+      NOTICE_LOG(MEMMAP, "Mapping the zero block failed: %s", common_last_error_string().str);
       lazy_region_release(region);
       return nullptr;
     }
@@ -684,13 +684,13 @@ void lazy_region_clear(lazy_region_t* region)
     if (!reinterpret_cast<PUnmapViewOfFileEx>(region->memory_functions.m_address_UnmapViewOfFileEx)(
             memory + i * LAZY_REGION_BLOCK_SIZE, MEM_PRESERVE_PLACEHOLDER))
     {
-      PanicAlert("Failed to unmap the writable block: %s", GetLastErrorString().c_str());
+      PanicAlert("Failed to unmap the writable block: %s", common_last_error_string().str);
     }
 
     // free the writable block
     if (!CloseHandle(region->writable_block_handles[i]))
     {
-      PanicAlert("Failed to free the writable block: %s", GetLastErrorString().c_str());
+      PanicAlert("Failed to free the writable block: %s", common_last_error_string().str);
     }
     region->writable_block_handles[i] = nullptr;
 
@@ -701,7 +701,7 @@ void lazy_region_clear(lazy_region_t* region)
             LAZY_REGION_BLOCK_SIZE, MEM_REPLACE_PLACEHOLDER, PAGE_READONLY, nullptr, 0);
     if (!map_result)
     {
-      PanicAlert("Failed to re-map the zero block: %s", GetLastErrorString().c_str());
+      PanicAlert("Failed to re-map the zero block: %s", common_last_error_string().str);
     }
   }
 }
@@ -750,7 +750,7 @@ void lazy_region_make_block_writable(lazy_region_t* region, size_t block_index)
   if (!reinterpret_cast<PUnmapViewOfFileEx>(region->memory_functions.m_address_UnmapViewOfFileEx)(
           memory + block_index * LAZY_REGION_BLOCK_SIZE, MEM_PRESERVE_PLACEHOLDER))
   {
-    PanicAlert("Failed to unmap the zero block: %s", GetLastErrorString().c_str());
+    PanicAlert("Failed to unmap the zero block: %s", common_last_error_string().str);
     return;
   }
 
@@ -760,7 +760,7 @@ void lazy_region_make_block_writable(lazy_region_t* region, size_t block_index)
                                    GetLowDWORD(LAZY_REGION_BLOCK_SIZE), nullptr);
   if (block == nullptr)
   {
-    PanicAlert("CreateFileMapping() failed for writable block: %s", GetLastErrorString().c_str());
+    PanicAlert("CreateFileMapping() failed for writable block: %s", common_last_error_string().str);
     return;
   }
 
@@ -771,7 +771,7 @@ void lazy_region_make_block_writable(lazy_region_t* region, size_t block_index)
           MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0);
   if (!map_result)
   {
-    PanicAlert("Failed to map the writable block: %s", GetLastErrorString().c_str());
+    PanicAlert("Failed to map the writable block: %s", common_last_error_string().str);
     CloseHandle(block);
     return;
   }

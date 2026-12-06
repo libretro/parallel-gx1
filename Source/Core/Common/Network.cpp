@@ -806,7 +806,7 @@ const char* DecodeNetworkError(s32 error_code)
                  sizeof(buffer), nullptr);
   return buffer;
 #else
-  return Common::StrErrorWrapper(error_code, buffer, sizeof(buffer));
+  return common_strerror_r(error_code, buffer, sizeof(buffer));
 #endif
 }
 

@@ -198,7 +198,7 @@ bool load_bthprops()
 
 void init_lib()
 {
-  if (Common::is_uwp())
+  if (common_is_uwp())
     return;
 
   static bool initialized = false;
@@ -425,7 +425,7 @@ void EnumerateRadios(std::invocable<HANDLE> auto&& enumeration_callback)
   const auto find_radio = pBluetoothFindFirstRadio(&radio_params, &radio_handle);
   if (find_radio == nullptr)
   {
-    ERROR_LOG(WIIMOTE, "BluetoothFindFirstRadio: %s", Common::GetLastErrorString().c_str());
+    ERROR_LOG(WIIMOTE, "BluetoothFindFirstRadio: %s", common_last_error_string().str);
     return;
   }
   Common::ScopeGuard find_guard([=] { pBluetoothFindRadioClose(find_radio); });
@@ -476,7 +476,7 @@ void EnumerateBluetoothDevices(u8 inquiry_length, auto&& enumeration_callback)
       if (find_device_error != ERROR_NO_MORE_ITEMS)
       {
         ERROR_LOG(WIIMOTE, "BluetoothFindFirstDevice: %s",
-                  Common::GetWin32ErrorString(find_device_error).c_str());
+                  common_win32_error_string(find_device_error).str);
       }
       return EnumerationControl::Continue;
     }
@@ -718,7 +718,7 @@ int WiimoteWindows::OverlappedRead(u8* data, DWORD size)
   if (ERROR_IO_PENDING != read_error)
   {
     ERROR_LOG(WIIMOTE, "ReadFile on Wiimote %d: %s", m_index + 1,
-              Common::GetWin32ErrorString(read_error).c_str());
+              common_win32_error_string(read_error).str);
     return 0;
   }
 
@@ -742,8 +742,7 @@ int WiimoteWindows::OverlappedRead(u8* data, DWORD size)
     DEBUG_LOG(WIIMOTE, "OverlappedRead: WAIT_TIMEOUT");
     break;
   default:
-    ERROR_LOG(WIIMOTE, "OverlappedRead WaitForMultipleObjects: %s",
-              Common::GetLastErrorString().c_str());
+    ERROR_LOG(WIIMOTE, "OverlappedRead WaitForMultipleObjects: %s", common_last_error_string().str);
     break;
   }
 
@@ -760,8 +759,7 @@ int WiimoteWindows::OverlappedRead(u8* data, DWORD size)
   if (overlapped_error == ERROR_OPERATION_ABORTED)
     return -1;
 
-  DEBUG_LOG(WIIMOTE, "GetOverlappedResult: %s",
-            Common::GetWin32ErrorString(overlapped_error).c_str());
+  DEBUG_LOG(WIIMOTE, "GetOverlappedResult: %s", common_win32_error_string(overlapped_error).str);
   return 0;
 }
 
@@ -811,7 +809,7 @@ int WiimoteWindows::OverlappedWrite(const u8* data, DWORD size)
   if (ERROR_IO_PENDING != write_error)
   {
     ERROR_LOG(WIIMOTE, "WriteFile on Wiimote %d: %s", m_index + 1,
-              Common::GetWin32ErrorString(write_error).c_str());
+              common_win32_error_string(write_error).str);
     return 0;
   }
 
@@ -825,8 +823,7 @@ int WiimoteWindows::OverlappedWrite(const u8* data, DWORD size)
     io_pending = false;
     break;
   default:
-    ERROR_LOG(WIIMOTE, "OverlappedWrite WaitForSingleObject: %s",
-              Common::GetLastErrorString().c_str());
+    ERROR_LOG(WIIMOTE, "OverlappedWrite WaitForSingleObject: %s", common_last_error_string().str);
     break;
   }
 
@@ -837,8 +834,7 @@ int WiimoteWindows::OverlappedWrite(const u8* data, DWORD size)
     return bytes_written;
 
   // Note: DolphinBar's disconnected remotes produce ERROR_GEN_FAILURE here.
-  DEBUG_LOG(WIIMOTE, "OverlappedWrite GetOverlappedResult: %s",
-            Common::GetLastErrorString().c_str());
+  DEBUG_LOG(WIIMOTE, "OverlappedWrite GetOverlappedResult: %s", common_last_error_string().str);
   return 0;
 }
 

@@ -5,11 +5,8 @@
 
 #include <Foundation/Foundation.h>
 
-namespace Common
-{
-MacOSVersion GetMacOSVersion()
+common_macos_version_t common_get_macos_version(void)
 {
   const NSOperatingSystemVersion ver = [[NSProcessInfo processInfo] operatingSystemVersion];
   return {ver.majorVersion, ver.minorVersion, ver.patchVersion};
 }
-}  // namespace Common

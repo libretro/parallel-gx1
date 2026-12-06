@@ -762,7 +762,8 @@ bool retro_load_game(const struct retro_game_info* game)
     Libretro::GetOption<bool>(gfx_settings::WAIT_FOR_SHADERS, /*def=*/false));
 
   Config::SetBase(Config::GFX_SHADER_CACHE,
-    Libretro::GetOption<bool>(gfx_settings::SHADER_CACHE, /*def=*/false) && !Common::is_uwp());
+                  Libretro::GetOption<bool>(gfx_settings::SHADER_CACHE, /*def=*/false) &&
+                      !common_is_uwp());
 
   Config::SetBase(Config::GFX_MODS_ENABLE,
     Libretro::GetOption<bool>(gfx_settings::MODS_ENABLE, /*def=*/false));

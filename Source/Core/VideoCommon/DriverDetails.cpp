@@ -199,7 +199,7 @@ void Init(API api, Vendor vendor, Driver driver, const double version, const Fam
   // driver version for Metal and Vulkan on Metal.
   if (api == API_METAL || (api == API_VULKAN && driver == DRIVER_PORTABILITY))
   {
-    Common::MacOSVersion mac_version = Common::GetMacOSVersion();
+    common_macos_version_t mac_version = common_get_macos_version();
     m_version = mac_version.major * 100 + mac_version.minor;
   }
 #endif

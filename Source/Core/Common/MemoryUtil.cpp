@@ -108,7 +108,7 @@ void* AllocateExecutableMemory(size_t size)
 #endif
 
   if (ptr == nullptr)
-    PanicAlert("Failed to allocate executable memory: %s", LastStrerrorString().c_str());
+    PanicAlert("Failed to allocate executable memory: %s", common_last_strerror().str);
 
 #ifdef IPHONEOS
   g_jit_memory_tracker.RegisterJITRegion(ptr, size);
@@ -238,13 +238,13 @@ bool FreeMemoryPages(void* ptr, size_t size)
 #ifdef _WIN32
     if (!VirtualFree(ptr, 0, MEM_RELEASE))
     {
-      PanicAlert("FreeMemoryPages failed!\nVirtualFree: %s", GetLastErrorString().c_str());
+      PanicAlert("FreeMemoryPages failed!\nVirtualFree: %s", common_last_error_string().str);
       return false;
     }
 #else
     if (munmap(ptr, size) != 0)
     {
-      PanicAlert("FreeMemoryPages failed!\nmunmap: %s", LastStrerrorString().c_str());
+      PanicAlert("FreeMemoryPages failed!\nmunmap: %s", common_last_strerror().str);
       return false;
     }
 #endif
@@ -274,13 +274,13 @@ bool ReadProtectMemory(void* ptr, size_t size)
   DWORD oldValue;
   if (!VirtualProtect(ptr, size, PAGE_NOACCESS, &oldValue))
   {
-    PanicAlert("ReadProtectMemory failed!\nVirtualProtect: %s", GetLastErrorString().c_str());
+    PanicAlert("ReadProtectMemory failed!\nVirtualProtect: %s", common_last_error_string().str);
     return false;
   }
 #else
   if (mprotect(ptr, size, PROT_NONE) != 0)
   {
-    PanicAlert("ReadProtectMemory failed!\nmprotect: %s", LastStrerrorString().c_str());
+    PanicAlert("ReadProtectMemory failed!\nmprotect: %s", common_last_strerror().str);
     return false;
   }
 #endif
@@ -293,7 +293,7 @@ bool WriteProtectMemory(void* ptr, size_t size, bool allowExecute)
   DWORD oldValue;
   if (!VirtualProtect(ptr, size, allowExecute ? PAGE_EXECUTE_READ : PAGE_READONLY, &oldValue))
   {
-    PanicAlert("WriteProtectMemory failed!\nVirtualProtect: %s", GetLastErrorString().c_str());
+    PanicAlert("WriteProtectMemory failed!\nVirtualProtect: %s", common_last_error_string().str);
     return false;
   }
 #elif !(defined(_M_ARM_64) && defined(__APPLE__) && !defined(IPHONEOS))
@@ -302,7 +302,7 @@ bool WriteProtectMemory(void* ptr, size_t size, bool allowExecute)
   // for write protection.
   if (mprotect(ptr, size, allowExecute ? (PROT_READ | PROT_EXEC) : PROT_READ) != 0)
   {
-    PanicAlert("WriteProtectMemory failed!\nmprotect: %s", LastStrerrorString().c_str());
+    PanicAlert("WriteProtectMemory failed!\nmprotect: %s", common_last_strerror().str);
     return false;
   }
 #endif
@@ -315,7 +315,7 @@ bool UnWriteProtectMemory(void* ptr, size_t size, bool allowExecute)
   DWORD oldValue;
   if (!VirtualProtect(ptr, size, allowExecute ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE, &oldValue))
   {
-    PanicAlert("UnWriteProtectMemory failed!\nVirtualProtect: %s", GetLastErrorString().c_str());
+    PanicAlert("UnWriteProtectMemory failed!\nVirtualProtect: %s", common_last_error_string().str);
     return false;
   }
 #elif !(defined(_M_ARM_64) && defined(__APPLE__) && !defined(IPHONEOS))
@@ -325,7 +325,7 @@ bool UnWriteProtectMemory(void* ptr, size_t size, bool allowExecute)
   if (mprotect(ptr, size,
                allowExecute ? (PROT_READ | PROT_WRITE | PROT_EXEC) : PROT_WRITE | PROT_READ) != 0)
   {
-    PanicAlert("UnWriteProtectMemory failed!\nmprotect: %s", LastStrerrorString().c_str());
+    PanicAlert("UnWriteProtectMemory failed!\nmprotect: %s", common_last_strerror().str);
     return false;
   }
 #endif
@@ -395,7 +395,7 @@ ptrdiff_t AllocateWritableRegionAndGetDiff(void* rx_ptr, size_t size)
   if (mprotect(rw_ptr, size, PROT_READ | PROT_WRITE) != 0)
   {
     PanicAlert("AllocateWritableRegionAndGetDiff failed! mprotect returned %s",
-               LastStrerrorString().c_str());
+               common_last_strerror().str);
     return 0;
   }
 

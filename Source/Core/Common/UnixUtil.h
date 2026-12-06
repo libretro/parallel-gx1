@@ -42,7 +42,7 @@ struct PThreadWrapper
             this);
         result != 0)
     {
-      ERROR_LOG(COMMON, "pthread_create: %s", Common::StrerrorString(result).c_str());
+      ERROR_LOG(COMMON, "pthread_create: %s", common_strerror(result).str);
       std::abort();
     }
   }
