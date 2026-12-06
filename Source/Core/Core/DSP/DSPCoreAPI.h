@@ -16,6 +16,14 @@ extern "C" {
 
 typedef struct dsp_core dsp_core_t;
 
+/* The exceptions the accelerator raises (DSP::ExceptionType) */
+#define DSP_EXCEPTION_ACCELERATOR_RAW_READ_OVERFLOW    3
+#define DSP_EXCEPTION_ACCELERATOR_RAW_WRITE_OVERFLOW   4
+#define DSP_EXCEPTION_ACCELERATOR_SAMPLE_READ_OVERFLOW 5
+
+/* An exception, a DSP_EXCEPTION_*, raised in dsp, the state of an LLE DSP (a DSP::SDSP) */
+void dsp_sdsp_set_exception(void *dsp, int type);
+
 /* NULL when out of memory; made stopped */
 dsp_core_t *dsp_core_new(void);
 void dsp_core_delete(dsp_core_t *core);

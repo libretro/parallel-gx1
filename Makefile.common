@@ -405,6 +405,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Core/HW/GBAVFile.c \
 	$(CORE_DIR)/Source/Core/Core/HW/Sram.c \
 	$(CORE_DIR)/Source/Core/Core/HW/StreamADPCM.c \
+	$(CORE_DIR)/Source/Core/Core/DSP/DSPAccelerator.c \
 	$(CORE_DIR)/Source/Core/Core/HW/DSPHLE/DSPHLE.c \
 	$(CORE_DIR)/Source/Core/Core/HW/DSPHLE/MailHandler.c \
 	$(CORE_DIR)/Source/Core/Core/HW/DSPLLE/DSPLLE.c \
@@ -654,7 +655,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Core/CoreTiming.cpp \
 	$(CORE_DIR)/Source/Core/Core/CPUThreadConfigCallback.cpp \
 	$(CORE_DIR)/Source/Core/Core/Debugger/Debugger_SymbolMap.cpp \
-	$(CORE_DIR)/Source/Core/Core/DSP/DSPAccelerator.cpp \
 	$(CORE_DIR)/Source/Core/Core/DSP/DSPAnalyzer.cpp \
 	$(CORE_DIR)/Source/Core/Core/DSP/DSPCaptureLogger.cpp \
 	$(CORE_DIR)/Source/Core/Core/DSP/DSPCodeUtil.cpp \

@@ -654,3 +654,21 @@ void dsp_core_write_control_register(dsp_core_t* core, u16 value)
 {
   DSP::dspint_write_control_register(dsp_core_cpp(core)->GetInterpreter(), value);
 }
+
+void dsp_sdsp_set_exception(void* dsp, int type)
+{
+  static_cast<DSP::SDSP*>(dsp)->SetException(static_cast<DSP::ExceptionType>(type));
+}
+
+/* The accelerator's (DSPAccelerator.h) */
+void dsp_accel_do_state(dsp_accelerator_t* acc, PointerWrap& p)
+{
+  p.Do(acc->start_address);
+  p.Do(acc->end_address);
+  p.Do(acc->current_address);
+  p.Do(acc->sample_format);
+  p.Do(acc->yn1);
+  p.Do(acc->yn2);
+  p.Do(acc->pred_scale);
+  p.Do(acc->reads_stopped);
+}
