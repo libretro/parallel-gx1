@@ -529,19 +529,19 @@ void DSPCore::WriteMailboxHigh(Mailbox mailbox, u16 value)
 void DSPCore::LogIFXRead(u16 address, u16 read_value)
 {
   if (m_dsp_cap.fp)
-    CaptureIFXAccess(&m_dsp_cap, true, address, read_value);
+    dsp_capture_ifx_access(&m_dsp_cap, true, address, read_value);
 }
 
 void DSPCore::LogIFXWrite(u16 address, u16 written_value)
 {
   if (m_dsp_cap.fp)
-    CaptureIFXAccess(&m_dsp_cap, false, address, written_value);
+    dsp_capture_ifx_access(&m_dsp_cap, false, address, written_value);
 }
 
 void DSPCore::LogDMA(u16 control, u32 gc_address, u16 dsp_address, u16 length, const u8* data)
 {
   if (m_dsp_cap.fp)
-    CaptureDMA(&m_dsp_cap, control, gc_address, dsp_address, length, data);
+    dsp_capture_dma(&m_dsp_cap, control, gc_address, dsp_address, length, data);
 }
 
 bool DSPCore::IsJITCreated() const
