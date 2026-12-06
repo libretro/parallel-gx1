@@ -81,7 +81,7 @@ void DoState(Core::System& system, PointerWrap& p)
 {
   mem_do_state(&system.GetMemory(), p);
   p.DoMarker("Memory");
-  mi_do_state(&system.GetMemoryInterface(), p);
+  p.Do(system.GetMemoryInterface());
   p.DoMarker("MemoryInterface");
   vi_do_state(&system.GetVideoInterface(), p);
   p.DoMarker("VideoInterface");

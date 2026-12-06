@@ -1,43 +1,52 @@
-// Copyright 2008 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2008 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef CORE_HW_MEMORY_INTERFACE_H
+#define CORE_HW_MEMORY_INTERFACE_H
 
 /* The memory interface's registers: memory protection and its timers, kept and read back but
  * not acted on. A plain struct and functions on it, as everything here is to be. */
 
-#include "Common/CommonTypes.h"
+#include <stdint.h>
 
-typedef struct mmio_mapping mmio_mapping_t;
-class PointerWrap;
+#include "Core/HW/MMIO.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 typedef struct mi_region
 {
-  u16 first_page;
-  u16 last_page;
+   uint16_t first_page;
+   uint16_t last_page;
 } mi_region_t;
 
 typedef struct mi_halves
 {
-  u16 lo;
-  u16 hi;
+   uint16_t lo;
+   uint16_t hi;
 } mi_halves_t;
 
 /* Laid out as savestates have it */
 typedef struct memory_interface
 {
-  mi_region_t regions[4];
-  u16 prot_type;
-  u16 irq_mask;
-  u16 irq_flag;
-  u16 unknown1;
-  mi_halves_t prot_addr;
-  mi_halves_t timers[10];
-  u16 unknown2;
-  u16 padding;
+   mi_region_t regions[4];
+   uint16_t prot_type;
+   uint16_t irq_mask;
+   uint16_t irq_flag;
+   uint16_t unknown1;
+   mi_halves_t prot_addr;
+   mi_halves_t timers[10];
+   uint16_t unknown2;
+   uint16_t padding;
 } memory_interface_t;
 
-/* Clears the registers: at init and at shutdown */
-void mi_init(memory_interface_t* mi);
-void mi_do_state(memory_interface_t* mi, PointerWrap& p);
-void mi_register_mmio(memory_interface_t* mi, mmio_mapping_t* mmio, u32 base);
+/* Clears the registers: at init and at shutdown. A state copies them as they are. */
+void mi_init(memory_interface_t *mi);
+void mi_register_mmio(memory_interface_t *mi, mmio_mapping_t *mmio, uint32_t base);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
