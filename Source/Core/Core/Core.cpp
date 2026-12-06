@@ -498,8 +498,8 @@ void EmuThread(Core::System& system, BootParameters* boot)
   else
     Config::SetBaseOrCurrent(Config::MAIN_DSP_THREAD, cpu_info.num_cores > 2);
 
-  if (!system.GetDSP().dsp_emulator->Initialize(system.IsWii(),
-                                                    Config::Get(Config::MAIN_DSP_THREAD)))
+  if (!dsp_emu_initialize(system.GetDSP().dsp_emulator, system.IsWii(),
+                          Config::Get(Config::MAIN_DSP_THREAD)))
   {
     PanicAlert("Failed to initialize DSP emulation!");
     delete boot;

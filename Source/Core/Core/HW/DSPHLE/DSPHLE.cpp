@@ -16,8 +16,10 @@
 
 namespace DSP::HLE
 {
-DSPHLE::DSPHLE(Core::System& system) : DSPEmulator(false), m_system(system)
+DSPHLE::DSPHLE(Core::System& system) : m_system(system)
 {
+  is_lle = false;
+  wii = false;
   dsp_mail_init(&m_mail_handler, &system.GetDSP());
   m_ucode_slot_size = UCodeStorageSize();
   m_ucode_storage = static_cast<u8*>(::operator new(2 * m_ucode_slot_size));
@@ -37,7 +39,7 @@ UCodeInterface* DSPHLE::BuildUCode(u32 crc)
   u8* slot = m_ucode_storage;
   if (reinterpret_cast<u8*>(m_ucode) == slot || reinterpret_cast<u8*>(m_last_ucode) == slot)
     slot += m_ucode_slot_size;
-  return UCodeFactory(slot, crc, this, m_wii);
+  return UCodeFactory(slot, crc, this, wii);
 }
 
 void DSPHLE::DestroyUCode(UCodeInterface*& ucode)
@@ -47,9 +49,9 @@ void DSPHLE::DestroyUCode(UCodeInterface*& ucode)
   ucode = nullptr;
 }
 
-bool DSPHLE::Initialize(bool wii, bool dsp_thread)
+bool DSPHLE::Initialize(bool is_wii, bool dsp_thread)
 {
-  m_wii = wii;
+  wii = is_wii;
   DestroyUCode(m_ucode);
   DestroyUCode(m_last_ucode);
 

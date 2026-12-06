@@ -28,8 +28,10 @@
 
 namespace DSP::LLE
 {
-DSPLLE::DSPLLE() : DSPEmulator(true)
+DSPLLE::DSPLLE()
 {
+  is_lle = true;
+  wii = false;
 }
 
 DSPLLE::~DSPLLE()
@@ -140,7 +142,7 @@ static bool FillDSPInitOptions(DSPInitOptions* opts, u16* irom, u16* coef)
   return true;
 }
 
-bool DSPLLE::Initialize(bool wii, bool dsp_thread)
+bool DSPLLE::Initialize(bool is_wii, bool dsp_thread)
 {
   m_request_disable_thread = false;
 
@@ -161,7 +163,7 @@ bool DSPLLE::Initialize(bool wii, bool dsp_thread)
   if (!m_dsp_core.IsJITCreated())
     dsp_thread = false;
 
-  m_wii = wii;
+  wii = is_wii;
   m_is_dsp_on_thread = dsp_thread;
 
   m_dsp_core.Reset();

@@ -69,8 +69,8 @@ static void st_dsp_callback(Core::System& system, u64 userdata, s64 cycles_late)
   // splits up the cycle budget in case lle is used
   // for hle, just gives all of the slice to hle
   dsp_interface_t* const dsp = &system.GetDSP();
-  dspi_update_dsp_slice(dsp, (int)(dsp->dsp_emulator->DSP_UpdateRate() - cycles_late));
-  ct_schedule_event(&system.GetCoreTiming(), dsp->dsp_emulator->DSP_UpdateRate() - cycles_late,
+  dspi_update_dsp_slice(dsp, (int)(dsp_emu_update_rate(dsp->dsp_emulator) - cycles_late));
+  ct_schedule_event(&system.GetCoreTiming(), dsp_emu_update_rate(dsp->dsp_emulator) - cycles_late,
                     system.GetSystemTimers().event_type_dsp, 0, CT_FROM_CPU);
 }
 

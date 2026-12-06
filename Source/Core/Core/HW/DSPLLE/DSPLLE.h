@@ -16,13 +16,13 @@ class PointerWrap;
 
 namespace DSP::LLE
 {
-class DSPLLE final : public DSPEmulator
+class DSPLLE final : public dsp_emulator_t
 {
 public:
   DSPLLE();
   ~DSPLLE();
 
-  bool Initialize(bool wii, bool dsp_thread);
+  bool Initialize(bool is_wii, bool dsp_thread);
   void Shutdown();
   void DoState(PointerWrap& p);
 

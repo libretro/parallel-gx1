@@ -98,7 +98,7 @@ void dspi_construct(dsp_interface_t* dspi, Core::System* system)
 
 void dspi_destroy(dsp_interface_t* dspi)
 {
-  DestroyDSPEmulator(dspi->dsp_emulator);
+  dsp_emu_destroy(dspi->dsp_emulator);
 }
 
 void dspi_do_state(dsp_interface_t* dspi, PointerWrap& p)
@@ -113,7 +113,7 @@ void dspi_do_state(dsp_interface_t* dspi, PointerWrap& p)
   p.Do(dspi->aram_refresh);
   p.Do(dspi->dsp_slice);
 
-  dspi->dsp_emulator->DoState(p);
+  dsp_emu_do_state(dspi->dsp_emulator, p);
 }
 
 static void dspi_update_interrupts(dsp_interface_t* dspi)
@@ -161,9 +161,9 @@ void dspi_init(dsp_interface_t* dspi, bool hle)
 
 void dspi_reinit(dsp_interface_t* dspi, bool hle)
 {
-  DestroyDSPEmulator(dspi->dsp_emulator);
-  dspi->dsp_emulator = CreateDSPEmulator(*dspi->system, hle);
-  dspi->is_lle = dspi->dsp_emulator->IsLLE();
+  dsp_emu_destroy(dspi->dsp_emulator);
+  dspi->dsp_emulator = dsp_emu_create(*dspi->system, hle);
+  dspi->is_lle = dspi->dsp_emulator->is_lle;
 
   if (dspi->system->IsWii())
   {
@@ -200,8 +200,8 @@ void dspi_shutdown(dsp_interface_t* dspi)
     dspi->aram.ptr = NULL;
   }
 
-  dspi->dsp_emulator->Shutdown();
-  DestroyDSPEmulator(dspi->dsp_emulator);
+  dsp_emu_shutdown(dspi->dsp_emulator);
+  dsp_emu_destroy(dspi->dsp_emulator);
   dspi->dsp_emulator = NULL;
 }
 
@@ -210,7 +210,7 @@ static void dspi_catch_up_for_mail(dsp_interface_t* dspi)
 {
   if (dspi->dsp_slice > DSP_MAIL_SLICE && dspi->is_lle)
   {
-    dspi->dsp_emulator->DSP_Update(DSP_MAIL_SLICE);
+    dsp_emu_update(dspi->dsp_emulator, DSP_MAIL_SLICE);
     dspi->dsp_slice -= DSP_MAIL_SLICE;
   }
 }
@@ -219,41 +219,41 @@ static u16 dspi_mail_to_dsp_hi_read(Core::System* system, uintptr_t ctx, u32 add
 {
   dsp_interface_t* const dspi = &system->GetDSP();
   dspi_catch_up_for_mail(dspi);
-  return dspi->dsp_emulator->DSP_ReadMailBoxHigh(true);
+  return dsp_emu_read_mailbox_high(dspi->dsp_emulator, true);
 }
 
 static void dspi_mail_to_dsp_hi_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  system->GetDSP().dsp_emulator->DSP_WriteMailBoxHigh(true, val);
+  dsp_emu_write_mailbox_high(system->GetDSP().dsp_emulator, true, val);
 }
 
 static u16 dspi_mail_to_dsp_lo_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  return system->GetDSP().dsp_emulator->DSP_ReadMailBoxLow(true);
+  return dsp_emu_read_mailbox_low(system->GetDSP().dsp_emulator, true);
 }
 
 static void dspi_mail_to_dsp_lo_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
 {
-  system->GetDSP().dsp_emulator->DSP_WriteMailBoxLow(true, val);
+  dsp_emu_write_mailbox_low(system->GetDSP().dsp_emulator, true, val);
 }
 
 static u16 dspi_mail_from_dsp_hi_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
   dsp_interface_t* const dspi = &system->GetDSP();
   dspi_catch_up_for_mail(dspi);
-  return dspi->dsp_emulator->DSP_ReadMailBoxHigh(false);
+  return dsp_emu_read_mailbox_high(dspi->dsp_emulator, false);
 }
 
 static u16 dspi_mail_from_dsp_lo_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
-  return system->GetDSP().dsp_emulator->DSP_ReadMailBoxLow(false);
+  return dsp_emu_read_mailbox_low(system->GetDSP().dsp_emulator, false);
 }
 
 static u16 dspi_control_read(Core::System* system, uintptr_t ctx, u32 addr)
 {
   const dsp_interface_t* const dspi = &system->GetDSP();
   return (dspi->dsp_control & ~DSP::DSP_CONTROL_MASK) |
-         (dspi->dsp_emulator->DSP_ReadControlRegister() & DSP::DSP_CONTROL_MASK);
+         (dsp_emu_read_control_register(dspi->dsp_emulator) & DSP::DSP_CONTROL_MASK);
 }
 
 static void dspi_control_write(Core::System* system, uintptr_t ctx, u32 addr, u16 val)
@@ -264,7 +264,7 @@ static void dspi_control_write(Core::System* system, uintptr_t ctx, u32 addr, u1
                       DSPI_CR_PAD;
   dsp_interface_t* const dspi = &system->GetDSP();
   const u16 tmp = (val & ~DSP::DSP_CONTROL_MASK) |
-                  (dspi->dsp_emulator->DSP_WriteControlRegister(val) & DSP::DSP_CONTROL_MASK);
+                  (dsp_emu_write_control_register(dspi->dsp_emulator, val) & DSP::DSP_CONTROL_MASK);
 
   // Not really sure if this is correct, but it works...
   // Kind of a hack because DSP_CONTROL_MASK should make this bit
@@ -440,14 +440,14 @@ void dspi_update_dsp_slice(dsp_interface_t* dspi, int cycles)
   if (dspi->is_lle)
   {
     // use up the rest of the slice(if any)
-    dspi->dsp_emulator->DSP_Update(dspi->dsp_slice);
+    dsp_emu_update(dspi->dsp_emulator, dspi->dsp_slice);
     dspi->dsp_slice %= 6;
     // note the new budget
     dspi->dsp_slice += cycles;
   }
   else
   {
-    dspi->dsp_emulator->DSP_Update(cycles);
+    dsp_emu_update(dspi->dsp_emulator, cycles);
   }
 }
 

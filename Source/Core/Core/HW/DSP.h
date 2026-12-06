@@ -6,7 +6,7 @@
 #include "Common/CommonTypes.h"
 
 class PointerWrap;
-class DSPEmulator;
+typedef struct dsp_emulator dsp_emulator_t;
 namespace Core
 {
 class System;
@@ -127,7 +127,7 @@ typedef struct dsp_interface
   u16 aram_refresh;
   int dsp_slice;
 
-  DSPEmulator* dsp_emulator;
+  dsp_emulator_t* dsp_emulator;
   bool is_lle;
 
   ct_event_type_t* event_type_generate_dsp_interrupt;

@@ -18,7 +18,7 @@ namespace DSP::HLE
 {
 class UCodeInterface;
 
-class DSPHLE final : public DSPEmulator
+class DSPHLE final : public dsp_emulator_t
 {
 public:
   explicit DSPHLE(Core::System& system);
@@ -28,7 +28,7 @@ public:
   DSPHLE& operator=(DSPHLE&& other) = delete;
   ~DSPHLE();
 
-  bool Initialize(bool wii, bool dsp_thread);
+  bool Initialize(bool is_wii, bool dsp_thread);
   void Shutdown();
   void DoState(PointerWrap& p);
 

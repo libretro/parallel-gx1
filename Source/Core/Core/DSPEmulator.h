@@ -11,42 +11,28 @@ class System;
 }
 class PointerWrap;
 
-// The DSP is emulated by one of two classes derived from this, DSP::HLE::DSPHLE and
-// DSP::LLE::DSPLLE. Which one is noted when it is made, and each call goes to it through a
-// branch on that, not a table of virtual functions. One is made by CreateDSPEmulator and
-// destroyed by DestroyDSPEmulator, which deletes it as what it is.
-class DSPEmulator
+/* The DSP is emulated by one of two classes made on this, DSP::HLE::DSPHLE and DSP::LLE::DSPLLE.
+ * Which one is noted when it is made, and each call goes to it through a branch on that. One is
+ * made by dsp_emu_create and destroyed by dsp_emu_destroy, which deletes it as what it is. */
+typedef struct dsp_emulator
 {
-public:
-  DSPEmulator(const DSPEmulator&) = delete;
-  DSPEmulator& operator=(const DSPEmulator&) = delete;
+  bool is_lle;
+  bool wii;
+} dsp_emulator_t;
 
-  bool IsLLE() const { return m_is_lle; }
+dsp_emulator_t* dsp_emu_create(Core::System& system, bool hle);
+void dsp_emu_destroy(dsp_emulator_t* emulator);
 
-  bool Initialize(bool wii, bool dsp_thread);
-  void Shutdown();
+bool dsp_emu_initialize(dsp_emulator_t* emulator, bool wii, bool dsp_thread);
+void dsp_emu_shutdown(dsp_emulator_t* emulator);
+void dsp_emu_do_state(dsp_emulator_t* emulator, PointerWrap& p);
 
-  void DoState(PointerWrap& p);
-
-  void DSP_WriteMailBoxHigh(bool cpu_mailbox, u16 value);
-  void DSP_WriteMailBoxLow(bool cpu_mailbox, u16 value);
-  u16 DSP_ReadMailBoxHigh(bool cpu_mailbox);
-  u16 DSP_ReadMailBoxLow(bool cpu_mailbox);
-  u16 DSP_ReadControlRegister();
-  u16 DSP_WriteControlRegister(u16 value);
-  void DSP_Update(int cycles);
-  void DSP_StopSoundStream();
-  u32 DSP_UpdateRate();
-
-protected:
-  explicit DSPEmulator(bool is_lle) : m_is_lle(is_lle) {}
-  ~DSPEmulator() = default;
-
-  bool m_wii = false;
-
-private:
-  const bool m_is_lle;
-};
-
-DSPEmulator* CreateDSPEmulator(Core::System& system, bool hle);
-void DestroyDSPEmulator(DSPEmulator* emulator);
+void dsp_emu_write_mailbox_high(dsp_emulator_t* emulator, bool cpu_mailbox, u16 value);
+void dsp_emu_write_mailbox_low(dsp_emulator_t* emulator, bool cpu_mailbox, u16 value);
+u16 dsp_emu_read_mailbox_high(dsp_emulator_t* emulator, bool cpu_mailbox);
+u16 dsp_emu_read_mailbox_low(dsp_emulator_t* emulator, bool cpu_mailbox);
+u16 dsp_emu_read_control_register(dsp_emulator_t* emulator);
+u16 dsp_emu_write_control_register(dsp_emulator_t* emulator, u16 value);
+void dsp_emu_update(dsp_emulator_t* emulator, int cycles);
+void dsp_emu_stop_sound_stream(dsp_emulator_t* emulator);
+u32 dsp_emu_update_rate(dsp_emulator_t* emulator);
