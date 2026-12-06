@@ -3,15 +3,27 @@
 
 #include "Core/DSP/DSPHost.h"
 
+#include <cinttypes>
+#include <cstring>
+#include <string>
+
+#include "Common/ChunkFile.h"
+#include "Common/CommonPaths.h"
 #include "Common/CommonTypes.h"
+#include "Common/FileUtil.h"
 #include "Common/Hash.h"
 #include "Common/Logging/Log.h"
+#include "Common/RFile.h"
+#include "Common/Swap.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/Core.h"
 #include "Core/DSP/DSPAnalyzer.h"
 #include "Core/DSP/DSPCodeUtil.h"
 #include "Core/DSP/DSPCore.h"
+#include "Core/DSP/DSPCoreAPI.h"
+#include "Core/DSP/DSPTables.h"
 #include "Core/HW/DSP.h"
+#include "Core/HW/DSPLLE/DSPLLE.h"
 #include "Core/HW/Memmap.h"
 #include "Core/System.h"
 
@@ -78,3 +90,112 @@ void CodeLoaded(DSPCore& dsp, const u8* ptr, size_t size)
   dsp_analyzer_analyze(state.GetAnalyzer(), &state);
 }
 }  // namespace DSP::Host
+
+/* The LLE's host (HW/DSPLLE/DSPLLE.h) */
+namespace DSP
+{
+static bool LoadDSPRom(u16* rom, const std::string& filename, u32 size_in_bytes)
+{
+  RFILE* const file = rfile_open(filename.c_str(), "rb");
+  if (!file)
+    return false;
+
+  const u64 size = rfile_size(file);
+  if (size != size_in_bytes)
+  {
+    ERROR_LOG(DSPLLE, "%s has a wrong size (%" PRIu64 ", expected %u)", filename.c_str(), size,
+              size_in_bytes);
+    rfile_close(file);
+    return false;
+  }
+
+  // swapped from the mapping where the file has one, else in place
+  const u8* map = filestream_get_mapped_ptr(file, nullptr);
+  bool ok = true;
+  if (map)
+    std::memcpy(rom, map, size_in_bytes);
+  else
+    ok = rfile_read(file, rom, size_in_bytes);
+  rfile_close(file);
+  if (!ok)
+    return false;
+  for (u32 i = 0; i < size_in_bytes / 2; ++i)
+    rom[i] = Common::swap16(rom[i]);
+
+  return true;
+}
+
+static bool FillDSPInitOptions(DSPInitOptions* opts, u16* irom, u16* coef)
+{
+  std::string irom_file = File::GetUserPath(D_GCUSER_IDX) + DSP_IROM;
+  std::string coef_file = File::GetUserPath(D_GCUSER_IDX) + DSP_COEF;
+
+  if (!File::Exists(irom_file))
+    irom_file = File::GetSysDirectory() + GC_SYS_DIR DIR_SEP DSP_IROM;
+  if (!File::Exists(coef_file))
+    coef_file = File::GetSysDirectory() + GC_SYS_DIR DIR_SEP DSP_COEF;
+
+  if (!LoadDSPRom(irom, irom_file, DSP_IROM_BYTE_SIZE))
+    return false;
+  if (!LoadDSPRom(coef, coef_file, DSP_COEF_BYTE_SIZE))
+    return false;
+  opts->irom_contents = irom;
+  opts->coef_contents = coef;
+
+  opts->core_type = DSPInitOptions::CoreType::Interpreter;
+#ifdef _M_X86_64
+  if (Config::Get(Config::MAIN_DSP_JIT))
+    opts->core_type = DSPInitOptions::CoreType::JIT64;
+#endif
+
+  if (Config::Get(Config::MAIN_DSP_CAPTURE_LOG))
+    opts->capture_path = File::GetUserPath(D_DUMPDSP_IDX) + "dsp.pcap";
+
+  return true;
+}
+
+}  // namespace DSP
+
+bool dsp_lle_host_initialize_core(dsp_core_t* core)
+{
+  bool initialized;
+  DSP::DSPInitOptions opts;
+  /* The ROM images only live until the DSP core has copied them into its own memory. */
+  u16* const rom_images =
+      static_cast<u16*>(malloc(size_t(DSP::DSP_IROM_BYTE_SIZE) + size_t(DSP::DSP_COEF_BYTE_SIZE)));
+  if (!rom_images)
+    return false;
+
+  initialized = DSP::FillDSPInitOptions(&opts, rom_images, rom_images + DSP::DSP_IROM_SIZE) &&
+                reinterpret_cast<DSP::DSPCore*>(core)->Initialize(opts);
+  free(rom_images);
+  return initialized;
+}
+
+void dsp_lle_host_init_instruction_table(void)
+{
+  DSP::InitInstructionTable();
+}
+
+void dsp_lle_host_disable_dsp_thread(void)
+{
+  Config::SetBaseOrCurrent(Config::MAIN_DSP_THREAD, false);
+}
+
+void dsp_lle_do_state(dsp_lle_t* lle, PointerWrap& p)
+{
+  bool is_hle = false;
+  s32 cycle_count;
+  p.Do(is_hle);
+  if (is_hle && p.IsReadMode())
+  {
+    Core::DisplayMessage("State is incompatible with current DSP engine. Aborting load state.");
+    p.SetVerifyMode();
+    return;
+  }
+  reinterpret_cast<DSP::DSPCore*>(dsp_lle_core(lle))->DoState(p);
+  cycle_count = dsp_lle_cycle_count(lle);
+  p.Do(cycle_count);
+  if (p.IsReadMode())
+    dsp_lle_set_cycle_count(lle, cycle_count);
+}

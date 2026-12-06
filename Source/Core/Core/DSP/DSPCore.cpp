@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "Core/DSP/DSPCore.h"
+#include "Core/DSP/DSPCoreAPI.h"
 
 #include "Core/DSP/DSPCaptureLogger.h"
 
@@ -557,3 +558,99 @@ void DSPCore::DoState(PointerWrap& p)
 #endif
 }
 }  // namespace DSP
+
+/* The core for C: a dsp_core_t is a DSP::DSPCore */
+static DSP::DSPCore* dsp_core_cpp(dsp_core_t* core)
+{
+  return reinterpret_cast<DSP::DSPCore*>(core);
+}
+
+static DSP::Mailbox dsp_core_mailbox(bool cpu_mailbox)
+{
+  return cpu_mailbox ? DSP::Mailbox::CPU : DSP::Mailbox::DSP;
+}
+
+dsp_core_t* dsp_core_new(void)
+{
+  return reinterpret_cast<dsp_core_t*>(new (std::nothrow) DSP::DSPCore());
+}
+
+void dsp_core_delete(dsp_core_t* core)
+{
+  delete dsp_core_cpp(core);
+}
+
+void dsp_core_shutdown(dsp_core_t* core)
+{
+  dsp_core_cpp(core)->Shutdown();
+}
+
+void dsp_core_reset(dsp_core_t* core)
+{
+  dsp_core_cpp(core)->Reset();
+}
+
+bool dsp_core_is_jit_created(const dsp_core_t* core)
+{
+  return reinterpret_cast<const DSP::DSPCore*>(core)->IsJITCreated();
+}
+
+int dsp_core_run_cycles(dsp_core_t* core, int cycles)
+{
+  return dsp_core_cpp(core)->RunCycles(cycles);
+}
+
+int dsp_core_run_cycles_thread(dsp_core_t* core, int cycles)
+{
+  return DSP::dspint_run_cycles_thread(dsp_core_cpp(core)->GetInterpreter(), cycles);
+}
+
+void dsp_core_set_external_interrupt(dsp_core_t* core, bool val)
+{
+  dsp_core_cpp(core)->SetExternalInterrupt(val);
+}
+
+void dsp_core_check_external_interrupt(dsp_core_t* core)
+{
+  dsp_core_cpp(core)->CheckExternalInterrupt();
+}
+
+bool dsp_core_check_exceptions(dsp_core_t* core)
+{
+  return dsp_core_cpp(core)->CheckExceptions();
+}
+
+u32 dsp_core_peek_mailbox(const dsp_core_t* core, bool cpu_mailbox)
+{
+  return reinterpret_cast<const DSP::DSPCore*>(core)->PeekMailbox(dsp_core_mailbox(cpu_mailbox));
+}
+
+u16 dsp_core_read_mailbox_high(dsp_core_t* core, bool cpu_mailbox)
+{
+  return dsp_core_cpp(core)->ReadMailboxHigh(dsp_core_mailbox(cpu_mailbox));
+}
+
+u16 dsp_core_read_mailbox_low(dsp_core_t* core, bool cpu_mailbox)
+{
+  return dsp_core_cpp(core)->ReadMailboxLow(dsp_core_mailbox(cpu_mailbox));
+}
+
+void dsp_core_write_mailbox_high(dsp_core_t* core, bool cpu_mailbox, u16 value)
+{
+  dsp_core_cpp(core)->WriteMailboxHigh(dsp_core_mailbox(cpu_mailbox), value);
+}
+
+void dsp_core_write_mailbox_low(dsp_core_t* core, bool cpu_mailbox, u16 value)
+{
+  dsp_core_cpp(core)->WriteMailboxLow(dsp_core_mailbox(cpu_mailbox), value);
+}
+
+u16 dsp_core_read_control_register(dsp_core_t* core)
+{
+  return DSP::dspint_read_control_register(dsp_core_cpp(core)->GetInterpreter());
+}
+
+void dsp_core_write_control_register(dsp_core_t* core, u16 value)
+{
+  DSP::dspint_write_control_register(dsp_core_cpp(core)->GetInterpreter(), value);
+}

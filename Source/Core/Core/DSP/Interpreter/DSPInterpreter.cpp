@@ -170,7 +170,7 @@ void dspint_write_control_register(dsp_interpreter_t* in, u16 val)
              (unsigned)state->control_reg, (unsigned)val, (unsigned)state->pc);
   }
 
-  // The CR_EXTERNAL_INT bit is handled by DSPLLE::DSP_WriteControlRegister
+  // The CR_EXTERNAL_INT bit is handled by dsp_lle_write_control_register
 
   // reset
   if ((val & CR_RESET) != 0)
