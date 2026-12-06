@@ -1,23 +1,21 @@
-// Copyright 2018 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2018 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_RANDOM_H
+#define COMMON_RANDOM_H
 
-#include <cstddef>
-#include <type_traits>
+#include <stddef.h>
 
-namespace Common::Random
-{
-/// Fill `buffer` with random bytes using a cryptographically secure pseudo-random number generator.
-void Generate(void* buffer, std::size_t size);
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-/// Generates a random value of arithmetic type `T`
-template <typename T>
-T GenerateValue()
-{
-  static_assert(std::is_arithmetic<T>(), "T must be an arithmetic type in GenerateValue.");
-  T value;
-  Generate(&value, sizeof(value));
-  return value;
+/* Fills buffer with random bytes using a cryptographically secure pseudo-random number
+ * generator. */
+void common_random_generate(void *buffer, size_t size);
+
+#ifdef __cplusplus
 }
-}  // namespace Common::Random
+#endif
+
+#endif

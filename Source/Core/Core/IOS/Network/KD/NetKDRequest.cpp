@@ -451,7 +451,7 @@ NWC24::ErrorCode NetKDRequestDevice::KDCheckMail(u32* mail_flag, u32* interval)
   StoreSchedulerWord(4, Common::swap32(static_cast<u32>(CurrentFunction::Check)));
 
   u64 random_number{};
-  Common::Random::Generate(&random_number, sizeof(u64));
+  common_random_generate(&random_number, sizeof(u64));
   char mlchkid[NWC24::NWC24Config::MLCHKID_SIZE];
   char check_url[NWC24::NWC24Config::URL_SIZE];
   char form_data[128];

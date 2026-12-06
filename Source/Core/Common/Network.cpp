@@ -264,7 +264,7 @@ MACAddress GenerateMacAddress(const MACConsumer type)
   }
 
   // Generate the 24-bit NIC-specific portion of the MAC address.
-  Random::Generate(&mac.bytes[3], 3);
+  common_random_generate(&mac.bytes[3], 3);
   return mac;
 }
 
