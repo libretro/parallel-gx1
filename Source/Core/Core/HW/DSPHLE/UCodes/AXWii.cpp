@@ -18,7 +18,7 @@
 
 namespace DSP::HLE
 {
-AXWiiUCode::AXWiiUCode(DSPHLE* dsphle, u32 crc)
+AXWiiUCode::AXWiiUCode(dsp_hle_t* dsphle, u32 crc)
     : AXUCode(dsphle, crc, false), m_last_main_volume(0x8000)
 {
   INFO_LOG(DSPHLE, "Instantiating AXWiiUCode: crc=%08x", crc);
@@ -29,7 +29,7 @@ AXWiiUCode::AXWiiUCode(DSPHLE* dsphle, u32 crc)
   m_old_axwii = crc == 0xfa450138 || crc == 0x7699af32;
   m_new_filter = crc == 0x347112ba || crc == 0x4cc52064;
 
-  dsp_accel_init(&m_accelerator, &dsphle->GetSystem().GetDSP(), DSP_ACCEL_AXWII, NULL);
+  dsp_accel_init(&m_accelerator, &dsp_hle_get_system(dsphle).GetDSP(), DSP_ACCEL_AXWII, NULL);
 }
 
 void AXWiiUCode::Initialize()
@@ -271,7 +271,7 @@ void AXWiiUCode::SetupProcessing(u32 init_addr)
 
 void AXWiiUCode::AddToLR(u32 val_addr, bool neg)
 {
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   int* ptr =
       reinterpret_cast<int*>(mem_get_pointer_for_range(&memory, val_addr, 32 * 3 * sizeof(int)));
   // a buffer that is not in emulated memory is not mixed
@@ -290,7 +290,7 @@ void AXWiiUCode::AddToLR(u32 val_addr, bool neg)
 
 void AXWiiUCode::AddSubToLR(u32 val_addr)
 {
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   int* ptr = reinterpret_cast<int*>(
       mem_get_pointer_for_range(&memory, val_addr, 2 * 32 * 3 * sizeof(int)));
   // a buffer that is not in emulated memory is not mixed
@@ -465,7 +465,7 @@ void AXWiiUCode::ProcessPBList(u32 pb_addr)
 
   AXPBWii pb;
 
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   while (pb_addr)
   {
     AXBuffers buffers = {{m_samples_main_left, m_samples_main_right, m_samples_main_surround,
@@ -544,7 +544,7 @@ void AXWiiUCode::MixAUXSamples(int aux_id, u32 write_addr, u32 read_addr, u16 vo
   }
 
   // Send the content of AUX buffers to the CPU
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   if (write_addr)
   {
     for (const auto& buffer : buffers)
@@ -578,7 +578,7 @@ void AXWiiUCode::UploadAUXMixLRSC(int aux_id, u32* addresses, u16 volume)
   int* aux_surround = aux_id ? m_samples_auxB_surround : m_samples_auxA_surround;
   int* auxc_buffer = aux_id ? m_samples_auxC_surround : m_samples_auxC_right;
 
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   mem_copy_to_emu_swapped32(&memory, addresses[0], aux_left, 96 * sizeof(int));
   mem_copy_to_emu_swapped32(&memory, addresses[0] + 96 * sizeof(int), aux_right, 96 * sizeof(int));
   mem_copy_to_emu_swapped32(&memory, addresses[0] + 2 * 96 * sizeof(int), aux_surround,
@@ -611,7 +611,7 @@ void AXWiiUCode::OutputSamples(u32 lr_addr, u32 surround_addr, u16 volume, bool 
   GenerateVolumeRamp(volume_ramp, m_last_main_volume, volume, 96);
   m_last_main_volume = volume;
 
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   mem_copy_to_emu_swapped32(&memory, surround_addr, m_samples_main_surround, 3 * 32 * sizeof(int));
 
   if (upload_auxc)
@@ -650,7 +650,7 @@ void AXWiiUCode::OutputWMSamples(u32* addresses)
 {
   int* buffers[] = {m_samples_wm0, m_samples_wm1, m_samples_wm2, m_samples_wm3};
 
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   for (u32 i = 0; i < 4; ++i)
   {
     int* in = buffers[i];

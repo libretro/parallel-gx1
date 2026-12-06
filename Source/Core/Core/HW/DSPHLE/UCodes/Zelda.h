@@ -13,7 +13,6 @@ class System;
 
 namespace DSP::HLE
 {
-class DSPHLE;
 
 class ZeldaAudioRenderer
 {
@@ -223,7 +222,7 @@ private:
 class ZeldaUCode final : public UCodeInterface
 {
 public:
-  ZeldaUCode(DSPHLE* dsphle, u32 crc);
+  ZeldaUCode(dsp_hle_t* dsphle, u32 crc);
 
   void Initialize() override;
   void HandleMail(u32 mail) override;

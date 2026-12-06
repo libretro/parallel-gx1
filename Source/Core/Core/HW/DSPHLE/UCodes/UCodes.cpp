@@ -15,9 +15,12 @@
 #include "Common/CommonTypes.h"
 #include "Common/Hash.h"
 #include "Common/Logging/Log.h"
+#include "Common/MsgHandler.h"
 #include "Common/Swap.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/ConfigManager.h"
+#include "Core/Core.h"
+#include "Core/CoreTiming.h"
 #include "Core/DSP/DSPCodeUtil.h"
 #include "Core/HW/DSPHLE/DSPHLE.h"
 #include "Core/HW/DSPHLE/UCodes/AESnd.h"
@@ -30,12 +33,13 @@
 #include "Core/HW/DSPHLE/UCodes/ROM.h"
 #include "Core/HW/DSPHLE/UCodes/Zelda.h"
 #include "Core/HW/Memmap.h"
+#include "Core/HW/SystemTimers.h"
 #include "Core/System.h"
 
 namespace DSP::HLE
 {
-UCodeInterface::UCodeInterface(DSPHLE* dsphle, u32 crc)
-    : m_mail_handler(dsphle->AccessMailHandler()), m_dsphle(dsphle), m_crc(crc)
+UCodeInterface::UCodeInterface(dsp_hle_t* dsphle, u32 crc)
+    : m_mail_handler(dsp_hle_mail_handler(dsphle)), m_dsphle(dsphle), m_crc(crc)
 {
 }
 
@@ -94,7 +98,7 @@ void UCodeInterface::PrepareBootUCode(u32 mail)
     m_needs_resume_mail = true;
     m_upload_setup_in_progress = false;
 
-    auto& memory = m_dsphle->GetSystem().GetMemory();
+    auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
     const u8* pointer =
         mem_get_pointer_for_range(&memory, m_next_ucode.iram_mram_addr, m_next_ucode.iram_size);
     // code that is not in emulated memory is not booted: the current microcode stays
@@ -128,7 +132,7 @@ void UCodeInterface::PrepareBootUCode(u32 mail)
       WARN_LOG(DSPHLE, "Trying to boot new ucode with DRAM upload - not implemented");
     }
 
-    m_dsphle->SwapUCode(ector_crc);
+    dsp_hle_swap_ucode(m_dsphle, ector_crc);
   }
 }
 
@@ -163,7 +167,7 @@ size_t UCodeStorageSize()
   return size;
 }
 
-UCodeInterface* UCodeFactory(void* storage, u32 crc, DSPHLE* dsphle, bool wii)
+UCodeInterface* UCodeFactory(void* storage, u32 crc, dsp_hle_t* dsphle, bool wii)
 {
   switch (crc)
   {
@@ -272,3 +276,118 @@ UCodeInterface* UCodeFactory(void* storage, u32 crc, DSPHLE* dsphle, bool wii)
   return nullptr;
 }
 }  // namespace DSP::HLE
+
+/* The ucodes for C (DSPHLE.h): a dsp_ucode_t is a DSP::HLE::UCodeInterface */
+static DSP::HLE::UCodeInterface* dsp_ucode_cpp(dsp_ucode_t* ucode)
+{
+  return reinterpret_cast<DSP::HLE::UCodeInterface*>(ucode);
+}
+
+size_t dsp_ucode_storage_size(void)
+{
+  return DSP::HLE::UCodeStorageSize();
+}
+
+dsp_ucode_t* dsp_ucode_build(void* storage, uint32_t crc, dsp_hle_t* hle, bool wii)
+{
+  return reinterpret_cast<dsp_ucode_t*>(DSP::HLE::UCodeFactory(storage, crc, hle, wii));
+}
+
+void dsp_ucode_destroy(dsp_ucode_t* ucode)
+{
+  dsp_ucode_cpp(ucode)->~UCodeInterface();
+}
+
+void dsp_ucode_initialize(dsp_ucode_t* ucode)
+{
+  dsp_ucode_cpp(ucode)->Initialize();
+}
+
+void dsp_ucode_handle_mail(dsp_ucode_t* ucode, uint32_t mail)
+{
+  dsp_ucode_cpp(ucode)->HandleMail(mail);
+}
+
+void dsp_ucode_update(dsp_ucode_t* ucode)
+{
+  dsp_ucode_cpp(ucode)->Update();
+}
+
+uint32_t dsp_ucode_crc(const dsp_ucode_t* ucode)
+{
+  return DSP::HLE::UCodeInterface::GetCRC(
+      reinterpret_cast<DSP::HLE::UCodeInterface*>(const_cast<dsp_ucode_t*>(ucode)));
+}
+
+void dsp_ucode_do_state(dsp_ucode_t* ucode, PointerWrap& p)
+{
+  dsp_ucode_cpp(ucode)->DoState(p);
+}
+
+/* The HLE's host (DSPHLE.h) */
+uint32_t dsp_hle_host_ticks_per_second(void* system)
+{
+  return st_ticks_per_second(&static_cast<Core::System*>(system)->GetSystemTimers());
+}
+
+uint64_t dsp_hle_host_fake_time_base(void* system)
+{
+  return st_fake_time_base(&static_cast<Core::System*>(system)->GetSystemTimers());
+}
+
+void dsp_hle_host_force_exception_check(void* system, int cycles)
+{
+  ct_force_exception_check(&static_cast<Core::System*>(system)->GetCoreTiming(), cycles);
+}
+
+void dsp_hle_host_alert_dsp_mailbox_write(uint16_t value)
+{
+  PanicAlert("CPU can't write %08x to DSP mailbox", (unsigned)value);
+}
+
+void dsp_hle_do_state(dsp_hle_t* hle, PointerWrap& p)
+{
+  bool is_hle = true;
+  u32 ucode_crc, ucode_crc_before_load, last_ucode_crc, last_ucode_crc_before_load;
+  bool same_ucode, same_last_ucode;
+  p.Do(is_hle);
+  if (!is_hle && p.IsReadMode())
+  {
+    Core::DisplayMessage("State is incompatible with current DSP engine. Aborting load state.");
+    p.SetVerifyMode();
+    return;
+  }
+
+  p.Do(hle->dsp_control);
+  p.Do(hle->control_reg_init_code_clear_time);
+  p.Do(hle->dsp_state);
+
+  ucode_crc = dsp_ucode_crc(hle->ucode);
+  ucode_crc_before_load = ucode_crc;
+  last_ucode_crc = dsp_ucode_crc(hle->last_ucode);
+  last_ucode_crc_before_load = last_ucode_crc;
+
+  p.Do(ucode_crc);
+  p.Do(last_ucode_crc);
+
+  /* if a different type of ucode was being used when the savestate was created, we have to
+   * reconstruct the old type of ucode so that we have a valid thing to call DoState on. */
+  same_ucode = ucode_crc == ucode_crc_before_load;
+  same_last_ucode = last_ucode_crc == last_ucode_crc_before_load;
+  /* a ucode replaced is destroyed first, its slot then free for the one built */
+  if (!same_ucode)
+    dsp_hle_destroy_ucode(&hle->ucode);
+  if (!same_last_ucode)
+    dsp_hle_destroy_ucode(&hle->last_ucode);
+  if (!same_ucode)
+    hle->ucode = dsp_hle_build_ucode(hle, ucode_crc);
+  if (!same_last_ucode)
+    hle->last_ucode = dsp_hle_build_ucode(hle, last_ucode_crc);
+
+  if (hle->ucode)
+    dsp_ucode_do_state(hle->ucode, p);
+  if (hle->last_ucode)
+    dsp_ucode_do_state(hle->last_ucode, p);
+
+  dsp_mail_do_state(&hle->mail_handler, p);
+}

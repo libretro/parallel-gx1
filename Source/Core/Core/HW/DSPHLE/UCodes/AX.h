@@ -25,7 +25,6 @@
 namespace DSP::HLE
 {
 struct AXPB;
-class DSPHLE;
 
 // We can't directly use the mixer_control field from the PB because it does
 // not mean the same in all AX versions. The AX UCode converts the
@@ -68,7 +67,7 @@ enum AXMixControl
 class AXUCode /* not final: subclassed by AXWiiUCode */ : public UCodeInterface
 {
 public:
-  AXUCode(DSPHLE* dsphle, u32 crc);
+  AXUCode(dsp_hle_t* dsphle, u32 crc);
   ~AXUCode() override;
 
   void Initialize() override;
@@ -107,7 +106,7 @@ protected:
   dsp_accelerator_t m_accelerator{};
 
   // Constructs without any GC-specific state, so it can be used by the deriving AXWii.
-  AXUCode(DSPHLE* dsphle, u32 crc, bool dummy);
+  AXUCode(dsp_hle_t* dsphle, u32 crc, bool dummy);
 
   void InitializeShared();
 
@@ -133,7 +132,7 @@ protected:
   template <int Millis, size_t BufCount>
   void InitMixingBuffers(u32 init_addr, const BufferDesc (&buffers)[BufCount])
   {
-    auto& system = m_dsphle->GetSystem();
+    auto& system = dsp_hle_get_system(m_dsphle);
     auto& memory = system.GetMemory();
     u16 init_array[3 * BufCount];
     mem_copy_from_emu_swapped16(&memory, init_array, init_addr, sizeof(init_array));

@@ -9,12 +9,11 @@
 namespace DSP::HLE
 {
 struct AXPBWii;
-class DSPHLE;
 
 class AXWiiUCode final : public AXUCode
 {
 public:
-  AXWiiUCode(DSPHLE* dsphle, u32 crc);
+  AXWiiUCode(dsp_hle_t* dsphle, u32 crc);
 
   void Initialize() override;
   void DoState(PointerWrap& p) override;

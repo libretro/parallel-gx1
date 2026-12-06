@@ -8,12 +8,11 @@
 
 namespace DSP::HLE
 {
-class DSPHLE;
 
 class ASndUCode final : public UCodeInterface
 {
 public:
-  ASndUCode(DSPHLE* dsphle, u32 crc);
+  ASndUCode(dsp_hle_t* dsphle, u32 crc);
 
   void Initialize() override;
   void HandleMail(u32 mail) override;

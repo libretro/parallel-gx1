@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "Common/CommonTypes.h"
+#include "Core/HW/DSPHLE/DSPHLE.h"
 
 typedef struct memory_manager memory_manager_t;
 class PointerWrap;
@@ -13,11 +14,6 @@ typedef struct dsp_mail_handler dsp_mail_handler_t;
 
 namespace DSP::HLE
 {
-class DSPHLE;
-
-#define UCODE_ROM 0x00000000
-#define UCODE_INIT_AUDIO_SYSTEM 0x00000001
-#define UCODE_NULL 0xFFFFFFFF
 
 // a mixed sample saturated to the s16 range
 static inline s32 SaturateS16(s64 sample)
@@ -28,7 +24,7 @@ static inline s32 SaturateS16(s64 sample)
 class UCodeInterface
 {
 public:
-  UCodeInterface(DSPHLE* dsphle, u32 crc);
+  UCodeInterface(dsp_hle_t* dsphle, u32 crc);
   virtual ~UCodeInterface();
 
   virtual void Initialize() = 0;
@@ -100,7 +96,7 @@ protected:
   bool m_upload_setup_in_progress = false;
 
   // Need a pointer back to DSPHLE to switch ucodes.
-  DSPHLE* m_dsphle;
+  dsp_hle_t* m_dsphle;
 
   // used for reconstruction when loading saves,
   // and for variations within certain ucodes.
@@ -130,5 +126,5 @@ private:
 size_t UCodeStorageSize();
 // Builds the ucode for crc in storage of UCodeStorageSize() bytes, aligned as operator new
 // aligns; nullptr for UCODE_NULL. The caller destroys it, storage it keeps.
-UCodeInterface* UCodeFactory(void* storage, u32 crc, DSPHLE* dsphle, bool wii);
+UCodeInterface* UCodeFactory(void* storage, u32 crc, dsp_hle_t* dsphle, bool wii);
 }  // namespace DSP::HLE

@@ -8,12 +8,11 @@
 
 namespace DSP::HLE
 {
-class DSPHLE;
 
 class ROMUCode final : public UCodeInterface
 {
 public:
-  ROMUCode(DSPHLE* dsphle, u32 crc);
+  ROMUCode(dsp_hle_t* dsphle, u32 crc);
 
   void Initialize() override;
   void HandleMail(u32 mail) override;

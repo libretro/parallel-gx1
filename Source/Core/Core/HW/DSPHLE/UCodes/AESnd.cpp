@@ -81,9 +81,9 @@ bool AESndUCode::UseNewFlagMasks() const
          m_crc == HASH_2022_PAD || m_crc == HASH_2023;
 }
 
-AESndUCode::AESndUCode(DSPHLE* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
+AESndUCode::AESndUCode(dsp_hle_t* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
 {
-  dsp_accel_init(&m_accelerator, &dsphle->GetSystem().GetDSP(), DSP_ACCEL_AESND, NULL);
+  dsp_accel_init(&m_accelerator, &dsp_hle_get_system(dsphle).GetDSP(), DSP_ACCEL_AESND, NULL);
 }
 
 void AESndUCode::Initialize()
@@ -96,7 +96,7 @@ void AESndUCode::Update()
   // This is dubious in general, since we set the interrupt parameter on m_mail_handler.PushMail
   if (dsp_mail_has_pending(m_mail_handler))
   {
-    dspi_generate_interrupt_from_emu(&m_dsphle->GetSystem().GetDSP(), INT_DSP, 0);
+    dspi_generate_interrupt_from_emu(&dsp_hle_get_system(m_dsphle).GetDSP(), INT_DSP, 0);
   }
 }
 
@@ -122,7 +122,7 @@ void AESndUCode::HandleMail(u32 mail)
       m_upload_setup_in_progress = true;
       break;
     case MAIL_RESET:
-      m_dsphle->SetUCode(UCODE_ROM);
+      dsp_hle_set_ucode(m_dsphle, UCODE_ROM);
       break;
     default:
       WARN_LOG(DSPHLE, "AESndUCode - unknown 0xcdd1 command: %08x", mail);
@@ -158,7 +158,7 @@ void AESndUCode::HandleMail(u32 mail)
     {
       DEBUG_LOG(DSPHLE, "AESndUCode - MAIL_SEND_SAMPLES");
       // send_samples
-      auto& memory = m_dsphle->GetSystem().GetMemory();
+      auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
       mem_copy_to_emu_swapped16(&memory, m_parameter_block.out_buf, m_output_buffer,
                                 sizeof(m_output_buffer));
       dsp_mail_push(m_mail_handler, DSP_SYNC, true, 0);
@@ -199,7 +199,7 @@ void AESndUCode::HandleMail(u32 mail)
 
 void AESndUCode::DMAInParameterBlock()
 {
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   m_parameter_block.out_buf = mem_read_u32(&memory, m_parameter_block_addr + 0);
   m_parameter_block.buf_start = mem_read_u32(&memory, m_parameter_block_addr + 4);
   m_parameter_block.buf_end = mem_read_u32(&memory, m_parameter_block_addr + 8);
@@ -219,7 +219,7 @@ void AESndUCode::DMAInParameterBlock()
 
 void AESndUCode::DMAOutParameterBlock()
 {
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   mem_write_u32(&memory, m_parameter_block.out_buf, m_parameter_block_addr + 0);
   mem_write_u32(&memory, m_parameter_block.buf_start, m_parameter_block_addr + 4);
   mem_write_u32(&memory, m_parameter_block.buf_end, m_parameter_block_addr + 8);

@@ -136,8 +136,8 @@ static const UCodeFlags UCODE_FLAGS[] = {
     {0xEAEB38CC, NO_ARAM | MAKE_DOLBY_LOUDER | COMBINED_CMD_0D},
 };
 
-ZeldaUCode::ZeldaUCode(DSPHLE* dsphle, u32 crc)
-    : UCodeInterface(dsphle, crc), m_renderer(dsphle->GetSystem())
+ZeldaUCode::ZeldaUCode(dsp_hle_t* dsphle, u32 crc)
+    : UCodeInterface(dsphle, crc), m_renderer(dsp_hle_get_system(dsphle))
 {
   size_t i;
   m_flags = 0;
@@ -243,7 +243,7 @@ void ZeldaUCode::HandleMailDefault(u32 mail)
       case MAIL_RESET:
         NOTICE_LOG(DSPHLE, "UCode being rebooted to ROM.");
         SetMailState(MailState::HALTED);
-        m_dsphle->SetUCode(UCODE_ROM);
+        dsp_hle_set_ucode(m_dsphle, UCODE_ROM);
         break;
 
       case MAIL_CONTINUE:
@@ -395,7 +395,7 @@ void ZeldaUCode::HandleMailLight(u32 mail)
     for (size_t i = 0; i < sizeof(m_sync_voice_skip_flags) / sizeof(u16); ++i)
       m_sync_voice_skip_flags[i] = 0xFFFF;
     RenderAudio();
-    dspi_generate_interrupt_from_emu(&m_dsphle->GetSystem().GetDSP(), INT_DSP, 0);
+    dspi_generate_interrupt_from_emu(&dsp_hle_get_system(m_dsphle).GetDSP(), INT_DSP, 0);
     break;
 
   case MailState::HALTED:
@@ -496,7 +496,7 @@ void ZeldaUCode::RunPendingCommands()
 
       m_renderer.SetVPBBaseAddress(Read32());
 
-      auto& memory = m_dsphle->GetSystem().GetMemory();
+      auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
       u32 address = Read32();
 
       // a table that is not in emulated memory reads as zeros
@@ -564,7 +564,7 @@ void ZeldaUCode::RunPendingCommands()
     case 0x0C:
       if (m_flags & SUPPORTS_GBA_CRYPTO)
       {
-        ProcessGBACrypto(m_dsphle->GetSystem().GetMemory(), Read32());
+        ProcessGBACrypto(dsp_hle_get_system(m_dsphle).GetMemory(), Read32());
       }
       else if (m_flags & WEIRD_CMD_0C)
       {

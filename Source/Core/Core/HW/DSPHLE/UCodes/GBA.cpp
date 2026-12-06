@@ -72,7 +72,7 @@ void ProcessGBACrypto(memory_manager_t& memory, u32 address)
             address, challenge, length, dest_addr, logo_palette, logo_speed_32, key, t3);
 }
 
-GBAUCode::GBAUCode(DSPHLE* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
+GBAUCode::GBAUCode(dsp_hle_t* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
 {
 }
 
@@ -86,7 +86,7 @@ void GBAUCode::Update()
   // check if we have something to send
   if (dsp_mail_has_pending(m_mail_handler))
   {
-    dspi_generate_interrupt_from_emu(&m_dsphle->GetSystem().GetDSP(), INT_DSP, 0);
+    dspi_generate_interrupt_from_emu(&dsp_hle_get_system(m_dsphle).GetDSP(), INT_DSP, 0);
   }
 }
 
@@ -120,7 +120,7 @@ void GBAUCode::HandleMail(u32 mail)
   {
     const u32 address = mail & 0x0fff'ffff;
 
-    ProcessGBACrypto(m_dsphle->GetSystem().GetMemory(), address);
+    ProcessGBACrypto(dsp_hle_get_system(m_dsphle).GetMemory(), address);
 
     dsp_mail_push(m_mail_handler, DSP_DONE, false, 0);
     m_mail_state = MailState::WaitingForNextTask;
@@ -136,7 +136,7 @@ void GBAUCode::HandleMail(u32 mail)
       m_upload_setup_in_progress = true;
       break;
     case MAIL_RESET:
-      m_dsphle->SetUCode(UCODE_ROM);
+      dsp_hle_set_ucode(m_dsphle, UCODE_ROM);
       break;
     default:
       WARN_LOG(DSPHLE, "GBAUCode - unknown 0xcdd1 command: %08x", mail);

@@ -10,7 +10,6 @@ typedef struct memory_manager memory_manager_t;
 
 namespace DSP::HLE
 {
-class DSPHLE;
 
 // Computes two 32 bit integers to be returned to the game, based on the
 // provided crypto parameters at the provided MRAM address. The integers are
@@ -20,7 +19,7 @@ void ProcessGBACrypto(memory_manager_t& memory, u32 address);
 class GBAUCode final : public UCodeInterface
 {
 public:
-  GBAUCode(DSPHLE* dsphle, u32 crc);
+  GBAUCode(dsp_hle_t* dsphle, u32 crc);
 
   void Initialize() override;
   void HandleMail(u32 mail) override;

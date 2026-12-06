@@ -13,7 +13,7 @@
 
 namespace DSP::HLE
 {
-CARDUCode::CARDUCode(DSPHLE* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
+CARDUCode::CARDUCode(dsp_hle_t* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
 {
   INFO_LOG(DSPHLE, "CARDUCode - initialized");
 }
@@ -28,7 +28,7 @@ void CARDUCode::Update()
   // check if we have something to send
   if (dsp_mail_has_pending(m_mail_handler))
   {
-    dspi_generate_interrupt_from_emu(&m_dsphle->GetSystem().GetDSP(), INT_DSP, 0);
+    dspi_generate_interrupt_from_emu(&dsp_hle_get_system(m_dsphle).GetDSP(), INT_DSP, 0);
   }
 }
 
@@ -44,7 +44,7 @@ void CARDUCode::HandleMail(u32 mail)
   }
 
   dsp_mail_push(m_mail_handler, DSP_DONE, false, 0);
-  m_dsphle->SetUCode(UCODE_ROM);
+  dsp_hle_set_ucode(m_dsphle, UCODE_ROM);
 }
 
 void CARDUCode::DoState(PointerWrap& p)

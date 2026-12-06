@@ -8,10 +8,10 @@
 
 #include <boolean.h>
 
-/* The DSP is emulated by one of two made on this, DSP::HLE::DSPHLE and the LLE's dsp_lle_t
- * (HW/DSPLLE/DSPLLE.h), which hold it first. Which one is noted when it is made, and each call
- * goes to it through a branch on that. One is made by dsp_emu_create and destroyed by
- * dsp_emu_destroy, which deletes it as what it is. */
+/* The DSP is emulated by one of two made on this, the HLE's dsp_hle_t (HW/DSPHLE/DSPHLE.h) and
+ * the LLE's dsp_lle_t (HW/DSPLLE/DSPLLE.h), which hold it first. Which one is noted when it is
+ * made, and each call goes to it through a branch on that. One is made by dsp_emu_create and
+ * destroyed by dsp_emu_destroy, which deletes it as what it is. */
 typedef struct dsp_emulator
 {
    bool is_lle;

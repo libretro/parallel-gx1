@@ -87,6 +87,14 @@ enum common_log_level
    COMMON_LOG_LDEBUG   = 5  /* Detailed debugging - might make things slow */
 };
 
+/* The most detailed level a message can have and go anywhere, as Log.h's MAX_EFFECTIVE_LOGLEVEL:
+ * a message past it is to be compiled out, its level compared with this first. */
+#if defined(_DEBUG) || defined(DEBUGFAST)
+#define COMMON_LOG_MAX_EFFECTIVE_LEVEL COMMON_LOG_LDEBUG
+#else
+#define COMMON_LOG_MAX_EFFECTIVE_LEVEL COMMON_LOG_LINFO
+#endif
+
 /* A message in printf's terms, of a type at a level, from file and line (__FILE__, __LINE__);
  * formatted only when it goes somewhere, as GenericLog does. */
 void common_log(int level, int type, const char *file, int line, const char *format, ...)

@@ -69,7 +69,7 @@ bool ASndUCode::UseNewFlagMasks() const
          m_crc == HASH_2024_PAD;
 }
 
-ASndUCode::ASndUCode(DSPHLE* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
+ASndUCode::ASndUCode(dsp_hle_t* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
 {
 }
 
@@ -83,7 +83,7 @@ void ASndUCode::Update()
   // This is dubious in general, since we set the interrupt parameter on m_mail_handler.PushMail
   if (dsp_mail_has_pending(m_mail_handler))
   {
-    dspi_generate_interrupt_from_emu(&m_dsphle->GetSystem().GetDSP(), INT_DSP, 0);
+    dspi_generate_interrupt_from_emu(&dsp_hle_get_system(m_dsphle).GetDSP(), INT_DSP, 0);
   }
 }
 
@@ -108,7 +108,7 @@ void ASndUCode::HandleMail(u32 mail)
       m_upload_setup_in_progress = true;
       break;
     case MAIL_RESET:
-      m_dsphle->SetUCode(UCODE_ROM);
+      dsp_hle_set_ucode(m_dsphle, UCODE_ROM);
       break;
     default:
       WARN_LOG(DSPHLE, "ASndUCode - unknown 0xcdd1 command: %08x", mail);
@@ -136,7 +136,7 @@ void ASndUCode::HandleMail(u32 mail)
       // input_samples2
       DMAInVoiceData();  // first do_dma call
       // second do_dma call
-      auto& memory = m_dsphle->GetSystem().GetMemory();
+      auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
       mem_copy_from_emu_swapped16(&memory, m_output_buffer, m_current_voice.out_buf,
                                   sizeof(m_output_buffer));
       DoMixing(DSP_SYNC);
@@ -159,7 +159,7 @@ void ASndUCode::HandleMail(u32 mail)
     case MAIN_SEND_SAMPLES:
     {
       DEBUG_LOG(DSPHLE, "ASndUCode - MAIN_SEND_SAMPLES: %08x", mail);
-      auto& memory = m_dsphle->GetSystem().GetMemory();
+      auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
       mem_copy_to_emu_swapped16(&memory, m_current_voice.out_buf, m_output_buffer,
                                 sizeof(m_output_buffer));
       dsp_mail_push(m_mail_handler, DSP_SYNC, true, 0);
@@ -200,7 +200,7 @@ void ASndUCode::HandleMail(u32 mail)
 
 void ASndUCode::DMAInVoiceData()
 {
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   m_current_voice.out_buf = mem_read_u32(&memory, m_voice_addr);
   m_current_voice.delay_samples = mem_read_u32(&memory, m_voice_addr + 4);
   u32 new_flags = mem_read_u32(&memory, m_voice_addr + 8);
@@ -227,7 +227,7 @@ void ASndUCode::DMAInVoiceData()
 
 void ASndUCode::DMAOutVoiceData()
 {
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   mem_write_u32(&memory, m_current_voice.out_buf, m_voice_addr);
   mem_write_u32(&memory, m_current_voice.delay_samples, m_voice_addr + 4);
   mem_write_u32(&memory, m_current_voice.flags, m_voice_addr + 8);
@@ -453,7 +453,7 @@ void ASndUCode::DMAInSampleData()
   // The only difference is that this one forces the address to be aligned, while when
   // jump_load_smp_dma is used, the address is expected to already be aligned.
   const u32 addr = m_current_voice.start_addr & ~INPUT_SAMPLE_BUFFER_BYTE_MASK;
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   mem_copy_from_emu_swapped16(&memory, m_input_sample_buffer, addr, INPUT_SAMPLE_BUFFER_SIZE_BYTES);
 }
 
@@ -463,7 +463,7 @@ void ASndUCode::DMAInSampleDataAssumeAligned()
   // This is technically not a function, but instead is directly jumped to and then jumps to $ar3
   // (which is set to an address from sample_selector). We can just treat it as a function though.
   const u32 addr = m_current_voice.start_addr;
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   mem_copy_from_emu_swapped16(&memory, m_input_sample_buffer, addr, INPUT_SAMPLE_BUFFER_SIZE_BYTES);
 }
 

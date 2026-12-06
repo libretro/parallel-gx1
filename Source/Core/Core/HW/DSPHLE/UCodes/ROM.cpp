@@ -22,7 +22,7 @@
 
 namespace DSP::HLE
 {
-ROMUCode::ROMUCode(DSPHLE* dsphle, u32 crc)
+ROMUCode::ROMUCode(dsp_hle_t* dsphle, u32 crc)
     : UCodeInterface(dsphle, crc), m_current_ucode(), m_boot_task_num_steps(0), m_next_parameter(0)
 {
   INFO_LOG(DSPHLE, "UCode_Rom - initialized");
@@ -93,7 +93,7 @@ void ROMUCode::HandleMail(u32 mail)
 
 void ROMUCode::BootUCode()
 {
-  auto& memory = m_dsphle->GetSystem().GetMemory();
+  auto& memory = dsp_hle_get_system(m_dsphle).GetMemory();
   const u8* pointer =
       mem_get_pointer_for_range(&memory, m_current_ucode.m_ram_address, m_current_ucode.m_length);
   // code that is not in emulated memory is not booted: the ROM microcode stays
@@ -115,7 +115,7 @@ void ROMUCode::BootUCode()
   INFO_LOG(DSPHLE, "CurrentUCode CRC:         %#010x", ector_crc);
   INFO_LOG(DSPHLE, "BootTask - done");
 
-  m_dsphle->SetUCode(ector_crc);
+  dsp_hle_set_ucode(m_dsphle, ector_crc);
 }
 
 void ROMUCode::DoState(PointerWrap& p)

@@ -192,6 +192,8 @@ static_assert(COMMON_LOG_LERROR == static_cast<int>(LogLevel::LERROR), "log leve
 static_assert(COMMON_LOG_LWARNING == static_cast<int>(LogLevel::LWARNING), "log level");
 static_assert(COMMON_LOG_LINFO == static_cast<int>(LogLevel::LINFO), "log level");
 static_assert(COMMON_LOG_LDEBUG == static_cast<int>(LogLevel::LDEBUG), "log level");
+static_assert(COMMON_LOG_MAX_EFFECTIVE_LEVEL == static_cast<int>(MAX_EFFECTIVE_LOGLEVEL),
+              "log level");
 }  // namespace Common::Log
 
 void common_log(int level, int type, const char* file, int line, const char* format, ...)

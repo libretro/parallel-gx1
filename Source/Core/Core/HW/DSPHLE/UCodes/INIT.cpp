@@ -11,7 +11,7 @@
 
 namespace DSP::HLE
 {
-INITUCode::INITUCode(DSPHLE* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
+INITUCode::INITUCode(dsp_hle_t* dsphle, u32 crc) : UCodeInterface(dsphle, crc)
 {
   INFO_LOG(DSPHLE, "INITUCode - initialized");
 }
