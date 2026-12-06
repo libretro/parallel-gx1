@@ -472,16 +472,16 @@ static std::string GetFirmwareLoadPath()
   return File::GetUserPath(D_FIRMWARE_IDX) + "rtl_bt/";
 }
 
-static void DownloadFirmwareFilesFromInternet(const std::string& fw_filename,
-                                              const std::string& config_filename)
+static void DownloadFirmwareFilesWith(common_http_request_t* request,
+                                      const std::string& fw_filename,
+                                      const std::string& config_filename)
 {
   // Gitlab seems to be an appropriate source.
   // An alternative could be kernel.org
   // https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rtl_bt/
   constexpr auto base_url = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/rtl_bt/";
 
-  Common::HttpRequest request;
-  request.FollowRedirects();
+  request->follow_redirects = true;
 
   const auto firmware_load_path = GetFirmwareLoadPath();
   File::CreateFullPath(firmware_load_path);
@@ -489,23 +489,23 @@ static void DownloadFirmwareFilesFromInternet(const std::string& fw_filename,
   // _fw.bin
   {
     const auto fw_url = base_url + fw_filename;
-    if (!request.Get(fw_url.c_str()))
+    if (!common_http_request_get(request, fw_url.c_str()))
     {
-      PanicAlert("HTTP GET %s\n\nError: %d", fw_url.c_str(), request.GetLastResponseCode());
+      PanicAlert("HTTP GET %s\n\nError: %d", fw_url.c_str(), request->last_response_code);
       return;
     }
 
     File::WriteStringToFile(
         firmware_load_path + fw_filename,
-        std::string_view{reinterpret_cast<const char*>(request.GetBody()), request.GetBodySize()});
+        std::string_view{reinterpret_cast<const char*>(request->body), request->body_size});
   }
 
   // _config.bin
   {
     const auto config_url = base_url + config_filename;
-    if (!request.Get(config_url.c_str()))
+    if (!common_http_request_get(request, config_url.c_str()))
     {
-      if (request.GetLastResponseCode() == 404)
+      if (request->last_response_code == 404)
       {
         // Some devices don't have this _config.bin.
         // But the very popular 8761B does, so I suppose it makes sense to show this error.
@@ -515,15 +515,24 @@ static void DownloadFirmwareFilesFromInternet(const std::string& fw_filename,
       }
       else
       {
-        PanicAlert("HTTP GET %s\n\nError: %d", config_url.c_str(), request.GetLastResponseCode());
+        PanicAlert("HTTP GET %s\n\nError: %d", config_url.c_str(), request->last_response_code);
       }
       return;
     }
 
     File::WriteStringToFile(
         firmware_load_path + config_filename,
-        std::string_view{reinterpret_cast<const char*>(request.GetBody()), request.GetBodySize()});
+        std::string_view{reinterpret_cast<const char*>(request->body), request->body_size});
   }
+}
+
+static void DownloadFirmwareFilesFromInternet(const std::string& fw_filename,
+                                              const std::string& config_filename)
+{
+  common_http_request_t request;
+  common_http_request_init(&request, 3000);
+  DownloadFirmwareFilesWith(&request, fw_filename, config_filename);
+  common_http_request_free(&request);
 }
 
 static void ShowFirmwareReadError(std::string_view fw_path)

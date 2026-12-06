@@ -1,53 +1,56 @@
-// Copyright 2017 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2017 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_HTTPREQUEST_H
+#define COMMON_HTTPREQUEST_H
 
-#include <cstddef>
+#include <stddef.h>
+#include <stdint.h>
 
-#include "Common/CommonTypes.h"
+#include <boolean.h>
 
-namespace Common
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Blocking HTTP requests through the HTTP service, with what the last reply held. */
+typedef struct common_http_request
 {
-class HttpRequest final
+   int timeout_ms;
+   bool follow_redirects;
+   /* The last reply's code; 0 when there was none */
+   int32_t last_response_code;
+   char *headers;
+   /* The body of the last reply, valid until the next request; grown by doubling and kept
+    * across requests */
+   uint8_t *body;
+   size_t body_size;
+   size_t body_capacity;
+} common_http_request_t;
+
+typedef struct common_http_multiform
 {
-public:
-  explicit HttpRequest(int timeout_ms = 3000);
-  ~HttpRequest();
-  HttpRequest(const HttpRequest&) = delete;
-  HttpRequest& operator=(const HttpRequest&) = delete;
+   const char *name;
+   const void *data;
+   size_t data_size;
+} common_http_multiform_t;
 
-  struct Multiform
-  {
-    const char* name;
-    const void* data;
-    size_t data_size;
-  };
+void common_http_request_init(common_http_request_t *request, int timeout_ms);
+void common_http_request_free(common_http_request_t *request);
 
-  void FollowRedirects();
-  s32 GetLastResponseCode() const;
-  // The value of a header of the last reply, or nullptr when it has none.
-  const char* GetHeaderValue(const char* name) const;
-  // The body of the last reply, valid until the next request.
-  const u8* GetBody() const { return m_body; }
-  size_t GetBodySize() const { return m_body_size; }
-  // False on anything other than a 200 reply.
-  bool Get(const char* url);
-  bool Post(const char* url, const char* payload, size_t payload_size);
-  bool PostMultiform(const char* url, const Multiform* multiform, size_t multiform_count);
+/* The value of a header of the last reply, or NULL when it has none. */
+const char *common_http_request_header_value(const common_http_request_t *request,
+      const char *name);
 
-private:
-  bool Fetch(const char* url, const char* method, const char* content_type, const void* body,
-             size_t body_len);
-  static bool AppendBody(void* userdata, const void* data, size_t len);
+/* False on anything other than a 200 reply. */
+bool common_http_request_get(common_http_request_t *request, const char *url);
+bool common_http_request_post(common_http_request_t *request, const char *url,
+      const char *payload, size_t payload_size);
+bool common_http_request_post_multiform(common_http_request_t *request, const char *url,
+      const common_http_multiform_t *multiform, size_t multiform_count);
 
-  int m_timeout_ms;
-  bool m_follow_redirects = false;
-  s32 m_last_response_code = 0;
-  char* m_headers = nullptr;
-  // Grown by doubling and kept across requests
-  u8* m_body = nullptr;
-  size_t m_body_size = 0;
-  size_t m_body_capacity = 0;
-};
-}  // namespace Common
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -131,8 +131,8 @@ private:
   retro_atomic_int_t m_error_count{};
   retro_atomic_int_t m_scheduler_buffer[256]{};
   NetKDTimeDevice* m_time_device;  // made before this device, so destroyed after it
-  // TODO: Maybe move away from Common::HttpRequest?
-  Common::HttpRequest m_http{60 * 1000};
+  // Made in the constructor, freed in the destructor once the workers are stopped
+  common_http_request_t m_http{};
   // Minutes between scheduled tasks, set by the workers from server replies.
   retro_atomic_int_t m_download_span{2};
   retro_atomic_int_t m_mail_span{1};

@@ -176,6 +176,7 @@ NetKDRequestDevice::NetKDRequestDevice(EmulationKernel& ios, const char* device_
     : EmulationDevice(ios, device_name), m_config{ios.GetFS()}, m_dl_list{ios.GetFS()},
       m_send_list{ios.GetFS()}, m_friend_list{ios.GetFS()}, m_time_device{time_device}
 {
+  common_http_request_init(&m_http, 60 * 1000);
 #if defined(SKIP_WICONNECT24_WORKER_THREAD)
   return;
 #endif
@@ -202,7 +203,10 @@ NetKDRequestDevice::~NetKDRequestDevice()
     socket_manager->Clean();
 
   if (!m_scheduler_timer_thread)
+  {
+    common_http_request_free(&m_http);
     return;
+  }
 
   m_scheduler_running.Clear();
   frame_clock_wake_all();
@@ -217,6 +221,7 @@ NetKDRequestDevice::~NetKDRequestDevice()
     node = node->next;
     delete reply;
   }
+  common_http_request_free(&m_http);
 }
 
 void NetKDRequestDevice::Update()
@@ -459,15 +464,15 @@ NWC24::ErrorCode NetKDRequestDevice::KDCheckMail(u32* mail_flag, u32* interval)
   m_config.GetCheckURL(check_url, sizeof(check_url));
   const int form_size = std::snprintf(form_data, sizeof(form_data), "mlchkid=%s&chlng=%" PRIu64,
                                       mlchkid, (u64)random_number);
-  if (!m_http.Post(check_url, form_data, static_cast<size_t>(form_size)))
+  if (!common_http_request_post(&m_http, check_url, form_data, static_cast<size_t>(form_size)))
   {
     ERROR_LOG(IOS_WC24, "NET_KD_REQ: IOCTL_NWC24_CHECK_MAIL_NOW: Failed to request data at %s.",
               check_url);
     return NWC24::WC24_ERR_SERVER;
   }
 
-  const u8* const response = m_http.GetBody();
-  const size_t response_size = m_http.GetBodySize();
+  const u8* const response = m_http.body;
+  const size_t response_size = m_http.body_size;
   char code[CGI_VALUE_SIZE];
   GetValueFromCGIResponse(response, response_size, "cd", code, sizeof(code));
   if (std::strcmp(code, "100"))
@@ -510,7 +515,8 @@ NWC24::ErrorCode NetKDRequestDevice::KDCheckMail(u32* mail_flag, u32* interval)
   *mail_flag = std::strncmp(str_mail_flag, m_send_list.GetMailFlag(), 22) != 0;
 
   {
-    const char* const mail_span = m_http.GetHeaderValue("X-Wii-Mail-Check-Span");
+    const char* const mail_span =
+        common_http_request_header_value(&m_http, "X-Wii-Mail-Check-Span");
     bool did_parse = mail_span && TryParse(mail_span, interval);
     if (did_parse)
     {
@@ -523,7 +529,8 @@ NWC24::ErrorCode NetKDRequestDevice::KDCheckMail(u32* mail_flag, u32* interval)
     }
 
     u32 download_span = 0;
-    const char* const download_span_value = m_http.GetHeaderValue("X-Wii-Download-Span");
+    const char* const download_span_value =
+        common_http_request_header_value(&m_http, "X-Wii-Download-Span");
     did_parse = download_span_value && TryParse(download_span_value, &download_span);
     if (did_parse)
       retro_atomic_store_release_int(&m_download_span, static_cast<int>(std::max(download_span, 1u)));
@@ -640,7 +647,7 @@ NWC24::ErrorCode NetKDRequestDevice::KDSendMail()
   const u32 mail_candidates = m_send_list.GetMailToSend(mails);
   u32 mail_count = 0;
   // One part for the login, then one per mail; the mails' names and contents are kept until sent.
-  Common::HttpRequest::Multiform multiform[1 + MAX_MAILS];
+  common_http_multiform_t multiform[1 + MAX_MAILS];
   MailPart parts[MAX_MAILS];
   multiform[0] = {"mlid", auth, static_cast<size_t>(auth_size)};
   Common::ScopeGuard parts_guard([&] {
@@ -698,7 +705,7 @@ NWC24::ErrorCode NetKDRequestDevice::KDSendMail()
 
   char send_url[NWC24::NWC24Config::URL_SIZE];
   m_config.GetSendURL(send_url, sizeof(send_url));
-  if (!m_http.PostMultiform(send_url, multiform, 1 + mail_count))
+  if (!common_http_request_post_multiform(&m_http, send_url, multiform, 1 + mail_count))
   {
     ERROR_LOG(IOS_WC24, "NET_KD_REQ: IOCTL_NWC24_SEND_MAIL_NOW: Failed to request data at %s.",
               send_url);
@@ -706,8 +713,8 @@ NWC24::ErrorCode NetKDRequestDevice::KDSendMail()
   }
 
   // Now check if any mail failed to save to the server.
-  const u8* const response = m_http.GetBody();
-  const size_t response_size = m_http.GetBodySize();
+  const u8* const response = m_http.body;
+  const size_t response_size = m_http.body_size;
   char code[CGI_VALUE_SIZE];
   GetValueFromCGIResponse(response, response_size, "cd", code, sizeof(code));
   if (std::strcmp(code, "100"))
@@ -824,9 +831,9 @@ NWC24::ErrorCode NetKDRequestDevice::KDDownload(const u16 entry_index, const s32
 
   INFO_LOG(IOS_WC24, "NET_KD_REQ: IOCTL_NWC24_DOWNLOAD_NOW_EX - NI - Name: %s", content_name);
 
-  if (!m_http.Get(url))
+  if (!common_http_request_get(&m_http, url))
   {
-    const s32 last_response_code = m_http.GetLastResponseCode();
+    const s32 last_response_code = m_http.last_response_code;
     ERROR_LOG(IOS_WC24, "Failed to request data at %s. HTTP Status Code: %d", url,
               last_response_code);
 
@@ -837,8 +844,8 @@ NWC24::ErrorCode NetKDRequestDevice::KDDownload(const u16 entry_index, const s32
     return NWC24::WC24_ERR_SERVER;
   }
 
-  const u8* const response = m_http.GetBody();
-  const size_t response_size = m_http.GetBodySize();
+  const u8* const response = m_http.body;
+  const size_t response_size = m_http.body_size;
   const u8* file_data;
   size_t file_size;
   u8* decrypted = nullptr;
@@ -1079,7 +1086,7 @@ IPCReply NetKDRequestDevice::HandleRequestRegisterUserId(const IOS::HLE::IOCtlRe
       std::snprintf(form_data, sizeof(form_data), "mlid=w%016" PRIu64 "&hdid=%u&rgncd=%s",
                     (u64)m_config.Id(), m_ios.GetIOSC().GetDeviceId(), serno);
   if (form_size < 0 || static_cast<size_t>(form_size) >= sizeof(form_data) ||
-      !m_http.Post(account_url, form_data, static_cast<size_t>(form_size)))
+      !common_http_request_post(&m_http, account_url, form_data, static_cast<size_t>(form_size)))
   {
     ERROR_LOG(IOS_WC24,
               "NET_KD_REQ: IOCTL_NWC24_REQUEST_REGISTER_USER_ID: Failed to request data at %s.",
@@ -1089,8 +1096,8 @@ IPCReply NetKDRequestDevice::HandleRequestRegisterUserId(const IOS::HLE::IOCtlRe
     return IPCReply{IPC_SUCCESS};
   }
 
-  const u8* const response = m_http.GetBody();
-  const size_t response_size = m_http.GetBodySize();
+  const u8* const response = m_http.body;
+  const size_t response_size = m_http.body_size;
   char code[CGI_VALUE_SIZE];
   GetValueFromCGIResponse(response, response_size, "cd", code, sizeof(code));
   s32 cgi_code{};
