@@ -976,11 +976,11 @@ ifneq (,$(filter 1,$(OS_UNIX) $(OS_ANDROID)))
 endif
 ifeq ($(OS_WIN),1)
    DOLPHIN_SOURCES_C += \
-	$(CORE_DIR)/Source/Core/Common/HRWrap.c
+	$(CORE_DIR)/Source/Core/Common/HRWrap.c \
+	$(CORE_DIR)/Source/Core/Common/WindowsRegistry.c
    DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Common/Logging/ConsoleListenerWin.cpp \
 	$(CORE_DIR)/Source/Core/Common/MemArenaWin.cpp \
-	$(CORE_DIR)/Source/Core/Common/WindowsRegistry.cpp \
 	$(CORE_DIR)/Source/Core/Common/WindowsDevice.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/EXI/BBA/TAP_Win32.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/WiimoteReal/IOWin.cpp

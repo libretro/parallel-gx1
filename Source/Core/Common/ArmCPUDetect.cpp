@@ -70,9 +70,13 @@ static constexpr char SUBKEY_CORE0[] = R"(HARDWARE\DESCRIPTION\System\CentralPro
 // ProcessorNameString: marketing name of the processor
 // VendorIdentifier: vendor company name
 // There are some other maybe-interesting values nearby, BIOS info etc.
-static bool ReadProcessorString(std::string* value, const std::string& name)
+static bool ReadProcessorString(std::string* value, const char* name)
 {
-  return WindowsRegistry::ReadValue(value, SUBKEY_CORE0, name);
+  char text[256];
+  if (!common_registry_read_string(text, sizeof(text), SUBKEY_CORE0, name))
+    return false;
+  *value = text;
+  return true;
 }
 
 // Read cached register values from the registry
@@ -81,7 +85,7 @@ static bool ReadPrivilegedCPReg(u64* value, u32 reg)
   // Not sure if the value name is padded or not
   char name[16];
   snprintf(name, sizeof(name), "CP %x", reg);
-  return WindowsRegistry::ReadValue(value, SUBKEY_CORE0, name);
+  return common_registry_read_u64(value, SUBKEY_CORE0, name);
 }
 
 static bool Read_MIDR_EL1(u64* value)

@@ -1,14 +1,24 @@
-#pragma once
+#ifndef COMMON_WINDOWSREGISTRY_H
+#define COMMON_WINDOWSREGISTRY_H
 
-#include <windows.h>
-#include <string>
+#include <stddef.h>
+#include <stdint.h>
 
-#include "Common/CommonTypes.h"
+#include <boolean.h>
 
-namespace WindowsRegistry
-{
-template <typename T>
-bool ReadValue(T* value, const std::string& subkey, const std::string& name);
-template <>
-bool ReadValue(std::string* value, const std::string& subkey, const std::string& name);
-}  // namespace WindowsRegistry
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Values under HKEY_LOCAL_MACHINE\subkey; false where there is none of that type */
+
+/* A REG_QWORD */
+bool common_registry_read_u64(uint64_t *value, const char *subkey, const char *name);
+/* A REG_SZ, unexpanded, cut to fit size octets with its terminator; "" when there is none */
+bool common_registry_read_string(char *value, size_t size, const char *subkey, const char *name);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
