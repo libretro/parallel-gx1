@@ -16,7 +16,6 @@
 #include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
 #include "Common/Logging/Log.h"
-#include "Common/Timer.h"
 
 #include "Core/Boot/AncastTypes.h"
 #include "Core/Boot/DolReader.h"

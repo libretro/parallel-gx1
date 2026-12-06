@@ -9,7 +9,6 @@
 #include <retro_atomic.h>
 
 #include "Common/CommonTypes.h"
-#include "Common/Timer.h"
 
 #include "Core/IOS/IOS.h"
 #include "Core/IOS/USB/Bluetooth/BTBase.h"
@@ -52,8 +51,6 @@ private:
 
   LibUSBBluetoothAdapter* m_lib_usb_bt_adapter = nullptr;  // owned
 
-  static constexpr u32 SYNC_BUTTON_HOLD_MS_TO_RESET = 10000;
-
   retro_atomic_int_t m_sync_button_state{}; /* a SyncButtonState; 0 is Unpressed */
   SyncButtonState GetSyncButtonState() const
   {
@@ -63,7 +60,6 @@ private:
   {
     retro_atomic_store_release_int(&m_sync_button_state, static_cast<int>(state));
   }
-  common_timer_t m_sync_button_held_timer{};
 
   // Enqueued when we observe a command to which we need to fake a reply.
   // The vendor command opcodes still to fake a reply to, oldest first
