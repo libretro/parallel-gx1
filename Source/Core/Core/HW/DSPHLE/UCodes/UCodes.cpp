@@ -23,6 +23,7 @@
 #include "Core/CoreTiming.h"
 #include "Core/DSP/DSPCodeUtil.h"
 #include "Core/HW/DSPHLE/DSPHLE.h"
+#include "Core/HW/DSPHLE/MailHandler.h"
 #include "Core/HW/DSPHLE/UCodes/AESnd.h"
 #include "Core/HW/DSPHLE/UCodes/ASnd.h"
 #include "Core/HW/DSPHLE/UCodes/AX.h"
@@ -343,6 +344,39 @@ void dsp_hle_host_force_exception_check(void* system, int cycles)
 void dsp_hle_host_alert_dsp_mailbox_write(uint16_t value)
 {
   PanicAlert("CPU can't write %08x to DSP mailbox", (unsigned)value);
+}
+
+/* The mail handler's (MailHandler.h) */
+void dsp_mail_do_state(dsp_mail_handler_t* mh, PointerWrap& p)
+{
+  /* As a std::deque of pairs was: the count, then each mail and its interrupt flag. */
+  u32 size = (u32)dsp_pending_mails_count(&mh->pending_mails);
+  u32 i;
+  p.Do(size);
+  if (p.IsReadMode())
+  {
+    dsp_pending_mails_clear(&mh->pending_mails);
+    for (i = 0; i < size; i++)
+    {
+      dsp_pending_mail_t pending;
+      pending.mail = 0;
+      pending.interrupt = false;
+      p.Do(pending.mail);
+      p.Do(pending.interrupt);
+      dsp_pending_mails_push_back_growing(&mh->pending_mails, &pending);
+    }
+  }
+  else
+  {
+    for (i = 0; i < size; i++)
+    {
+      dsp_pending_mail_t* const pending = dsp_pending_mails_at(&mh->pending_mails, i);
+      p.Do(pending->mail);
+      p.Do(pending->interrupt);
+    }
+  }
+  p.Do(mh->last_mail);
+  p.Do(mh->halted);
 }
 
 void dsp_hle_do_state(dsp_hle_t* hle, PointerWrap& p)

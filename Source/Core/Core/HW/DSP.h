@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Common/CommonTypes.h"
+#include "Core/HW/DSPInterface.h"
 
 class PointerWrap;
 typedef struct dsp_emulator dsp_emulator_t;
@@ -18,9 +19,9 @@ namespace DSP
 {
 enum DSPInterruptType
 {
-  INT_DSP = 0x80,
-  INT_ARAM = 0x20,
-  INT_AID = 0x08,
+  INT_DSP = DSP_INT_DSP,
+  INT_ARAM = DSP_INT_ARAM,
+  INT_AID = DSP_INT_AID,
 };
 
 // aram size and mask
@@ -145,11 +146,7 @@ void dspi_shutdown(dsp_interface_t* dspi);
 void dspi_do_state(dsp_interface_t* dspi, PointerWrap& p);
 void dspi_register_mmio(dsp_interface_t* dspi, mmio_mapping_t* mmio, u32 base);
 
-/* Any thread: the DSP emulator raises @type, a DSP::INT_*, @cycles_into_future from now */
-void dspi_generate_interrupt_from_emu(dsp_interface_t* dspi, int type, int cycles_into_future);
-
-u8 dspi_read_aram(const dsp_interface_t* dspi, u32 address);
-void dspi_write_aram(dsp_interface_t* dspi, u8 value, u32 address);
+/* dspi_generate_interrupt_from_emu, dspi_read_aram and dspi_write_aram: DSPInterface.h */
 
 /* CoreTiming's: a block of audio DMA pushed, and a slice of the DSP's time run */
 void dspi_update_audio_dma(dsp_interface_t* dspi);

@@ -10,11 +10,12 @@
 #include <queues/retro_deque.h>
 #include <retro_inline.h>
 
+#include "Core/HW/DSPInterface.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef struct dsp_interface dsp_interface_t;
 
 /* A mail the HLE microcode wrote, and whether reading it raises the DSP interrupt */
 typedef struct dsp_pending_mail
@@ -76,6 +77,7 @@ uint16_t dsp_mail_read_low(dsp_mail_handler_t* mh);
 }
 
 class PointerWrap;
+/* UCodes.cpp */
 void dsp_mail_do_state(dsp_mail_handler_t* mh, PointerWrap& p);
 #endif
 
