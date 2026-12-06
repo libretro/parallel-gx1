@@ -1,16 +1,26 @@
-// Copyright 2024 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2024 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_TIME_UTIL_H
+#define COMMON_TIME_UTIL_H
 
-#include <ctime>
+#include <time.h>
 
-namespace Common
-{
-// Threadsafe and error-checking std::localtime(): fills @local_time, false when @time cannot be
-// converted.
-bool LocalTime(std::time_t time, std::tm* local_time);
+#include <boolean.h>
 
-// Threadsafe std::gmtime(): fills @out, false when @time cannot be converted.
-bool GmTime(std::time_t time, std::tm* out);
-}  // Namespace Common
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Threadsafe and error-checking localtime(): fills local_time, false when t cannot be
+ * converted. */
+bool common_local_time(time_t t, struct tm *local_time);
+
+/* Threadsafe gmtime(): fills out, false when t cannot be converted. */
+bool common_gm_time(time_t t, struct tm *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

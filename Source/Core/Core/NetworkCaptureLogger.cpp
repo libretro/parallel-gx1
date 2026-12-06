@@ -55,7 +55,7 @@ void NetworkCaptureLogger::OpenPCAP()
     return;
   }
   std::tm local_time;
-  if (Common::LocalTime(std::time(nullptr), &local_time))
+  if (common_local_time(std::time(nullptr), &local_time))
     std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %Hh%Mm%Ss", &local_time);
   const std::string filepath =
       File::GetUserPath(D_DUMPSSL_IDX) + SConfig::GetInstance().GetGameID() + " " + stamp + ".pcap";

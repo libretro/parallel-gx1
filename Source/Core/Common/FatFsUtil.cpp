@@ -123,7 +123,7 @@ u32 GetSystemTimeFAT()
   const std::time_t time = std::time(nullptr);
   // zeroed, should the host fail to convert it
   std::tm tm{};
-  Common::LocalTime(time, &tm);
+  common_local_time(time, &tm);
 
   DWORD fattime = 0;
   fattime |= (tm.tm_year - 80) << 25;

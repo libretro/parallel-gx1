@@ -101,7 +101,7 @@ u64 NetKDTimeDevice::GetAdjustedUTC() const
   time_t dst_diff{};
   const time_t current_time = CEXIIPL::GetEmulatedTime(GetSystem(), CEXIIPL::UNIX_EPOCH);
   tm gm_time{};
-  Common::GmTime(current_time, &gm_time);
+  common_gm_time(current_time, &gm_time);
 
   const u32 emulated_time = mktime(&gm_time);
   if (gm_time.tm_isdst == 1)
@@ -117,7 +117,7 @@ void NetKDTimeDevice::SetAdjustedUTC(u64 wii_utc)
   time_t dst_diff{};
   const time_t current_time = CEXIIPL::GetEmulatedTime(GetSystem(), CEXIIPL::UNIX_EPOCH);
   tm gm_time{};
-  Common::GmTime(current_time, &gm_time);
+  common_gm_time(current_time, &gm_time);
 
   const u32 emulated_time = mktime(&gm_time);
   if (gm_time.tm_isdst == 1)
