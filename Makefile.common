@@ -409,6 +409,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Core/DSP/DSPAnalyzer.c \
 	$(CORE_DIR)/Source/Core/Core/HW/DSPHLE/DSPHLE.c \
 	$(CORE_DIR)/Source/Core/Core/HW/HSP/HSP.c \
+	$(CORE_DIR)/Source/Core/Core/HW/MMIO.c \
 	$(CORE_DIR)/Source/Core/Core/HW/DSPHLE/MailHandler.c \
 	$(CORE_DIR)/Source/Core/Core/HW/DSPLLE/DSPLLE.c \
 	$(CORE_DIR)/Source/Core/Core/FifoPlayer/FifoDataFile.c \
@@ -738,7 +739,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Core/HW/MagCard/MagneticCardReader.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/Memmap.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/MemoryInterface.cpp \
-	$(CORE_DIR)/Source/Core/Core/HW/MMIO.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/ProcessorInterface.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/SI/SI_Device.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/SI/SI_DeviceDanceMat.cpp \
