@@ -394,7 +394,7 @@ bool ProgramShaderCache::CheckShaderCompileResult(GLuint id, GLenum type, std::s
       dump += code;
       dump += info_log;
       dump += "\nDolphin Version: ";
-      dump += Common::GetScmRevStr();
+      dump += common_scm_rev_str();
       dump += "\nVideo Backend: ";
       dump += g_video_backend->GetDisplayName();
       File::WriteStringToFile(filename, dump);
@@ -441,7 +441,7 @@ bool ProgramShaderCache::CheckProgramLinkResult(GLuint id, std::string_view vcod
       }
       dump += info_log;
       dump += "\nDolphin Version: ";
-      dump += Common::GetScmRevStr();
+      dump += common_scm_rev_str();
       dump += "\nVideo Backend: ";
       dump += g_video_backend->GetDisplayName();
       File::WriteStringToFile(filename, dump);

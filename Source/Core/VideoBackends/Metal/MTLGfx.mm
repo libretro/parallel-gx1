@@ -4,6 +4,7 @@
 #include "VideoBackends/Metal/MTLGfx.h"
 
 #include "Common/StringUtil.h"
+#include "Common/Version.h"
 
 #include "VideoBackends/Metal/MTLBoundingBox.h"
 #include "VideoBackends/Metal/MTLObjectCache.h"
@@ -236,7 +237,7 @@ std::unique_ptr<AbstractShader> Metal::Gfx::CreateShaderFromMSL(ShaderStage stag
       }
 
       stream << std::endl;
-      stream << "Dolphin Version: " << Common::GetScmRevStr() << std::endl;
+      stream << "Dolphin Version: " << common_scm_rev_str() << std::endl;
       stream << "Video Backend: " << g_video_backend->GetDisplayName() << std::endl;
       stream << "*/" << std::endl;
       stream.close();

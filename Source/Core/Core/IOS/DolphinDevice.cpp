@@ -43,11 +43,12 @@ IPCReply GetVersion(Core::System& system, const IOCtlVRequest& request)
     return IPCReply(IPC_EINVAL);
   }
 
-  const auto length = std::min(size_t(request.io_vectors[0].size), Common::GetScmDescStr().size());
+  const char* desc = common_scm_desc_str();
+  const size_t length = std::min(size_t(request.io_vectors[0].size), strlen(desc));
 
   auto& memory = system.GetMemory();
   mem_memset(&memory, request.io_vectors[0].address, 0, request.io_vectors[0].size);
-  mem_copy_to_emu(&memory, request.io_vectors[0].address, Common::GetScmDescStr().data(), length);
+  mem_copy_to_emu(&memory, request.io_vectors[0].address, desc, length);
 
   return IPCReply(IPC_SUCCESS);
 }

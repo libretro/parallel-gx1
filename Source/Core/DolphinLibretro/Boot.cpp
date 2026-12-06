@@ -603,7 +603,7 @@ bool retro_load_game(const struct retro_game_info* game)
     return true; // Always "continue"
   });
 
-  NOTICE_LOG(BOOT, "SCM Git revision: %s", Common::GetScmRevGitStr().c_str());
+  NOTICE_LOG(BOOT, "SCM Git revision: %s", common_scm_rev_git_str());
   NOTICE_LOG(BOOT, "User Directory set to '%s'", user_dir.c_str());
   NOTICE_LOG(BOOT, "System Directory set to '%s'", sys_dir.c_str());
 

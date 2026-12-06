@@ -297,8 +297,9 @@ private:
     {
       // Null-terminator is intentionally not copied.
       std::memcpy(&id, "DCAC", sizeof(u32));
-      const std::string& rev = Common::GetScmRevGitStr();
-      std::memcpy(ver, rev.c_str(), rev.size() < sizeof(ver) ? rev.size() : sizeof(ver));
+      const char* rev = common_scm_rev_git_str();
+      const size_t rev_len = strlen(rev);
+      std::memcpy(ver, rev, rev_len < sizeof(ver) ? rev_len : sizeof(ver));
     }
 
     u32 id = 0;

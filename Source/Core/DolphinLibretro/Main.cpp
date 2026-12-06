@@ -16,7 +16,6 @@
 #include "Common/Logging/LogManager.h"
 #include "Common/ParallelFor.h"
 #include "Common/Thread.h"
-#include "Common/Version.h"
 #include "Common/scmrev.h"
 #include "Core/ActionReplay.h"
 #include "Core/Boot/Boot.h"

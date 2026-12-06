@@ -35,7 +35,6 @@
 #endif
 
 #include "Common/Logging/Log.h"
-#include "Common/Version.h"
 #include "Core/Config/GraphicsSettings.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/ConfigManager.h"

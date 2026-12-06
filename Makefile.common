@@ -398,6 +398,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Common/Timer.c \
 	$(CORE_DIR)/Source/Core/Common/TimeUtil.c \
 	$(CORE_DIR)/Source/Core/Common/PcapFile.c \
+	$(CORE_DIR)/Source/Core/Common/Version.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/AsyncRequests.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/GpuLoop.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/IndexGenerator.c \
@@ -451,7 +452,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Common/SocketContext.cpp \
 	$(CORE_DIR)/Source/Core/Common/StringUtil.cpp \
 	$(CORE_DIR)/Source/Core/Common/Thread.cpp \
-	$(CORE_DIR)/Source/Core/Common/Version.cpp \
 	$(CORE_DIR)/Source/Core/Common/GL/GLContext.cpp \
 	$(CORE_DIR)/Source/Core/Common/GL/GLUtil.cpp \
 	$(CORE_DIR)/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp \
