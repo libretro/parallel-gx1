@@ -604,12 +604,21 @@ bool LoadPNGTexture(CustomTextureData::ArraySlice::Level* level, const std::stri
   return loaded;
 }
 
+// rpng decodes straight into the UniqueBuffer<u8> user points at
+static u8* AllocUniqueBuffer(void* user, size_t size)
+{
+  auto* buffer = static_cast<Common::UniqueBuffer<u8>*>(user);
+  buffer->reset(size);
+  return buffer->data();
+}
+
 bool LoadPNGTexture(CustomTextureData::ArraySlice::Level* level, const u8* buffer, size_t size)
 {
   if (!level) [[unlikely]]
     return false;
 
-  if (!Common::LoadPNG(buffer, size, &level->data, &level->width, &level->height))
+  if (!common_load_png(buffer, size, AllocUniqueBuffer, &level->data, &level->width,
+                       &level->height))
     return false;
 
   if (level->data.empty())

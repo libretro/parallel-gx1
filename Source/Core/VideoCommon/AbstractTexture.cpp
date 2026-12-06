@@ -50,10 +50,9 @@ bool AbstractTexture::Save(const std::string& filename, unsigned int level) cons
   if (!readback_texture->Map())
     return false;
 
-  return Common::SavePNG(filename,
-                         reinterpret_cast<const u8*>(readback_texture->GetMappedPointer()),
-                         level_width, level_height,
-                         static_cast<u32>(readback_texture->GetMappedStride()));
+  return common_save_png(
+      filename.c_str(), reinterpret_cast<const u8*>(readback_texture->GetMappedPointer()),
+      level_width, level_height, static_cast<u32>(readback_texture->GetMappedStride()));
 }
 
 bool AbstractTexture::IsCompressedFormat(AbstractTextureFormat format)

@@ -1,19 +1,31 @@
-// Copyright 2016 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2016 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_IMAGE_H
+#define COMMON_IMAGE_H
 
-#include <string>
+#include <stddef.h>
+#include <stdint.h>
 
-#include "Common/Buffer.h"
-#include "Common/CommonTypes.h"
+#include <boolean.h>
 
-namespace Common
-{
-/* A PNG decoded to R, G, B, A bytes */
-bool LoadPNG(const u8* input, size_t input_size, Common::UniqueBuffer<u8>* data_out,
-             u32* width_out, u32* height_out);
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Where a decoded image goes: size octets the caller owns, or NULL to give up */
+typedef uint8_t *(*common_image_alloc_t)(void *user, size_t size);
+
+/* A PNG decoded to R, G, B, A bytes, straight into what alloc gives for it */
+bool common_load_png(const uint8_t *input, size_t input_size, common_image_alloc_t alloc,
+      void *user, uint32_t *width_out, uint32_t *height_out);
 
 /* R, G, B, A rows stride bytes apart, written to path as a PNG */
-bool SavePNG(const std::string& path, const u8* input, u32 width, u32 height, u32 stride);
-}  // namespace Common
+bool common_save_png(const char *path, const uint8_t *input, uint32_t width, uint32_t height,
+      uint32_t stride);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

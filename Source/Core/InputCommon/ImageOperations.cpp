@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "Common/Buffer.h"
 #include "Common/Image.h"
 #include "Common/RFile.h"
 
@@ -42,6 +43,14 @@ void CopyImageRegion(const ImagePixelData& src, ImagePixelData& dst, const Rect&
   }
 }
 
+// rpng decodes straight into the UniqueBuffer<u8> user points at
+static u8* AllocUniqueBuffer(void* user, size_t size)
+{
+  auto* buffer = static_cast<Common::UniqueBuffer<u8>*>(user);
+  buffer->reset(size);
+  return buffer->data();
+}
+
 bool LoadImage(const std::string& path, ImagePixelData* image)
 {
   rfile_loan_t file;
@@ -49,8 +58,8 @@ bool LoadImage(const std::string& path, ImagePixelData* image)
     return false;
 
   Common::UniqueBuffer<u8> data;
-  const bool loaded =
-      Common::LoadPNG(file.data, size_t(file.size), &data, &image->width, &image->height);
+  const bool loaded = common_load_png(file.data, size_t(file.size), AllocUniqueBuffer, &data,
+                                      &image->width, &image->height);
   rfile_loan_end(&file);
   if (!loaded)
     return false;
@@ -89,7 +98,7 @@ bool WriteImage(const std::string& path, const ImagePixelData& image)
     }
   }
 
-  return Common::SavePNG(path, buffer.data(), image.width, image.height, image.width * 4);
+  return common_save_png(path.c_str(), buffer.data(), image.width, image.height, image.width * 4);
 }
 
 ImagePixelData Resize(ResizeMode mode, const ImagePixelData& src, u32 new_width, u32 new_height)
