@@ -12,6 +12,7 @@
 #include <libusb.h>
 
 #include "Common/BitUtils.h"
+#include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
 #include "Common/StringUtil.h"
 

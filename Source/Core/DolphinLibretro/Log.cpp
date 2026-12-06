@@ -130,18 +130,18 @@ retro_log_level GetRetroLogLevel(Common::Log::LogLevel level)
   return retro_log_level::RETRO_LOG_INFO;
 }
 
-retro_log_level GetRetroLogLevelForMsgType(Common::MsgType level)
+retro_log_level GetRetroLogLevelForMsgType(int style)
 {
-  switch(level)
+  switch (style)
   {
-    case Common::MsgType::Information:
-      return retro_log_level::RETRO_LOG_INFO;
-    case Common::MsgType::Question:
-      return retro_log_level::RETRO_LOG_INFO;
-    case Common::MsgType::Warning:
-      return retro_log_level::RETRO_LOG_WARN;
-    case Common::MsgType::Critical:
-      return retro_log_level::RETRO_LOG_ERROR;
+  case COMMON_MSG_INFORMATION:
+    return retro_log_level::RETRO_LOG_INFO;
+  case COMMON_MSG_QUESTION:
+    return retro_log_level::RETRO_LOG_INFO;
+  case COMMON_MSG_WARNING:
+    return retro_log_level::RETRO_LOG_WARN;
+  case COMMON_MSG_CRITICAL:
+    return retro_log_level::RETRO_LOG_ERROR;
   }
 
   return retro_log_level::RETRO_LOG_INFO;
@@ -179,7 +179,7 @@ void LogFrontEnd(Common::Log::LogLevel level, const char* text, unsigned int dur
   DoLogFrontEnd(GetRetroLogLevel(level), text, duration);
 }
 
-void LogFrontEnd(Common::MsgType style, const char* caption, const char* text, unsigned int duration)
+void LogFrontEnd(int style, const char* caption, const char* text, unsigned int duration)
 {
   char message[1024];
 

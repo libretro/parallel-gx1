@@ -377,7 +377,7 @@ static void EmuThreadTeardown(EmuThreadStages* stages)
       PanicAlert("Failed to sync SD card with folder. All changes made this session will be "
                  "discarded on next boot if you do not manually re-issue a resync in Config > "
                  "Wii > SD Card Settings > %s!",
-                 Common::GetStringT(Common::SD_UNPACK_TEXT).c_str());
+                 Common::SD_UNPACK_TEXT);
     }
   }
   if (stages->state)

@@ -731,7 +731,6 @@ void cp_handle_unknown_opcode(command_processor_t* cp, u8 cmd_byte, const u8* bu
                "\n"
                "Further errors will be sent to the Video Backend log and "
                "Dolphin will now likely crash or hang.",
-               (unsigned)cmd_byte, (const void*)buffer, preprocess ? "true" : "false",
-               Common::GetStringT(advice).c_str());
+               (unsigned)cmd_byte, (const void*)buffer, preprocess ? "true" : "false", advice);
   }
 }

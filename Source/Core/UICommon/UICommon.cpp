@@ -89,8 +89,8 @@ static void InitCustomPaths()
 
 static void RefreshConfig()
 {
-  Common::SetEnableAlert(Config::Get(Config::MAIN_USE_PANIC_HANDLERS));
-  Common::SetAbortOnPanicAlert(Config::Get(Config::MAIN_ABORT_ON_PANIC_ALERT));
+  common_set_enable_alert(Config::Get(Config::MAIN_USE_PANIC_HANDLERS));
+  common_set_abort_on_panic_alert(Config::Get(Config::MAIN_ABORT_ON_PANIC_ALERT));
 }
 
 void Init()

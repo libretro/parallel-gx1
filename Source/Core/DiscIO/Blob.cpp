@@ -173,18 +173,15 @@ bool SectorReader::GetBlock(u64 block_num, u8* out)
   return static_cast<CompressedBlobReader*>(this)->GetBlock(block_num, out);
 }
 
-std::string GetName(BlobType blob_type, bool translate)
+// There are no translations: translate changes nothing.
+std::string GetName(BlobType blob_type, bool)
 {
-  const auto translate_str = [translate](const std::string& str) {
-    return translate ? Common::GetStringT(str.c_str()) : str;
-  };
-
   switch (blob_type)
   {
   case BlobType::PLAIN:
     return "ISO";
   case BlobType::DIRECTORY:
-    return translate_str("Directory");
+    return "Directory";
   case BlobType::GCZ:
     return "GCZ";
   case BlobType::CISO:
@@ -200,7 +197,7 @@ std::string GetName(BlobType blob_type, bool translate)
   case BlobType::NFS:
     return "NFS";
   case BlobType::SPLIT_PLAIN:
-    return translate_str("Multi-part ISO");
+    return "Multi-part ISO";
   default:
     return "";
   }

@@ -4,6 +4,7 @@
 #include "VideoBackends/D3D12/DX12Pipeline.h"
 
 #include "Common/Assert.h"
+#include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
 
 #include "VideoBackends/D3D12/Common.h"

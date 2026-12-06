@@ -1,45 +1,66 @@
-// Copyright 2009 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2008 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_MSGHANDLER_H
+#define COMMON_MSGHANDLER_H
 
-#include <string>
+#if defined(__MINGW32__)
+/* __MINGW_PRINTF_FORMAT */
+#include <stdio.h>
+#endif
 
-#include "Common/Logging/Log.h"
+#include <boolean.h>
 
-namespace Common
+#include "Common/Logging/LogC.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Message alerts */
+enum
 {
-// Message alerts
-enum class MsgType
-{
-  Information,
-  Question,
-  Warning,
-  Critical
+   COMMON_MSG_INFORMATION = 0,
+   COMMON_MSG_QUESTION,
+   COMMON_MSG_WARNING,
+   COMMON_MSG_CRITICAL
 };
 
-using MsgAlertHandler = bool (*)(const char* caption, const char* text, bool yes_no, MsgType style);
+/* Shows an alert of a COMMON_MSG_* style; for a yes_no one, true is yes */
+typedef bool (*common_msg_alert_handler_t)(const char *caption, const char *text, bool yes_no,
+      int style);
 
-void RegisterMsgAlertHandler(MsgAlertHandler handler);
+/* Select the function that is used for message boxes. */
+void common_register_msg_alert_handler(common_msg_alert_handler_t handler);
 
-[[nodiscard]] std::string GetStringT(const char* string);
+/* enable/disable the alert handler: questions and critical alerts are shown either way */
+void common_set_enable_alert(bool enable);
+void common_set_abort_on_panic_alert(bool should_abort);
 
-/* An alert in printf's terms, formatted into a buffer on the stack (a
- * longer one is cut). */
-bool MsgAlert(bool yes_no, MsgType style, Common::Log::LogType log_type, const char* file, int line,
-              const char* format, ...) DOLPHIN_PRINTF_ATTR(6, 7);
+/* An alert in printf's terms of a COMMON_MSG_* style, logged as a COMMON_LOG_* type at the
+ * caller's file and line, formatted into a buffer on the stack (a longer one is cut). */
+bool common_msg_alert(bool yes_no, int style, int log_type, const char *file, int line,
+      const char *format, ...)
+#if defined(__MINGW32__)
+   __attribute__((format(__MINGW_PRINTF_FORMAT, 6, 7)))
+#elif defined(__GNUC__)
+   __attribute__((format(printf, 6, 7)))
+#endif
+   ;
 
-void SetEnableAlert(bool enable);
-void SetAbortOnPanicAlert(bool should_abort);
+#ifdef __cplusplus
+}
 
-}  // namespace Common
+/* C++ callers' shorthands; C callers call common_msg_alert themselves */
+#define GenericAlert(yes_no, style, log_type, ...) \
+  common_msg_alert(yes_no, style, COMMON_LOG_##log_type, __FILE__, __LINE__, __VA_ARGS__)
+#define SuccessAlert(...) GenericAlert(false, COMMON_MSG_INFORMATION, MASTER_LOG, __VA_ARGS__)
+#define PanicAlert(...) GenericAlert(false, COMMON_MSG_WARNING, MASTER_LOG, __VA_ARGS__)
+#define PanicYesNo(...) GenericAlert(true, COMMON_MSG_WARNING, MASTER_LOG, __VA_ARGS__)
+#define AskYesNo(...) GenericAlert(true, COMMON_MSG_QUESTION, MASTER_LOG, __VA_ARGS__)
+#define CriticalAlert(...) GenericAlert(false, COMMON_MSG_CRITICAL, MASTER_LOG, __VA_ARGS__)
+#define PanicYesNoAssert(log_type, ...) \
+  GenericAlert(true, COMMON_MSG_WARNING, log_type, __VA_ARGS__)
+#endif
 
-#define GenericAlert(yes_no, style, log_type, ...)                                                 \
-  Common::MsgAlert(yes_no, style, Common::Log::LogType::log_type, __FILE__, __LINE__, __VA_ARGS__)
-#define SuccessAlert(...) GenericAlert(false, Common::MsgType::Information, MASTER_LOG, __VA_ARGS__)
-#define PanicAlert(...) GenericAlert(false, Common::MsgType::Warning, MASTER_LOG, __VA_ARGS__)
-#define PanicYesNo(...) GenericAlert(true, Common::MsgType::Warning, MASTER_LOG, __VA_ARGS__)
-#define AskYesNo(...) GenericAlert(true, Common::MsgType::Question, MASTER_LOG, __VA_ARGS__)
-#define CriticalAlert(...) GenericAlert(false, Common::MsgType::Critical, MASTER_LOG, __VA_ARGS__)
-#define PanicYesNoAssert(log_type, ...)                                                            \
-  GenericAlert(true, Common::MsgType::Warning, log_type, __VA_ARGS__)
+#endif

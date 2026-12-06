@@ -14,6 +14,7 @@
 #include <QuartzCore/QuartzCore.h>
 
 #include "Common/Common.h"
+#include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
 
 #include "VideoBackends/Metal/MTLBoundingBox.h"

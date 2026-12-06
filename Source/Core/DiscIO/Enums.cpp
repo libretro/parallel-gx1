@@ -13,7 +13,8 @@
 
 namespace DiscIO
 {
-std::string GetName(Country country, bool translate)
+// There are no translations: translate changes nothing.
+std::string GetName(Country country, bool)
 {
   std::string name;
 
@@ -63,10 +64,10 @@ std::string GetName(Country country, bool translate)
     break;
   }
 
-  return translate ? Common::GetStringT(name.c_str()) : name;
+  return name;
 }
 
-std::string GetName(Language language, bool translate)
+std::string GetName(Language language, bool)
 {
   std::string name;
 
@@ -107,10 +108,10 @@ std::string GetName(Language language, bool translate)
     break;
   }
 
-  return translate ? Common::GetStringT(name.c_str()) : name;
+  return name;
 }
 
-std::string GetName(Region region, bool translate)
+std::string GetName(Region region, bool)
 {
   std::string name;
 
@@ -133,7 +134,7 @@ std::string GetName(Region region, bool translate)
     break;
   }
 
-  return translate ? Common::GetStringT(name.c_str()) : name;
+  return name;
 }
 
 bool IsDisc(Platform volume_type)

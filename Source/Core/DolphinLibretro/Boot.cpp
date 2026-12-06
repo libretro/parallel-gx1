@@ -589,11 +589,10 @@ bool retro_load_game(const struct retro_game_info* game)
       Config::SetBase(Config::MAIN_HSP_DEVICE, HSP::HSPDeviceType::None);
   }
 
-  Common::SetEnableAlert(false);
-  Common::SetAbortOnPanicAlert(false);
-  Common::RegisterMsgAlertHandler([](const char* caption, const char* text,
-    bool yes_no, Common::MsgType style) -> bool
-  {
+  common_set_enable_alert(false);
+  common_set_abort_on_panic_alert(false);
+  common_register_msg_alert_handler([](const char* caption, const char* text, bool yes_no,
+                                       int style) -> bool {
     // Log the message instead of showing a popup
     WARN_LOG(COMMON, "Suppressed popup: %s - %s", caption, text);
 
