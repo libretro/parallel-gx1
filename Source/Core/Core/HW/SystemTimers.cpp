@@ -235,7 +235,7 @@ void st_init(system_timers_t* st)
   if (Config::Get(Config::MAIN_CUSTOM_RTC_ENABLE))
   {
     st->localtime_rtc_offset =
-        Common::Timer::GetLocalTimeSinceJan1970() - Config::Get(Config::MAIN_CUSTOM_RTC_VALUE);
+        common_local_time_since_1970() - Config::Get(Config::MAIN_CUSTOM_RTC_VALUE);
   }
 
   core_timing.globals.fake_TB_start_value =

@@ -1,32 +1,39 @@
-// Copyright 2008 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2008 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_TIMER_H
+#define COMMON_TIMER_H
 
-#include "Common/CommonTypes.h"
+#include <stdint.h>
 
-namespace Common
+#include <boolean.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* A stopwatch in milliseconds of the frontend's time: the frame clock, not the host's */
+typedef struct common_timer
 {
-class Timer
-{
-public:
-  static u64 NowMs();
+   uint64_t start_ms;
+   uint64_t end_ms;
+   bool running;
+} common_timer_t;
 
-  void Start();
-  // Start(), then decrement start time by the offset.
-  // Effectively "resumes" a timer
-  void Stop();
-  u64 ElapsedMs() const;
+uint64_t common_timer_now_ms(void);
 
-  // The rest of these functions probably belong somewhere else
-  static u64 GetLocalTimeSinceJan1970();
-  // The host's wall clock: microseconds since the Unix epoch, UTC
-  static u64 WallClockUs();
+void common_timer_start(common_timer_t *timer);
+void common_timer_stop(common_timer_t *timer);
+/* Up to now while running; 0 if never started */
+uint64_t common_timer_elapsed_ms(const common_timer_t *timer);
 
-private:
-  u64 m_start_ms{0};
-  u64 m_end_ms{0};
-  bool m_running{false};
-};
+/* The host's local time, in seconds since the Unix epoch */
+uint64_t common_local_time_since_1970(void);
+/* The host's wall clock: microseconds since the Unix epoch, UTC */
+uint64_t common_wall_clock_us(void);
 
-}  // Namespace Common
+#ifdef __cplusplus
+}
+#endif
+
+#endif

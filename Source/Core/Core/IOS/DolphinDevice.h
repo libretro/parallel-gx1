@@ -18,6 +18,6 @@ private:
   IPCReply GetElapsedTime(const IOCtlVRequest& request) const;
   IPCReply GetSystemTime(const IOCtlVRequest& request) const;
 
-  Common::Timer m_timer;
+  common_timer_t m_timer{};
 };
 }  // namespace IOS::HLE

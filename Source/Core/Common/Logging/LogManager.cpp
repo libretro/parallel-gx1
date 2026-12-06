@@ -354,7 +354,7 @@ void LogManager::LogWithFullPath(LogLevel level, LogType type, const char* file,
                                  const char* message)
 {
   /* minutes, seconds and milliseconds of the hour, UTC */
-  const long long ms = static_cast<long long>(Common::Timer::WallClockUs() / 1000);
+  const long long ms = static_cast<long long>(common_wall_clock_us() / 1000);
   char msg[1280];
   snprintf(msg, sizeof(msg), "%02d:%02d:%03d %s:%d %c[%s]: %s\n",
            static_cast<int>((ms / 60000) % 60), static_cast<int>((ms / 1000) % 60),

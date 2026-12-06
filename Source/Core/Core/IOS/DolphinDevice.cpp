@@ -154,10 +154,10 @@ IPCReply DolphinDevice::GetElapsedTime(const IOCtlVRequest& request) const
   }
 
   // This ioctl is used by emulated software to judge if emulation is running too fast or slow.
-  // By using Common::Timer, the same clock Dolphin uses internally for the same task is exposed.
+  // By using common_timer_t, the same clock Dolphin uses internally for the same task is exposed.
   // Return elapsed time instead of current timestamp to make buggy emulated code less likely to
   // have issues.
-  const u32 milliseconds = static_cast<u32>(m_timer.ElapsedMs());
+  const u32 milliseconds = static_cast<u32>(common_timer_elapsed_ms(&m_timer));
 
   auto& system = GetSystem();
   auto& memory = system.GetMemory();
@@ -182,7 +182,7 @@ IPCReply DolphinDevice::GetSystemTime(const IOCtlVRequest& request) const
   auto& memory = system.GetMemory();
 
   // Write Unix timestamp in milliseconds to memory address
-  const u64 milliseconds = Common::Timer::WallClockUs() / 1000;
+  const u64 milliseconds = common_wall_clock_us() / 1000;
   mem_write_u64(&memory, milliseconds, request.io_vectors[0].address);
   return IPCReply(IPC_SUCCESS);
 }
@@ -190,7 +190,7 @@ IPCReply DolphinDevice::GetSystemTime(const IOCtlVRequest& request) const
 DolphinDevice::DolphinDevice(EmulationKernel& ios, const char* device_name)
     : EmulationDevice(ios, device_name)
 {
-  m_timer.Start();
+  common_timer_start(&m_timer);
 }
 
 IPCReply DolphinDevice::IOCtlV(const IOCtlVRequest& request)

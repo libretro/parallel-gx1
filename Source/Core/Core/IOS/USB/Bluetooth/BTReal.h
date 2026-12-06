@@ -63,7 +63,7 @@ private:
   {
     retro_atomic_store_release_int(&m_sync_button_state, static_cast<int>(state));
   }
-  Common::Timer m_sync_button_held_timer;
+  common_timer_t m_sync_button_held_timer{};
 
   // Enqueued when we observe a command to which we need to fake a reply.
   // The vendor command opcodes still to fake a reply to, oldest first

@@ -61,7 +61,7 @@ bool PCAP::Open(const char* path, LinkType link_type)
 // Not thread-safe: concurrent calls interleave their writes.
 void PCAP::AddPacket(const u8* bytes, size_t size)
 {
-  const u64 now_us = Common::Timer::WallClockUs();
+  const u64 now_us = common_wall_clock_us();
   PCAPRecordHeader rec_hdr = {(u32)(now_us / 1000000), (u32)(now_us % 1000000), (u32)size,
                               (u32)size};
   rfile_write(m_fp, &rec_hdr, sizeof(rec_hdr));

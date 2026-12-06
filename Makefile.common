@@ -395,6 +395,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Common/Quiesce.c \
 	$(CORE_DIR)/Source/Core/Common/StringSet.c \
 	$(CORE_DIR)/Source/Core/Common/Random.c \
+	$(CORE_DIR)/Source/Core/Common/Timer.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/AsyncRequests.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/GpuLoop.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/IndexGenerator.c \
@@ -448,7 +449,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Common/SocketContext.cpp \
 	$(CORE_DIR)/Source/Core/Common/StringUtil.cpp \
 	$(CORE_DIR)/Source/Core/Common/Thread.cpp \
-	$(CORE_DIR)/Source/Core/Common/Timer.cpp \
 	$(CORE_DIR)/Source/Core/Common/TimeUtil.cpp \
 	$(CORE_DIR)/Source/Core/Common/Version.cpp \
 	$(CORE_DIR)/Source/Core/Common/GL/GLContext.cpp \
