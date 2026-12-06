@@ -146,7 +146,7 @@ void RoundingModeUpdated(PowerPCState& ppc_state)
   // The rounding mode is separate for each thread, so this must run on the CPU thread
   ASSERT(Core::IsCPUThread());
 
-  Common::FPU::SetSIMDMode(ppc_state.fpscr.RN, ppc_state.fpscr.NI);
+  common_fpu_set_simd_mode(ppc_state.fpscr.RN, ppc_state.fpscr.NI);
 }
 
 void MMCRUpdated(PowerPCState& ppc_state)

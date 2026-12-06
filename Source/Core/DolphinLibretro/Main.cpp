@@ -8,6 +8,7 @@
 
 #include "Common/ChunkFile.h"
 #include "Common/Event.h"
+#include "Common/FPURoundMode.h"
 #include "Common/FileUtil.h"
 #include "Common/FrameClock.h"
 #include "Common/GL/GLContext.h"
@@ -207,6 +208,8 @@ static void WakeForRequest(void)
 
 void retro_init(void)
 {
+  /* the frontend thread's SIMD state is the default the GPU decodes with */
+  common_fpu_init();
   async_requests_init();
   async_requests_set_hooks(FlushBeforeRequests, WakeForRequest);
 

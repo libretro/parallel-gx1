@@ -7,7 +7,6 @@
 
 #include "Common/BitField.h"
 #include "Common/CommonTypes.h"
-#include "Common/FPURoundMode.h"
 
 // --- Gekko Instruction ---
 
@@ -436,7 +435,7 @@ enum FPSCRExceptionFlag : u32
 union UReg_FPSCR
 {
   // Rounding mode (towards: nearest, zero, +inf, -inf)
-  BitField<0, 2, Common::FPU::RoundMode> RN;
+  BitField<0, 2, u32> RN;
   // Non-IEEE mode enable (aka flush-to-zero)
   BitField<2, 1, u32> NI;
   // Inexact exception enable

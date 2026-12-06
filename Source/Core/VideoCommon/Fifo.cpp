@@ -656,8 +656,8 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
       u32 cycles = 0;
       if (!reset_simd_state)
       {
-        Common::FPU::SaveSIMDState();
-        Common::FPU::LoadDefaultSIMDState();
+        common_fpu_save_simd_state();
+        common_fpu_load_default_simd_state();
         reset_simd_state = true;
       }
       fifo_read_data(fifo, cp_load_reg(&cp_fifo.CPReadPointer), 1);
@@ -677,7 +677,7 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
   cp_set_status_from_gpu(command_processor);
 
   if (reset_simd_state)
-    Common::FPU::LoadSIMDState();
+    common_fpu_load_simd_state();
 
   /* nothing more to do: the ticks left go */
   retro_atomic_store_release_int(&fifo->sync_ticks, MIN(available_ticks, 0));

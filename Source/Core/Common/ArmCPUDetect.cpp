@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "Common/CPUDetect.h"
+#include "Common/FPURoundMode.h"
 #include "Common/Hash.h"
 
 #include <cstdio>
@@ -224,6 +225,11 @@ CPUInfo cpu_info;
 extern "C" int common_cpu_has_crc32(void)
 {
   return cpu_info.bCRC32;
+}
+
+extern "C" int common_cpu_has_afp(void)
+{
+  return cpu_info.bAFP;
 }
 
 CPUInfo::CPUInfo()
