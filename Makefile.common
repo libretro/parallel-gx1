@@ -408,6 +408,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Core/DSP/DSPAccelerator.c \
 	$(CORE_DIR)/Source/Core/Core/DSP/DSPAnalyzer.c \
 	$(CORE_DIR)/Source/Core/Core/HW/DSPHLE/DSPHLE.c \
+	$(CORE_DIR)/Source/Core/Core/HW/HSP/HSP.c \
 	$(CORE_DIR)/Source/Core/Core/HW/DSPHLE/MailHandler.c \
 	$(CORE_DIR)/Source/Core/Core/HW/DSPLLE/DSPLLE.c \
 	$(CORE_DIR)/Source/Core/Core/FifoPlayer/FifoDataFile.c \
@@ -729,11 +730,8 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Core/HW/GCPad.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/GCPadEmu.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/GPFifo.cpp \
-	$(CORE_DIR)/Source/Core/Core/HW/HSP/HSP.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/HSP/HSP_Device.cpp \
-	$(CORE_DIR)/Source/Core/Core/HW/HSP/HSP_DeviceARAMExpansion.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/HSP/HSP_DeviceGBPlayer.cpp \
-	$(CORE_DIR)/Source/Core/Core/HW/HSP/HSP_DeviceNull.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/HW.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/MagCard/C1231BR.cpp \
 	$(CORE_DIR)/Source/Core/Core/HW/MagCard/C1231LR.cpp \

@@ -497,6 +497,7 @@ public:
 
 CHSPDevice_GBPlayer::CHSPDevice_GBPlayer(Core::System& system) : m_system{system}
 {
+  type = HSP_DEVICE_GBPLAYER;
   m_gbp = new GBPlayerBackend(m_system, this);
 }
 
@@ -511,7 +512,7 @@ void CHSPDevice_GBPlayer::Read(u32 address, u8* data)
   {
   case GBPRegister::Test:
   {
-    std::memcpy(data, m_test, TRANSFER_SIZE);
+    std::memcpy(data, m_test, HSP_TRANSFER_SIZE);
     break;
   }
   case GBPRegister::Control:
@@ -529,7 +530,7 @@ void CHSPDevice_GBPlayer::Read(u32 address, u8* data)
       m_control &= ~(CONTROL_CART_IS_GB | CONTROL_CART_INSERTED);
     }
 
-    std::memset(data, m_control, TRANSFER_SIZE);
+    std::memset(data, m_control, HSP_TRANSFER_SIZE);
     break;
   }
   case GBPRegister::IRQ:
@@ -538,7 +539,7 @@ void CHSPDevice_GBPlayer::Read(u32 address, u8* data)
     value |= (m_irq & 0xff00) * 0x00010100u;
     value &= 0xffff7fffu;
     value = Common::swap32(value);
-    for (std::size_t i = 0; i != TRANSFER_SIZE; i += sizeof(value))
+    for (std::size_t i = 0; i != HSP_TRANSFER_SIZE; i += sizeof(value))
     {
       std::memcpy(data + i, &value, sizeof(value));
     }
@@ -547,7 +548,7 @@ void CHSPDevice_GBPlayer::Read(u32 address, u8* data)
   case GBPRegister::Video:
   {
     u32 scanlines_pos = (address & AV_ADDRESS_MASK) / sizeof(u32);
-    for (u32 i = 0; i != TRANSFER_SIZE; i += sizeof(u32))
+    for (u32 i = 0; i != HSP_TRANSFER_SIZE; i += sizeof(u32))
     {
       const u16 color = m_scanlines[scanlines_pos++];
       data[i + 0] = data[i + 1] = u8(color >> 8);
@@ -558,7 +559,7 @@ void CHSPDevice_GBPlayer::Read(u32 address, u8* data)
   case GBPRegister::Audio:
   {
     u32 audio_pos = (address & AV_ADDRESS_MASK) / sizeof(u32);
-    for (u32 i = 0; i != TRANSFER_SIZE; i += sizeof(u32))
+    for (u32 i = 0; i != HSP_TRANSFER_SIZE; i += sizeof(u32))
     {
       std::memset(data + i, m_audio[audio_pos++], sizeof(u32));
     }
@@ -567,13 +568,13 @@ void CHSPDevice_GBPlayer::Read(u32 address, u8* data)
   case GBPRegister::SIOControl:
   {
     const u8 value = m_gbp->ReadSIOControl();
-    std::memset(data, value, TRANSFER_SIZE);
+    std::memset(data, value, HSP_TRANSFER_SIZE);
     break;
   }
   case GBPRegister::SIOData:
   {
     const u32 value = m_gbp->ReadSIOData();
-    for (std::size_t i = 0; i != TRANSFER_SIZE; i += sizeof(value))
+    for (std::size_t i = 0; i != HSP_TRANSFER_SIZE; i += sizeof(value))
     {
       std::memcpy(data + i, &value, sizeof(value));
     }
@@ -593,7 +594,7 @@ void CHSPDevice_GBPlayer::Write(u32 address, const u8* data)
   {
   case GBPRegister::Test:
   {
-    for (size_t i = 0; i < TRANSFER_SIZE; i++)
+    for (size_t i = 0; i < HSP_TRANSFER_SIZE; i++)
       m_test[i] = data[i] ^ 0xffu;
     break;
   }
@@ -690,3 +691,29 @@ void CHSPDevice_GBPlayer::UpdateInterrupts()
 }
 
 }  // namespace HSP
+
+/* The GB Player for C (HSP_Device.h) */
+hsp_device_t* hsp_gbplayer_new(void)
+{
+  return new HSP::CHSPDevice_GBPlayer(Core::System::GetInstance());
+}
+
+void hsp_gbplayer_delete(hsp_device_t* device)
+{
+  delete static_cast<HSP::CHSPDevice_GBPlayer*>(device);
+}
+
+void hsp_gbplayer_read(hsp_device_t* device, uint32_t address, uint8_t* data)
+{
+  static_cast<HSP::CHSPDevice_GBPlayer*>(device)->Read(address, data);
+}
+
+void hsp_gbplayer_write(hsp_device_t* device, uint32_t address, const uint8_t* data)
+{
+  static_cast<HSP::CHSPDevice_GBPlayer*>(device)->Write(address, data);
+}
+
+void hsp_gbplayer_do_state(hsp_device_t* device, PointerWrap& p)
+{
+  static_cast<HSP::CHSPDevice_GBPlayer*>(device)->DoState(p);
+}

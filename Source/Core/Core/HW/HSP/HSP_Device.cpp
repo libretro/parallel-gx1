@@ -1,36 +1,46 @@
-// Copyright 2022 Dolphin Emulator Project
+// Copyright 2016 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "Core/HW/HSP/HSP_Device.h"
 
-#include <memory>
+#include "Common/ChunkFile.h"
+#include "Core/Config/MainSettings.h"
+#include "Core/HW/HSP/HSP.h"
 
-#include "Core/HW/HSP/HSP_DeviceARAMExpansion.h"
-#include "Core/HW/HSP/HSP_DeviceGBPlayer.h"
-#include "Core/HW/HSP/HSP_DeviceNull.h"
-#include "Core/System.h"
-
-namespace HSP
+/* The port's host (HSP_Device.h, HSP.h) */
+int hsp_host_configured_device(void)
 {
-IHSPDevice::~IHSPDevice() = default;
-
-void IHSPDevice::DoState(PointerWrap& p)
-{
+  return static_cast<int>(Config::Get(Config::MAIN_HSP_DEVICE));
 }
 
-IHSPDevice* HSPDevice_Create(const HSPDeviceType device)
+uint32_t hsp_host_aram_expansion_size(void)
 {
-  auto& system = Core::System::GetInstance();
+  return Config::Get(Config::MAIN_ARAM_EXPANSION_SIZE);
+}
 
-  switch (device)
+void hsp_do_state(hsp_t* hsp, PointerWrap& p)
+{
+  const int current_type = hsp->device->type;
+  int state_type = current_type;
+  p.Do(state_type);
+
+  // If the type doesn't match, switch to the right device type
+  if (state_type != current_type)
+    hsp_set_device(hsp, state_type);
+
+  switch (hsp->device->type)
   {
-  case HSPDeviceType::ARAMExpansion:
-    return new CHSPDevice_ARAMExpansion();
-  case HSPDeviceType::GBPlayer:
-    return new CHSPDevice_GBPlayer(system);
-  case HSPDeviceType::None:
+  case HSP_DEVICE_ARAM_EXPANSION:
+  {
+    u32 size;
+    u8* const ptr = hsp_aram_expansion_memory(hsp->device, &size);
+    p.DoArray(ptr, size);
+    break;
+  }
+  case HSP_DEVICE_GBPLAYER:
+    hsp_gbplayer_do_state(hsp->device, p);
+    break;
   default:
-    return new CHSPDevice_Null();
+    break;
   }
 }
-}  // namespace HSP

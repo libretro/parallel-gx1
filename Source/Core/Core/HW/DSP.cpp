@@ -544,10 +544,10 @@ static void dspi_do_aram_dma(dsp_interface_t* dspi)
         {
           hsp_read(hsp, dma->ar_addr, mm_ptr);
 
-          dma->mm_addr += HSP::TRANSFER_SIZE;
-          dma->ar_addr += HSP::TRANSFER_SIZE;
-          dspi_aram_dma_counted(dspi, HSP::TRANSFER_SIZE);
-          mm_ptr += HSP::TRANSFER_SIZE;
+          dma->mm_addr += HSP_TRANSFER_SIZE;
+          dma->ar_addr += HSP_TRANSFER_SIZE;
+          dspi_aram_dma_counted(dspi, HSP_TRANSFER_SIZE);
+          mm_ptr += HSP_TRANSFER_SIZE;
         }
       }
     }
@@ -590,10 +590,10 @@ static void dspi_do_aram_dma(dsp_interface_t* dspi)
         {
           hsp_write(hsp, dma->ar_addr, mm_ptr);
 
-          dma->mm_addr += HSP::TRANSFER_SIZE;
-          dma->ar_addr += HSP::TRANSFER_SIZE;
-          dspi_aram_dma_counted(dspi, HSP::TRANSFER_SIZE);
-          mm_ptr += HSP::TRANSFER_SIZE;
+          dma->mm_addr += HSP_TRANSFER_SIZE;
+          dma->ar_addr += HSP_TRANSFER_SIZE;
+          dspi_aram_dma_counted(dspi, HSP_TRANSFER_SIZE);
+          mm_ptr += HSP_TRANSFER_SIZE;
         }
       }
     }

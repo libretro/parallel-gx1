@@ -19,22 +19,21 @@ constexpr std::size_t AV_REGION_SIZE = 0x400;
 // The handheld behind the player: mGBA when it is built in, an empty slot otherwise
 class GBPlayerBackend;
 
-class CHSPDevice_GBPlayer final : public IHSPDevice
+class CHSPDevice_GBPlayer final : public hsp_device_t
 {
 public:
   enum class IRQ : int;
 
   explicit CHSPDevice_GBPlayer(Core::System& system);
-  ~CHSPDevice_GBPlayer() override;
+  ~CHSPDevice_GBPlayer();
   CHSPDevice_GBPlayer(const CHSPDevice_GBPlayer&) = delete;
   CHSPDevice_GBPlayer& operator=(const CHSPDevice_GBPlayer&) = delete;
 
-  HSPDeviceType GetDeviceType() const override { return HSPDeviceType::GBPlayer; }
+  // HSP_TRANSFER_SIZE bytes, lent for the call
+  void Read(u32 address, u8* data);
+  void Write(u32 address, const u8* data);
 
-  void Read(u32 address, u8* data) override;
-  void Write(u32 address, const u8* data) override;
-
-  void DoState(PointerWrap& p) override;
+  void DoState(PointerWrap& p);
 
   void AssertIRQ(IRQ);
 
