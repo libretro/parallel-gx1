@@ -33,7 +33,7 @@ std::vector<std::string> GetProfilesFromSetting(const std::string& setting, cons
     {
       path_list_t files_under_directory;
       path_list_init(&files_under_directory);
-      Common::DoFileSearch(path.c_str(), ".ini", true, &files_under_directory);
+      common_file_search_one(path.c_str(), ".ini", true, &files_under_directory);
       for (unsigned i = 0; i < files_under_directory.count; i++)
         result.push_back(path_list_get(&files_under_directory, i));
       path_list_free(&files_under_directory);

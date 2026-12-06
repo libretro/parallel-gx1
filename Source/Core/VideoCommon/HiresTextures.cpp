@@ -183,9 +183,9 @@ void HiresTexture::Update()
   {
     const char* const texture_directory_path = path_list_get(&texture_directories, dir_index);
     path_list_clear(&texture_paths);
-    Common::DoFileSearch(&texture_directory_path, 1, extensions,
-                         sizeof(extensions) / sizeof(extensions[0]), /*recursive*/ true,
-                         &texture_paths);
+    common_file_search(&texture_directory_path, 1, extensions,
+                       sizeof(extensions) / sizeof(extensions[0]), /*recursive*/ true,
+                       &texture_paths);
 
     bool failed_insert = false;
     for (unsigned i = 0; i < texture_paths.count; i++)
@@ -305,7 +305,7 @@ static bool MatchesGameIdOrAll(const char* path, size_t length, const char* game
   {
     name_start--;
   }
-  // the extension starts at the last '.', which DoFileSearch's ".txt" match puts 4 from the end
+  // the extension starts at the last '.', which the ".txt" search match puts 4 from the end
   name_length = length - 4 - name_start;
   path += name_start;
   return (name_length == id_length && !std::memcmp(path, game_id, id_length)) ||
@@ -340,7 +340,7 @@ void GetTextureDirectoriesWithGameId(const char* root_directory, const char* gam
   // Look for any other directories that might be specific to the given gameid
   path_list_t files;
   path_list_init(&files);
-  Common::DoFileSearch(root_directory, ".txt", true, &files);
+  common_file_search_one(root_directory, ".txt", true, &files);
   for (unsigned i = 0; i < files.count; i++)
   {
     const char* const file = path_list_get(&files, i);

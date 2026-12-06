@@ -1,24 +1,31 @@
-// Copyright 2008 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2008 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_FILESEARCH_H
+#define COMMON_FILESEARCH_H
 
-#include <cstddef>
+#include <stddef.h>
+
+#include <boolean.h>
 
 #include "Common/PathList.h"
 
-namespace Common
-{
-// Adds the paths found in the directories to result, then sorts it and drops repeats; the paths
-// have "/" as their separator. Callers can pass no "exts" to indicate they want all files and
-// directories; otherwise, only files matching the extensions (ignoring case) are added.
-void DoFileSearch(const char* const* directories, size_t directory_count, const char* const* exts,
-                  size_t ext_count, bool recursive, path_list_t* result);
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-inline void DoFileSearch(const char* directory, const char* ext, bool recursive,
-                         path_list_t* result)
-{
-  DoFileSearch(&directory, 1, &ext, 1, recursive, result);
+/* The paths under the directories whose names end in one of the extensions (any case), added
+ * to result, which is then sorted without repeats; with no extensions, every entry. Paths use
+ * '/' as the separator on every platform. */
+void common_file_search(const char *const *directories, size_t directory_count,
+      const char *const *exts, size_t ext_count, bool recursive, path_list_t *result);
+
+/* One directory, one extension */
+void common_file_search_one(const char *directory, const char *ext, bool recursive,
+      path_list_t *result);
+
+#ifdef __cplusplus
 }
+#endif
 
-}  // namespace Common
+#endif

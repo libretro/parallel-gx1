@@ -186,7 +186,7 @@ GCMemcardDirectory::GCMemcardDirectory(std::string directory, ExpansionInterface
   const bool current_game_only = Config::Get(Config::SESSION_GCI_FOLDER_CURRENT_GAME_ONLY);
   path_list_t filenames;
   path_list_init(&filenames);
-  Common::DoFileSearch(directory.c_str(), ".gci", false, &filenames);
+  common_file_search_one(directory.c_str(), ".gci", false, &filenames);
 
   // leave about 10% of free space on the card if possible
   const int total_blocks = Memcard::MbitToFreeBlocks(m_hdr.m_data.m_size_mb);

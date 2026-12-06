@@ -31,7 +31,7 @@ void DynamicInputTextureManager::Load()
   for (unsigned d = 0; d < directories.count; d++)
   {
     path_list_clear(&json_files);
-    Common::DoFileSearch(path_list_get(&directories, d), ".json", false, &json_files);
+    common_file_search_one(path_list_get(&directories, d), ".json", false, &json_files);
     for (unsigned i = 0; i < json_files.count; i++)
       m_configuration.emplace_back(path_list_get(&json_files, i));
   }

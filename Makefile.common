@@ -406,6 +406,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Common/MsgHandler.c \
 	$(CORE_DIR)/Source/Core/Common/MemoryUtil.c \
 	$(CORE_DIR)/Source/Core/Common/DynamicLibrary.c \
+	$(CORE_DIR)/Source/Core/Common/FileSearch.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/AsyncRequests.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/GpuLoop.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/IndexGenerator.c \
@@ -439,7 +440,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Common/Config/ConfigInfo.cpp \
 	$(CORE_DIR)/Source/Core/Common/Config/Layer.cpp \
 	$(CORE_DIR)/Source/Core/Common/FatFsUtil.cpp \
-	$(CORE_DIR)/Source/Core/Common/FileSearch.cpp \
 	$(CORE_DIR)/Source/Core/Common/FileUtil.cpp \
 	$(CORE_DIR)/Source/Core/Common/FloatUtils.cpp \
 	$(CORE_DIR)/Source/Core/Common/HttpRequest.cpp \

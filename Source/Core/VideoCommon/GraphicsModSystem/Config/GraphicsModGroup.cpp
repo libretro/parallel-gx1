@@ -48,7 +48,7 @@ void GraphicsModGroupConfig::Load()
   const auto try_add_mod = [&known_paths, this](const char* dir, GraphicsModConfig::Source source) {
     path_list_t files;
     path_list_init(&files);
-    Common::DoFileSearch(dir, ".json", true, &files);
+    common_file_search_one(dir, ".json", true, &files);
     for (unsigned i = 0; i < files.count; i++)
     {
       std::string file = path_list_get(&files, i);

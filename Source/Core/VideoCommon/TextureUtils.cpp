@@ -65,7 +65,7 @@ void TextureDumper::DumpTexture(const ::AbstractTexture& texture, std::string ba
 
     path_list_t filenames;
     path_list_init(&filenames);
-    Common::DoFileSearch(dump_dir.c_str(), ".png", true, &filenames);
+    common_file_search_one(dump_dir.c_str(), ".png", true, &filenames);
     for (unsigned i = 0; i < filenames.count; i++)
     {
       std::string name;

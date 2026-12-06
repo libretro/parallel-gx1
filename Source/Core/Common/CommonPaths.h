@@ -1,24 +1,25 @@
-// Copyright 2008 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2008 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_COMMONPATHS_H
+#define COMMON_COMMONPATHS_H
 
-// Directory separators, do we need this?
+/* Directory separators, do we need this? */
 #define DIR_SEP "/"
 #define DIR_SEP_CHR '/'
 
-// Flag file to prevent media scanning from indexing a directory
+/* Flag file to prevent media scanning from indexing a directory */
 #define NOMEDIA_FILE ".nomedia"
 
-// Dirs in both User and Sys
-// Legacy setups used /JAP/ while newer setups use /JPN/ by default.
+/* Dirs in both User and Sys */
+/* Legacy setups used /JAP/ while newer setups use /JPN/ by default. */
 #define EUR_DIR "EUR"
 #define USA_DIR "USA"
 #define JAP_DIR "JAP"
 #define JPN_DIR "JPN"
 #define DEV_DIR "DEV"
 
-// Subdirs in the User dir returned by GetUserPath(D_USER_IDX)
+/* Subdirs in the User dir returned by GetUserPath(D_USER_IDX) */
 #define GC_USER_DIR "GC"
 #define GBA_USER_DIR "GBA"
 #define WII_USER_DIR "Wii"
@@ -50,8 +51,8 @@
 #define ASSEMBLY_DIR "SavedAssembly"
 #define WIIBANNERS_DIR "WiiBanners"
 
-// Filenames
-// Files in the directory returned by GetUserPath(D_CONFIG_IDX)
+/* Filenames */
+/* Files in the directory returned by GetUserPath(D_CONFIG_IDX) */
 #define DOLPHIN_CONFIG "Dolphin.ini"
 #define GCPAD_CONFIG "GCPadNew.ini"
 #define WIIPAD_CONFIG "WiimoteNew.ini"
@@ -60,10 +61,10 @@
 #define LOGGER_CONFIG "Logger.ini"
 #define RETROACHIEVEMENTS_CONFIG "RetroAchievements.ini"
 
-// Files in the directory returned by GetUserPath(D_LOGS_IDX)
+/* Files in the directory returned by GetUserPath(D_LOGS_IDX) */
 #define MAIN_LOG "dolphin.log"
 
-// Sys files
+/* Sys files */
 
 #define FONT_WINDOWS_1252 "font_western.bin"
 #define FONT_SHIFT_JIS "font_japanese.bin"
@@ -86,9 +87,11 @@
 #define WII_SETTING "setting.txt"
 
 
-// Subdirs in Sys
+/* Subdirs in Sys */
 #define GC_SYS_DIR "GC"
 #define TRI_SYS_DIR "Triforce"
 
-// Subdirs in Config
+/* Subdirs in Config */
 #define GRAPHICSMOD_CONFIG_DIR "GraphicMods"
+
+#endif
