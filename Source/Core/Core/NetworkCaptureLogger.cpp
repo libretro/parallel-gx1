@@ -59,7 +59,7 @@ void NetworkCaptureLogger::OpenPCAP()
     std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %Hh%Mm%Ss", &local_time);
   const std::string filepath =
       File::GetUserPath(D_DUMPSSL_IDX) + SConfig::GetInstance().GetGameID() + " " + stamp + ".pcap";
-  m_file.Open(filepath.c_str(), Common::PCAP::LinkType::Ethernet);
+  common_pcap_open(&m_file, filepath.c_str(), COMMON_PCAP_LINK_ETHERNET);
   retro_atomic_store_release_int(&m_file_state, PCAP_OPEN);
 }
 
@@ -67,7 +67,7 @@ void NetworkCaptureLogger::Close()
 {
   // Nothing logs any more; write what is still queued.
   WriteQueued();
-  m_file.Close();
+  common_pcap_close(&m_file);
   retro_atomic_store_release_int(&m_file_state, PCAP_CLOSED);
   for (u32 i = 0; i <= SOCKET_SEQUENCES; i++)
     m_sequences[i].used = false;
@@ -171,8 +171,8 @@ void NetworkCaptureLogger::WriteQueued()
   {
     Packet* const packet = reinterpret_cast<Packet*>(node);
     node = node->next;
-    if (m_file.IsOpen())
-      m_file.AddPacket(packet->bytes, packet->size);
+    if (m_file.fp)
+      common_pcap_add_packet(&m_file, packet->bytes, packet->size, nullptr, 0);
     std::free(packet);
   }
 }

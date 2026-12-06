@@ -397,6 +397,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Common/Random.c \
 	$(CORE_DIR)/Source/Core/Common/Timer.c \
 	$(CORE_DIR)/Source/Core/Common/TimeUtil.c \
+	$(CORE_DIR)/Source/Core/Common/PcapFile.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/AsyncRequests.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/GpuLoop.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/IndexGenerator.c \
@@ -444,7 +445,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Common/MsgHandler.cpp \
 	$(CORE_DIR)/Source/Core/Common/NandPaths.cpp \
 	$(CORE_DIR)/Source/Core/Common/Network.cpp \
-	$(CORE_DIR)/Source/Core/Common/PcapFile.cpp \
 	$(CORE_DIR)/Source/Core/Common/SDCardUtil.cpp \
 	$(CORE_DIR)/Source/Core/Common/SettingsHandler.c \
 	$(CORE_DIR)/Source/Core/Common/SocketContext.cpp \

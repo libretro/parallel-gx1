@@ -35,17 +35,17 @@ struct DMAPacket
 };
 #pragma pack(pop)
 
-void CaptureIFXAccess(Common::PCAP* pcap, bool read, u16 address, u16 value)
+void CaptureIFXAccess(common_pcap_t* pcap, bool read, u16 address, u16 value)
 {
   IFXAccessPacket pkt;
   pkt.magic = IFX_ACCESS_PACKET_MAGIC;
   pkt.is_read = read ? 1 : 0;
   pkt.address = address;
   pkt.value = value;
-  pcap->AddPacket(reinterpret_cast<const u8*>(&pkt), sizeof(pkt));
+  common_pcap_add_packet(pcap, &pkt, sizeof(pkt), nullptr, 0);
 }
 
-void CaptureDMA(Common::PCAP* pcap, u16 control, u32 gc_address, u16 dsp_address, u16 length,
+void CaptureDMA(common_pcap_t* pcap, u16 control, u32 gc_address, u16 dsp_address, u16 length,
                 const u8* data)
 {
   // A DMA is at most 64 KiB: the packet is put together in a static buffer
@@ -59,6 +59,6 @@ void CaptureDMA(Common::PCAP* pcap, u16 control, u32 gc_address, u16 dsp_address
   pkt->length = length;
   memcpy(&buffer[sizeof(DMAPacket)], data, length);
 
-  pcap->AddPacket(buffer, sizeof(DMAPacket) + length);
+  common_pcap_add_packet(pcap, buffer, sizeof(DMAPacket) + length, nullptr, 0);
 }
 }  // namespace DSP

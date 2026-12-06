@@ -405,6 +405,7 @@ DSPCore::DSPCore() : m_dsp{*this}
 
 DSPCore::~DSPCore()
 {
+  common_pcap_close(&m_dsp_cap);
 }
 
 bool DSPCore::Initialize(const DSPInitOptions& opts)
@@ -419,7 +420,7 @@ bool DSPCore::Initialize(const DSPInitOptions& opts)
 #endif
 
   if (!opts.capture_path.empty())
-    m_dsp_cap.Open(opts.capture_path.c_str(), Common::PCAP::LinkType::User);
+    common_pcap_open(&m_dsp_cap, opts.capture_path.c_str(), COMMON_PCAP_LINK_USER);
 
   m_core_state = State::Running;
   return true;
@@ -437,7 +438,7 @@ void DSPCore::Shutdown()
 #endif
   m_dsp_jit = nullptr;
   m_dsp.Shutdown();
-  m_dsp_cap.Close();
+  common_pcap_close(&m_dsp_cap);
 }
 
 // Delegate to JIT or interpreter as appropriate.
@@ -527,19 +528,19 @@ void DSPCore::WriteMailboxHigh(Mailbox mailbox, u16 value)
 
 void DSPCore::LogIFXRead(u16 address, u16 read_value)
 {
-  if (m_dsp_cap.IsOpen())
+  if (m_dsp_cap.fp)
     CaptureIFXAccess(&m_dsp_cap, true, address, read_value);
 }
 
 void DSPCore::LogIFXWrite(u16 address, u16 written_value)
 {
-  if (m_dsp_cap.IsOpen())
+  if (m_dsp_cap.fp)
     CaptureIFXAccess(&m_dsp_cap, false, address, written_value);
 }
 
 void DSPCore::LogDMA(u16 control, u32 gc_address, u16 dsp_address, u16 length, const u8* data)
 {
-  if (m_dsp_cap.IsOpen())
+  if (m_dsp_cap.fp)
     CaptureDMA(&m_dsp_cap, control, gc_address, dsp_address, length, data);
 }
 

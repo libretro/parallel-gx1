@@ -39,6 +39,7 @@ public:
   explicit NetworkCaptureLogger(NetworkCaptureType type) : m_type(type) {}
   NetworkCaptureLogger(const NetworkCaptureLogger&) = delete;
   NetworkCaptureLogger& operator=(const NetworkCaptureLogger&) = delete;
+  ~NetworkCaptureLogger() { common_pcap_close(&m_file); }
 
   void OnNewSocket(s32 socket);
 
@@ -92,7 +93,7 @@ private:
   void LogIPv4(LogType log_type, const u8* data, u16 length, s32 socket, const sockaddr_in& from,
                const sockaddr_in& to);
 
-  Common::PCAP m_file;
+  common_pcap_t m_file{};
   mpsc_stack_t m_packets{};
   SocketSequence m_sequences[SOCKET_SEQUENCES + 1]{};
   retro_atomic_int_t m_writing{};

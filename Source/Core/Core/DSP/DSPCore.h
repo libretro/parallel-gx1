@@ -566,6 +566,6 @@ private:
   // the x64 JIT, when asked for and there is one
   JIT::x64::DSPEmitter* m_dsp_jit = nullptr;
   // The capture of internal data transfers, open when one was asked for
-  Common::PCAP m_dsp_cap;
+  common_pcap_t m_dsp_cap{};
 };
 }  // namespace DSP

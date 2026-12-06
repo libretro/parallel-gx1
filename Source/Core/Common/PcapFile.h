@@ -1,45 +1,47 @@
-// Copyright 2014 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2014 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// PCAP is a standard file format for network capture files. This also extends
-// to any capture of packetized intercommunication data. A PCAP holds the file it
-// writes, in place: Open creates the capture file and writes its header, then
-// packets are appended to it.
+/* PCAP is a standard file format for network capture files. This also extends to any capture
+ * of packetized intercommunication data. A common_pcap_t holds the file it writes, in place:
+ * common_pcap_open creates the capture file and writes its header, then packets are appended
+ * to it. A zeroed common_pcap_t is closed. */
 
-#pragma once
+#ifndef COMMON_PCAPFILE_H
+#define COMMON_PCAPFILE_H
 
-#include <cstddef>
+#include <stddef.h>
+#include <stdint.h>
 
-#include "Common/CommonTypes.h"
+#include <boolean.h>
+
 #include "Common/RFile.h"
 
-namespace Common
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum
 {
-class PCAP final
-{
-public:
-  enum class LinkType : u32
-  {
-    Ethernet = 1,  // IEEE 802.3 Ethernet
-    User = 147,    // Reserved for internal use
-  };
-
-  PCAP() = default;
-  PCAP(const PCAP&) = delete;
-  PCAP& operator=(const PCAP&) = delete;
-  ~PCAP() { Close(); }
-
-  bool Open(const char* path, LinkType link_type);
-  void Close()
-  {
-    rfile_close(m_fp);
-    m_fp = nullptr;
-  }
-  bool IsOpen() const { return m_fp != nullptr; }
-
-  void AddPacket(const u8* bytes, size_t size);
-
-private:
-  RFILE* m_fp = nullptr;
+   COMMON_PCAP_LINK_ETHERNET = 1, /* IEEE 802.3 Ethernet */
+   COMMON_PCAP_LINK_USER = 147    /* Reserved for internal use */
 };
-}  // namespace Common
+
+typedef struct common_pcap
+{
+   RFILE *fp;
+} common_pcap_t;
+
+/* Closes what pcap had open first; false where the file could not be made */
+bool common_pcap_open(common_pcap_t *pcap, const char *path, uint32_t link_type);
+void common_pcap_close(common_pcap_t *pcap);
+
+/* One packet of head_size octets then tail_size more; tail may be NULL when tail_size is 0.
+ * Not thread-safe: concurrent calls interleave their writes. */
+void common_pcap_add_packet(common_pcap_t *pcap, const void *head, size_t head_size,
+      const void *tail, size_t tail_size);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
