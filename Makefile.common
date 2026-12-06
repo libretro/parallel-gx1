@@ -401,6 +401,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Common/Version.c \
 	$(CORE_DIR)/Source/Core/Common/Image.c \
 	$(CORE_DIR)/Source/Core/Common/CommonFuncs.c \
+	$(CORE_DIR)/Source/Core/Common/JitRegister.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/AsyncRequests.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/GpuLoop.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/IndexGenerator.c \
@@ -440,7 +441,6 @@ DOLPHIN_SOURCES_CXX += \
 	$(CORE_DIR)/Source/Core/Common/FloatUtils.cpp \
 	$(CORE_DIR)/Source/Core/Common/HttpRequest.cpp \
 	$(CORE_DIR)/Source/Core/Common/IniFile.cpp \
-	$(CORE_DIR)/Source/Core/Common/JitRegister.cpp \
 	$(CORE_DIR)/Source/Core/Common/Logging/LogManager.cpp \
 	$(CORE_DIR)/Source/Core/Common/Matrix.cpp \
 	$(CORE_DIR)/Source/Core/Common/MemoryUtil.cpp \

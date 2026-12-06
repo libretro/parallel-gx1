@@ -357,7 +357,7 @@ void JitBaseBlockCache::ReleaseBlock(JitBlock* block)
 
 void JitBaseBlockCache::Init()
 {
-  Common::JitRegister::Init(Config::Get(Config::MAIN_PERF_MAP_DIR));
+  common_jit_register_init(Config::Get(Config::MAIN_PERF_MAP_DIR).c_str());
 
   m_entry_points_ptr = nullptr;
 #if defined(_ARCH_64) && !defined(IPHONEOS)
@@ -371,7 +371,7 @@ void JitBaseBlockCache::Init()
 
 void JitBaseBlockCache::Shutdown()
 {
-  Common::JitRegister::Shutdown();
+  common_jit_register_shutdown();
 
   lazy_region_release(&m_entry_points_arena);
 }
@@ -593,17 +593,16 @@ void JitBaseBlockCache::FinalizeBlock(JitBlock& block, bool block_link,
   }
 
   const symbol_t* symbol = nullptr;
-  if (Common::JitRegister::IsEnabled() &&
+  if (common_jit_register_is_enabled() &&
       (symbol = ppc_symbols_from_addr(&m_jit.m_ppc_symbol_db, block.effectiveAddress)) != nullptr)
   {
-    Common::JitRegister::Register(block.normalEntry, block.near_end, "JIT_PPC_%.*s_%08x",
-                                  static_cast<int>(symbol->function_name_length),
-                                  symbol->name ? symbol->name : "", block.physicalAddress);
+    common_jit_register(block.normalEntry, block.near_end, "JIT_PPC_%.*s_%08x",
+                        static_cast<int>(symbol->function_name_length),
+                        symbol->name ? symbol->name : "", block.physicalAddress);
   }
   else
   {
-    Common::JitRegister::Register(block.normalEntry, block.near_end, "JIT_PPC_%08x",
-                                  block.physicalAddress);
+    common_jit_register(block.normalEntry, block.near_end, "JIT_PPC_%08x", block.physicalAddress);
   }
 }
 

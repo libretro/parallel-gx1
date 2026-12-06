@@ -1,22 +1,38 @@
-// Copyright 2014 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2014 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef COMMON_JITREGISTER_H
+#define COMMON_JITREGISTER_H
 
-#include <string>
+#if defined(__MINGW32__)
+/* __MINGW_PRINTF_FORMAT */
+#include <stdio.h>
+#endif
 
-#include "Common/CommonTypes.h"
+#include <boolean.h>
 
-namespace Common::JitRegister
-{
-void Init(const std::string& perf_dir);
-void Shutdown();
-bool IsEnabled();
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-/* Names a block of generated code in the perf map. The name is only formatted when a map is open,
- * and must fit on one line. */
-void Register(const void* base_address, u32 code_size, const char* format, ...)
-    DOLPHIN_PRINTF_ATTR(3, 4);
-void Register(const void* start, const void* end, const char* format, ...)
-    DOLPHIN_PRINTF_ATTR(3, 4);
-}  // namespace Common::JitRegister
+/* The Linux perf map of generated code, /tmp/perf-$pid.map or perf_dir/perf-$pid.map. A map is
+ * opened when perf_dir is not empty or PERF_BUILDID_DIR is set. */
+void common_jit_register_init(const char *perf_dir);
+void common_jit_register_shutdown(void);
+bool common_jit_register_is_enabled(void);
+
+/* Names the generated code from start to end in the perf map. The name is only formatted when
+ * a map is open, and must fit on one line. */
+void common_jit_register(const void *start, const void *end, const char *format, ...)
+#if defined(__MINGW32__)
+   __attribute__((format(__MINGW_PRINTF_FORMAT, 3, 4)))
+#elif defined(__GNUC__)
+   __attribute__((format(printf, 3, 4)))
+#endif
+   ;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

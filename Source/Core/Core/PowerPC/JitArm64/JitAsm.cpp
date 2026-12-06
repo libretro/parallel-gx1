@@ -216,7 +216,7 @@ void JitArm64::GenerateAsm()
   ABI_PopRegisters(regs_to_save);
   RET(ARM64Reg::X30);
 
-  Common::JitRegister::Register(enter_code, GetCodePtr(), "JIT_Dispatcher");
+  common_jit_register(enter_code, GetCodePtr(), "JIT_Dispatcher");
 
   GenerateCommonAsm();
 
@@ -227,33 +227,33 @@ void JitArm64::GenerateCommonAsm()
 {
   GetAsmRoutines()->fres = GetCodePtr();
   GenerateFres();
-  Common::JitRegister::Register(GetAsmRoutines()->fres, GetCodePtr(), "JIT_fres");
+  common_jit_register(GetAsmRoutines()->fres, GetCodePtr(), "JIT_fres");
 
   GetAsmRoutines()->frsqrte = GetCodePtr();
   GenerateFrsqrte();
-  Common::JitRegister::Register(GetAsmRoutines()->frsqrte, GetCodePtr(), "JIT_frsqrte");
+  common_jit_register(GetAsmRoutines()->frsqrte, GetCodePtr(), "JIT_frsqrte");
 
   GetAsmRoutines()->cdts = GetCodePtr();
   GenerateConvertDoubleToSingle();
-  Common::JitRegister::Register(GetAsmRoutines()->cdts, GetCodePtr(), "JIT_cdts");
+  common_jit_register(GetAsmRoutines()->cdts, GetCodePtr(), "JIT_cdts");
 
   GetAsmRoutines()->cstd = GetCodePtr();
   GenerateConvertSingleToDouble();
-  Common::JitRegister::Register(GetAsmRoutines()->cstd, GetCodePtr(), "JIT_cstd");
+  common_jit_register(GetAsmRoutines()->cstd, GetCodePtr(), "JIT_cstd");
 
   GetAsmRoutines()->fprf_single = GetCodePtr();
   GenerateFPRF(true);
   GetAsmRoutines()->fprf_double = GetCodePtr();
   GenerateFPRF(false);
-  Common::JitRegister::Register(GetAsmRoutines()->fprf_single, GetCodePtr(), "JIT_FPRF");
+  common_jit_register(GetAsmRoutines()->fprf_single, GetCodePtr(), "JIT_FPRF");
 
   GetAsmRoutines()->fmadds_eft = GetCodePtr();
   GenerateFmaddsEft();
-  Common::JitRegister::Register(GetAsmRoutines()->fmadds_eft, GetCodePtr(), "JIT_fmadds_eft");
+  common_jit_register(GetAsmRoutines()->fmadds_eft, GetCodePtr(), "JIT_fmadds_eft");
 
   GetAsmRoutines()->ps_madd_eft = GetCodePtr();
   GeneratePsMaddEft();
-  Common::JitRegister::Register(GetAsmRoutines()->ps_madd_eft, GetCodePtr(), "JIT_ps_madd_eft");
+  common_jit_register(GetAsmRoutines()->ps_madd_eft, GetCodePtr(), "JIT_ps_madd_eft");
 
   GenerateQuantizedLoads();
   GenerateQuantizedStores();
@@ -771,7 +771,7 @@ void JitArm64::GenerateQuantizedLoads()
     RET(ARM64Reg::X30);
   }
 
-  Common::JitRegister::Register(start, GetCodePtr(), "JIT_QuantizedLoad");
+  common_jit_register(start, GetCodePtr(), "JIT_QuantizedLoad");
 
   paired_load_quantized = reinterpret_cast<const u8**>(AlignCode16() + GetWritableRegionDiff());
   ReserveCodeSpace(8 * sizeof(u8*));
@@ -991,7 +991,7 @@ void JitArm64::GenerateQuantizedStores()
     RET(ARM64Reg::X30);
   }
 
-  Common::JitRegister::Register(start, GetCodePtr(), "JIT_QuantizedStore");
+  common_jit_register(start, GetCodePtr(), "JIT_QuantizedStore");
 
   paired_store_quantized = reinterpret_cast<const u8**>(AlignCode16() + GetWritableRegionDiff());
   ReserveCodeSpace(8 * sizeof(u8*));

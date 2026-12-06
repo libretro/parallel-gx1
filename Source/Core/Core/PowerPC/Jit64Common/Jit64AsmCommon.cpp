@@ -107,7 +107,7 @@ void CommonAsmRoutines::GenConvertDoubleToSingle()
   OR(32, R(RSCRATCH), R(RSCRATCH2));
   RET();
 
-  Common::JitRegister::Register(start, GetCodePtr(), "JIT_cdts");
+  common_jit_register(start, GetCodePtr(), "JIT_cdts");
 }
 
 void CommonAsmRoutines::GenFrsqrte()
@@ -208,7 +208,7 @@ void CommonAsmRoutines::GenFrsqrte()
   ABI_PopRegistersAndAdjustStack(QUANTIZED_REGS_TO_SAVE, 8);
   RET();
 
-  Common::JitRegister::Register(start, GetCodePtr(), "JIT_Frsqrte");
+  common_jit_register(start, GetCodePtr(), "JIT_Frsqrte");
 }
 
 void CommonAsmRoutines::GenFres()
@@ -279,7 +279,7 @@ void CommonAsmRoutines::GenFres()
   ABI_PopRegistersAndAdjustStack(QUANTIZED_REGS_TO_SAVE, 8);
   RET();
 
-  Common::JitRegister::Register(start, GetCodePtr(), "JIT_Fres");
+  common_jit_register(start, GetCodePtr(), "JIT_Fres");
 }
 
 void CommonAsmRoutines::GenMfcr()
@@ -320,7 +320,7 @@ void CommonAsmRoutines::GenMfcr()
   }
   RET();
 
-  Common::JitRegister::Register(start, GetCodePtr(), "JIT_Mfcr");
+  common_jit_register(start, GetCodePtr(), "JIT_Mfcr");
 }
 
 // Inputs:
@@ -456,8 +456,8 @@ const u8* CommonAsmRoutines::GenQuantizedStoreRuntime(bool single, EQuantizeType
   const u8* load = AlignCode4();
   GenQuantizedStore(single, type, -1);
   RET();
-  Common::JitRegister::Register(start, GetCodePtr(), "JIT_QuantizedStore_%d_%d",
-                                static_cast<int>(std::to_underlying(type)), single ? 1 : 0);
+  common_jit_register(start, GetCodePtr(), "JIT_QuantizedStore_%d_%d",
+                      static_cast<int>(std::to_underlying(type)), single ? 1 : 0);
 
   return load;
 }
@@ -488,8 +488,8 @@ const u8* CommonAsmRoutines::GenQuantizedLoadRuntime(bool single, EQuantizeType 
   const u8* load = AlignCode4();
   GenQuantizedLoad(single, type, -1);
   RET();
-  Common::JitRegister::Register(start, GetCodePtr(), "JIT_QuantizedLoad_%d_%d",
-                                static_cast<int>(std::to_underlying(type)), single ? 1 : 0);
+  common_jit_register(start, GetCodePtr(), "JIT_QuantizedLoad_%d_%d",
+                      static_cast<int>(std::to_underlying(type)), single ? 1 : 0);
 
   return load;
 }
