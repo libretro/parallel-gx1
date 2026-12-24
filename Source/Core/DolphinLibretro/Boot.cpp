@@ -62,7 +62,7 @@
 #include "DiscIO/Enums.h"
 
 // The core's folder in the system directory: Sys, the shader cache, the Game Boy Player's disc,
-// and User when the frontend has no save directory or each game has a memory card of its own
+// and User when the frontend has no save directory
 #define SYSTEM_SUBDIR "parallel-gx1"
 
 namespace Libretro
@@ -576,10 +576,6 @@ bool retro_load_game(const struct retro_game_info* game)
 
   const bool game_memory_card =
       save_dir && *save_dir && !Libretro::GetOption<bool>(sysconf_gc::SHARED_MEMORY_CARDS, true);
-  /* The save directory is for the games' cards then; a User folder it already has stays in use, as
-   * it may hold Wii saves. */
-  if (game_memory_card && system_dir && *system_dir && !common_file_is_directory(user_dir.c_str()))
-    user_dir = std::string(system_dir) + DIR_SEP SYSTEM_SUBDIR DIR_SEP "User";
 
   UICommon::SetUserDirectory(user_dir);
   /* Shader caches live in the system directory whatever the save directory is: they belong to

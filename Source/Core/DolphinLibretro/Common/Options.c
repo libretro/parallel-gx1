@@ -472,9 +472,8 @@ static struct retro_core_option_v2_definition option_defs[] = {
        "System Configuration (GC) > Shared Memory Cards",
        "Shared Memory Cards",
        "Enabled - all games share the memory card in the User folder of the save directory. "
-       "Disabled - each game has a memory card file of its own in the save directory, and the User "
-       "folder goes in the system directory, unless the save directory already has one. Restart "
-       "core after changing this option.",
+       "Disabled - each game has a memory card file of its own in the save directory, blank at "
+       "first: saves on the shared card stay there. Restart core after changing this option.",
        NULL,
        CATEGORY_GC,
        {{"disabled", NULL}, {"enabled", NULL}, {NULL, NULL}},
