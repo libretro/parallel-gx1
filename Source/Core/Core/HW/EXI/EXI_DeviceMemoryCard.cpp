@@ -268,7 +268,6 @@ void CEXIMemoryCard::SetupRawMemcard(const Memcard::HeaderData& header_data)
       main_memcard_path(m_card_slot, SConfig::GetInstance().m_region, free_blocks);
 
   m_memory_card = new MemoryCard(filename, m_card_slot, header_data);
-  std::free(filename);
 }
 
 CEXIMemoryCard::~CEXIMemoryCard()
