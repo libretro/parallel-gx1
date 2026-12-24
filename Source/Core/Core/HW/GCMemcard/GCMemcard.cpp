@@ -5,6 +5,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <retro_miscellaneous.h>
 #include <type_traits>
 #include <utility>
@@ -509,15 +510,13 @@ bool GCMemcard::Format(u8* card_data, const HeaderData& header_data)
   if (!card_data)
     return false;
 
-  const Header header(header_data);
-  const Directory dir;
-  const BlockAlloc bat(common_be16_get(header_data.m_size_mb));
-
-  std::memcpy(&card_data[BLOCK_SIZE * 0], &header, BLOCK_SIZE);
-  std::memcpy(&card_data[BLOCK_SIZE * 1], &dir, BLOCK_SIZE);
-  std::memcpy(&card_data[BLOCK_SIZE * 2], &dir, BLOCK_SIZE);
-  std::memcpy(&card_data[BLOCK_SIZE * 3], &bat, BLOCK_SIZE);
-  std::memcpy(&card_data[BLOCK_SIZE * 4], &bat, BLOCK_SIZE);
+  // Each is a block of the card, made where it stays
+  const u16 size_mbits = common_be16_get(header_data.m_size_mb);
+  new (&card_data[BLOCK_SIZE * 0]) Header(header_data);
+  new (&card_data[BLOCK_SIZE * 1]) Directory;
+  new (&card_data[BLOCK_SIZE * 2]) Directory;
+  new (&card_data[BLOCK_SIZE * 3]) BlockAlloc(size_mbits);
+  new (&card_data[BLOCK_SIZE * 4]) BlockAlloc(size_mbits);
 
   return true;
 }
