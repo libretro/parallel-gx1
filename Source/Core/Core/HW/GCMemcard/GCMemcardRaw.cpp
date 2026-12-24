@@ -248,19 +248,17 @@ void MemoryCard::FlushThread()
     // Stopped: flush once more and exit. Otherwise check whether there is anything to flush.
     const bool do_exit =
         !frame_clock_wait_until(frame_clock_now() + FLUSH_INTERVAL_FRAMES, &m_flush_running.val);
-    if (!do_exit)
-    {
-      const bool is_dirty = common_flag_test_and_set(&m_dirty, false);
-      if (!is_dirty)
-      {
-        continue;
-      }
-    }
+    const bool is_dirty = common_flag_test_and_set(&m_dirty, false);
+    if (!do_exit && !is_dirty)
+      continue;
 
     // Opening the file is purposefully done each iteration to ensure the
     // file doesn't disappear out from under us after the first check.
     // Only the blocks that changed are written over a card of the right size.
     RFILE* file = rfile_open(m_filename.c_str(), "r+b");
+    // A new card that no game wrote to makes no file.
+    if (!file && !is_dirty)
+      return;
     bool whole = !file || rfile_size(file) != m_memory_card_size ||
                  m_memory_card_size > MAX_BLOCKS * Memcard::BLOCK_SIZE;
 

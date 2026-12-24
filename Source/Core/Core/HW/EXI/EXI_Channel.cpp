@@ -10,6 +10,7 @@
 #include "Common/Logging/Log.h"
 #include "Common/PointerWrap.h"
 
+#include "Core/Config/MainSettings.h"
 #include "Core/CoreTiming.h"
 #include "Core/HW/EXI/EXI.h"
 #include "Core/HW/EXI/EXI_Device.h"
@@ -271,6 +272,11 @@ IEXIDevice* CEXIChannel::GetDevice(const u8 chip_select)
   return nullptr;
 }
 
+static bool IsMemoryCard(exi_device_type_t type)
+{
+  return type == EXI_DEVICE_MEMORY_CARD || type == EXI_DEVICE_MEMORY_CARD_FOLDER;
+}
+
 void CEXIChannel::DoState(pointer_wrap_t* p)
 {
   POINTER_WRAP_DO(p, m_status);
@@ -288,6 +294,20 @@ void CEXIChannel::DoState(pointer_wrap_t* p)
     exi_device_type_t type = device->m_device_type;
     POINTER_WRAP_DO(p, type);
 
+    // A state has no card's contents: where it was made with the other kind of memory card, the
+    // slot keeps the kind it is set to, so that the game saves there.
+    bool other_card = false;
+    if (pointer_wrap_is_read(p) && IsMemoryCard(type))
+    {
+      const auto card =
+          static_cast<exi_device_type_t>(config_get_int(&MAIN_EXI_DEVICE[m_channel_id]));
+      if (IsMemoryCard(card))
+      {
+        other_card = type != card;
+        type = card;
+      }
+    }
+
     if (type == device->m_device_type)
     {
       device->DoState(p);
@@ -300,7 +320,8 @@ void CEXIChannel::DoState(pointer_wrap_t* p)
       AddDevice(save_device, device_index, false);
     }
 
-    if (type == EXI_DEVICE_MEMORY_CARD_FOLDER && old_header_data != m_memcard_header_data)
+    if (other_card ||
+        (type == EXI_DEVICE_MEMORY_CARD_FOLDER && old_header_data != m_memcard_header_data))
     {
       // We have loaded a savestate that has a GCI folder memcard that is different to the virtual
       // card that is currently active. In order to prevent the game from recognizing this card as a
@@ -321,10 +342,10 @@ void CEXIChannel::DoState(pointer_wrap_t* p)
       // builds the whole card, which a second later would be the CPU thread stopping in the
       // middle of a field for it. The change then only puts it in.
       EXIDevice_Destroy(m_ready_devices[device_index]);
-      m_ready_devices[device_index] = EXIDevice_Create(m_system, EXI_DEVICE_MEMORY_CARD_FOLDER,
-                                                       m_channel_id, m_memcard_header_data);
-      exi_change_device(&m_system.GetExpansionInterface(), m_channel_id, device_index,
-                        EXI_DEVICE_MEMORY_CARD_FOLDER, CT_FROM_CPU);
+      m_ready_devices[device_index] =
+          EXIDevice_Create(m_system, type, m_channel_id, m_memcard_header_data);
+      exi_change_device(&m_system.GetExpansionInterface(), m_channel_id, device_index, type,
+                        CT_FROM_CPU);
     }
   }
 }
