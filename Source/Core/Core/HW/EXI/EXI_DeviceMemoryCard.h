@@ -53,7 +53,7 @@ public:
 
 private:
   void SetupGciFolder(const Memcard::HeaderData& header_data);
-  void SetupRawMemcard(u16 size_mb);
+  void SetupRawMemcard(const Memcard::HeaderData& header_data);
   // The memory card in the event's slot, or nullptr when the slot holds something else.
   static CEXIMemoryCard* EventCompleteFindInstance(Core::System& system, u64 userdata);
 

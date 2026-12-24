@@ -203,8 +203,22 @@ void CEXIChannel::RemoveDevices()
   }
 }
 
-void CEXIChannel::AddDevice(const exi_device_type_t device_type, const int device_num)
+static bool IsMemoryCard(exi_device_type_t type)
 {
+  return type == EXI_DEVICE_MEMORY_CARD || type == EXI_DEVICE_MEMORY_CARD_FOLDER;
+}
+
+// A state keeps no card's contents, so a memory card is always of the kind its slot is set to,
+// whichever kind the state was made with: the game saves there.
+static exi_device_type_t SlotMemoryCardType(u32 channel_id, exi_device_type_t type)
+{
+  const auto set = static_cast<exi_device_type_t>(config_get_int(&MAIN_EXI_DEVICE[channel_id]));
+  return IsMemoryCard(type) && IsMemoryCard(set) ? set : type;
+}
+
+void CEXIChannel::AddDevice(exi_device_type_t device_type, const int device_num)
+{
+  device_type = SlotMemoryCardType(m_channel_id, device_type);
   IEXIDevice* device = m_ready_devices[device_num];
 
   if (device && device->m_device_type == device_type)
@@ -272,11 +286,6 @@ IEXIDevice* CEXIChannel::GetDevice(const u8 chip_select)
   return nullptr;
 }
 
-static bool IsMemoryCard(exi_device_type_t type)
-{
-  return type == EXI_DEVICE_MEMORY_CARD || type == EXI_DEVICE_MEMORY_CARD_FOLDER;
-}
-
 void CEXIChannel::DoState(pointer_wrap_t* p)
 {
   POINTER_WRAP_DO(p, m_status);
@@ -293,20 +302,8 @@ void CEXIChannel::DoState(pointer_wrap_t* p)
     IEXIDevice* const device = m_devices[device_index];
     exi_device_type_t type = device->m_device_type;
     POINTER_WRAP_DO(p, type);
-
-    // A state has no card's contents: where it was made with the other kind of memory card, the
-    // slot keeps the kind it is set to, so that the game saves there.
-    bool other_card = false;
-    if (pointer_wrap_is_read(p) && IsMemoryCard(type))
-    {
-      const auto card =
-          static_cast<exi_device_type_t>(config_get_int(&MAIN_EXI_DEVICE[m_channel_id]));
-      if (IsMemoryCard(card))
-      {
-        other_card = type != card;
-        type = card;
-      }
-    }
+    if (pointer_wrap_is_read(p))
+      type = SlotMemoryCardType(m_channel_id, type);
 
     if (type == device->m_device_type)
     {
@@ -320,13 +317,12 @@ void CEXIChannel::DoState(pointer_wrap_t* p)
       AddDevice(save_device, device_index, false);
     }
 
-    if (other_card ||
-        (type == EXI_DEVICE_MEMORY_CARD_FOLDER && old_header_data != m_memcard_header_data))
+    if (IsMemoryCard(type) && old_header_data != m_memcard_header_data)
     {
-      // We have loaded a savestate that has a GCI folder memcard that is different to the virtual
-      // card that is currently active. In order to prevent the game from recognizing this card as a
-      // 'different' memory card and preventing saving on it, we need to reinitialize the GCI folder
-      // card here with the loaded header data.
+      // We have loaded a savestate that has a memcard that is different to the virtual card that is
+      // currently active. In order to prevent the game from recognizing this card as a 'different'
+      // memory card and preventing saving on it, we need to reinitialize the card here with the
+      // loaded header data, which a raw card that has a file does not take.
       // We're intentionally calling ExpansionInterface::ChangeDevice() here instead of changing it
       // directly so we don't switch immediately but after a delay, as if changed in the GUI. This
       // should prevent games from assuming any stale data about the memory card, such as location
@@ -338,7 +334,7 @@ void CEXIChannel::DoState(pointer_wrap_t* p)
       // the new device type are identical in this case. I assume there is a reason we have this
       // grace period when switching in the GUI.
       AddDevice(EXI_DEVICE_NONE, device_index);
-      // The card is made now, with the state: making it reads its folder from the disk and
+      // The card is made now, with the state: making it reads its files from the disk and
       // builds the whole card, which a second later would be the CPU thread stopping in the
       // middle of a field for it. The change then only puts it in.
       EXIDevice_Destroy(m_ready_devices[device_index]);

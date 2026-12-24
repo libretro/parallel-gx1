@@ -142,7 +142,7 @@ CEXIMemoryCard::CEXIMemoryCard(Core::System& system, const exi_slot_t slot, bool
   }
   else
   {
-    SetupRawMemcard(common_be16_get(header_data.m_size_mb));
+    SetupRawMemcard(header_data);
   }
 
   m_memory_card_size = m_memory_card->GetCardId() * SIZE_TO_Mb;
@@ -223,14 +223,15 @@ void CEXIMemoryCard::SetupGciFolder(const Memcard::HeaderData& header_data)
       new GCMemcardDirectory(dir_path + DIR_SEP, m_card_slot, header_data, current_game_id);
 }
 
-void CEXIMemoryCard::SetupRawMemcard(u16 size_mb)
+void CEXIMemoryCard::SetupRawMemcard(const Memcard::HeaderData& header_data)
 {
+  const u16 size_mb = common_be16_get(header_data.m_size_mb);
   const unsigned free_blocks =
       size_mb < Memcard::MBIT_SIZE_MEMORY_CARD_2043 ? Memcard::MbitToFreeBlocks(size_mb) : 0;
   char* const filename =
       main_memcard_path(m_card_slot, SConfig::GetInstance().m_region, free_blocks);
 
-  m_memory_card = new MemoryCard(filename, m_card_slot, size_mb);
+  m_memory_card = new MemoryCard(filename, m_card_slot, header_data);
   std::free(filename);
 }
 
@@ -507,6 +508,8 @@ void CEXIMemoryCard::DoState(pointer_wrap_t* p)
   // has them still decides, to stay aligned with it.
   bool storeContents = false;
   pointer_wrap_do_bool(p, &storeContents);
+  if (p->mode == POINTER_WRAP_WRITE)
+    m_memory_card->Keep();
 
   if (storeContents)
   {

@@ -25,16 +25,15 @@
 #include "Core/ConfigManager.h"
 #include "Core/Core.h"
 #include "Core/HW/EXI/EXI.h"
-#include "Core/HW/EXI/EXI_DeviceIPL.h"
 #include "Core/HW/GCMemcard/GCMemcard.h"
-#include "Core/HW/Sram.h"
-#include "Core/System.h"
 
 #define SIZE_TO_Mb (1024 * 8 * 16)
 #define MC_HDR_SIZE 0xA000
 
-MemoryCard::MemoryCard(std::string filename, exi_slot_t card_slot, u16 size_mbits)
-    : MemoryCardBase(card_slot, size_mbits), m_filename(std::move(filename))
+MemoryCard::MemoryCard(std::string filename, exi_slot_t card_slot,
+                       const Memcard::HeaderData& header_data)
+    : MemoryCardBase(card_slot, common_be16_get(header_data.m_size_mb)),
+      m_filename(std::move(filename))
 {
   common_flag_init(&m_flush_running, true);
   RFILE* const file = rfile_open(m_filename.c_str(), "rb");
@@ -56,22 +55,14 @@ MemoryCard::MemoryCard(std::string filename, exi_slot_t card_slot, u16 size_mbit
   }
   else
   {
-    // Create a new 128Mb memcard
-    m_nintendo_card_id = size_mbits;
-    m_memory_card_size = size_mbits * SIZE_TO_Mb;
+    // Create a new memcard
+    m_new = true;
+    m_memory_card_size = m_nintendo_card_id * SIZE_TO_Mb;
 
     m_memcard_data = static_cast<u8*>(std::calloc(2, m_memory_card_size));
 
     // Fills in the first 5 blocks (MC_HDR_SIZE bytes)
-    const auto& sram = Core::System::GetInstance().GetSRAM();
-    const CardFlashId& flash_id = sram.settings_ex.flash_id[Memcard::SLOT_A];
-    const bool shift_jis = m_filename.contains(".JAP.raw");
-    const u32 rtc_bias = sram.settings.rtc_bias;
-    const u32 sram_language = static_cast<u32>(sram.settings.language);
-    const u64 format_time = ExpansionInterface::CEXIIPL::GetEmulatedTime(
-        Core::System::GetInstance(), ExpansionInterface::CEXIIPL::GC_EPOCH);
-    Memcard::GCMemcard::Format(&m_memcard_data[0], flash_id, size_mbits, shift_jis, rtc_bias,
-                               sram_language, format_time);
+    Memcard::GCMemcard::Format(&m_memcard_data[0], header_data);
 
     // Fills in the remaining blocks
     memset(&m_memcard_data[MC_HDR_SIZE], 0xFF, m_memory_card_size - MC_HDR_SIZE);
@@ -256,7 +247,7 @@ void MemoryCard::FlushThread()
     // file doesn't disappear out from under us after the first check.
     // Only the blocks that changed are written over a card of the right size.
     RFILE* file = rfile_open(m_filename.c_str(), "r+b");
-    // A new card that no game wrote to makes no file.
+    // A new card that was neither written to nor kept makes no file.
     if (!file && !is_dirty)
       return;
     bool whole = !file || rfile_size(file) != m_memory_card_size ||
@@ -307,6 +298,14 @@ void MemoryCard::FlushThread()
 void MemoryCard::MakeDirty()
 {
   common_flag_set(&m_dirty, true);
+}
+
+void MemoryCard::Keep()
+{
+  if (!m_new)
+    return;
+  m_new = false;
+  MakeDirty();
 }
 
 s32 MemoryCard::Read(u32 src_address, s32 length, u8* dest_address)

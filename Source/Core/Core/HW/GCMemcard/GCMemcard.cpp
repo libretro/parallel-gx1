@@ -504,15 +504,14 @@ bool GCMemcard::ExportFile(u8 index, Savefile* savefile) const
   return GetSaveData(index, savefile) == GCMemcardGetSaveDataRetVal::SUCCESS;
 }
 
-bool GCMemcard::Format(u8* card_data, const CardFlashId& flash_id, u16 size_mbits, bool shift_jis,
-                       u32 rtc_bias, u32 sram_language, u64 format_time)
+bool GCMemcard::Format(u8* card_data, const HeaderData& header_data)
 {
   if (!card_data)
     return false;
 
-  const Header header(flash_id, size_mbits, shift_jis, rtc_bias, sram_language, format_time);
+  const Header header(header_data);
   const Directory dir;
-  const BlockAlloc bat(size_mbits);
+  const BlockAlloc bat(common_be16_get(header_data.m_size_mb));
 
   std::memcpy(&card_data[BLOCK_SIZE * 0], &header, BLOCK_SIZE);
   std::memcpy(&card_data[BLOCK_SIZE * 1], &dir, BLOCK_SIZE);
@@ -705,16 +704,6 @@ bool operator==(const HeaderData& lhs, const HeaderData& rhs)
 {
   static_assert(std::is_trivially_copyable_v<HeaderData>);
   return std::memcmp(&lhs, &rhs, sizeof(HeaderData)) == 0;
-}
-
-Header::Header(const CardFlashId& flash_id, u16 size_mbits, bool shift_jis, u32 rtc_bias,
-               u32 sram_language, u64 format_time)
-{
-  static_assert(std::is_trivially_copyable_v<Header>);
-  std::memset(this, 0xFF, BLOCK_SIZE);
-  InitializeHeaderData(&m_data, flash_id, size_mbits, shift_jis, rtc_bias, sram_language,
-                       format_time);
-  FixChecksums();
 }
 
 Header::Header(const HeaderData& data)

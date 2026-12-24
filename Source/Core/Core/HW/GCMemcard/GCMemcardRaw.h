@@ -19,8 +19,7 @@ struct pointer_wrap;
 class MemoryCard : public MemoryCardBase
 {
 public:
-  MemoryCard(std::string filename, exi_slot_t card_slot,
-             u16 size_mbits = Memcard::MBIT_SIZE_MEMORY_CARD_2043);
+  MemoryCard(std::string filename, exi_slot_t card_slot, const Memcard::HeaderData& header_data);
   ~MemoryCard() override;
   void FlushThread();
   void MakeDirty();
@@ -29,6 +28,7 @@ public:
   s32 Write(u32 dest_address, s32 length, const u8* src_address) override;
   void ClearBlock(u32 address) override;
   void ClearAll() override;
+  void Keep() override;
   void DoState(struct pointer_wrap* p) override;
 
 private:
@@ -70,6 +70,8 @@ private:
   }
 
   std::string m_filename;
+  // A new card, which has no file before it is written to or kept
+  bool m_new = false;
   // Both halves of one allocation, m_memory_card_size bytes each.
   // The card as the emulated side sees it; CPU thread only.
   u8* m_memcard_data = nullptr;
