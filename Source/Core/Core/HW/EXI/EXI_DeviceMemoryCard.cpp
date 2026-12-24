@@ -115,15 +115,6 @@ CEXIMemoryCard::CEXIMemoryCard(Core::System& system, const exi_slot_t slot, bool
   ASSERT_MSG(EXPANSIONINTERFACE, exi_slot_is_memcard(slot),
              "Trying to create invalid memory card in %u.", static_cast<unsigned>(slot));
 
-  // NOTE: When loading a save state, DMA completion callbacks (s_et_transfer_complete) and such
-  //   may have been restored, we need to anticipate those arriving.
-
-  m_interrupt_switch = 0;
-  m_interrupt_set = false;
-  m_command = Command::NintendoID;
-  m_status = MC_STATUS_BUSY | MC_STATUS_UNLOCKED | MC_STATUS_READY;
-  m_position = 0;
-  memset(m_programming_buffer, 0, sizeof(m_programming_buffer));
   // Nintendo Memory Card EXI IDs
   // 0x00000004 Memory Card 59     4Mbit
   // 0x00000008 Memory Card 123    8Mb
@@ -146,9 +137,33 @@ CEXIMemoryCard::CEXIMemoryCard(Core::System& system, const exi_slot_t slot, bool
   }
 
   m_memory_card_size = m_memory_card->GetCardId() * SIZE_TO_Mb;
+  Reset();
+}
+
+void CEXIMemoryCard::TakeOut()
+{
+  auto& core_timing = m_system.GetCoreTiming();
+  ct_remove_event(&core_timing, s_et_cmd_done[int(m_card_slot)]);
+  ct_remove_event(&core_timing, s_et_transfer_complete[int(m_card_slot)]);
+  Reset();
+}
+
+void CEXIMemoryCard::Reset()
+{
+  // NOTE: When loading a save state, DMA completion callbacks (s_et_transfer_complete) and such
+  //   may have been restored, we need to anticipate those arriving.
+
+  m_interrupt_switch = 0;
+  m_interrupt_set = false;
+  m_command = Command::NintendoID;
+  m_status = MC_STATUS_BUSY | MC_STATUS_UNLOCKED | MC_STATUS_READY;
+  m_position = 0;
+  m_address = 0;
+  memset(m_programming_buffer, 0, sizeof(m_programming_buffer));
+
   u8 header[20] = {};
   m_memory_card->Read(0, static_cast<s32>(sizeof(header)), header);
-  auto& sram = system.GetSRAM();
+  auto& sram = m_system.GetSRAM();
   switch (m_card_slot)
   {
   case EXI_SLOT_A:
@@ -161,6 +176,27 @@ CEXIMemoryCard::CEXIMemoryCard(Core::System& system, const exi_slot_t slot, bool
     PanicAlert("Invalid memcard slot %u", static_cast<unsigned>(m_card_slot));
     break;
   }
+}
+
+void CEXIMemoryCard::GetHeaderData(Memcard::HeaderData* header_data)
+{
+  Memcard::HeaderData card;
+  m_memory_card->Read(0, static_cast<s32>(sizeof(card)), reinterpret_cast<u8*>(&card));
+  // a card that is not formatted, or as another size, has none to go by
+  if (!std::memcmp(&card.m_size_mb, &header_data->m_size_mb, sizeof(card.m_size_mb)))
+    *header_data = card;
+}
+
+bool CEXIMemoryCard::TakeHeader(const Memcard::HeaderData& header_data)
+{
+  if (m_device_type != EXI_DEVICE_MEMORY_CARD ||
+      common_be16_get(header_data.m_size_mb) != m_memory_card->GetCardId())
+  {
+    return false;
+  }
+  static_cast<MemoryCard*>(m_memory_card)->TakeHeader(header_data);
+  Reset();
+  return true;
 }
 
 bool CEXIMemoryCard::GetGCIFolderPath(exi_slot_t card_slot, std::string* path)
@@ -508,8 +544,8 @@ void CEXIMemoryCard::DoState(pointer_wrap_t* p)
   // has them still decides, to stay aligned with it.
   bool storeContents = false;
   pointer_wrap_do_bool(p, &storeContents);
-  if (p->mode == POINTER_WRAP_WRITE)
-    m_memory_card->Keep();
+  if (p->mode == POINTER_WRAP_WRITE && m_device_type == EXI_DEVICE_MEMORY_CARD)
+    static_cast<MemoryCard*>(m_memory_card)->Keep();
 
   if (storeContents)
   {

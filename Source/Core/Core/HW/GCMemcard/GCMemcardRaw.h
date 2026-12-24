@@ -28,7 +28,10 @@ public:
   s32 Write(u32 dest_address, s32 length, const u8* src_address) override;
   void ClearBlock(u32 address) override;
   void ClearAll() override;
-  void Keep() override;
+  // A state was made, which remembers the card: it is to be the same one in a later session.
+  void Keep();
+  // Formats the card with this header data, of its size, unless it was written to or kept.
+  void TakeHeader(const Memcard::HeaderData& header_data);
   void DoState(struct pointer_wrap* p) override;
 
 private:
@@ -70,7 +73,7 @@ private:
   }
 
   std::string m_filename;
-  // A new card, which has no file before it is written to or kept
+  // A blank card, neither written to nor kept, which makes no file
   bool m_new = false;
   // Both halves of one allocation, m_memory_card_size bytes each.
   // The card as the emulated side sees it; CPU thread only.

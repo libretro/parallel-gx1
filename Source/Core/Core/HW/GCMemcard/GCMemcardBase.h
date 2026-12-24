@@ -22,8 +22,6 @@ public:
   virtual s32 Write(u32 dest_address, s32 length, const u8* src_address) = 0;
   virtual void ClearBlock(u32 address) = 0;
   virtual void ClearAll() = 0;
-  // A state was made, which remembers the card: it is to be the same one in a later session.
-  virtual void Keep() {}
   virtual void DoState(struct pointer_wrap* p) = 0;
   u32 GetCardId() const { return m_nintendo_card_id; }
 

@@ -297,6 +297,7 @@ void MemoryCard::FlushThread()
 
 void MemoryCard::MakeDirty()
 {
+  m_new = false;
   common_flag_set(&m_dirty, true);
 }
 
@@ -304,8 +305,15 @@ void MemoryCard::Keep()
 {
   if (!m_new)
     return;
-  m_new = false;
   MakeDirty();
+}
+
+void MemoryCard::TakeHeader(const Memcard::HeaderData& header_data)
+{
+  if (!m_new)
+    return;
+  Memcard::GCMemcard::Format(&m_memcard_data[0], header_data);
+  memcpy(m_flush_buffer, m_memcard_data, MC_HDR_SIZE);
 }
 
 s32 MemoryCard::Read(u32 src_address, s32 length, u8* dest_address)
