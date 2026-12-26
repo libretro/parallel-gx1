@@ -140,10 +140,11 @@ static void parse_entry_of(char *name, size_t size)
 {
    static const char entry_of[] = " (entry of ";
    char container[512];
-   char joined[512];
    char *const entry = strstr(name, entry_of);
    const char *rest;
    char *end;
+   size_t prefix;
+   size_t length;
 
    if (!entry)
       return;
@@ -157,9 +158,14 @@ static void parse_entry_of(char *name, size_t size)
 
    rest += strlen(container);
    memmove(entry, rest, strlen(rest) + 1);
-   *end = '\0';
-   snprintf(joined, sizeof(joined), "%s::%s", container, name);
-   snprintf(name, size, "%s", joined);
+
+   /* what does not fit is cut from the end */
+   memcpy(end, "::", 2);
+   prefix = MIN((size_t)(end - container) + 2, size - 1);
+   length = MIN(strlen(name), size - 1 - prefix);
+   memmove(name + prefix, name, length);
+   memcpy(name, container, prefix);
+   name[prefix + length] = '\0';
 }
 
 /* The name can come after an alignment */

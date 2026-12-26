@@ -251,7 +251,7 @@ void common_x64_oparg_write_rex(const x64_oparg_t *arg, x64_emitter_t *emit, int
    {
       common_x64_write8(emit, op);
       /* Check the operation doesn't access AH, BH, CH, or DH. */
-      X64_DEBUG_ASSERT((base_reg & 0x100) == 0);
+      X64_DEBUG_ASSERT((arg->base_reg & 0x100) == 0);
       X64_DEBUG_ASSERT((customOp & 0x100) == 0);
    }
 }
@@ -1453,7 +1453,7 @@ void common_x64_cmp_or_test(x64_emitter_t *e, int bits, x64_oparg_t a1, x64_opar
 void common_x64_mov_sum(x64_emitter_t *e, int bits, X64Reg dest, x64_oparg_t a1, x64_oparg_t a2)
 {
    /* This stomps on flags, so ensure they aren't locked */
-   X64_DEBUG_ASSERT(!flags_locked);
+   X64_DEBUG_ASSERT(!e->flags_locked);
 
    /* Zero shortcuts (note that this can generate no code in the case where a1 == dest && a2 == zero
     */
