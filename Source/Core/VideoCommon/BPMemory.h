@@ -988,10 +988,10 @@ static INLINE KonstSel tev_konst_alpha(const AllTevKSels *sels, u32 stage)
 }
 
 /* The channel each of red, green, blue and alpha is taken from */
-static INLINE void tev_swap_table(const AllTevKSels *sels, u32 id, ColorChannel *table)
+static INLINE void tev_swap_table(const AllTevKSels *sels, u32 swap, ColorChannel *table)
 {
-   const u32 rg = sels->ksel[id << 1].hex;
-   const u32 ba = sels->ksel[(id << 1) + 1].hex;
+   const u32 rg = sels->ksel[swap << 1].hex;
+   const u32 ba = sels->ksel[(swap << 1) + 1].hex;
    table[0] = rg & 3;
    table[1] = (rg >> 2) & 3;
    table[2] = ba & 3;

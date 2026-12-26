@@ -84,7 +84,6 @@ MGBA_INC  := -I$(EXT_DIR)/mGBA/mgba/include -I$(EXT_DIR)/mGBA/makefile
 # LIBRETRO_COMMON
 LIBRETRO_COMMON_SOURCES_C :=
 LIBRETRO_COMMON_SOURCES_ASM :=
-LIBRETRO_COMMON_SOURCES_OBJC :=
 LIBRETRO_COMMON_SOURCES_C += \
 	$(CORE_DIR)/Externals/libretro-common/compat/compat_posix_string.c \
 	$(CORE_DIR)/Externals/libretro-common/compat/compat_strcasestr.c \
@@ -149,7 +148,6 @@ LIBRETRO_COMMON_SOURCES_C += \
 # FATFS
 FATFS_SOURCES_C :=
 FATFS_SOURCES_ASM :=
-FATFS_SOURCES_OBJC :=
 FATFS_SOURCES_C += \
 	$(CORE_DIR)/Externals/FatFs/ff.c \
 	$(CORE_DIR)/Externals/FatFs/ffunicode.c
@@ -157,7 +155,6 @@ FATFS_SOURCES_C += \
 # HIDAPI
 HIDAPI_SOURCES_C :=
 HIDAPI_SOURCES_ASM :=
-HIDAPI_SOURCES_OBJC :=
 ifeq ($(OS_UNIX),1)
    HIDAPI_SOURCES_C += \
 	$(CORE_DIR)/Externals/hidapi/hidapi-src/libusb/hid.c
@@ -174,7 +171,6 @@ endif
 # LIBUSB
 LIBUSB_SOURCES_C :=
 LIBUSB_SOURCES_ASM :=
-LIBUSB_SOURCES_OBJC :=
 LIBUSB_SOURCES_C += \
 	$(CORE_DIR)/Externals/libusb/libusb/libusb/core.c \
 	$(CORE_DIR)/Externals/libusb/libusb/libusb/descriptor.c \
@@ -208,7 +204,6 @@ endif
 # MGBA
 MGBA_SOURCES_C :=
 MGBA_SOURCES_ASM :=
-MGBA_SOURCES_OBJC :=
 MGBA_SOURCES_C += \
 	$(CORE_DIR)/Externals/mGBA/mgba/src/core/bitmap-cache.c \
 	$(CORE_DIR)/Externals/mGBA/mgba/src/core/cache-set.c \
@@ -376,7 +371,6 @@ endif
 # DOLPHIN
 DOLPHIN_SOURCES_C :=
 DOLPHIN_SOURCES_ASM :=
-DOLPHIN_SOURCES_OBJC :=
 DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/AudioCommon/FieldAudio.c \
 	$(CORE_DIR)/Source/Core/Common/AtomicMap.c \
@@ -867,14 +861,14 @@ ifeq ($(HAVE_VULKAN),1)
 	$(CORE_DIR)/Source/Core/DolphinLibretro/Vulkan.c
 endif
 ifeq ($(HAVE_METAL),1)
-   DOLPHIN_SOURCES_OBJC += \
-	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLContext.m \
-	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLGfx.m \
-	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLMain.m \
-	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLObjects.m \
-	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLStateTracker.m \
-	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLTexture.m \
-	$(CORE_DIR)/Source/Core/DolphinLibretro/OutputMetal.m
+   DOLPHIN_SOURCES_C += \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLContext.c \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLGfx.c \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLMain.c \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLObjects.c \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLStateTracker.c \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLTexture.c \
+	$(CORE_DIR)/Source/Core/DolphinLibretro/OutputMetal.c
 endif
 ifeq ($(HAVE_DEKO3D),1)
    DOLPHIN_SOURCES_C += \
@@ -978,9 +972,8 @@ endif
 ifeq ($(OS_APPLE),1)
    DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Common/MemArenaDarwin.c \
+	$(CORE_DIR)/Source/Core/Common/CommonFuncsDarwin.c \
 	$(CORE_DIR)/Source/Core/Core/HW/EXI/BBA/TAP_Unix.c
-   DOLPHIN_SOURCES_OBJC += \
-	$(CORE_DIR)/Source/Core/Common/CommonFuncsObjC.m
 endif
 ifeq ($(OS_IOS),1)
    DOLPHIN_SOURCES_C += \

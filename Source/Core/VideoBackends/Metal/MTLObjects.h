@@ -18,9 +18,9 @@
 struct mtl_shader
 {
    struct gfx_shader base;
-   id<MTLFunction>   function;
+   mtl_function_t    function;
    /* the AIR it is made from, which a shader cache keeps, and the bytes in it */
-   dispatch_data_t   air;
+   mtl_data_t        air;
    const void       *bytes;
    size_t            size;
    /* the shared pipeline states made with it, which any thread adds to */
@@ -30,12 +30,12 @@ struct mtl_shader
 /* A compute shader is its own pipeline */
 struct mtl_compute_shader
 {
-   struct mtl_shader           shader;
-   id<MTLComputePipelineState> state;
+   struct mtl_shader   shader;
+   mtl_compute_state_t state;
    /* a bit for each index it reads */
-   uint32_t                    textures;
-   uint32_t                    samplers;
-   uint32_t                    buffers;
+   uint32_t            textures;
+   uint32_t            samplers;
+   uint32_t            buffers;
 };
 
 /* What a pipeline's two functions read, a bit for each index */
@@ -49,12 +49,12 @@ struct mtl_pipeline_uses
 
 struct mtl_pipeline
 {
-   struct gfx_pipeline        base;
-   id<MTLRenderPipelineState> state;
-   MTLPrimitiveType           primitive;
-   MTLCullMode                cull;
-   uint32_t                   depth_stencil;
-   struct mtl_pipeline_uses   uses;
+   struct gfx_pipeline      base;
+   mtl_render_state_t       state;
+   MTLPrimitiveType         primitive;
+   MTLCullMode              cull;
+   uint32_t                 depth_stencil;
+   struct mtl_pipeline_uses uses;
 };
 
 /* A depth state by what it does: whether it writes, and a CompareMode */
@@ -67,10 +67,10 @@ bool mtl_objects_create(void);
 /* Once no pipeline is made any more */
 void mtl_objects_destroy(void);
 
-id<MTLDepthStencilState> mtl_depth_stencil(uint32_t depth_stencil);
+mtl_depth_state_t mtl_depth_stencil(uint32_t depth_stencil);
 /* Of a sampler state's first word (TM0_* of GfxState.h): the limits of its second one are set as
  * it is bound */
-id<MTLSamplerState> mtl_sampler(uint32_t tm0);
+mtl_sampler_t mtl_sampler(uint32_t tm0);
 /* Those there are go: the next ones are made again */
 void mtl_samplers_clear(void);
 

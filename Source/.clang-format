@@ -89,12 +89,4 @@ UseTab:          Never
 ---
 # C++ Specific Config
 Language:        Cpp
----
-# Objective-C Specific Config
-Language:        ObjC
-ObjCBlockIndentWidth: 2
-ObjCSpaceAfterProperty: false
-ObjCSpaceBeforeProtocolList: true
-BraceWrapping:
-  AfterObjCDeclaration: true
 ...

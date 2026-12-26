@@ -3,8 +3,10 @@
 
 #include "VideoBackends/Metal/MTLContext.h"
 
-#include <TargetConditionals.h>
+#include <dlfcn.h>
 #include <string.h>
+
+#include <retro_miscellaneous.h>
 
 #include "Common/Logging/LogC.h"
 #include "VideoCommon/DriverDetails.h"
@@ -13,13 +15,84 @@
 #include "VideoCommon/VideoConfigC.h"
 
 struct mtl_context g_mtl;
+struct mtl_api g_mtl_api;
+
+/* ---- the Objective-C runtime */
+
+void mtl_api_init(void)
+{
+   static const char *const selectors[] = {
+#define MTL_NAME(field, name) name,
+      MTL_SELECTORS(MTL_NAME)
+   };
+   static const char *const classes[] = {
+      MTL_CLASSES(MTL_NAME)
+   };
+   static const char *const strings[] = {
+      MTL_STRINGS(MTL_NAME)
+#undef MTL_NAME
+   };
+   /* the fields of each are all of one type */
+   SEL *const sels = (SEL*)&g_mtl_api.sel;
+   id *const cls   = (id*)&g_mtl_api.cls;
+   id *const str   = (id*)&g_mtl_api.str;
+   size_t i;
+   if (g_mtl_api.ready)
+      return;
+   g_mtl_api.send = (void (*)(void))objc_msgSend;
+   for (i = 0; i < ARRAY_SIZE(selectors); i++)
+      sels[i] = sel_registerName(selectors[i]);
+   for (i = 0; i < ARRAY_SIZE(classes); i++)
+      cls[i] = (id)objc_getClass(classes[i]);
+   for (i = 0; i < ARRAY_SIZE(strings); i++)
+      str[i] = mtl_string_new(strings[i]);
+   g_mtl_api.ready = true;
+}
+
+/* What a completion handler still running needs, the selectors, stays */
+void mtl_api_deinit(void)
+{
+   id *const str = (id*)&g_mtl_api.str;
+   size_t i;
+   if (!g_mtl_api.ready)
+      return;
+   for (i = 0; i < sizeof(g_mtl_api.str) / sizeof(id); i++)
+   {
+      msg_release(str[i]);
+      str[i] = NULL;
+   }
+   g_mtl_api.ready = false;
+}
+
+id mtl_string_new(const char *text)
+{
+   return msg_init_with_utf8_string(msg_alloc(g_mtl_api.cls.NSString), text);
+}
+
+void mtl_set_label_text(id object, const char *text)
+{
+   const id label = mtl_string_new(text);
+   msg_set_label(object, label);
+   msg_release(label);
+}
+
+id mtl_texture_desc_new(MTLPixelFormat format, NSUInteger width, NSUInteger height)
+{
+   const id desc = msg_new(g_mtl_api.cls.MTLTextureDescriptor);
+   msg_set_texture_type(desc, MTLTextureType2D);
+   msg_set_pixel_format(desc, format);
+   msg_set_width(desc, width);
+   msg_set_height(desc, height);
+   msg_set_storage_mode(desc, MTLStorageModePrivate);
+   return desc;
+}
 
 /* ---- shaders */
 
 void mtl_air_opts(struct rslc_opts *opts, char *err, size_t err_cap)
 {
    memset(opts, 0, sizeof(*opts));
-   opts->dst     = RSLC_DST_AIR;
+   opts->dst = RSLC_DST_AIR;
 #if TARGET_OS_OSX
    opts->version = RSLC_AIR_MACOS_11;
 #else
@@ -30,46 +103,43 @@ void mtl_air_opts(struct rslc_opts *opts, char *err, size_t err_cap)
    err[0]        = '\0';
 }
 
-id<MTLLibrary> mtl_air_library(id<MTLDevice> device, dispatch_data_t air, NSError **error)
+mtl_library_t mtl_air_library(mtl_device_t device, mtl_data_t air, id *error)
 {
-   return [device newLibraryWithData:air error:error];
+   return msg_new_library(device, air, error);
 }
 
 /* ---- what the device can do */
 
-/* The function that source is, for a probe; nil where it does not compile */
-static id<MTLFunction> probe_function(id<MTLDevice> device, const char *source,
-      enum rslc_stage stage)
+/* The function that source is, for a probe; NULL where it does not compile */
+static mtl_function_t probe_function(mtl_device_t device, const char *source, enum rslc_stage stage)
 {
    char err[256];
    struct rslc_opts opts;
    struct rslc_result result;
-   id<MTLLibrary> library = nil;
-   id<MTLFunction> function;
+   mtl_library_t library = NULL;
+   mtl_function_t function;
    mtl_air_opts(&opts, err, sizeof(err));
    if (!rslc_compile(source, strlen(source), stage, &opts, &result))
    {
       common_log(COMMON_LOG_LERROR, COMMON_LOG_VIDEO, __FILE__, __LINE__,
             "A Metal probe does not compile: %s", err);
-      return nil;
+      return NULL;
    }
    {
-      dispatch_data_t air = dispatch_data_create(result.spirv, result.spirv_len * 4, NULL,
-            DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-      library = mtl_air_library(device, air, NULL);
+      mtl_data_t air = dispatch_data_create(result.spirv, result.spirv_len * 4, NULL, NULL);
+      library        = mtl_air_library(device, air, NULL);
       dispatch_release(air);
    }
    rslc_result_free(&result, &opts);
-   function = [library newFunctionWithName:@"main0"];
-   [library release];
+   function = msg_new_function(library, g_mtl_api.str.main0);
+   msg_release(library);
    return function;
 }
 
 /* Draws one pixel over px_in with the fragment stage that source is, and reads it back into
  * *px_out, to find out what a driver does. False where a library, the pipeline or the draw
  * fails. */
-static bool draw_pixel(id<MTLDevice> device, const char *source, uint32_t px_in,
-      uint32_t *px_out)
+static bool draw_pixel(mtl_device_t device, const char *source, uint32_t px_in, uint32_t *px_out)
 {
    static const char triangle[] =
       "#version 450\n"
@@ -77,92 +147,74 @@ static bool draw_pixel(id<MTLDevice> device, const char *source, uint32_t px_in,
       "  gl_Position = vec4((gl_VertexIndex & 1) != 0 ? 3.0 : -1.0,\n"
       "      (gl_VertexIndex & 2) != 0 ? 3.0 : -1.0, 0.0, 1.0);\n"
       "}\n";
-   MTLRenderPipelineDescriptor *pipeline_desc;
-   MTLRenderPassDescriptor *pass;
-   MTLRenderPassColorAttachmentDescriptor *color;
-   MTLTextureDescriptor *texture_desc;
-   id<MTLRenderPipelineState> pipeline = nil;
-   id<MTLBuffer> buffer                = nil;
-   id<MTLTexture> texture              = nil;
-   id<MTLCommandQueue> queue           = nil;
-   id<MTLCommandBuffer> cmdbuf;
-   id<MTLBlitCommandEncoder> blit;
-   id<MTLRenderCommandEncoder> render;
-   id<MTLFunction> vs;
-   id<MTLFunction> fs;
+   mtl_desc_t pipeline_desc;
+   mtl_desc_t pass;
+   mtl_desc_t color;
+   mtl_desc_t texture_desc;
+   mtl_render_state_t pipeline = NULL;
+   mtl_buffer_t buffer         = NULL;
+   mtl_texture_t texture       = NULL;
+   mtl_queue_t queue           = NULL;
+   mtl_cmdbuf_t cmdbuf;
+   mtl_blit_t blit;
+   mtl_render_t render;
+   mtl_function_t vs;
+   mtl_function_t fs;
    bool ok = false;
 
    vs            = probe_function(device, triangle, RSLC_STAGE_VERTEX);
    fs            = probe_function(device, source, RSLC_STAGE_FRAGMENT);
-   pipeline_desc = [MTLRenderPipelineDescriptor new];
-   [pipeline_desc setVertexFunction:vs];
-   [pipeline_desc setFragmentFunction:fs];
-   [[[pipeline_desc colorAttachments] objectAtIndexedSubscript:0]
-         setPixelFormat:MTLPixelFormatRGBA8Unorm];
+   pipeline_desc = msg_new(g_mtl_api.cls.MTLRenderPipelineDescriptor);
+   msg_set_vertex_function(pipeline_desc, vs);
+   msg_set_fragment_function(pipeline_desc, fs);
+   msg_set_pixel_format(
+         msg_object_at(msg_color_attachments(pipeline_desc), 0), MTLPixelFormatRGBA8Unorm);
    if (vs && fs)
-      pipeline = [device newRenderPipelineStateWithDescriptor:pipeline_desc error:NULL];
+      pipeline = msg_new_render_pipeline(device, pipeline_desc, NULL);
    if (pipeline)
    {
-      buffer = [device newBufferWithLength:4 options:MTLResourceStorageModeShared];
-      memcpy([buffer contents], &px_in, sizeof(px_in));
-      texture_desc =
-         [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                            width:1
-                                                           height:1
-                                                        mipmapped:NO];
-      [texture_desc setUsage:MTLTextureUsageRenderTarget];
-      [texture_desc setStorageMode:MTLStorageModePrivate];
-      texture = [device newTextureWithDescriptor:texture_desc];
-      queue   = [device newCommandQueue];
-      cmdbuf  = [queue commandBuffer];
+      buffer = msg_new_buffer(device, 4, MTLResourceStorageModeShared);
+      memcpy(msg_contents(buffer), &px_in, sizeof(px_in));
+      texture_desc = mtl_texture_desc_new(MTLPixelFormatRGBA8Unorm, 1, 1);
+      msg_set_usage(texture_desc, MTLTextureUsageRenderTarget);
+      texture = msg_new_texture(device, texture_desc);
+      msg_release(texture_desc);
+      queue  = msg_new_command_queue(device);
+      cmdbuf = msg_command_buffer(queue);
 
-      blit = [cmdbuf blitCommandEncoder];
-      [blit copyFromBuffer:buffer
-                 sourceOffset:0
-            sourceBytesPerRow:4
-          sourceBytesPerImage:4
-                   sourceSize:MTLSizeMake(1, 1, 1)
-                    toTexture:texture
-             destinationSlice:0
-             destinationLevel:0
-            destinationOrigin:MTLOriginMake(0, 0, 0)];
-      [blit endEncoding];
+      blit = msg_blit_encoder(cmdbuf);
+      msg_copy_buffer_to_texture(
+            blit, buffer, 0, 4, 4, MTLSizeMake(1, 1, 1), texture, 0, 0, MTLOriginMake(0, 0, 0));
+      msg_end_encoding(blit);
 
-      pass  = [MTLRenderPassDescriptor new];
-      color = [[pass colorAttachments] objectAtIndexedSubscript:0];
-      [color setTexture:texture];
-      [color setLoadAction:MTLLoadActionLoad];
-      [color setStoreAction:MTLStoreActionStore];
-      render = [cmdbuf renderCommandEncoderWithDescriptor:pass];
-      [render setRenderPipelineState:pipeline];
-      [render drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-      [render endEncoding];
-      [pass release];
+      pass  = msg_new(g_mtl_api.cls.MTLRenderPassDescriptor);
+      color = msg_object_at(msg_color_attachments(pass), 0);
+      msg_set_texture(color, texture);
+      msg_set_load_action(color, MTLLoadActionLoad);
+      msg_set_store_action(color, MTLStoreActionStore);
+      render = msg_render_encoder(cmdbuf, pass);
+      msg_set_render_pipeline(render, pipeline);
+      msg_draw_primitives(render, MTLPrimitiveTypeTriangle, 0, 3);
+      msg_end_encoding(render);
+      msg_release(pass);
 
-      blit = [cmdbuf blitCommandEncoder];
-      [blit copyFromTexture:texture
-                       sourceSlice:0
-                       sourceLevel:0
-                      sourceOrigin:MTLOriginMake(0, 0, 0)
-                        sourceSize:MTLSizeMake(1, 1, 1)
-                          toBuffer:buffer
-                 destinationOffset:0
-            destinationBytesPerRow:4
-          destinationBytesPerImage:4];
-      [blit endEncoding];
+      blit = msg_blit_encoder(cmdbuf);
+      msg_copy_texture_to_buffer(
+            blit, texture, 0, 0, MTLOriginMake(0, 0, 0), MTLSizeMake(1, 1, 1), buffer, 0, 4, 4);
+      msg_end_encoding(blit);
 
-      [cmdbuf commit];
-      [cmdbuf waitUntilCompleted];
-      memcpy(px_out, [buffer contents], sizeof(*px_out));
-      ok = [cmdbuf status] == MTLCommandBufferStatusCompleted;
+      msg_commit(cmdbuf);
+      msg_wait_until_completed(cmdbuf);
+      memcpy(px_out, msg_contents(buffer), sizeof(*px_out));
+      ok = msg_status(cmdbuf) == MTLCommandBufferStatusCompleted;
    }
-   [queue release];
-   [texture release];
-   [buffer release];
-   [pipeline release];
-   [pipeline_desc release];
-   [fs release];
-   [vs release];
+   msg_release(queue);
+   msg_release(texture);
+   msg_release(buffer);
+   msg_release(pipeline);
+   msg_release(pipeline_desc);
+   msg_release(fs);
+   msg_release(vs);
    return ok;
 }
 
@@ -170,7 +222,7 @@ static bool draw_pixel(id<MTLDevice> device, const char *source, uint32_t px_in,
 /* Some Intel GPUs fetch from the framebuffer though no feature set says so, and others build the
  * pipeline but leave the fetch out: the pixel doubles what it reads, which Skylake and later do.
  * Broadwell leaves it as it is and Haswell blackens it. */
-static bool has_intel_fb_fetch(id<MTLDevice> device)
+static bool has_intel_fb_fetch(mtl_device_t device)
 {
    static const char source[] =
       "#version 450\n"
@@ -194,7 +246,7 @@ enum helper_answer
 /* Whether gl_HelperInvocation answers inverted: the drawn pixel is no helper (0.5) and its
  * right and lower neighbours are (1.0), so a working driver gives 0.5 and derivatives of
  * 0.5 + 0.5, an inverted one 1.0 and derivatives of -0.5 + 0.5. */
-static enum helper_answer ask_helper(id<MTLDevice> device)
+static enum helper_answer ask_helper(mtl_device_t device)
 {
    static const char source[] =
       "#version 450\n"
@@ -216,9 +268,9 @@ static enum helper_answer ask_helper(id<MTLDevice> device)
    return HELPER_UNSURE;
 }
 
-static enum driver_vendor vendor_of(id<MTLDevice> device)
+static enum driver_vendor vendor_of(mtl_device_t device)
 {
-   const char *const name = [[device name] UTF8String];
+   const char *const name = msg_utf8_string(msg_name(device));
    if (name && strstr(name, "NVIDIA"))
       return DRIVER_VENDOR_NVIDIA;
    if (name && strstr(name, "AMD"))
@@ -262,7 +314,7 @@ static void fill_common_info(void)
 
 /* What the device can do, with its driver's bugs known first; what has to be drawn to be known only
  * where it is asked for */
-static void fill_device_info(id<MTLDevice> device, bool probes)
+static void fill_device_info(mtl_device_t device, bool probes)
 {
    const enum driver_vendor vendor = vendor_of(device);
    uint32_t samples;
@@ -274,10 +326,11 @@ static void fill_device_info(id<MTLDevice> device, bool probes)
    g_backend_info.bSupportsST3CTextures = true;
    g_backend_info.bSupportsBPTCTextures = true;
 #else
-   g_backend_info.bSupportsDepthClamp   = [device supportsFamily:MTLGPUFamilyApple4];
-   if (@available(iOS 16.4, *))
+   g_backend_info.bSupportsDepthClamp = msg_supports_family(device, MTLGPUFamilyApple4);
+   /* of iOS 16.4 */
+   if (msg_responds_to(device, g_mtl_api.sel.supports_bc_textures))
    {
-      g_backend_info.bSupportsST3CTextures = [device supportsBCTextureCompression];
+      g_backend_info.bSupportsST3CTextures = msg_supports_bc_textures(device);
       g_backend_info.bSupportsBPTCTextures = g_backend_info.bSupportsST3CTextures;
    }
 #endif
@@ -285,31 +338,31 @@ static void fill_device_info(id<MTLDevice> device, bool probes)
    g_backend_info.MaxTextureSize = 16384;
    g_backend_info.AAModes        = 0;
    for (samples = 1; samples <= 64; samples <<= 1)
-      if ([device supportsTextureSampleCount:samples])
+      if (msg_supports_sample_count(device, samples))
          g_backend_info.AAModes |= backend_aa_mode_bit(samples);
 
    if (g_Config.iManuallyUploadBuffers == TRI_STATE_AUTO)
 #if TARGET_OS_OSX
-      g_mtl.manual_buffer_upload = ![device hasUnifiedMemory];
+      g_mtl.manual_buffer_upload = !msg_has_unified_memory(device);
 #else
       g_mtl.manual_buffer_upload = false; /* all of them have unified memory */
 #endif
    else
       g_mtl.manual_buffer_upload = g_Config.iManuallyUploadBuffers == TRI_STATE_ON;
 
-   g_mtl.subgroup_ops = [device supportsFamily:MTLGPUFamilyMac2]
-         || [device supportsFamily:MTLGPUFamilyApple7];
+   g_mtl.subgroup_ops = msg_supports_family(device, MTLGPUFamilyMac2)
+         || msg_supports_family(device, MTLGPUFamilyApple7);
    if (g_mtl.subgroup_ops && probes)
    {
       const enum helper_answer answer = ask_helper(device);
-      const bool inverted             = answer == HELPER_INVERTED;
+      const bool inverted = answer == HELPER_INVERTED;
       if (answer == HELPER_MISSING)
          g_mtl.subgroup_ops = false;
       else if (answer != HELPER_UNSURE && inverted != driver_has_bug(DRIVER_BUG_INVERTED_IS_HELPER))
          driver_override_bug(DRIVER_BUG_INVERTED_IS_HELPER, inverted);
    }
 
-   g_backend_info.bSupportsFramebufferFetch = [device supportsFamily:MTLGPUFamilyApple1];
+   g_backend_info.bSupportsFramebufferFetch = msg_supports_family(device, MTLGPUFamilyApple1);
 #if TARGET_OS_OSX
    if (probes && vendor == DRIVER_VENDOR_INTEL && has_intel_fb_fetch(device))
       g_backend_info.bSupportsFramebufferFetch = true;
@@ -318,7 +371,7 @@ static void fill_device_info(id<MTLDevice> device, bool probes)
       g_backend_info.bSupportsDynamicSamplerIndexing = false;
 }
 
-static void fill_info(id<MTLDevice> device, bool probes)
+static void fill_info(mtl_device_t device, bool probes)
 {
    memset(&g_backend_info, 0, sizeof(g_backend_info));
    fill_common_info();
@@ -328,45 +381,46 @@ static void fill_info(id<MTLDevice> device, bool probes)
 
 void mtl_fill_backend_info(void)
 {
-   @autoreleasepool
+   /* Metal is not linked to: where the frontend has loaded it, it is there */
+   id (*create)(void);
+   *(void**)&create = dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice");
+   mtl_api_init();
    {
-      id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+      void *const pool    = objc_autoreleasePoolPush();
+      mtl_device_t device = create ? create() : NULL;
       fill_info(device, false);
-      [device release];
+      msg_release(device);
+      objc_autoreleasePoolPop(pool);
    }
 }
 
-void mtl_context_create(id<MTLDevice> device, id<MTLCommandQueue> queue)
+void mtl_context_create(mtl_device_t device, mtl_queue_t queue)
 {
-   g_mtl.device = [device retain];
-   g_mtl.queue  = [queue retain];
-   @autoreleasepool
+   mtl_api_init();
+   g_mtl.device = msg_retain(device);
+   g_mtl.queue  = msg_retain(queue);
    {
+      void *const pool = objc_autoreleasePoolPush();
       fill_info(device, true);
 #if TARGET_OS_OSX
       /* macOS 13.3 has it, but some devices with the drivers of OpenCore Legacy Patcher (Intel's
        * Ivy Bridge and Haswell and NVIDIA's Kepler) do not: found out at runtime */
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunguarded-availability"
-      if ([device respondsToSelector:@selector(setShouldMaximizeConcurrentCompilation:)])
-         [device setShouldMaximizeConcurrentCompilation:YES];
-#pragma clang diagnostic pop
+      if (msg_responds_to(device, g_mtl_api.sel.set_maximize_compilation))
+         msg_set_maximize_compilation(device, YES);
 #endif
+      objc_autoreleasePoolPop(pool);
    }
 }
 
 void mtl_context_destroy(void)
 {
-   [g_mtl.queue release];
-   [g_mtl.device release];
+   msg_release(g_mtl.queue);
+   msg_release(g_mtl.device);
    memset(&g_mtl, 0, sizeof(g_mtl));
+   mtl_api_deinit();
 }
 
 /* ---- formats */
-
-/* The BCn ones need iOS 16.4, but these are only numbers */
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunguarded-availability"
 
 MTLPixelFormat mtl_pixel_format(uint32_t format)
 {
@@ -408,5 +462,3 @@ MTLPixelFormat mtl_pixel_format(uint32_t format)
          return MTLPixelFormatInvalid;
    }
 }
-
-#pragma clang diagnostic pop

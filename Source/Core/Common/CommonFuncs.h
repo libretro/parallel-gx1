@@ -77,8 +77,8 @@ common_error_string_t common_win32_error_string(unsigned long error_code);
 typedef struct common_macos_version /* NSOperatingSystemVersion */
 {
    int64_t major; /* NSInteger majorVersion */
-   int64_t minor; /* NSInteger minorVersion */
-   int64_t patch; /* NSInteger patchVersion */
+   int64_t minor;
+   int64_t patch;
 } common_macos_version_t;
 
 common_macos_version_t common_get_macos_version(void);

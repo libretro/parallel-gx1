@@ -189,7 +189,7 @@ bool libretro_metal_start(float scale)
             "Failed to get the Metal rendering interface!");
       return false;
    }
-   mtl_context_create((id<MTLDevice>)iface->device, (id<MTLCommandQueue>)iface->command_queue);
+   mtl_context_create((mtl_device_t)iface->device, (mtl_queue_t)iface->command_queue);
    video_config_activate();
    if (!mtl_gfx_create())
       return false;

@@ -13,28 +13,28 @@
 struct mtl_texture
 {
    struct gfx_texture base;
-   id<MTLTexture>     texture;
+   mtl_texture_t      texture;
    /* its first layer and level as a 2D texture, made when it is first asked for */
-   id<MTLTexture>     picture;
+   mtl_texture_t      picture;
 };
 
 struct mtl_framebuffer
 {
-   struct gfx_framebuffer   base;
+   struct gfx_framebuffer base;
    /* a pass that draws to it, reused by each */
-   MTLRenderPassDescriptor *pass;
-   MTLLoadAction            load_action;
-   bool                     has_stencil;
+   mtl_desc_t             pass;
+   MTLLoadAction          load_action;
+   bool                   has_stencil;
 };
 
-/* The one there is, nil for NULL */
-static INLINE id<MTLTexture> mtl_texture_of(const struct gfx_texture *texture)
+/* The one there is, NULL for NULL */
+static INLINE mtl_texture_t mtl_texture_of(const struct gfx_texture *texture)
 {
-   return texture ? ((const struct mtl_texture*)texture)->texture : nil;
+   return texture ? ((const struct mtl_texture*)texture)->texture : NULL;
 }
 
-/* The texture as the frontend draws a picture from it; nil for one that it can not */
-id<MTLTexture> mtl_texture_picture(struct mtl_texture *texture);
+/* The texture as the frontend draws a picture from it; NULL for one that it can not */
+mtl_texture_t mtl_texture_picture(struct mtl_texture *texture);
 
 /* What the next pass begins with */
 void mtl_framebuffer_set_load_action(struct mtl_framebuffer *framebuffer, MTLLoadAction action);

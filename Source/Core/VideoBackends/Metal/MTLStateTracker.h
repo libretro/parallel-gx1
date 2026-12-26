@@ -38,9 +38,9 @@ enum mtl_upload_buffer
  * memory */
 struct mtl_map
 {
-   id<MTLBuffer> buffer;
-   size_t        offset;
-   void         *cpu;
+   mtl_buffer_t buffer;
+   size_t       offset;
+   void        *cpu;
 };
 
 /* links, which are to stay, are where the constants are; false when out of memory */
@@ -57,8 +57,8 @@ void mtl_state_end_pass(void);
 
 /* The one draws are recorded in, for blits after them; and one ahead of all of it, for textures
  * that are filled before they are drawn with */
-id<MTLCommandBuffer> mtl_state_command_buffer(void);
-id<MTLBlitCommandEncoder> mtl_state_texture_upload_encoder(void);
+mtl_cmdbuf_t mtl_state_command_buffer(void);
+mtl_blit_t mtl_state_texture_upload_encoder(void);
 
 /* Sends what is recorded to the GPU, and waits until the last of it is done */
 void mtl_state_flush(void);
@@ -84,10 +84,10 @@ void mtl_state_set_pipeline(const struct mtl_pipeline *pipeline);
 void mtl_state_set_compute_shader(const struct mtl_compute_shader *shader);
 void mtl_state_set_scissor(const struct gfx_rect *rect);
 void mtl_state_set_viewport(const MTLViewport *viewport);
-void mtl_state_set_texture(uint32_t index, id<MTLTexture> texture);
+void mtl_state_set_texture(uint32_t index, mtl_texture_t texture);
 /* A compute shader's writable image */
-void mtl_state_set_image(uint32_t index, id<MTLTexture> texture);
-void mtl_state_unbind_texture(id<MTLTexture> texture);
+void mtl_state_set_image(uint32_t index, mtl_texture_t texture);
+void mtl_state_unbind_texture(mtl_texture_t texture);
 void mtl_state_set_sampler(uint32_t index, const struct gfx_sampler_state *state);
 /* They were all made again */
 void mtl_state_reload_samplers(void);
@@ -95,8 +95,8 @@ void mtl_state_reload_samplers(void);
 void mtl_state_update_constants(void);
 void mtl_state_set_utility_uniforms(const void *data, size_t size);
 void mtl_state_set_texel_buffer(const struct mtl_map *map, size_t palette_offset);
-void mtl_state_set_vertices(id<MTLBuffer> vertices, id<MTLBuffer> indices);
-void mtl_state_set_bounding_box(id<MTLBuffer> buffer, id<MTLFence> upload, id<MTLFence> download);
+void mtl_state_set_vertices(mtl_buffer_t vertices, mtl_buffer_t indices);
+void mtl_state_set_bounding_box(mtl_buffer_t buffer, mtl_fence_t upload, mtl_fence_t download);
 /* Draws that are often just before the game's in the same pass leave the pass its label */
 void mtl_state_enable_labels(bool enable);
 
@@ -108,7 +108,7 @@ void mtl_state_draw(uint32_t base_vertex, uint32_t num_vertices);
 void mtl_state_draw_indexed(uint32_t base_index, uint32_t num_indices, uint32_t base_vertex);
 void mtl_state_dispatch(MTLSize group_size, MTLSize groups);
 /* Averages all of a multisampled texture into one's layer and level */
-void mtl_state_resolve(id<MTLTexture> src, id<MTLTexture> dst, uint32_t layer, uint32_t level);
+void mtl_state_resolve(mtl_texture_t src, mtl_texture_t dst, uint32_t layer, uint32_t level);
 
 /* These go, and are not what is bound */
 void mtl_state_forget_pipeline(const struct mtl_pipeline *pipeline);

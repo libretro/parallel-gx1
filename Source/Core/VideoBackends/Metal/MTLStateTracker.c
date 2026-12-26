@@ -3,6 +3,7 @@
 
 #include "VideoBackends/Metal/MTLStateTracker.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -64,11 +65,11 @@ struct usage
  * is one: up to date up to uploaded */
 struct stream
 {
-   struct usage  usage;
-   id<MTLBuffer> cpu_buffer;
-   id<MTLBuffer> gpu_buffer;
-   uint8_t      *cpu;
-   size_t        uploaded;
+   struct usage usage;
+   mtl_buffer_t cpu_buffer;
+   mtl_buffer_t gpu_buffer;
+   uint8_t     *cpu;
+   size_t       uploaded;
 };
 
 /* Counts of the samples that passed, for the draws of one render pass or more. Whoever has it
@@ -77,7 +78,7 @@ struct stream
 struct query_buffer
 {
    mpsc_stack_node_t link; /* first: the lists' nodes are these */
-   id<MTLBuffer>     buffer;
+   mtl_buffer_t      buffer;
    const uint64_t   *counts; /* in it, read in place */
    uint32_t          query_id;
    /* what they are of, to be scaled to the native EFB's */
@@ -91,18 +92,18 @@ struct query_buffer
 /* What the render encoder has */
 struct encoder_state
 {
-   NSString                  *label;
-   id<MTLRenderPipelineState> pipeline;
-   id<MTLBuffer>              vertex_buffers[2];
-   id<MTLBuffer>              fragment_buffers[3];
-   int                        width;
-   int                        height;
-   struct gfx_rect            scissor;
-   MTLViewport                viewport;
-   MTLDepthClipMode           depth_clip;
-   MTLCullMode                cull;
-   uint32_t                   depth_stencil;
-   uint32_t                   query_group;
+   id                 label;
+   mtl_render_state_t pipeline;
+   mtl_buffer_t       vertex_buffers[2];
+   mtl_buffer_t       fragment_buffers[3];
+   int                width;
+   int                height;
+   struct gfx_rect    scissor;
+   MTLViewport        viewport;
+   MTLDepthClipMode   depth_clip;
+   MTLCullMode        cull;
+   uint32_t           depth_stencil;
+   uint32_t           query_group;
 };
 
 /* What the next draw is to have */
@@ -112,18 +113,18 @@ struct draw_state
    MTLViewport                      viewport;
    const struct mtl_pipeline       *pipeline;
    const struct mtl_compute_shader *compute;
-   id<MTLTexture>                   textures[MAX_TEXTURES];
-   id<MTLSamplerState>              samplers[MAX_SAMPLERS];
+   mtl_texture_t                    textures[MAX_TEXTURES];
+   mtl_sampler_t                    samplers[MAX_SAMPLERS];
    float                            min_lod[MAX_SAMPLERS];
    float                            max_lod[MAX_SAMPLERS];
    struct gfx_sampler_state         sampler_words[MAX_SAMPLERS];
    const struct gfx_links          *links;
-   id<MTLBuffer>                    box;
-   id<MTLFence>                     box_upload;
-   id<MTLFence>                     box_download;
-   id<MTLBuffer>                    vertices;
-   id<MTLBuffer>                    indices;
-   id<MTLBuffer>                    texels;
+   mtl_buffer_t                     box;
+   mtl_fence_t                      box_upload;
+   mtl_fence_t                      box_download;
+   mtl_buffer_t                     vertices;
+   mtl_buffer_t                     indices;
+   mtl_buffer_t                     texels;
    size_t                           texel_offset;
    size_t                           palette_offset;
    uint32_t                         query_group;
@@ -134,38 +135,38 @@ struct draw_state
 
 static struct
 {
-   mtl_progress_t               *progress;
+   mtl_progress_t      *progress;
    /* those the GPU is done with */
-   mpsc_stack_node_t            *free_queries;
-   struct query_buffer          *query;
-   uint32_t                      num_queries;
+   mpsc_stack_node_t   *free_queries;
+   struct query_buffer *query;
+   uint32_t             num_queries;
 
-   id<MTLFence>                  fence;
-   id<MTLCommandBuffer>          upload_cmdbuf;
-   id<MTLBlitCommandEncoder>     upload_encoder;
-   id<MTLCommandBuffer>          texture_cmdbuf;
-   id<MTLBlitCommandEncoder>     texture_encoder;
-   id<MTLCommandBuffer>          cmdbuf;
-   id<MTLCommandBuffer>          last_cmdbuf;
-   id<MTLRenderCommandEncoder>   render;
-   id<MTLComputeCommandEncoder>  compute;
-   MTLRenderPassDescriptor      *resolve_pass;
-   id<MTLTexture>                dummy_texture;
-   struct mtl_framebuffer       *framebuffer;
+   mtl_fence_t             fence;
+   mtl_cmdbuf_t            upload_cmdbuf;
+   mtl_blit_t              upload_encoder;
+   mtl_cmdbuf_t            texture_cmdbuf;
+   mtl_blit_t              texture_encoder;
+   mtl_cmdbuf_t            cmdbuf;
+   mtl_cmdbuf_t            last_cmdbuf;
+   mtl_render_t            render;
+   mtl_compute_t           compute;
+   mtl_desc_t              resolve_pass;
+   mtl_texture_t           dummy_texture;
+   struct mtl_framebuffer *framebuffer;
 
-   struct stream                 texture_stream;
-   struct stream                 streams[MTL_UPLOAD_BUFFERS];
+   struct stream texture_stream;
+   struct stream streams[MTL_UPLOAD_BUFFERS];
    /* the command buffer being recorded, counted from 1 */
-   int64_t                       draw;
+   int64_t       draw;
    /* the streams are copied to the GPU in this one */
-   bool                          copies_streams;
+   bool          copies_streams;
 
-   bool                          labels;
-   uint32_t                      has;
-   uint32_t                      dirty_textures;
-   uint32_t                      dirty_samplers;
-   struct encoder_state          current;
-   struct draw_state             next;
+   bool                 labels;
+   uint32_t             has;
+   uint32_t             dirty_textures;
+   uint32_t             dirty_samplers;
+   struct encoder_state current;
+   struct draw_state    next;
 } s_state;
 
 /* ---- usage */
@@ -250,61 +251,58 @@ static void usage_reset(struct usage *usage, size_t size)
 
 static void stream_free(struct stream *stream)
 {
-   [stream->cpu_buffer release];
-   [stream->gpu_buffer release];
+   msg_release(stream->cpu_buffer);
+   msg_release(stream->gpu_buffer);
    free(stream->usage.entries);
    memset(stream, 0, sizeof(*stream));
 }
 
 /* New buffers of twice the size, or as much as size needs; what is recorded keeps the ones there
  * were. False when out of memory, with those still there. */
-static bool stream_grow(struct stream *stream, size_t size, bool gpu_copy, NSString *label)
+static bool stream_grow(struct stream *stream, size_t size, bool gpu_copy, const char *label)
 {
    size_t new_size = MAX(stream->usage.size * 2, 4096);
-   id<MTLBuffer> cpu_buffer;
-   id<MTLBuffer> gpu_buffer = nil;
+   mtl_buffer_t cpu_buffer;
+   mtl_buffer_t gpu_buffer = NULL;
    while (new_size < size)
       new_size *= 2;
 
-   cpu_buffer = [g_mtl.device
-         newBufferWithLength:new_size
-                     options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+   cpu_buffer = msg_new_buffer(g_mtl.device, new_size,
+         MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined);
    if (gpu_copy)
-      gpu_buffer = [g_mtl.device
-            newBufferWithLength:new_size
-                        options:MTLResourceStorageModePrivate
-                              | MTLResourceHazardTrackingModeUntracked];
+      gpu_buffer = msg_new_buffer(g_mtl.device, new_size,
+            MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked);
    if (!cpu_buffer || (gpu_copy && !gpu_buffer))
    {
-      [cpu_buffer release];
-      [gpu_buffer release];
+      msg_release(cpu_buffer);
+      msg_release(gpu_buffer);
       common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
             "Failed to allocate a Metal buffer of %u bytes", (unsigned)new_size);
       return false;
    }
-   [cpu_buffer setLabel:label];
-   [gpu_buffer setLabel:label];
-   [stream->cpu_buffer release];
-   [stream->gpu_buffer release];
+   mtl_set_label_text(cpu_buffer, label);
+   if (gpu_buffer)
+      mtl_set_label_text(gpu_buffer, label);
+   msg_release(stream->cpu_buffer);
+   msg_release(stream->gpu_buffer);
    stream->cpu_buffer = cpu_buffer;
    stream->gpu_buffer = gpu_buffer;
-   stream->cpu        = (uint8_t*)[cpu_buffer contents];
+   stream->cpu        = (uint8_t*)msg_contents(cpu_buffer);
    usage_reset(&stream->usage, new_size);
    return true;
 }
 
 /* Copies run ahead of the render they are for, beside the one before it */
-static id<MTLBlitCommandEncoder> upload_encoder(void)
+static mtl_blit_t upload_encoder(void)
 {
    if (!s_state.upload_cmdbuf)
    {
-      @autoreleasepool
-      {
-         s_state.upload_cmdbuf = [[g_mtl.queue commandBuffer] retain];
-         [s_state.upload_cmdbuf setLabel:@"Vertex Upload"];
-         s_state.upload_encoder = [[s_state.upload_cmdbuf blitCommandEncoder] retain];
-         [s_state.upload_encoder setLabel:@"Vertex Upload"];
-      }
+      void *const pool      = objc_autoreleasePoolPush();
+      s_state.upload_cmdbuf = msg_retain(msg_command_buffer(g_mtl.queue));
+      msg_set_label(s_state.upload_cmdbuf, g_mtl_api.str.vertex_upload);
+      s_state.upload_encoder = msg_retain(msg_blit_encoder(s_state.upload_cmdbuf));
+      msg_set_label(s_state.upload_encoder, g_mtl_api.str.vertex_upload);
+      objc_autoreleasePoolPop(pool);
    }
    return s_state.upload_encoder;
 }
@@ -314,13 +312,11 @@ static void stream_upload(struct stream *stream, size_t end)
 {
    if (!s_state.copies_streams || stream->uploaded == end)
       return;
-   @autoreleasepool
    {
-      [upload_encoder() copyFromBuffer:stream->cpu_buffer
-                          sourceOffset:stream->uploaded
-                              toBuffer:stream->gpu_buffer
-                     destinationOffset:stream->uploaded
-                                  size:end - stream->uploaded];
+      void *const pool = objc_autoreleasePoolPush();
+      msg_copy_buffer(upload_encoder(), stream->cpu_buffer, stream->uploaded, stream->gpu_buffer,
+            stream->uploaded, end - stream->uploaded);
+      objc_autoreleasePoolPop(pool);
    }
    stream->uploaded = end;
 }
@@ -328,10 +324,10 @@ static void stream_upload(struct stream *stream, size_t end)
 struct mtl_map mtl_state_allocate_for_texture(size_t size)
 {
    struct stream *stream = &s_state.texture_stream;
-   struct mtl_map map    = {nil, 0, NULL};
-   size = (size + MTL_ALIGN_OTHER - 1) & ~(size_t)(MTL_ALIGN_OTHER - 1);
+   struct mtl_map map    = {NULL, 0, NULL};
+   size                  = (size + MTL_ALIGN_OTHER - 1) & ~(size_t)(MTL_ALIGN_OTHER - 1);
    if (!usage_prepare(&stream->usage, mtl_progress_last_draw(s_state.progress), size)
-         && !stream_grow(stream, size, false, @"Texture Upload Buffer"))
+         && !stream_grow(stream, size, false, "Texture Upload Buffer"))
       return map;
    map.offset = usage_allocate(&stream->usage, s_state.draw, size);
    map.buffer = stream->cpu_buffer;
@@ -341,8 +337,7 @@ struct mtl_map mtl_state_allocate_for_texture(size_t size)
 
 void *mtl_state_reserve(enum mtl_upload_buffer which, size_t size, size_t *pos)
 {
-   static NSString *const labels[MTL_UPLOAD_BUFFERS] = {
-      @"Uniforms", @"Vertices", @"Indices", @"Texels"};
+   static const char labels[MTL_UPLOAD_BUFFERS][9] = {"Uniforms", "Vertices", "Indices", "Texels"};
    struct stream *stream = &s_state.streams[which];
    const size_t end      = stream->usage.pos;
    const bool fits =
@@ -373,7 +368,7 @@ struct mtl_map mtl_state_commit(enum mtl_upload_buffer which, size_t size, size_
 
 struct mtl_map mtl_state_allocate(enum mtl_upload_buffer which, size_t size, size_t align)
 {
-   struct mtl_map none = {nil, 0, NULL};
+   struct mtl_map none = {NULL, 0, NULL};
    size_t pos;
    /* room for what commit rounds it up to */
    if (!mtl_state_reserve(which, (size + align - 1) & ~(size_t)(align - 1), &pos))
@@ -404,7 +399,7 @@ void mtl_state_cpu_waits(void)
 static void query_free(mpsc_stack_node_t *node)
 {
    struct query_buffer *query = (struct query_buffer*)node;
-   [query->buffer release];
+   msg_release(query->buffer);
    free(query);
 }
 
@@ -412,6 +407,7 @@ static void query_free(mpsc_stack_node_t *node)
 static struct query_buffer *query_new(void)
 {
    struct query_buffer *query;
+   char label[32];
    if (!s_state.free_queries)
       s_state.free_queries = mtl_progress_take_buffers(s_state.progress);
    if (s_state.free_queries)
@@ -424,27 +420,44 @@ static struct query_buffer *query_new(void)
       query = (struct query_buffer*)calloc(1, sizeof(*query));
       if (!query)
          return NULL;
-      query->buffer = [g_mtl.device
-            newBufferWithLength:QUERY_COUNTS * sizeof(uint64_t)
-                        options:MTLResourceStorageModeShared
-                              | MTLResourceHazardTrackingModeUntracked];
+      query->buffer = msg_new_buffer(g_mtl.device, QUERY_COUNTS * sizeof(uint64_t),
+            MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
       if (!query->buffer)
       {
          free(query);
          return NULL;
       }
-      @autoreleasepool
-      {
-         [query->buffer setLabel:[NSString stringWithFormat:@"PerfQuery Buffer %u",
-                                                            (unsigned)s_state.num_queries++]];
-      }
-      query->counts = (const uint64_t*)[query->buffer contents];
+      snprintf(label, sizeof(label), "PerfQuery Buffer %u", (unsigned)s_state.num_queries++);
+      mtl_set_label_text(query->buffer, label);
+      query->counts = (const uint64_t*)msg_contents(query->buffer);
    }
    mtl_progress_begin_query(s_state.progress);
    query->count    = 0;
    query->query_id = s_state.next.query_id;
    return query;
 }
+
+/* What Metal calls once a command buffer is done, on a thread of its own: a block, as clang lays
+ * one out, with what it has captured at its end. Metal copies all of it, the size being in its
+ * description, so there is nothing to keep. */
+struct completion
+{
+   void *isa;
+   int   flags;
+   int   reserved;
+   void (*invoke)(struct completion *self, id cmdbuf);
+   const struct completion_desc *desc;
+   mtl_progress_t               *progress;
+   /* one of the two: a query buffer that comes back, or a draw that is done */
+   struct query_buffer          *query;
+   int64_t                       draw;
+};
+
+struct completion_desc
+{
+   unsigned long reserved;
+   unsigned long size;
+};
 
 /* On one of Metal's threads */
 static void query_finish(mtl_progress_t *progress, struct query_buffer *query)
@@ -457,22 +470,44 @@ static void query_finish(mtl_progress_t *progress, struct query_buffer *query)
    mtl_progress_end_query(progress, &query->link);
 }
 
+static void completion_invoke(struct completion *self, id cmdbuf)
+{
+   (void)cmdbuf;
+   if (self->query)
+      query_finish(self->progress, self->query);
+   else
+      mtl_progress_finish_draw(self->progress, self->draw);
+   mtl_progress_unref(self->progress);
+}
+
+/* Holds the progress until then */
+static void on_completion(mtl_cmdbuf_t cmdbuf, struct query_buffer *query, int64_t draw)
+{
+   static const struct completion_desc desc = {0, sizeof(struct completion)};
+   struct completion block;
+   block.isa      = _NSConcreteStackBlock;
+   block.flags    = 0;
+   block.reserved = 0;
+   block.invoke   = completion_invoke;
+   block.desc     = &desc;
+   block.progress = s_state.progress;
+   block.query    = query;
+   block.draw     = draw;
+   mtl_progress_ref(s_state.progress);
+   msg_add_completed_handler(cmdbuf, &block);
+}
+
 /* It goes with the command buffer being recorded, whose completion returns what it counted */
 static void query_submit(void)
 {
    struct query_buffer *const query = s_state.query;
-   mtl_progress_t *const progress   = s_state.progress;
    s_state.query = NULL;
    s_state.next.links->efb_size(&query->efb_width, &query->efb_height);
    query->samples = MAX(g_ActiveConfig.iMultisamples, 1u);
-   mtl_progress_ref(progress);
-   @autoreleasepool
    {
-      [mtl_state_command_buffer() addCompletedHandler:^(id<MTLCommandBuffer> cmdbuf) {
-         (void)cmdbuf;
-         query_finish(progress, query);
-         mtl_progress_unref(progress);
-      }];
+      void *const pool = objc_autoreleasePoolPush();
+      on_completion(mtl_state_command_buffer(), query, 0);
+      objc_autoreleasePoolPop(pool);
    }
 }
 
@@ -520,30 +555,27 @@ bool mtl_state_create(const struct gfx_links *links)
    /* zeros for a pipeline that wants some before there are any: Metal takes no fewer than one */
    s_state.next.utility_size = 16;
 
-   @autoreleasepool
    {
-      MTLRenderPassColorAttachmentDescriptor *color;
-      MTLTextureDescriptor *desc =
-         [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                            width:1
-                                                           height:1
-                                                        mipmapped:NO];
-      [desc setTextureType:MTLTextureType2DArray];
-      [desc setUsage:MTLTextureUsageShaderRead];
-      [desc setStorageMode:MTLStorageModePrivate];
-      s_state.dummy_texture = [g_mtl.device newTextureWithDescriptor:desc];
-      [s_state.dummy_texture setLabel:@"Dummy Texture"];
+      void *const pool = objc_autoreleasePoolPush();
+      mtl_desc_t color;
+      const mtl_desc_t desc = mtl_texture_desc_new(MTLPixelFormatRGBA8Unorm, 1, 1);
+      msg_set_texture_type(desc, MTLTextureType2DArray);
+      msg_set_usage(desc, MTLTextureUsageShaderRead);
+      s_state.dummy_texture = msg_new_texture(g_mtl.device, desc);
+      msg_release(desc);
+      mtl_set_label_text(s_state.dummy_texture, "Dummy Texture");
 
-      s_state.fence        = [g_mtl.device newFence];
-      s_state.resolve_pass = [MTLRenderPassDescriptor new];
-      color = [[s_state.resolve_pass colorAttachments] objectAtIndexedSubscript:0];
-      [color setLoadAction:MTLLoadActionLoad];
-      [color setStoreAction:MTLStoreActionMultisampleResolve];
+      s_state.fence        = msg_new_fence(g_mtl.device);
+      s_state.resolve_pass = msg_new(g_mtl_api.cls.MTLRenderPassDescriptor);
+      color                = msg_object_at(msg_color_attachments(s_state.resolve_pass), 0);
+      msg_set_load_action(color, MTLLoadActionLoad);
+      msg_set_store_action(color, MTLStoreActionMultisampleResolve);
+      objc_autoreleasePoolPop(pool);
    }
    for (i = 0; i < MAX_SAMPLERS; i++)
       sampler_set(i, &linear);
    for (i = 0; i < MAX_TEXTURES; i++)
-      mtl_state_set_texture(i, nil);
+      mtl_state_set_texture(i, NULL);
    set_copies_streams(g_mtl.manual_buffer_upload);
    return s_state.dummy_texture && s_state.fence;
 }
@@ -557,9 +589,10 @@ void mtl_state_destroy(void)
    if (s_state.query)
       query_free(&s_state.query->link);
    s_state.query = NULL;
-   @autoreleasepool
    {
+      void *const pool = objc_autoreleasePoolPush();
       mtl_state_flush();
+      objc_autoreleasePoolPop(pool);
    }
    while (s_state.free_queries)
    {
@@ -570,10 +603,10 @@ void mtl_state_destroy(void)
    stream_free(&s_state.texture_stream);
    for (i = 0; i < MTL_UPLOAD_BUFFERS; i++)
       stream_free(&s_state.streams[i]);
-   [s_state.last_cmdbuf release];
-   [s_state.resolve_pass release];
-   [s_state.dummy_texture release];
-   [s_state.fence release];
+   msg_release(s_state.last_cmdbuf);
+   msg_release(s_state.resolve_pass);
+   msg_release(s_state.dummy_texture);
+   msg_release(s_state.fence);
    /* handlers still to run hold their own references */
    mtl_progress_unref(s_state.progress);
    memset(&s_state, 0, sizeof(s_state));
@@ -586,30 +619,28 @@ mtl_progress_t *mtl_state_progress(void)
 
 /* ---- command buffers and passes */
 
-id<MTLCommandBuffer> mtl_state_command_buffer(void)
+mtl_cmdbuf_t mtl_state_command_buffer(void)
 {
    if (!s_state.cmdbuf)
    {
-      @autoreleasepool
-      {
-         s_state.cmdbuf = [[g_mtl.queue commandBuffer] retain];
-         [s_state.cmdbuf setLabel:@"Draw"];
-      }
+      void *const pool = objc_autoreleasePoolPush();
+      s_state.cmdbuf   = msg_retain(msg_command_buffer(g_mtl.queue));
+      msg_set_label(s_state.cmdbuf, g_mtl_api.str.draw);
+      objc_autoreleasePoolPop(pool);
    }
    return s_state.cmdbuf;
 }
 
-id<MTLBlitCommandEncoder> mtl_state_texture_upload_encoder(void)
+mtl_blit_t mtl_state_texture_upload_encoder(void)
 {
    if (!s_state.texture_cmdbuf)
    {
-      @autoreleasepool
-      {
-         s_state.texture_cmdbuf = [[g_mtl.queue commandBuffer] retain];
-         [s_state.texture_cmdbuf setLabel:@"Texture Upload"];
-         s_state.texture_encoder = [[s_state.texture_cmdbuf blitCommandEncoder] retain];
-         [s_state.texture_encoder setLabel:@"Texture Upload"];
-      }
+      void *const pool       = objc_autoreleasePoolPush();
+      s_state.texture_cmdbuf = msg_retain(msg_command_buffer(g_mtl.queue));
+      msg_set_label(s_state.texture_cmdbuf, g_mtl_api.str.texture_upload);
+      s_state.texture_encoder = msg_retain(msg_blit_encoder(s_state.texture_cmdbuf));
+      msg_set_label(s_state.texture_encoder, g_mtl_api.str.texture_upload);
+      objc_autoreleasePoolPop(pool);
    }
    return s_state.texture_encoder;
 }
@@ -644,19 +675,18 @@ static void begin_pass(MTLLoadAction load_action)
 {
    struct mtl_framebuffer *const framebuffer = s_state.framebuffer;
    struct encoder_state *const current       = &s_state.current;
-   MTLRenderPassDescriptor *desc;
+   mtl_desc_t desc;
 
    mtl_state_end_pass();
    mtl_framebuffer_set_load_action(framebuffer, load_action);
    desc = framebuffer->pass;
    if (s_state.query)
-      [desc setVisibilityResultBuffer:s_state.query->buffer];
-   s_state.render =
-      [[mtl_state_command_buffer() renderCommandEncoderWithDescriptor:desc] retain];
+      msg_set_visibility_buffer(desc, s_state.query->buffer);
+   s_state.render = msg_retain(msg_render_encoder(mtl_state_command_buffer(), desc));
    if (s_state.query)
-      [desc setVisibilityResultBuffer:nil];
+      msg_set_visibility_buffer(desc, NULL);
    if (s_state.copies_streams)
-      [s_state.render waitForFence:s_state.fence beforeStages:MTLRenderStageVertex];
+      msg_wait_for_fence_before(s_state.render, s_state.fence, MTLRenderStageVertex);
 
    /* what a new encoder has */
    memset(current, 0, sizeof(*current));
@@ -678,10 +708,10 @@ static void begin_pass(MTLLoadAction load_action)
 static void begin_compute(void)
 {
    mtl_state_end_pass();
-   s_state.compute = [[mtl_state_command_buffer() computeCommandEncoder] retain];
-   [s_state.compute setLabel:@"Compute"];
+   s_state.compute = msg_retain(msg_compute_encoder(mtl_state_command_buffer()));
+   msg_set_label(s_state.compute, g_mtl_api.str.compute);
    if (s_state.copies_streams)
-      [s_state.compute waitForFence:s_state.fence];
+      msg_wait_for_fence(s_state.compute, s_state.fence);
    encoder_started();
 }
 
@@ -689,18 +719,19 @@ void mtl_state_end_pass(void)
 {
    if (!s_state.render && !s_state.compute)
       return;
-   @autoreleasepool
    {
+      void *const pool = objc_autoreleasePoolPush();
       if ((s_state.has & HAS_BOX) && s_state.next.box_download)
-         [s_state.render updateFence:s_state.next.box_download afterStages:MTLRenderStageFragment];
+         msg_update_fence_after(s_state.render, s_state.next.box_download, MTLRenderStageFragment);
       /* one of them is */
-      [s_state.render endEncoding];
-      [s_state.compute endEncoding];
+      msg_end_encoding(s_state.render);
+      msg_end_encoding(s_state.compute);
+      objc_autoreleasePoolPop(pool);
    }
-   [s_state.render release];
-   [s_state.compute release];
-   s_state.render  = nil;
-   s_state.compute = nil;
+   msg_release(s_state.render);
+   msg_release(s_state.compute);
+   s_state.render  = NULL;
+   s_state.compute = NULL;
 }
 
 void mtl_state_set_framebuffer(struct mtl_framebuffer *framebuffer)
@@ -713,10 +744,10 @@ void mtl_state_set_framebuffer(struct mtl_framebuffer *framebuffer)
 
 void mtl_state_begin_clear_pass(MTLClearColor color, float depth)
 {
-   MTLRenderPassDescriptor *const pass = s_state.framebuffer->pass;
-   [[[pass colorAttachments] objectAtIndexedSubscript:0] setClearColor:color];
+   const mtl_desc_t pass = s_state.framebuffer->pass;
+   msg_set_clear_color(msg_object_at(msg_color_attachments(pass), 0), color);
    if (s_state.framebuffer->base.depth_attachment)
-      [[pass depthAttachment] setClearDepth:depth];
+      msg_set_clear_depth(msg_depth_attachment(pass), depth);
    begin_pass(MTLLoadActionClear);
 }
 
@@ -727,20 +758,18 @@ void mtl_state_begin_discard_pass(void)
 }
 
 /* Ends and commits a command buffer of blits */
-static void commit_blits(id<MTLCommandBuffer> *cmdbuf, id<MTLBlitCommandEncoder> *encoder)
+static void commit_blits(mtl_cmdbuf_t *cmdbuf, mtl_blit_t *encoder)
 {
-   [*encoder endEncoding];
-   [*cmdbuf commit];
-   [*encoder release];
-   [*cmdbuf release];
-   *encoder = nil;
-   *cmdbuf  = nil;
+   msg_end_encoding(*encoder);
+   msg_commit(*cmdbuf);
+   msg_release(*encoder);
+   msg_release(*cmdbuf);
+   *encoder = NULL;
+   *cmdbuf  = NULL;
 }
 
 void mtl_state_flush(void)
 {
-   mtl_progress_t *const progress = s_state.progress;
-   const int64_t draw             = s_state.draw;
    int i;
 
    if (s_state.cmdbuf)
@@ -751,7 +780,7 @@ void mtl_state_flush(void)
    }
    if (s_state.upload_cmdbuf)
    {
-      [s_state.upload_encoder updateFence:s_state.fence];
+      msg_update_fence(s_state.upload_encoder, s_state.fence);
       commit_blits(&s_state.upload_cmdbuf, &s_state.upload_encoder);
    }
    if (s_state.texture_cmdbuf)
@@ -761,16 +790,11 @@ void mtl_state_flush(void)
    if (!s_state.cmdbuf)
       return;
 
-   mtl_progress_ref(progress);
-   [s_state.cmdbuf addCompletedHandler:^(id<MTLCommandBuffer> cmdbuf) {
-      (void)cmdbuf;
-      mtl_progress_finish_draw(progress, draw);
-      mtl_progress_unref(progress);
-   }];
-   [s_state.cmdbuf commit];
-   [s_state.last_cmdbuf release];
+   on_completion(s_state.cmdbuf, NULL, s_state.draw);
+   msg_commit(s_state.cmdbuf);
+   msg_release(s_state.last_cmdbuf);
    s_state.last_cmdbuf = s_state.cmdbuf;
-   s_state.cmdbuf      = nil;
+   s_state.cmdbuf      = NULL;
    s_state.draw++;
    if (g_mtl.manual_buffer_upload && !s_state.copies_streams)
       set_copies_streams(true);
@@ -778,7 +802,7 @@ void mtl_state_flush(void)
 
 void mtl_state_wait(void)
 {
-   [s_state.last_cmdbuf waitUntilCompleted];
+   msg_wait_until_completed(s_state.last_cmdbuf);
 }
 
 bool mtl_state_is_idle(void)
@@ -816,7 +840,7 @@ void mtl_state_set_viewport(const MTLViewport *viewport)
    check_viewport();
 }
 
-void mtl_state_set_texture(uint32_t index, id<MTLTexture> texture)
+void mtl_state_set_texture(uint32_t index, mtl_texture_t texture)
 {
    if (index >= MAX_TEXTURES)
       return;
@@ -828,17 +852,17 @@ void mtl_state_set_texture(uint32_t index, id<MTLTexture> texture)
    s_state.dirty_textures |= 1u << index;
 }
 
-void mtl_state_set_image(uint32_t index, id<MTLTexture> texture)
+void mtl_state_set_image(uint32_t index, mtl_texture_t texture)
 {
    mtl_state_set_texture(COMPUTE_SAMPLERS + index, texture);
 }
 
-void mtl_state_unbind_texture(id<MTLTexture> texture)
+void mtl_state_unbind_texture(mtl_texture_t texture)
 {
    uint32_t i;
    for (i = 0; i < MAX_TEXTURES; i++)
       if (s_state.next.textures[i] == texture)
-         mtl_state_set_texture(i, nil);
+         mtl_state_set_texture(i, NULL);
 }
 
 void mtl_state_set_sampler(uint32_t index, const struct gfx_sampler_state *state)
@@ -893,7 +917,7 @@ void mtl_state_set_texel_buffer(const struct mtl_map *map, size_t palette_offset
    s_state.has &= ~HAS_TEXELS;
 }
 
-void mtl_state_set_vertices(id<MTLBuffer> vertices, id<MTLBuffer> indices)
+void mtl_state_set_vertices(mtl_buffer_t vertices, mtl_buffer_t indices)
 {
    if (s_state.next.vertices != vertices)
    {
@@ -903,7 +927,7 @@ void mtl_state_set_vertices(id<MTLBuffer> vertices, id<MTLBuffer> indices)
    s_state.next.indices = indices;
 }
 
-void mtl_state_set_bounding_box(id<MTLBuffer> buffer, id<MTLFence> upload, id<MTLFence> download)
+void mtl_state_set_bounding_box(mtl_buffer_t buffer, mtl_fence_t upload, mtl_fence_t download)
 {
    s_state.next.box          = buffer;
    s_state.next.box_upload   = upload;
@@ -936,25 +960,25 @@ void mtl_state_forget_framebuffer(const struct mtl_framebuffer *framebuffer)
 /* ---- draws */
 
 /* Moving the offset is cheaper than binding again */
-static void bind_vertex_buffer(uint32_t index, id<MTLBuffer> buffer, size_t offset)
+static void bind_vertex_buffer(uint32_t index, mtl_buffer_t buffer, size_t offset)
 {
    if (s_state.current.vertex_buffers[index] == buffer)
    {
-      [s_state.render setVertexBufferOffset:offset atIndex:index];
+      msg_set_vertex_buffer_offset(s_state.render, offset, index);
       return;
    }
-   [s_state.render setVertexBuffer:buffer offset:offset atIndex:index];
+   msg_set_vertex_buffer(s_state.render, buffer, offset, index);
    s_state.current.vertex_buffers[index] = buffer;
 }
 
-static void bind_fragment_buffer(uint32_t index, id<MTLBuffer> buffer, size_t offset)
+static void bind_fragment_buffer(uint32_t index, mtl_buffer_t buffer, size_t offset)
 {
    if (s_state.current.fragment_buffers[index] == buffer)
    {
-      [s_state.render setFragmentBufferOffset:offset atIndex:index];
+      msg_set_fragment_buffer_offset(s_state.render, offset, index);
       return;
    }
-   [s_state.render setFragmentBuffer:buffer offset:offset atIndex:index];
+   msg_set_fragment_buffer(s_state.render, buffer, offset, index);
    s_state.current.fragment_buffers[index] = buffer;
 }
 
@@ -979,36 +1003,36 @@ static bool constants_upload(const struct gfx_stage_constants *constants, struct
 static void bind_pipeline(const struct mtl_pipeline *pipeline, bool is_gx)
 {
    struct encoder_state *const current    = &s_state.current;
-   const id<MTLRenderCommandEncoder> enc  = s_state.render;
+   const mtl_render_t enc = s_state.render;
    const MTLDepthClipMode depth_clip      = is_gx && g_backend_info.bSupportsDepthClamp
       ? MTLDepthClipModeClamp : MTLDepthClipModeClip;
 
    if (pipeline->state != current->pipeline)
    {
       current->pipeline = pipeline->state;
-      [enc setRenderPipelineState:pipeline->state];
+      msg_set_render_pipeline(enc, pipeline->state);
    }
    if (pipeline->cull != current->cull)
    {
       current->cull = pipeline->cull;
-      [enc setCullMode:pipeline->cull];
+      msg_set_cull_mode(enc, pipeline->cull);
    }
    if (pipeline->depth_stencil != current->depth_stencil)
    {
       current->depth_stencil = pipeline->depth_stencil;
-      [enc setDepthStencilState:mtl_depth_stencil(pipeline->depth_stencil)];
+      msg_set_depth_stencil_state(enc, mtl_depth_stencil(pipeline->depth_stencil));
    }
    if (depth_clip != current->depth_clip)
    {
       current->depth_clip = depth_clip;
-      [enc setDepthClipMode:depth_clip];
+      msg_set_depth_clip_mode(enc, depth_clip);
    }
    if (is_gx && s_state.next.box_upload && (pipeline->uses.fragment_buffers & (1u << 2)))
    {
       if (!(s_state.has & HAS_BOX))
       {
          s_state.has |= HAS_BOX;
-         [enc waitForFence:s_state.next.box_upload beforeStages:MTLRenderStageFragment];
+         msg_wait_for_fence_before(enc, s_state.next.box_upload, MTLRenderStageFragment);
       }
       /* the slot is utility drawing's texels' too */
       if (current->fragment_buffers[2] != s_state.next.box)
@@ -1024,11 +1048,11 @@ static void bind_query(void)
    s_state.current.query_group = s_state.next.query_group;
    if (s_state.next.query_group == NO_QUERY || !s_state.query)
    {
-      [s_state.render setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+      msg_set_visibility_mode(s_state.render, MTLVisibilityResultModeDisabled, 0);
       return;
    }
-   [s_state.render setVisibilityResultMode:MTLVisibilityResultModeCounting
-                                    offset:s_state.query->count * sizeof(uint64_t)];
+   msg_set_visibility_mode(
+         s_state.render, MTLVisibilityResultModeCounting, s_state.query->count * sizeof(uint64_t));
    s_state.query->groups[s_state.query->count++] = (uint8_t)s_state.next.query_group;
 }
 
@@ -1048,7 +1072,7 @@ static bool bind_gx_constants(const struct mtl_pipeline *pipeline)
    if (!(s_state.has & HAS_GX_GS_UNIFORMS) && (pipeline->uses.vertex_buffers & (1u << 2)))
    {
       s_state.has |= HAS_GX_GS_UNIFORMS;
-      [s_state.render setVertexBytes:links->geometry.data length:links->geometry.size atIndex:2];
+      msg_set_vertex_bytes(s_state.render, links->geometry.data, links->geometry.size, 2);
    }
    if (!(s_state.has & HAS_GX_PS_UNIFORMS))
    {
@@ -1062,18 +1086,18 @@ static bool bind_gx_constants(const struct mtl_pipeline *pipeline)
 
 static void bind_utility_constants(const struct mtl_pipeline *pipeline)
 {
-   const id<MTLRenderCommandEncoder> enc = s_state.render;
+   const mtl_render_t enc = s_state.render;
    if (!(s_state.has & HAS_UTILITY_VS_UNIFORMS) && (pipeline->uses.vertex_buffers & (1u << 1)))
    {
       s_state.has = (s_state.has | HAS_UTILITY_VS_UNIFORMS) & ~HAS_GX_VS_UNIFORMS;
-      s_state.current.vertex_buffers[1] = nil;
-      [enc setVertexBytes:s_state.next.utility length:s_state.next.utility_size atIndex:1];
+      s_state.current.vertex_buffers[1] = NULL;
+      msg_set_vertex_bytes(enc, s_state.next.utility, s_state.next.utility_size, 1);
    }
    if (!(s_state.has & HAS_UTILITY_PS_UNIFORMS) && (pipeline->uses.fragment_buffers & 1u))
    {
       s_state.has = (s_state.has | HAS_UTILITY_PS_UNIFORMS) & ~HAS_GX_PS_UNIFORMS;
-      s_state.current.fragment_buffers[0] = nil;
-      [enc setFragmentBytes:s_state.next.utility length:s_state.next.utility_size atIndex:0];
+      s_state.current.fragment_buffers[0] = NULL;
+      msg_set_fragment_bytes(enc, s_state.next.utility, s_state.next.utility_size, 0);
    }
    if (!(s_state.has & HAS_TEXELS) && (pipeline->uses.fragment_buffers & (1u << 2)))
    {
@@ -1086,8 +1110,8 @@ static void bind_utility_constants(const struct mtl_pipeline *pipeline)
 static bool prepare_render(void)
 {
    const struct mtl_pipeline *const pipeline = s_state.next.pipeline;
-   id<MTLRenderCommandEncoder> enc;
-   NSString *label;
+   mtl_render_t enc;
+   id label;
    bool is_gx;
    uint32_t dirty;
 
@@ -1109,11 +1133,11 @@ static bool prepare_render(void)
       return false;
 
    is_gx = pipeline->base.config.usage != GFX_PIPELINE_UTILITY;
-   label = is_gx ? @"GX Draw" : @"Utility Draw";
+   label = is_gx ? g_mtl_api.str.gx_draw : g_mtl_api.str.utility_draw;
    if (s_state.labels && s_state.current.label != label)
    {
       s_state.current.label = label;
-      [enc setLabel:label];
+      msg_set_label(enc, label);
    }
    if (!(s_state.has & HAS_PIPELINE))
    {
@@ -1124,7 +1148,7 @@ static bool prepare_render(void)
    {
       s_state.has |= HAS_VIEWPORT;
       s_state.current.viewport = s_state.next.viewport;
-      [enc setViewport:s_state.next.viewport];
+      msg_set_viewport(enc, s_state.next.viewport);
    }
    if (!(s_state.has & HAS_SCISSOR))
    {
@@ -1137,7 +1161,7 @@ static bool prepare_render(void)
       rect.y      = (NSUInteger)scissor->top;
       rect.width  = (NSUInteger)gfx_rect_width(scissor);
       rect.height = (NSUInteger)gfx_rect_height(scissor);
-      [enc setScissorRect:rect];
+      msg_set_scissor_rect(enc, rect);
    }
    if (!(s_state.has & HAS_VERTICES) && (pipeline->uses.vertex_buffers & 1u))
    {
@@ -1150,17 +1174,15 @@ static bool prepare_render(void)
    {
       const NSRange range = range_of_bits(dirty);
       s_state.dirty_textures &= ~dirty;
-      [enc setFragmentTextures:&s_state.next.textures[range.location] withRange:range];
+      msg_set_fragment_textures(enc, &s_state.next.textures[range.location], range);
    }
    dirty = s_state.dirty_samplers & pipeline->uses.samplers;
    if (dirty)
    {
       const NSRange range = range_of_bits(dirty);
       s_state.dirty_samplers &= ~dirty;
-      [enc setFragmentSamplerStates:&s_state.next.samplers[range.location]
-                       lodMinClamps:&s_state.next.min_lod[range.location]
-                       lodMaxClamps:&s_state.next.max_lod[range.location]
-                          withRange:range];
+      msg_set_fragment_samplers(enc, &s_state.next.samplers[range.location],
+            &s_state.next.min_lod[range.location], &s_state.next.max_lod[range.location], range);
    }
    if (s_state.next.query_group != s_state.current.query_group)
       bind_query();
@@ -1174,7 +1196,7 @@ static bool prepare_compute(void)
 {
    const struct mtl_compute_shader *const shader = s_state.next.compute;
    const uint32_t sampled = (1u << COMPUTE_SAMPLERS) - 1;
-   id<MTLComputeCommandEncoder> enc;
+   mtl_compute_t enc;
    uint32_t dirty;
 
    if (!shader)
@@ -1188,7 +1210,7 @@ static bool prepare_compute(void)
    if (!(s_state.has & HAS_PIPELINE))
    {
       s_state.has |= HAS_PIPELINE;
-      [enc setComputePipelineState:shader->state];
+      msg_set_compute_pipeline(enc, shader->state);
    }
    dirty = s_state.dirty_textures & shader->textures;
    s_state.dirty_textures &= ~dirty;
@@ -1196,33 +1218,31 @@ static bool prepare_compute(void)
    if (dirty & sampled)
    {
       const NSRange range = range_of_bits(dirty & sampled);
-      [enc setTextures:&s_state.next.textures[range.location] withRange:range];
+      msg_set_textures(enc, &s_state.next.textures[range.location], range);
    }
    if (dirty & ~sampled)
    {
       const NSRange range = range_of_bits(dirty & ~sampled);
-      [enc setTextures:&s_state.next.textures[range.location] withRange:range];
+      msg_set_textures(enc, &s_state.next.textures[range.location], range);
    }
    dirty = s_state.dirty_samplers & shader->samplers;
    if (dirty)
    {
       const NSRange range = range_of_bits(dirty);
       s_state.dirty_samplers &= ~dirty;
-      [enc setSamplerStates:&s_state.next.samplers[range.location]
-               lodMinClamps:&s_state.next.min_lod[range.location]
-               lodMaxClamps:&s_state.next.max_lod[range.location]
-                  withRange:range];
+      msg_set_samplers(enc, &s_state.next.samplers[range.location],
+            &s_state.next.min_lod[range.location], &s_state.next.max_lod[range.location], range);
    }
    if (!(s_state.has & HAS_UTILITY_VS_UNIFORMS) && (shader->buffers & 1u))
    {
       s_state.has |= HAS_UTILITY_VS_UNIFORMS;
-      [enc setBytes:s_state.next.utility length:s_state.next.utility_size atIndex:0];
+      msg_set_bytes(enc, s_state.next.utility, s_state.next.utility_size, 0);
    }
    if (!(s_state.has & HAS_TEXELS) && (shader->buffers & ((1u << 2) | (1u << 3))))
    {
       s_state.has |= HAS_TEXELS;
-      [enc setBuffer:s_state.next.texels offset:s_state.next.texel_offset atIndex:2];
-      [enc setBuffer:s_state.next.texels offset:s_state.next.palette_offset atIndex:3];
+      msg_set_buffer(enc, s_state.next.texels, s_state.next.texel_offset, 2);
+      msg_set_buffer(enc, s_state.next.texels, s_state.next.palette_offset, 3);
    }
    return true;
 }
@@ -1230,45 +1250,38 @@ static bool prepare_compute(void)
 void mtl_state_draw(uint32_t base_vertex, uint32_t num_vertices)
 {
    if (num_vertices && prepare_render())
-      [s_state.render drawPrimitives:s_state.next.pipeline->primitive
-                         vertexStart:base_vertex
-                         vertexCount:num_vertices];
+      msg_draw_primitives(
+            s_state.render, s_state.next.pipeline->primitive, base_vertex, num_vertices);
 }
 
 void mtl_state_draw_indexed(uint32_t base_index, uint32_t num_indices, uint32_t base_vertex)
 {
    /* Metroid Prime draws none at times, which the validation layer refuses */
    if (num_indices && s_state.next.indices && prepare_render())
-      [s_state.render drawIndexedPrimitives:s_state.next.pipeline->primitive
-                                 indexCount:num_indices
-                                  indexType:MTLIndexTypeUInt16
-                                indexBuffer:s_state.next.indices
-                          indexBufferOffset:base_index * sizeof(uint16_t)
-                              instanceCount:1
-                                 baseVertex:(NSInteger)base_vertex
-                               baseInstance:0];
+      msg_draw_indexed_primitives(s_state.render, s_state.next.pipeline->primitive, num_indices,
+            MTLIndexTypeUInt16, s_state.next.indices, base_index * sizeof(uint16_t), 1,
+            (NSInteger)base_vertex, 0);
 }
 
 void mtl_state_dispatch(MTLSize group_size, MTLSize groups)
 {
    if (prepare_compute())
-      [s_state.compute dispatchThreadgroups:groups threadsPerThreadgroup:group_size];
+      msg_dispatch(s_state.compute, groups, group_size);
 }
 
-void mtl_state_resolve(id<MTLTexture> src, id<MTLTexture> dst, uint32_t layer, uint32_t level)
+void mtl_state_resolve(mtl_texture_t src, mtl_texture_t dst, uint32_t layer, uint32_t level)
 {
-   MTLRenderPassColorAttachmentDescriptor *const color =
-      [[s_state.resolve_pass colorAttachments] objectAtIndexedSubscript:0];
-   id<MTLRenderCommandEncoder> enc;
+   const mtl_desc_t color = msg_object_at(msg_color_attachments(s_state.resolve_pass), 0);
+   mtl_render_t enc;
    mtl_state_end_pass();
-   [color setTexture:src];
-   [color setResolveTexture:dst];
-   [color setResolveSlice:layer];
-   [color setResolveLevel:level];
-   enc = [mtl_state_command_buffer() renderCommandEncoderWithDescriptor:s_state.resolve_pass];
-   [enc setLabel:@"Multisample Resolve"];
-   [enc endEncoding];
+   msg_set_texture(color, src);
+   msg_set_resolve_texture(color, dst);
+   msg_set_resolve_slice(color, layer);
+   msg_set_resolve_level(color, level);
+   enc = msg_render_encoder(mtl_state_command_buffer(), s_state.resolve_pass);
+   msg_set_label(enc, g_mtl_api.str.multisample_resolve);
+   msg_end_encoding(enc);
    /* the descriptor would keep them */
-   [color setTexture:nil];
-   [color setResolveTexture:nil];
+   msg_set_texture(color, NULL);
+   msg_set_resolve_texture(color, NULL);
 }

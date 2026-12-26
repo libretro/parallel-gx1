@@ -25,21 +25,21 @@ static struct
 
    /* Where the batch being gathered begins: its first vertex, counted from the start of the
     * buffer, and the bytes before it that round up to that */
-   uint32_t         base_vertex;
-   uint32_t         vertex_skip;
+   uint32_t base_vertex;
+   uint32_t vertex_skip;
    /* it is in the GPU's buffers, not in the CPU's for want of them */
-   bool             reserved;
+   bool     reserved;
 
-   uint32_t         query_id;
+   uint32_t query_id;
 
    /* gfx_output_* */
-   void            *output;
-   float            scale;
+   void *output;
+   float scale;
 
-   id<MTLBuffer>    box;
-   int32_t         *box_values;
-   id<MTLFence>     box_upload;
-   id<MTLFence>     box_download;
+   mtl_buffer_t box;
+   int32_t     *box_values;
+   mtl_fence_t  box_upload;
+   mtl_fence_t  box_download;
 } s_gfx;
 
 static struct gfx_backend_ops s_ops;
@@ -116,21 +116,19 @@ static void mtl_set_framebuffer(struct gfx_device *self, struct gfx_framebuffer 
 static void mtl_set_and_discard_framebuffer(struct gfx_device *self,
       struct gfx_framebuffer *framebuffer)
 {
-   @autoreleasepool
-   {
-      mtl_set_framebuffer(self, framebuffer);
-      mtl_state_begin_discard_pass();
-   }
+   void *const pool = objc_autoreleasePoolPush();
+   mtl_set_framebuffer(self, framebuffer);
+   mtl_state_begin_discard_pass();
+   objc_autoreleasePoolPop(pool);
 }
 
 static void mtl_set_and_clear_framebuffer(struct gfx_device *self,
       struct gfx_framebuffer *framebuffer, const float *color, float depth)
 {
-   @autoreleasepool
-   {
-      mtl_set_framebuffer(self, framebuffer);
-      mtl_state_begin_clear_pass(MTLClearColorMake(color[0], color[1], color[2], color[3]), depth);
-   }
+   void *const pool = objc_autoreleasePoolPush();
+   mtl_set_framebuffer(self, framebuffer);
+   mtl_state_begin_clear_pass(MTLClearColorMake(color[0], color[1], color[2], color[3]), depth);
+   objc_autoreleasePoolPop(pool);
 }
 
 /* A pass clears all of the framebuffer as it begins, or none of it */
@@ -166,9 +164,10 @@ static void mtl_clear_region(struct gfx_device *self, const struct gfx_rect *rec
       float depth = (float)(z & 0xffffff) / 16777216.0f;
       if (!g_backend_info.bSupportsReversedDepthRange)
          depth = 1.0f - depth;
-      @autoreleasepool
       {
+         void *const pool = objc_autoreleasePoolPush();
          mtl_state_begin_clear_pass(clear, depth);
+         objc_autoreleasePoolPop(pool);
       }
       return;
    }
@@ -180,9 +179,10 @@ static void mtl_clear_region(struct gfx_device *self, const struct gfx_rect *rec
 static void mtl_draw(struct gfx_device *self, uint32_t base_vertex, uint32_t num_vertices)
 {
    (void)self;
-   @autoreleasepool
    {
+      void *const pool = objc_autoreleasePoolPush();
       mtl_state_draw(base_vertex, num_vertices);
+      objc_autoreleasePoolPop(pool);
    }
 }
 
@@ -190,9 +190,10 @@ static void mtl_draw_indexed(struct gfx_device *self, uint32_t base_index, uint3
       uint32_t base_vertex)
 {
    (void)self;
-   @autoreleasepool
    {
+      void *const pool = objc_autoreleasePoolPush();
       mtl_state_draw_indexed(base_index, num_indices, base_vertex);
+      objc_autoreleasePoolPop(pool);
    }
 }
 
@@ -201,30 +202,33 @@ static void mtl_dispatch_compute_shader(struct gfx_device *self, const struct gf
       uint32_t groups_y, uint32_t groups_z)
 {
    (void)self;
-   @autoreleasepool
    {
+      void *const pool = objc_autoreleasePoolPush();
       mtl_state_set_compute_shader((const struct mtl_compute_shader*)shader);
       mtl_state_dispatch(MTLSizeMake(groupsize_x, groupsize_y, groupsize_z),
             MTLSizeMake(groups_x, groups_y, groups_z));
+      objc_autoreleasePoolPop(pool);
    }
 }
 
 static void mtl_flush(struct gfx_device *self)
 {
    (void)self;
-   @autoreleasepool
    {
+      void *const pool = objc_autoreleasePoolPush();
       mtl_state_flush();
+      objc_autoreleasePoolPop(pool);
    }
 }
 
 static void mtl_wait_for_gpu_idle(struct gfx_device *self)
 {
    (void)self;
-   @autoreleasepool
    {
+      void *const pool = objc_autoreleasePoolPush();
       mtl_state_flush();
       mtl_state_wait();
+      objc_autoreleasePoolPop(pool);
    }
 }
 
@@ -337,7 +341,7 @@ static void mtl_commit_buffer(struct gfx_vertex_manager *self, uint32_t num_vert
    if (!s_gfx.reserved)
    {
       /* nothing is drawn without */
-      mtl_state_set_vertices(nil, nil);
+      mtl_state_set_vertices(NULL, NULL);
       return;
    }
    vertices = mtl_state_commit(MTL_UPLOAD_VERTEX,
@@ -420,7 +424,7 @@ static void mtl_reset_query(struct gfx_perf_query *self)
 static uint32_t mtl_get_query_result(struct gfx_perf_query *self, uint32_t type)
 {
    mtl_progress_t *const progress = mtl_state_progress();
-   uint32_t result                = 0;
+   uint32_t result = 0;
    (void)self;
    if (type == GFX_QUERY_ZCOMP_INPUT_ZCOMPLOC || type == GFX_QUERY_ZCOMP_OUTPUT_ZCOMPLOC
          || type == GFX_QUERY_BLEND_INPUT)
@@ -442,10 +446,11 @@ static void mtl_flush_results(struct gfx_perf_query *self)
 {
    if (mtl_is_flushed(self))
       return;
-   @autoreleasepool
    {
+      void *const pool = objc_autoreleasePoolPush();
       mtl_state_flush();
       mtl_state_cpu_waits();
+      objc_autoreleasePoolPop(pool);
    }
    mtl_progress_wait_queries(mtl_state_progress());
 }
@@ -455,17 +460,16 @@ static void mtl_flush_results(struct gfx_perf_query *self)
 static bool mtl_bounding_box_initialize(struct gfx_bounding_box *self)
 {
    (void)self;
-   s_gfx.box_upload   = [g_mtl.device newFence];
-   s_gfx.box_download = [g_mtl.device newFence];
-   s_gfx.box = [g_mtl.device newBufferWithLength:NUM_BBOX_VALUES * sizeof(int32_t)
-                                         options:MTLResourceStorageModeShared
-                                               | MTLResourceHazardTrackingModeUntracked];
+   s_gfx.box_upload   = msg_new_fence(g_mtl.device);
+   s_gfx.box_download = msg_new_fence(g_mtl.device);
+   s_gfx.box = msg_new_buffer(g_mtl.device, NUM_BBOX_VALUES * sizeof(int32_t),
+         MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
    if (!s_gfx.box || !s_gfx.box_upload || !s_gfx.box_download)
       return false;
-   [s_gfx.box_upload setLabel:@"BBox Upload Fence"];
-   [s_gfx.box_download setLabel:@"BBox Download Fence"];
-   [s_gfx.box setLabel:@"BBox Buffer"];
-   s_gfx.box_values = (int32_t*)[s_gfx.box contents];
+   mtl_set_label_text(s_gfx.box_upload, "BBox Upload Fence");
+   mtl_set_label_text(s_gfx.box_download, "BBox Download Fence");
+   mtl_set_label_text(s_gfx.box, "BBox Buffer");
+   s_gfx.box_values = (int32_t*)msg_contents(s_gfx.box);
    mtl_state_set_bounding_box(s_gfx.box, s_gfx.box_upload, s_gfx.box_download);
    return true;
 }
@@ -473,14 +477,14 @@ static bool mtl_bounding_box_initialize(struct gfx_bounding_box *self)
 static void mtl_bounding_box_delete(struct gfx_bounding_box *self)
 {
    mtl_state_end_pass();
-   mtl_state_set_bounding_box(nil, nil, nil);
-   [s_gfx.box release];
-   [s_gfx.box_upload release];
-   [s_gfx.box_download release];
-   s_gfx.box          = nil;
+   mtl_state_set_bounding_box(NULL, NULL, NULL);
+   msg_release(s_gfx.box);
+   msg_release(s_gfx.box_upload);
+   msg_release(s_gfx.box_download);
+   s_gfx.box          = NULL;
    s_gfx.box_values   = NULL;
-   s_gfx.box_upload   = nil;
-   s_gfx.box_download = nil;
+   s_gfx.box_upload   = NULL;
+   s_gfx.box_download = NULL;
    gfx_default_ops.bounding_box_delete(self);
 }
 
@@ -488,11 +492,12 @@ static void mtl_bounding_box_read(struct gfx_bounding_box *self, uint32_t index,
       int32_t *values)
 {
    (void)self;
-   @autoreleasepool
    {
+      void *const pool = objc_autoreleasePoolPush();
       mtl_state_flush();
       mtl_state_cpu_waits();
       mtl_state_wait();
+      objc_autoreleasePoolPop(pool);
    }
    memcpy(values, s_gfx.box_values + index, length * sizeof(*values));
 }
@@ -512,20 +517,17 @@ static void mtl_bounding_box_write(struct gfx_bounding_box *self, uint32_t index
    if (!map.cpu)
       return;
    memcpy(map.cpu, values, size);
-   @autoreleasepool
    {
-      id<MTLBlitCommandEncoder> blit;
+      void *const pool = objc_autoreleasePoolPush();
+      mtl_blit_t blit;
       mtl_state_end_pass();
-      blit = [mtl_state_command_buffer() blitCommandEncoder];
-      [blit setLabel:@"BBox Upload"];
-      [blit waitForFence:s_gfx.box_download];
-      [blit copyFromBuffer:map.buffer
-               sourceOffset:map.offset
-                   toBuffer:s_gfx.box
-          destinationOffset:index * sizeof(*values)
-                       size:size];
-      [blit updateFence:s_gfx.box_upload];
-      [blit endEncoding];
+      blit = msg_blit_encoder(mtl_state_command_buffer());
+      msg_set_label(blit, g_mtl_api.str.bbox_upload);
+      msg_wait_for_fence(blit, s_gfx.box_download);
+      msg_copy_buffer(blit, map.buffer, map.offset, s_gfx.box, index * sizeof(*values), size);
+      msg_update_fence(blit, s_gfx.box_upload);
+      msg_end_encoding(blit);
+      objc_autoreleasePoolPop(pool);
    }
 }
 
@@ -539,7 +541,7 @@ bool mtl_gfx_create(void)
    if (!mtl_objects_create() || !mtl_state_create(&s_gfx.links))
       return false;
 
-   s_ops = gfx_default_ops;
+   s_ops                             = gfx_default_ops;
    s_ops.set_pipeline                = mtl_set_pipeline;
    s_ops.set_texture                 = mtl_set_texture;
    s_ops.set_sampler_state           = mtl_set_sampler_state;

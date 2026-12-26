@@ -29,7 +29,7 @@
 struct mtl_vertex_format
 {
    struct gfx_vertex_format base;
-   MTLVertexDescriptor     *descriptor;
+   mtl_desc_t               descriptor;
 };
 
 /* A sampler by the filters, the wraps and the anisotropy, 11 bits of its first word */
@@ -56,9 +56,9 @@ struct pipeline_key
  * read. It stays while its shaders do, and who asks for it has them. */
 struct pipeline_entry
 {
-   id<MTLRenderPipelineState> state; /* nil once ready where it could not be made */
-   struct mtl_pipeline_uses   uses;
-   retro_atomic_int_t         ready;
+   mtl_render_state_t       state; /* NULL once ready where it could not be made */
+   struct mtl_pipeline_uses uses;
+   retro_atomic_int_t       ready;
 };
 
 /* One of a shader's pipeline states, on its list */
@@ -70,14 +70,14 @@ struct shader_pipeline
 
 static struct
 {
-   id<MTLDepthStencilState> depth_stencils[MTL_DEPTH_STENCILS];
-   id<MTLSamplerState>      samplers[SAMPLERS];
+   mtl_depth_state_t  depth_stencils[MTL_DEPTH_STENCILS];
+   mtl_sampler_t      samplers[SAMPLERS];
    /* struct pipeline_key to struct pipeline_entry */
-   atomic_slot_map_t       *pipelines;
-   retro_eventcount_t       made; /* an entry became ready */
+   atomic_slot_map_t *pipelines;
+   retro_eventcount_t made; /* an entry became ready */
    /* for the names of those that have none: by enum gfx_pipeline_usage and gfx_shader_stage */
-   retro_atomic_int_t       num_pipelines[3];
-   retro_atomic_int_t       num_shaders[4];
+   retro_atomic_int_t num_pipelines[3];
+   retro_atomic_int_t num_shaders[4];
 } s_objects;
 
 /* ---- depth and sampler states */
@@ -100,62 +100,63 @@ static bool depth_stencils_create(void)
 {
    static const char names[8][7] = {
       "Never", "Less", "Equal", "LEqual", "Greater", "NEqual", "GEqual", "Always"};
-   MTLDepthStencilDescriptor *desc = [MTLDepthStencilDescriptor new];
+   mtl_desc_t desc = msg_new(g_mtl_api.cls.MTLDepthStencilDescriptor);
+   char label[32];
    uint32_t i;
    for (i = 0; i < MTL_DEPTH_STENCILS; i++)
    {
-      [desc setDepthWriteEnabled:(i & 1) ? YES : NO];
-      [desc setDepthCompareFunction:compare_function(i >> 1)];
-      [desc setLabel:[NSString stringWithFormat:@"DSS %s%s", names[i >> 1],
-                                                (i & 1) ? "+Write" : ""]];
-      s_objects.depth_stencils[i] = [g_mtl.device newDepthStencilStateWithDescriptor:desc];
+      msg_set_depth_write_enabled(desc, (i & 1) ? YES : NO);
+      msg_set_depth_compare_function(desc, compare_function(i >> 1));
+      snprintf(label, sizeof(label), "DSS %s%s", names[i >> 1], (i & 1) ? "+Write" : "");
+      mtl_set_label_text(desc, label);
+      s_objects.depth_stencils[i] = msg_new_depth_stencil_state(g_mtl.device, desc);
       if (!s_objects.depth_stencils[i])
          break;
    }
-   [desc release];
+   msg_release(desc);
    return i == MTL_DEPTH_STENCILS;
 }
 
-id<MTLDepthStencilState> mtl_depth_stencil(uint32_t depth_stencil)
+mtl_depth_state_t mtl_depth_stencil(uint32_t depth_stencil)
 {
    return s_objects.depth_stencils[depth_stencil];
 }
 
-static id<MTLSamplerState> sampler_new(uint32_t tm0)
+static mtl_sampler_t sampler_new(uint32_t tm0)
 {
    /* by WrapMode; there is no fourth */
    static const MTLSamplerAddressMode wraps[4] = {
       MTLSamplerAddressModeClampToEdge, MTLSamplerAddressModeRepeat,
       MTLSamplerAddressModeMirrorRepeat, MTLSamplerAddressModeRepeat};
    const unsigned anisotropy = 1u << MIN(TM0_ANISOTROPY(tm0), 4u);
-   id<MTLSamplerState> sampler;
-   @autoreleasepool
+   mtl_sampler_t sampler;
    {
-      MTLSamplerDescriptor *desc = [MTLSamplerDescriptor new];
-      [desc setMinFilter:TM0_MIN_LINEAR(tm0) ? MTLSamplerMinMagFilterLinear
-                                             : MTLSamplerMinMagFilterNearest];
-      [desc setMagFilter:TM0_MAG_LINEAR(tm0) ? MTLSamplerMinMagFilterLinear
-                                             : MTLSamplerMinMagFilterNearest];
-      [desc setMipFilter:TM0_MIP_LINEAR(tm0) ? MTLSamplerMipFilterLinear
-                                             : MTLSamplerMipFilterNearest];
-      [desc setSAddressMode:wraps[TM0_WRAP_U(tm0)]];
-      [desc setTAddressMode:wraps[TM0_WRAP_V(tm0)]];
-      [desc setMaxAnisotropy:anisotropy];
-      [desc setLabel:[NSString stringWithFormat:@"%s%s%s %c%c%u",
-                                                TM0_MIN_LINEAR(tm0) ? "Ln" : "Pt",
-                                                TM0_MAG_LINEAR(tm0) ? "Ln" : "Pt",
-                                                TM0_MIP_LINEAR(tm0) ? "Ln" : "Pt",
-                                                "CRMR"[TM0_WRAP_U(tm0)],
-                                                "CRMR"[TM0_WRAP_V(tm0)], anisotropy]];
-      sampler = [g_mtl.device newSamplerStateWithDescriptor:desc];
-      [desc release];
+      void *const pool = objc_autoreleasePoolPush();
+      mtl_desc_t desc  = msg_new(g_mtl_api.cls.MTLSamplerDescriptor);
+      char label[32];
+      msg_set_min_filter(desc,
+            TM0_MIN_LINEAR(tm0) ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest);
+      msg_set_mag_filter(desc,
+            TM0_MAG_LINEAR(tm0) ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest);
+      msg_set_mip_filter(
+            desc, TM0_MIP_LINEAR(tm0) ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNearest);
+      msg_set_s_address_mode(desc, wraps[TM0_WRAP_U(tm0)]);
+      msg_set_t_address_mode(desc, wraps[TM0_WRAP_V(tm0)]);
+      msg_set_max_anisotropy(desc, anisotropy);
+      snprintf(label, sizeof(label), "%s%s%s %c%c%u", TM0_MIN_LINEAR(tm0) ? "Ln" : "Pt",
+            TM0_MAG_LINEAR(tm0) ? "Ln" : "Pt", TM0_MIP_LINEAR(tm0) ? "Ln" : "Pt",
+            "CRMR"[TM0_WRAP_U(tm0)], "CRMR"[TM0_WRAP_V(tm0)], anisotropy);
+      mtl_set_label_text(desc, label);
+      sampler = msg_new_sampler_state(g_mtl.device, desc);
+      msg_release(desc);
+      objc_autoreleasePoolPop(pool);
    }
    return sampler;
 }
 
-id<MTLSamplerState> mtl_sampler(uint32_t tm0)
+mtl_sampler_t mtl_sampler(uint32_t tm0)
 {
-   id<MTLSamplerState> *const sampler = &s_objects.samplers[SAMPLER_KEY(tm0)];
+   mtl_sampler_t *const sampler = &s_objects.samplers[SAMPLER_KEY(tm0)];
    if (!*sampler)
       *sampler = sampler_new(tm0);
    return *sampler;
@@ -166,26 +167,25 @@ void mtl_samplers_clear(void)
    uint32_t i;
    for (i = 0; i < SAMPLERS; i++)
    {
-      [s_objects.samplers[i] release];
-      s_objects.samplers[i] = nil;
+      msg_release(s_objects.samplers[i]);
+      s_objects.samplers[i] = NULL;
    }
 }
 
 /* ---- what functions read */
 
 /* Notes the indices the arguments are at. A vertex function has neither textures nor samplers. */
-static void note_arguments(NSArray *arguments, uint32_t *textures, uint32_t *samplers,
-      uint32_t *buffers)
+static void note_arguments(id arguments, uint32_t *textures, uint32_t *samplers, uint32_t *buffers)
 {
-   const NSUInteger count = [arguments count];
+   const NSUInteger count = msg_count(arguments);
    NSUInteger i;
    for (i = 0; i < count; i++)
    {
-      MTLArgument *const argument = [arguments objectAtIndex:i];
-      const NSUInteger index      = [argument index];
-      const NSUInteger length     = [argument arrayLength];
-      const MTLArgumentType type  = [argument type];
-      uint32_t *bits              = NULL;
+      const id argument          = msg_object_at_index(arguments, i);
+      const NSUInteger index     = msg_index(argument);
+      const NSUInteger length    = msg_array_length(argument);
+      const MTLArgumentType type = msg_type(argument);
+      uint32_t *bits             = NULL;
       if (type == MTLArgumentTypeBuffer)
          bits = buffers;
       else if (type == MTLArgumentTypeTexture)
@@ -197,7 +197,7 @@ static void note_arguments(NSArray *arguments, uint32_t *textures, uint32_t *sam
       if (!bits || index + length > 32)
          common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
                "A Metal function wants %s at %u, which nothing is bound at",
-               [[argument name] UTF8String], (unsigned)index);
+               msg_utf8_string(msg_name(argument)), (unsigned)index);
       else if (length)
          *bits |= (0xffffffffu >> (32 - length)) << index;
    }
@@ -313,8 +313,8 @@ static void dump_air(const char *path, const char *suffix, const void *air, size
 }
 
 /* Into a file for whoever looks into it, said where */
-static void dump_shader(uint32_t stage, const char *name, const void *air, size_t size,
-      const char *what, NSError *error)
+static void dump_shader(
+      uint32_t stage, const char *name, const void *air, size_t size, const char *what, id error)
 {
    char path[PATH_MAX_LENGTH];
    shader_dump_path(path, sizeof(path), stage_name(stage));
@@ -322,35 +322,36 @@ static void dump_shader(uint32_t stage, const char *name, const void *air, size_
    dump_air(path, ".metallib", air, size);
    common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
          "%s %s (written to %s.metallib): %s", what, name, path,
-         error ? [[error localizedDescription] UTF8String] : "no reason given");
+         error ? msg_utf8_string(msg_localized_description(error)) : "no reason given");
 }
 
-static NSString *shader_label(uint32_t stage, const char *name, size_t name_len)
+/* Its name, or a number: to be released */
+static id shader_label_new(uint32_t stage, const char *name, size_t name_len)
 {
    static const char kinds[4][9] = {"Vertex", "Geometry", "Pixel", "Compute"};
+   char text[32];
    if (name_len)
-      return [[[NSString alloc] initWithBytes:name length:name_len encoding:NSUTF8StringEncoding]
-            autorelease];
-   return [NSString stringWithFormat:@"%s shader %d", kinds[stage & 3],
-                    retro_atomic_fetch_add_int(&s_objects.num_shaders[stage & 3], 1)];
+      return msg_init_with_bytes(
+            msg_alloc(g_mtl_api.cls.NSString), name, name_len, NSUTF8StringEncoding);
+   snprintf(text, sizeof(text), "%s shader %d", kinds[stage & 3],
+         retro_atomic_fetch_add_int(&s_objects.num_shaders[stage & 3], 1));
+   return mtl_string_new(text);
 }
 
 /* The pipeline state of a compute shader whose function is there */
-static bool compute_pipeline_create(struct mtl_compute_shader *shader, NSString *label,
-      NSError **error)
+static bool compute_pipeline_create(struct mtl_compute_shader *shader, id label, id *error)
 {
-   MTLComputePipelineDescriptor *const desc   = [MTLComputePipelineDescriptor new];
-   MTLAutoreleasedComputePipelineReflection reflection = nil;
-   [desc setComputeFunction:shader->shader.function];
-   [desc setLabel:label];
-   shader->state = [g_mtl.device newComputePipelineStateWithDescriptor:desc
-                                                               options:MTLPipelineOptionArgumentInfo
-                                                            reflection:&reflection
-                                                                 error:error];
-   [desc release];
+   const mtl_desc_t desc = msg_new(g_mtl_api.cls.MTLComputePipelineDescriptor);
+   id reflection         = NULL;
+   msg_set_compute_function(desc, shader->shader.function);
+   msg_set_label(desc, label);
+   shader->state = msg_new_compute_pipeline_reflected(
+         g_mtl.device, desc, MTLPipelineOptionArgumentInfo, &reflection, error);
+   msg_release(desc);
    if (!shader->state)
       return false;
-   note_arguments([reflection arguments], &shader->textures, &shader->samplers, &shader->buffers);
+   note_arguments(
+         msg_arguments(reflection), &shader->textures, &shader->samplers, &shader->buffers);
    return true;
 }
 
@@ -359,11 +360,11 @@ static void mtl_shader_delete(struct gfx_shader *base);
 static struct gfx_shader *shader_from_air(uint32_t stage, const void *air, size_t size,
       const char *name, size_t name_len)
 {
-   const bool compute        = stage == GFX_STAGE_COMPUTE;
-   const char *failed        = NULL;
+   const bool compute = stage == GFX_STAGE_COMPUTE;
+   const char *failed = NULL;
    struct mtl_shader *shader = (struct mtl_shader*)calloc(1,
          compute ? sizeof(struct mtl_compute_shader) : sizeof(*shader));
-   void *const bytes         = malloc(size);
+   void *const bytes = malloc(size);
    if (!shader || !bytes)
    {
       free(shader);
@@ -375,21 +376,21 @@ static struct gfx_shader *shader_from_air(uint32_t stage, const void *air, size_
    shader->bytes      = bytes;
    shader->size       = size;
    /* Metal may go on reading them after the library is made: whoever is last frees them */
-   shader->air        = dispatch_data_create(bytes, size, NULL, DISPATCH_DATA_DESTRUCTOR_FREE);
+   shader->air = dispatch_data_create(bytes, size, NULL, mtl_data_free);
    mpsc_stack_init(&shader->pipelines);
 
-   @autoreleasepool
    {
-      NSString *const label  = shader_label(stage, name, name_len);
-      NSError *error         = nil;
-      id<MTLLibrary> library = mtl_air_library(g_mtl.device, shader->air, &error);
+      void *const pool      = objc_autoreleasePoolPush();
+      const id label        = shader_label_new(stage, name, name_len);
+      id error              = NULL;
+      mtl_library_t library = mtl_air_library(g_mtl.device, shader->air, &error);
       if (!library)
          failed = "Metal does not take";
       else
       {
-         [library setLabel:label];
-         shader->function = [library newFunctionWithName:@"main0"];
-         [shader->function setLabel:label];
+         msg_set_label(library, label);
+         shader->function = msg_new_function(library, g_mtl_api.str.main0);
+         msg_set_label(shader->function, label);
          if (!shader->function)
             failed = "There is no main0 function in";
          else if (compute
@@ -397,8 +398,10 @@ static struct gfx_shader *shader_from_air(uint32_t stage, const void *air, size_
             failed = "Failed to make a pipeline of";
       }
       if (failed)
-         dump_shader(stage, [label UTF8String], bytes, size, failed, error);
-      [library release];
+         dump_shader(stage, msg_utf8_string(label), bytes, size, failed, error);
+      msg_release(library);
+      msg_release(label);
+      objc_autoreleasePoolPop(pool);
    }
    if (!failed)
       return &shader->base;
@@ -517,7 +520,7 @@ static void entry_free(struct pipeline_entry *entry)
 {
    if (!entry)
       return;
-   [entry->state release];
+   msg_release(entry->state);
    free(entry);
 }
 
@@ -541,9 +544,9 @@ static void mtl_shader_delete(struct gfx_shader *base)
    {
       struct mtl_compute_shader *const compute = (struct mtl_compute_shader*)shader;
       mtl_state_forget_compute_shader(compute);
-      [compute->state release];
+      msg_release(compute->state);
    }
-   [shader->function release];
+   msg_release(shader->function);
    dispatch_release(shader->air);
    free(shader);
 }
@@ -572,26 +575,26 @@ static MTLVertexFormat vertex_format(const struct gfx_attribute *attribute)
    };
    static const MTLVertexFormat floats[4] = {MTLVertexFormatFloat, MTLVertexFormatFloat2,
       MTLVertexFormatFloat3, MTLVertexFormatFloat4};
-   const uint32_t type = attribute->type & 7;
+   const uint32_t type  = attribute->type & 7;
    const int components = attribute->components - 1;
    if (components < 0 || components > 3)
       return MTLVertexFormatInvalid;
    return type < 4 ? formats[attribute->integer][type][components] : floats[components];
 }
 
-static void set_attributes(MTLVertexDescriptor *descriptor, uint32_t location,
+static void set_attributes(mtl_desc_t descriptor, uint32_t location,
       const struct gfx_attribute *attributes, uint32_t count)
 {
    uint32_t i;
    for (i = 0; i < count; i++)
    {
-      MTLVertexAttributeDescriptor *desc;
+      mtl_desc_t desc;
       if (!attributes[i].enable)
          continue;
-      desc = [[descriptor attributes] objectAtIndexedSubscript:location + i];
-      [desc setFormat:vertex_format(&attributes[i])];
-      [desc setOffset:(NSUInteger)attributes[i].offset];
-      [desc setBufferIndex:0];
+      desc = msg_object_at(msg_attributes(descriptor), location + i);
+      msg_set_format(desc, vertex_format(&attributes[i]));
+      msg_set_offset(desc, (NSUInteger)attributes[i].offset);
+      msg_set_buffer_index(desc, 0);
    }
 }
 
@@ -604,16 +607,16 @@ static struct gfx_vertex_format *mtl_create_vertex_format(struct gfx_device *sel
    if (!format)
       return NULL;
    format->base.decl = *decl;
-   @autoreleasepool
    {
-      format->descriptor = [MTLVertexDescriptor new];
-      [[[format->descriptor layouts] objectAtIndexedSubscript:0]
-            setStride:(NSUInteger)decl->stride];
+      void *const pool   = objc_autoreleasePoolPush();
+      format->descriptor = msg_new(g_mtl_api.cls.MTLVertexDescriptor);
+      msg_set_stride(msg_object_at(msg_layouts(format->descriptor), 0), (NSUInteger)decl->stride);
       set_attributes(format->descriptor, GFX_ATTRIB_POSITION, &decl->position, 1);
       set_attributes(format->descriptor, GFX_ATTRIB_POSITION_MATRIX, &decl->posmtx, 1);
       set_attributes(format->descriptor, GFX_ATTRIB_NORMAL, decl->normals, 3);
       set_attributes(format->descriptor, GFX_ATTRIB_COLOR0, decl->colors, 2);
       set_attributes(format->descriptor, GFX_ATTRIB_TEXCOORD0, decl->texcoords, 8);
+      objc_autoreleasePoolPop(pool);
    }
    return &format->base;
 }
@@ -622,7 +625,7 @@ static void mtl_vertex_format_delete(struct gfx_vertex_format *base)
 {
    if (!base)
       return;
-   [((struct mtl_vertex_format*)base)->descriptor release];
+   msg_release(((struct mtl_vertex_format*)base)->descriptor);
    free(base);
 }
 
@@ -704,7 +707,7 @@ static MTLBlendFactor dst_factor(uint32_t factor, uint32_t dual_src)
    return src_factor(factor, dual_src);
 }
 
-static void set_blending(MTLRenderPipelineColorAttachmentDescriptor *color, uint32_t state)
+static void set_blending(mtl_desc_t color, uint32_t state)
 {
    const uint32_t dual_src = BS_DUAL_SRC(state);
    MTLColorWriteMask mask  = MTLColorWriteMaskNone;
@@ -712,18 +715,18 @@ static void set_blending(MTLRenderPipelineColorAttachmentDescriptor *color, uint
       mask |= MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue;
    if (BS_ALPHA_UPDATE(state))
       mask |= MTLColorWriteMaskAlpha;
-   [color setWriteMask:mask];
+   msg_set_write_mask(color, mask);
    if (!BS_BLEND(state))
       return;
-   [color setBlendingEnabled:YES];
-   [color setSourceRGBBlendFactor:src_factor(BS_SRC(state), dual_src)];
-   [color setSourceAlphaBlendFactor:src_factor(BS_SRC_A(state), dual_src)];
-   [color setDestinationRGBBlendFactor:dst_factor(BS_DST(state), dual_src)];
-   [color setDestinationAlphaBlendFactor:dst_factor(BS_DST_A(state), dual_src)];
-   [color setRgbBlendOperation:BS_SUBTRACT(state) ? MTLBlendOperationReverseSubtract
-                                                  : MTLBlendOperationAdd];
-   [color setAlphaBlendOperation:BS_SUBTRACT_A(state) ? MTLBlendOperationReverseSubtract
-                                                      : MTLBlendOperationAdd];
+   msg_set_blending_enabled(color, YES);
+   msg_set_source_rgb_factor(color, src_factor(BS_SRC(state), dual_src));
+   msg_set_source_alpha_factor(color, src_factor(BS_SRC_A(state), dual_src));
+   msg_set_destination_rgb_factor(color, dst_factor(BS_DST(state), dual_src));
+   msg_set_destination_alpha_factor(color, dst_factor(BS_DST_A(state), dual_src));
+   msg_set_rgb_operation(
+         color, BS_SUBTRACT(state) ? MTLBlendOperationReverseSubtract : MTLBlendOperationAdd);
+   msg_set_alpha_operation(
+         color, BS_SUBTRACT_A(state) ? MTLBlendOperationReverseSubtract : MTLBlendOperationAdd);
 }
 
 static void dump_blend(FILE *file, const char *name, uint32_t src, uint32_t dst, uint32_t subtract)
@@ -734,12 +737,12 @@ static void dump_blend(FILE *file, const char *name, uint32_t src, uint32_t dst,
       fprintf(file, "%s: src * %u + dst * %u\n", name, (unsigned)src, (unsigned)dst);
 }
 
-static void dump_pipeline(const struct gfx_pipeline_config *config, NSError *error)
+static void dump_pipeline(const struct gfx_pipeline_config *config, id error)
 {
    const struct mtl_shader *const vs = (const struct mtl_shader*)config->vertex_shader;
    const struct mtl_shader *const ps = (const struct mtl_shader*)config->pixel_shader;
-   const uint32_t blending           = config->blending;
-   const char *const reason = error ? [[error localizedDescription] UTF8String] : "none";
+   const uint32_t blending = config->blending;
+   const char *const reason = error ? msg_utf8_string(msg_localized_description(error)) : "none";
    char path[PATH_MAX_LENGTH];
    FILE *file;
    shader_dump_path(path, sizeof(path), "pipeline");
@@ -749,7 +752,7 @@ static void dump_pipeline(const struct gfx_pipeline_config *config, NSError *err
    {
       fprintf(file, "=============== Error ===============\n%s\n", reason);
       fprintf(file, "============== Pipeline =============\nVS: %s\nPS: %s\n",
-            [[vs->function label] UTF8String], [[ps->function label] UTF8String]);
+            msg_utf8_string(msg_label(vs->function)), msg_utf8_string(msg_label(ps->function)));
       fprintf(file, "Color Format: %u\nDepth Format: %u\nSample Count: %u\n",
             (unsigned)FB_COLOR_FORMAT(config->framebuffer),
             (unsigned)FB_DEPTH_FORMAT(config->framebuffer),
@@ -772,16 +775,17 @@ static void dump_pipeline(const struct gfx_pipeline_config *config, NSError *err
    }
    common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
          "Failed to make a Metal pipeline of %s and %s, written to %s: %s",
-         [[vs->function label] UTF8String], [[ps->function label] UTF8String], path, reason);
+         msg_utf8_string(msg_label(vs->function)), msg_utf8_string(msg_label(ps->function)), path,
+         reason);
 }
 
-/* The state goes into entry, or stays nil */
+/* The state goes into entry, or stays NULL */
 static void entry_make(struct pipeline_entry *entry, const struct gfx_pipeline_config *config)
 {
    static const char kinds[3][8]   = {"GX", "GX Uber", "Utility"};
-   const uint32_t color_format     = FB_COLOR_FORMAT(config->framebuffer);
-   const uint32_t depth_format     = FB_DEPTH_FORMAT(config->framebuffer);
-   const uint32_t kind             = MIN(config->usage, (uint32_t)GFX_PIPELINE_UTILITY);
+   const uint32_t color_format = FB_COLOR_FORMAT(config->framebuffer);
+   const uint32_t depth_format = FB_DEPTH_FORMAT(config->framebuffer);
+   const uint32_t kind         = MIN(config->usage, (uint32_t)GFX_PIPELINE_UTILITY);
 
    if (color_format == GFX_TEXFMT_UNDEFINED && depth_format == GFX_TEXFMT_UNDEFINED)
    {
@@ -790,43 +794,42 @@ static void entry_make(struct pipeline_entry *entry, const struct gfx_pipeline_c
             "A pipeline that draws to nothing was asked for");
       return;
    }
-   @autoreleasepool
    {
-      MTLAutoreleasedRenderPipelineReflection reflection = nil;
-      NSError *error                                     = nil;
-      MTLRenderPipelineDescriptor *const desc            = [MTLRenderPipelineDescriptor new];
-      MTLRenderPipelineColorAttachmentDescriptor *const color =
-         [[desc colorAttachments] objectAtIndexedSubscript:0];
+      void *const pool       = objc_autoreleasePoolPush();
+      id reflection          = NULL;
+      id error               = NULL;
+      const mtl_desc_t desc  = msg_new(g_mtl_api.cls.MTLRenderPipelineDescriptor);
+      const mtl_desc_t color = msg_object_at(msg_color_attachments(desc), 0);
+      char label[32];
 
-      [desc setLabel:[NSString stringWithFormat:@"%s Pipeline %d", kinds[kind],
-                               retro_atomic_fetch_add_int(&s_objects.num_pipelines[kind], 1)]];
-      [desc setVertexFunction:((const struct mtl_shader*)config->vertex_shader)->function];
-      [desc setFragmentFunction:((const struct mtl_shader*)config->pixel_shader)->function];
+      snprintf(label, sizeof(label), "%s Pipeline %d", kinds[kind],
+            retro_atomic_fetch_add_int(&s_objects.num_pipelines[kind], 1));
+      mtl_set_label_text(desc, label);
+      msg_set_vertex_function(desc, ((const struct mtl_shader*)config->vertex_shader)->function);
+      msg_set_fragment_function(desc, ((const struct mtl_shader*)config->pixel_shader)->function);
       if (config->vertex_format)
-         [desc setVertexDescriptor:((const struct mtl_vertex_format*)config->vertex_format)
-                                         ->descriptor];
-      [desc setInputPrimitiveTopology:topology_of(config)];
+         msg_set_vertex_descriptor(
+               desc, ((const struct mtl_vertex_format*)config->vertex_format)->descriptor);
+      msg_set_input_topology(desc, topology_of(config));
       set_blending(color, config->blending);
-      [desc setRasterSampleCount:FB_SAMPLES(config->framebuffer)];
-      [color setPixelFormat:mtl_pixel_format(color_format)];
-      [desc setDepthAttachmentPixelFormat:mtl_pixel_format(depth_format)];
+      msg_set_raster_sample_count(desc, FB_SAMPLES(config->framebuffer));
+      msg_set_pixel_format(color, mtl_pixel_format(color_format));
+      msg_set_depth_pixel_format(desc, mtl_pixel_format(depth_format));
       if (gfx_format_is_stencil(depth_format))
-         [desc setStencilAttachmentPixelFormat:mtl_pixel_format(depth_format)];
+         msg_set_stencil_pixel_format(desc, mtl_pixel_format(depth_format));
 
-      entry->state =
-         [g_mtl.device newRenderPipelineStateWithDescriptor:desc
-                                                    options:MTLPipelineOptionArgumentInfo
-                                                 reflection:&reflection
-                                                      error:&error];
+      entry->state = msg_new_render_pipeline_reflected(
+            g_mtl.device, desc, MTLPipelineOptionArgumentInfo, &reflection, &error);
       if (entry->state)
       {
-         note_arguments([reflection vertexArguments], NULL, NULL, &entry->uses.vertex_buffers);
-         note_arguments([reflection fragmentArguments], &entry->uses.textures,
+         note_arguments(msg_vertex_arguments(reflection), NULL, NULL, &entry->uses.vertex_buffers);
+         note_arguments(msg_fragment_arguments(reflection), &entry->uses.textures,
                &entry->uses.samplers, &entry->uses.fragment_buffers);
       }
       else
          dump_pipeline(config, error);
-      [desc release];
+      msg_release(desc);
+      objc_autoreleasePoolPop(pool);
    }
 }
 
@@ -915,11 +918,11 @@ static struct gfx_pipeline *mtl_create_pipeline(struct gfx_device *self,
    pipeline = (struct mtl_pipeline*)calloc(1, sizeof(*pipeline));
    if (!pipeline)
       return NULL;
-   pipeline->base.config   = *config;
-   pipeline->state         = [entry->state retain];
-   pipeline->uses          = entry->uses;
-   pipeline->primitive     = primitives[RS_PRIMITIVE(config->rasterization)];
-   pipeline->cull          = culls[RS_CULL(config->rasterization)];
+   pipeline->base.config = *config;
+   pipeline->state       = msg_retain(entry->state);
+   pipeline->uses        = entry->uses;
+   pipeline->primitive   = primitives[RS_PRIMITIVE(config->rasterization)];
+   pipeline->cull        = culls[RS_CULL(config->rasterization)];
    pipeline->depth_stencil = DS_TEST(config->depth)
       ? MTL_DEPTH_STENCIL(DS_UPDATE(config->depth), DS_FUNC(config->depth))
       : MTL_DEPTH_STENCIL_OFF;
@@ -932,7 +935,7 @@ static void mtl_pipeline_delete(struct gfx_pipeline *base)
    if (!pipeline)
       return;
    mtl_state_forget_pipeline(pipeline);
-   [pipeline->state release];
+   msg_release(pipeline->state);
    free(pipeline);
 }
 
@@ -962,9 +965,10 @@ bool mtl_objects_create(void)
       s_objects.pipelines = NULL;
       return false;
    }
-   @autoreleasepool
    {
-      made = depth_stencils_create();
+      void *const pool = objc_autoreleasePoolPush();
+      made             = depth_stencils_create();
+      objc_autoreleasePoolPop(pool);
    }
    return made;
 }
@@ -976,7 +980,7 @@ void mtl_objects_destroy(void)
       return;
    mtl_samplers_clear();
    for (i = 0; i < MTL_DEPTH_STENCILS; i++)
-      [s_objects.depth_stencils[i] release];
+      msg_release(s_objects.depth_stencils[i]);
    atomic_slot_map_for_each(s_objects.pipelines, slot_free, NULL);
    atomic_slot_map_free(s_objects.pipelines);
    retro_eventcount_free(&s_objects.made);

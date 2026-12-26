@@ -123,8 +123,7 @@ else ifeq ($(platform), osx)
    LDFLAGS += $(TARGET_RULE) -Wl,-dead_strip
    HAVE_LIBUSB        := 1
    HAVE_HIDAPI        := 1
-   LIBS += -framework AppKit -framework CoreFoundation -framework Foundation \
-	-framework IOKit -framework CoreServices -framework IOBluetooth \
+   LIBS += -framework CoreFoundation -framework Foundation -framework IOKit \
 	-framework Security -lobjc -lresolv
 
 # iOS / tvOS
@@ -282,7 +281,6 @@ endif
 # Apple's, on the frontend's Metal device
 ifeq ($(HAVE_METAL),1)
    FLAGS += -DHAVE_METAL
-   LIBS  += -framework Metal
 endif
 ifeq ($(HAVE_DEKO3D),1)
    FLAGS += -DHAVE_DEKO3D
@@ -335,7 +333,7 @@ LDFLAGS += $(fpic) $(SHARED)
 obj_of = $(patsubst %,$(OBJ_DIR)/%.o,$(1))
 
 define LIB_template
-$(1)_OBJECTS := $$(call obj_of,$$($(1)_SOURCES_C) $$($(1)_SOURCES_ASM) $$($(1)_SOURCES_OBJC))
+$(1)_OBJECTS := $$(call obj_of,$$($(1)_SOURCES_C) $$($(1)_SOURCES_ASM))
 $$($(1)_OBJECTS): GROUP := $(1)
 OBJECTS += $$($(1)_OBJECTS)
 endef
@@ -393,11 +391,6 @@ $(OBJ_DIR)/%.c.o: %.c
 	@mkdir -p $(@D)
 	@$(if $(E),echo CC $<,)
 	$(CC) $(CFLAGS) $($(GROUP)_FLAGS) $($(GROUP)_CFLAGS) $(FILE_FLAGS_$(abspath $<)) -MMD -MP -c $< -o $@
-
-$(OBJ_DIR)/%.m.o: %.m
-	@mkdir -p $(@D)
-	@$(if $(E),echo OBJC $<,)
-	$(CC) $(CFLAGS) $($(GROUP)_FLAGS) $(FILE_FLAGS_$(abspath $<)) -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/%.S.o: %.S
 	@mkdir -p $(@D)
