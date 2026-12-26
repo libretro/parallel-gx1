@@ -21,7 +21,8 @@
  *    net    puts the broadband adapter in SP1 on its network, and takes
  *           commands: "send <hex>" for a frame of the program's, "run <n>"
  *           for n runs, each frame that comes then being a line "got <hex>",
- *           "await <n>" for runs until n frames came since the start, and
+ *           "await <n>" for runs until n frames came since the start,
+ *           "pause <n>" for n milliseconds in which nothing runs, and
  *           "echo <n>", which sends each back with its two addresses
  *           swapped instead
  *    modem  dials with the modem in SP1 and sends back what comes, for the
@@ -646,7 +647,9 @@ static void random_ethernet(void)
 
 static void random_modem(void)
 {
-   static const u32 texts[] = { 0x41545a0du, 0x4154440du, 0x41544830u, 0x0d0a4154u };
+   /* The last dials, which is answered on a clock of its own */
+   static const u32 texts[] = { 0x41545a0du, 0x41544830u, 0x0d0a4154u, 0x4154440du };
+   const u32 num_texts      = wild ? 4u : 3u;
    const u32 buffer = rnd(3) ? 0x03000000u : 0x08000000u;
    u32 size         = rnd(24) + 1u;
    switch (rnd(4))
@@ -664,7 +667,7 @@ static void random_modem(void)
          if (rnd(4) == 0)
             dma(1, BUFFER + rnd(64) * 32u, 32);
          for (; size >= 4; size -= 4)
-            imm_write(buffer == 0x03000000u ? texts[rnd(4)] : rnd(0) | 0x7e00u, 4);
+            imm_write(buffer == 0x03000000u ? texts[rnd(num_texts)] : rnd(0) | 0x7e00u, 4);
          break;
       default:
          imm_write(0x20000000u | buffer | (size << 8), 4);
@@ -868,6 +871,19 @@ static int record(void)
    return failed;
 }
 
+/* The other end runs on a clock of its own: a moment for it */
+static void let_others_run(int ms)
+{
+#ifdef _WIN32
+   Sleep((DWORD)ms);
+#else
+   struct timespec moment;
+   moment.tv_sec  = ms / 1000;
+   moment.tv_nsec = (long)(ms % 1000) * 1000000;
+   nanosleep(&moment, NULL);
+#endif
+}
+
 static int echo(u32 rounds)
 {
    u32 count = 0;
@@ -894,6 +910,8 @@ static int echo(u32 rounds)
          if (value & 0x08000000u)
             pending[bytes++] = (unsigned char)(value >> 16);
       }
+      if (!bytes)
+         let_others_run(1);
       num_pending = bytes;
       count      += bytes;
    }
@@ -901,10 +919,13 @@ static int echo(u32 rounds)
    return 0;
 }
 
-/* The modem: an AT command, then its reply printed */
+/* The modem: an AT command, then its reply printed, which a dial can take a while for */
 static int modem_command(const char *text)
 {
    const u32 size = (u32)strlen(text);
+   char reply[33];
+   u32 length = 0;
+   u32 tries;
    u32 at[8], i;
    list_length = 0;
    select_device(2, 0);
@@ -912,19 +933,28 @@ static int modem_command(const char *text)
    for (i = 0; i < size; i++)
       imm_write((u32)(unsigned char)text[i] << 24, 1);
    deselect();
-   select_device(2, 0);
-   imm_write(0x23000000u | (32u << 8), 4);
-   for (i = 0; i < 8; i++)
-      at[i] = imm_read(4);
-   deselect();
-   if (!list_run())
-      return 0;
-   for (i = 0; i < 32; i++)
+   for (tries = 0; tries < AWAIT_RUNS && !length; tries++)
    {
-      const int c = (int)(mail_get(at[i / 4]) >> (24 - i % 4 * 8)) & 0xff;
-      putchar(c == '\r' ? ' ' : c >= 0x20 && c < 0x7f ? c : '.');
+      if (tries)
+         let_others_run(1);
+      select_device(2, 0);
+      imm_write(0x23000000u | (32u << 8), 4);
+      for (i = 0; i < 8; i++)
+         at[i] = imm_read(4);
+      deselect();
+      if (!list_run())
+         return 0;
+      list_length = 0;
+      /* no reply yet is zeros, and it can come between two reads */
+      for (i = 0; i < 32; i++)
+      {
+         const int c = (int)(mail_get(at[i / 4]) >> (24 - i % 4 * 8)) & 0xff;
+         if (c)
+            reply[length++] = (char)(c == '\r' ? ' ' : c);
+      }
    }
-   printf("\n");
+   reply[length] = '\0';
+   printf("%s\n", reply);
    fflush(stdout);
    return 1;
 }
@@ -946,7 +976,10 @@ static int modem(u32 rounds)
          return 1;
       size = mail_get(at) >> 16;
       if (!size)
+      {
+         let_others_run(1);
          continue;
+      }
       list_length = 0;
       select_device(2, 0);
       imm_write(0x28000000u | (size << 8), 4);
@@ -1031,19 +1064,6 @@ static int net_receive(unsigned char *frame)
    return list_run() ? (int)size - 4 : -1;
 }
 
-/* The other instance runs on a clock of its own: a moment for it */
-static void let_others_run(void)
-{
-#ifdef _WIN32
-   Sleep(1);
-#else
-   struct timespec moment;
-   moment.tv_sec  = 0;
-   moment.tv_nsec = 1000000;
-   nanosleep(&moment, NULL);
-#endif
-}
-
 static int net(void)
 {
    static char line[0x1400];
@@ -1077,6 +1097,8 @@ static int net(void)
          if (!net_send(frame, size))
             return 1;
       }
+      else if (!strncmp(line, "pause ", 6))
+         let_others_run(atoi(line + 6));
       else if (is_echo || is_await || !strncmp(line, "run ", 4))
       {
          const int wanted = is_await ? atoi(line + 6) : 0;
@@ -1085,7 +1107,7 @@ static int net(void)
          {
             int size;
             if (is_await)
-               let_others_run();
+               let_others_run(1);
             while ((size = net_receive(frame)) > 0)
             {
                int i;

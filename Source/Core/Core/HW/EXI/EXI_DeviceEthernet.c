@@ -5,6 +5,7 @@
 #include "Core/HW/EXI/EXI_DeviceEthernet.h"
 
 #include <stdio.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -296,10 +297,7 @@ static bool bba_net_send(exi_ethernet_t *eth, const u8 *frame, u32 size)
    switch (eth->base.type)
    {
       case EXI_DEVICE_ETHERNET_TAP_SERVER:
-         if (!tap_server_send(&eth->net.tap_server, frame, size))
-            return false;
-         exi_ethernet_send_complete(eth);
-         return true;
+         return tap_server_send(&eth->net.tap_server, frame, size);
       case EXI_DEVICE_ETHERNET_XLINK:
          return bba_xlink_send(eth->net.xlink, frame, size);
       case EXI_DEVICE_ETHERNET_BUILT_IN:
@@ -311,13 +309,19 @@ static bool bba_net_send(exi_ethernet_t *eth, const u8 *frame, u32 size)
    }
 }
 
-static void bba_tap_server_receive(void *user, const u8 *data, size_t size)
+/* On the tapserver's thread: a frame is received right where the adapter takes it from */
+static u8 *bba_tap_server_room(void *user, size_t size)
 {
-   exi_ethernet_t *const eth       = (exi_ethernet_t*)user;
-   common_net_frame_t *const frame = exi_ethernet_frame(eth);
-   memcpy(frame->bytes, data, size);
+   (void)size;
+   return exi_ethernet_frame((exi_ethernet_t*)user)->bytes;
+}
+
+static void bba_tap_server_received(void *user, u8 *data, size_t size)
+{
+   common_net_frame_t *const frame =
+      (common_net_frame_t*)(void*)(data - offsetof(common_net_frame_t, bytes));
    frame->size = (u16)size;
-   exi_ethernet_push_frame(eth);
+   exi_ethernet_push_frame((exi_ethernet_t*)user);
 }
 
 static void bba_mx_reset(exi_ethernet_t *eth)
@@ -395,7 +399,7 @@ exi_device_t *exi_ethernet_new(core_system_t *system, exi_device_type_t type)
       {
          char *const destination = config_get_string(&MAIN_BBA_TAPSERVER_DESTINATION);
          tap_server_init(&eth->net.tap_server, destination, BBA_RECV_SIZE,
-               bba_tap_server_receive, eth);
+               bba_tap_server_room, bba_tap_server_received, NULL, eth);
          free(destination);
          break;
       }
@@ -682,12 +686,10 @@ static void bba_fifo_send(exi_ethernet_t *eth)
    u32 size = bba_get16(eth, BBA_TXFIFOCNT);
    if (size > BBA_TXFIFO_SIZE)
       size = BBA_TXFIFO_SIZE;
+   /* One that cannot be sent is lost, as on any network: the adapter is done with it either way */
    if (bba_net_send(eth, eth->tx_fifo, size))
       network_capture_frame(eth->tx_fifo, size);
-}
 
-void exi_ethernet_send_complete(struct exi_ethernet *eth)
-{
    eth->mem[BBA_NCRA] &= (u8)~(NCRA_ST0 | NCRA_ST1);
    bba_set16(eth, BBA_TXFIFOCNT, 0);
    if (bba_raise(eth, INT_T))

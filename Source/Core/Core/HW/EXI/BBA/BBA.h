@@ -7,8 +7,9 @@
 /* What is between the broadband adapter (EXI_DeviceEthernet.c) and the networks it can be on.
  *
  * Each network is made with the adapter and freed with it, which ends what it runs. The CPU thread
- * makes all of its calls: activate, each time the program resets the adapter, true where it is up,
- * and send, a frame that is lent.
+ * makes all of its calls, none of which waits for the network: activate, each time the program
+ * resets the adapter, true where it is up or on its way there, and send, a frame that is lent,
+ * false where it is lost.
  *
  * The frames for the program come on a thread of the network's own, which puts each right where
  * exi_ethernet_frame says. The adapter's registers and memory are the CPU thread's alone: it takes
@@ -27,8 +28,6 @@ struct exi_ethernet;
 /* The largest frame the adapter is given: all that a common_net_frame_t has room for */
 #define BBA_RECV_SIZE 0x800u
 
-/* The CPU thread: the frame is gone, and the program is told */
-void exi_ethernet_send_complete(struct exi_ethernet *eth);
 /* The network's thread: the room for the next frame that comes, whose size is to be set, and then
  * that it is there. One that comes while the adapter is full is lost. */
 common_net_frame_t *exi_ethernet_frame(struct exi_ethernet *eth);

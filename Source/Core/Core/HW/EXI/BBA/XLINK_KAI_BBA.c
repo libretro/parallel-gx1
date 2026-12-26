@@ -34,12 +34,13 @@ struct bba_xlink
 {
    struct exi_ethernet *eth;
    sthread_t *read_thread;
-   u32 ip; /* in network order */
+   u32 ip; /* in network order; the thread's until it is linked */
    int fd;
    common_flag_t is_stopping;
    common_flag_t is_linked;
-   /* Set by the thread when the client disconnected, and it ended */
+   /* Set by the thread when the client disconnected or is not to be found, and it ended */
    common_flag_t is_gone;
+   bool is_told; /* the thread's until it ended: the client knows of this */
    bool show_chat;
    bool told_not_linked;
    char *identifier; /* owned, as address */
@@ -84,7 +85,15 @@ static void xlink_deactivate(struct bba_xlink *xlink)
    if (xlink->fd < 0)
       return;
 
-   if (!common_flag_is_set(&xlink->is_gone))
+   if (xlink->read_thread)
+   {
+      /* An empty datagram to ourselves ends the reader's receive */
+      common_flag_set(&xlink->is_stopping, true);
+      net_udp_sendto(xlink->fd, "", 0, net_loopback_ipv4(), net_local_port(xlink->fd));
+      common_join_thread(&xlink->read_thread);
+   }
+
+   if (xlink->is_told && !common_flag_is_set(&xlink->is_gone))
    {
       /* disconnect;optional_locally_unique_name;optional_padding */
       char command[255];
@@ -92,14 +101,6 @@ static void xlink_deactivate(struct bba_xlink *xlink)
             "disconnect;%s;0000000000000000000000000000000000000000000", xlink->identifier);
       xlink_command(xlink, command);
       common_log(XLINK_LOG(COMMON_LOG_LNOTICE), "XLink Kai BBA deactivated");
-   }
-
-   if (xlink->read_thread)
-   {
-      /* An empty datagram to ourselves ends the reader's receive */
-      common_flag_set(&xlink->is_stopping, true);
-      net_udp_sendto(xlink->fd, "", 0, net_loopback_ipv4(), net_local_port(xlink->fd));
-      common_join_thread(&xlink->read_thread);
    }
    common_flag_set(&xlink->is_linked, false);
    net_close(xlink->fd);
@@ -158,10 +159,34 @@ static bool xlink_control(struct bba_xlink *xlink, const char *message)
    return true;
 }
 
+/* Asks the client to connect. Here, as to look its name up can take seconds. */
+static bool xlink_connect(struct bba_xlink *xlink)
+{
+   char command[255];
+
+   if (!net_resolve_ipv4(xlink->address, &xlink->ip))
+   {
+      common_log(XLINK_LOG(COMMON_LOG_LERROR), "The XLink Kai client's address is not valid: %s",
+            xlink->address);
+      return false;
+   }
+   if (common_flag_is_set(&xlink->is_stopping))
+      return false;
+
+   /* connect;locally_unique_name;emulator_name;optional_padding */
+   snprintf(command, sizeof(command),
+         "connect;%s;dolphin;000000000000000000000000000000000000000000", xlink->identifier);
+   xlink_command(xlink, command);
+   xlink->is_told = true;
+   return true;
+}
+
 static void xlink_read_thread(void *user)
 {
    struct bba_xlink *const xlink = (struct bba_xlink*)user;
-   for (;;)
+   bool is_going                 = xlink_connect(xlink);
+
+   while (is_going)
    {
       const int size = net_udp_recvfrom(xlink->fd, xlink->in, MAX_PACKET_SIZE, NULL, NULL);
       if (common_flag_is_set(&xlink->is_stopping))
@@ -183,16 +208,13 @@ static void xlink_read_thread(void *user)
       }
 
       xlink->in[size] = '\0';
-      if (!xlink_control(xlink, xlink->in))
-         break;
+      is_going        = xlink_control(xlink, xlink->in);
    }
    common_flag_set(&xlink->is_gone, true);
 }
 
 bool bba_xlink_activate(struct bba_xlink *xlink)
 {
-   char command[255];
-
    if (xlink->fd >= 0)
    {
       if (!common_flag_is_set(&xlink->is_gone))
@@ -207,15 +229,9 @@ bool bba_xlink_activate(struct bba_xlink *xlink)
             "Couldn't open XLink Kai UDP socket, unable to initialize BBA");
       return false;
    }
-   if (!net_resolve_ipv4(xlink->address, &xlink->ip))
-      xlink->ip = 0;
-
-   /* connect;locally_unique_name;emulator_name;optional_padding */
-   snprintf(command, sizeof(command),
-         "connect;%s;dolphin;000000000000000000000000000000000000000000", xlink->identifier);
-   xlink_command(xlink, command);
    common_log(XLINK_LOG(COMMON_LOG_LINFO), "BBA initialized.");
 
+   xlink->is_told = false;
    common_flag_set(&xlink->is_gone, false);
    common_flag_set(&xlink->is_stopping, false);
    xlink->read_thread = sthread_create(xlink_read_thread, xlink);
@@ -233,8 +249,7 @@ bool bba_xlink_send(struct bba_xlink *xlink, const u8 *frame, u32 size)
          common_log(XLINK_TELL, "XLink Kai BBA not connected");
          xlink->told_not_linked = true;
       }
-      /* This isn't an error the adapter needs to handle */
-      return true;
+      return false;
    }
 
    if (size > COMMON_MAX_FRAME_SIZE)
@@ -246,6 +261,5 @@ bool bba_xlink_send(struct bba_xlink *xlink, const u8 *frame, u32 size)
       common_log(XLINK_LOG(COMMON_LOG_LERROR), "A frame of %u bytes could not be sent", size);
       return false;
    }
-   exi_ethernet_send_complete(xlink->eth);
    return true;
 }

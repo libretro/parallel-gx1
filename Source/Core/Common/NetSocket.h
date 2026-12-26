@@ -39,11 +39,14 @@ bool net_wait_readable(int fd, int timeout_ms);
 
 /* For a thread that waits for a descriptor with no timeout: a waker is a
  * socket that wakes it, -1 where there is none to be had. Closed with
- * net_close. */
+ * net_close. To wake it never waits. */
 int net_waker_open(void);
 void net_waker_wake(int waker);
 /* Waits until @fd is readable, true, or the waker woke this, false. */
 bool net_wait_readable_or_woken(int fd, int waker);
+/* The same, and with @is_to_send also until @fd has room to send, or a
+ * connection that is being made is there or failed. */
+bool net_wait_or_woken(int fd, bool is_to_send, int waker);
 
 /* A UDP socket bound to @port on every address (0: any port), blocking. */
 int net_udp_open(uint16_t port);

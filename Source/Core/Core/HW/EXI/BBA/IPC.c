@@ -154,6 +154,5 @@ bool bba_ipc_send(struct bba_ipc *ipc, const u8 *frame, u32 size)
             sizeof(peer));
    }
 
-   exi_ethernet_send_complete(ipc->eth);
    return true;
 }

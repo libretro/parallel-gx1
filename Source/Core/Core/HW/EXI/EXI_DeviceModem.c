@@ -73,6 +73,9 @@ typedef struct exi_modem
    u32 at_command_size;
    u32 at_reply_size;
    u32 send_size;
+   bool is_dialing; /* and the server has not answered */
+   /* The server's thread: a frame that has no room in one piece in the ring */
+   u8 wrapped[MODEM_RECV_SIZE];
    u8 regs[MODEM_NUM_REGISTERS];
    char at_command[MODEM_AT_BUFFER_SIZE];
    char at_reply[MODEM_AT_BUFFER_SIZE];
@@ -80,12 +83,26 @@ typedef struct exi_modem
 } exi_modem_t;
 
 /* The server's thread */
-static void modem_receive(void *user, const u8 *data, size_t size)
+static u8 *modem_room(void *user, size_t size)
 {
    exi_modem_t *const modem = (exi_modem_t*)user;
-   if (retro_spsc_write(&modem->received, data, size) != size)
-      common_log(MODEM_LOG(COMMON_LOG_LERROR),
-            "Modem receive ring full; dropped part of a frame");
+   void *room;
+   return retro_spsc_write_reserve(&modem->received, &room, size) ? (u8*)room : modem->wrapped;
+}
+
+static void modem_answered(void *user)
+{
+   exi_schedule_update_interrupts(core_system_exi(((exi_modem_t*)user)->base.system),
+         CT_FROM_NON_CPU, 0);
+}
+
+static void modem_received(void *user, u8 *data, size_t size)
+{
+   exi_modem_t *const modem = (exi_modem_t*)user;
+   if (data != modem->wrapped)
+      retro_spsc_write_end(&modem->received, size);
+   else if (!retro_spsc_write_pair(&modem->received, data, size, NULL, 0))
+      common_log(MODEM_LOG(COMMON_LOG_LERROR), "Modem receive ring full; dropped a frame");
    exi_schedule_update_interrupts(core_system_exi(modem->base.system), CT_FROM_NON_CPU, 0);
 }
 
@@ -100,7 +117,8 @@ exi_device_t *exi_modem_new(core_system_t *system)
    modem->transfer                     = TRANSFER_NONE;
    modem->regs[MODEM_DEVICE_TYPE]      = 0x02;
    modem->regs[MODEM_INTERRUPT_MASK]   = 0x02;
-   tap_server_init(&modem->server, destination, MODEM_RECV_SIZE, modem_receive, modem);
+   tap_server_init(&modem->server, destination, MODEM_RECV_SIZE, modem_room, modem_received,
+         modem_answered, modem);
    free(destination);
    return &modem->base;
 }
@@ -135,13 +153,6 @@ static void modem_sync_received(exi_modem_t *modem)
     * That would be MODEM_INT_RECEIVE_NOT_EMPTY, while the ring is not empty. */
 }
 
-bool exi_modem_is_interrupt_set(exi_device_t *device)
-{
-   exi_modem_t *const modem = (exi_modem_t*)device;
-   modem_sync_received(modem);
-   return (modem->regs[MODEM_INTERRUPT_MASK] & modem->regs[MODEM_PENDING_INTERRUPTS]) != 0;
-}
-
 static void modem_set_interrupt(exi_modem_t *modem, u8 interrupt, bool is_set)
 {
    if (is_set)
@@ -149,12 +160,6 @@ static void modem_set_interrupt(exi_modem_t *modem, u8 interrupt, bool is_set)
    else
       modem->regs[MODEM_PENDING_INTERRUPTS] &= (u8)~interrupt;
    exi_schedule_update_interrupts(core_system_exi(modem->base.system), CT_FROM_CPU, 0);
-}
-
-void exi_modem_set_cs(exi_device_t *device, u32 cs)
-{
-   (void)cs;
-   ((exi_modem_t*)device)->transfer = TRANSFER_NONE;
 }
 
 static void modem_reply(exi_modem_t *modem, const char *reply)
@@ -173,6 +178,40 @@ static void modem_reply(exi_modem_t *modem, const char *reply)
    modem_set_interrupt(modem, MODEM_INT_AT_REPLY, modem->at_reply_size != 0);
 }
 
+/* The answer to a dial, once there is one */
+static void modem_sync_dial(exi_modem_t *modem)
+{
+   tap_server_state_t state;
+   if (!modem->is_dialing)
+      return;
+   state = tap_server_state(&modem->server);
+   if (state == TAP_SERVER_CONNECTING)
+      return;
+   modem->is_dialing = false;
+   /* Maximum baud rate */
+   modem_reply(modem, state == TAP_SERVER_UP ? "OK\rCONNECT 115200\r" : "OK\rNO ANSWER\r");
+}
+
+bool exi_modem_is_interrupt_set(exi_device_t *device)
+{
+   exi_modem_t *const modem = (exi_modem_t*)device;
+   modem_sync_dial(modem);
+   modem_sync_received(modem);
+   return (modem->regs[MODEM_INTERRUPT_MASK] & modem->regs[MODEM_PENDING_INTERRUPTS]) != 0;
+}
+
+void exi_modem_set_cs(exi_device_t *device, u32 cs)
+{
+   (void)cs;
+   ((exi_modem_t*)device)->transfer = TRANSFER_NONE;
+}
+
+static void modem_hang_up(exi_modem_t *modem)
+{
+   modem->is_dialing = false;
+   tap_server_deactivate(&modem->server);
+}
+
 static void modem_run_at_command(exi_modem_t *modem, const char *command)
 {
    common_log(MODEM_LOG(COMMON_LOG_LINFO), "Received AT command: %s", command);
@@ -180,16 +219,15 @@ static void modem_run_at_command(exi_modem_t *modem, const char *command)
    if (strncmp(command, "ATZ", 3) == 0 || strcmp(command, "ATH0") == 0)
    {
       /* Reset (ATZ) or hang up (ATH0) */
-      tap_server_deactivate(&modem->server);
+      modem_hang_up(modem);
       modem_reply(modem, "OK\r");
    }
    else if (strncmp(command, "ATD", 3) == 0)
    {
-      /* Dial */
-      if (tap_server_activate(&modem->server))
-         modem_reply(modem, "OK\rCONNECT 115200\r"); /* Maximum baud rate */
-      else
-         modem_reply(modem, "OK\rNO ANSWER\r");
+      /* Dial. The answer comes when the server's does, as it takes a modem its time. */
+      tap_server_activate(&modem->server);
+      modem->is_dialing = true;
+      modem_sync_dial(modem);
    }
    else
    {
@@ -341,7 +379,7 @@ void exi_modem_imm_write(exi_device_t *device, u32 data, u32 size)
       modem->transfer = data;
       if (data == TRANSFER_RESET)
       {
-         tap_server_deactivate(&modem->server);
+         modem_hang_up(modem);
          modem->transfer = TRANSFER_NONE;
       }
    }
@@ -388,6 +426,7 @@ u32 exi_modem_imm_read(exi_device_t *device, u32 size)
       u32 i;
       if (reg == MODEM_DEVICE_TYPE)
          return MODEM_ID;
+      modem_sync_dial(modem);
       modem_sync_received(modem);
       for (i = 0; i < size && reg + i < MODEM_NUM_REGISTERS; i++)
          bytes[i] = modem->regs[reg + i];

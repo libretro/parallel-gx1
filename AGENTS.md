@@ -605,8 +605,14 @@ delivery summary, not in the commit message.
   SANITIZER=thread TARGET=stutter-out/tsan.so`, which rebuilds everything),
   on the software renderer and Vulkan, changing settings while it runs. Then
   it changes discs, saves and loads states, runs a second game, and changes
-  every option by chance. It fails on any data race in the core's code. Run it for any change to what
-  two threads share.
+  every option by chance, and runs `adapters.sh`. It fails on any data race
+  in the core's code. Run it for any change to what two threads share.
+  `Tools/stutter/adapters.sh <core>` puts a program at the other end of the
+  broadband adapter on a tapserver and on XLink Kai, the modem and the USB
+  Gecko. What is sent has to come back whole, a frame that is lost must
+  leave the next one as it was, and a server that does not read, answer or
+  exist must hold up nothing. It must print PASS. Run it for any change to
+  these adapters or `Common/NetSocket.c`.
 
 ### Measuring honestly
 

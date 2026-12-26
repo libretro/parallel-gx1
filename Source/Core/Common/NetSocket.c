@@ -119,24 +119,48 @@ bool net_wait_readable(int fd, int timeout_ms)
 
 int net_waker_open(void)
 {
-   return net_open(SOCK_DGRAM, net_loopback_ipv4(), 0);
+   struct sockaddr_in sin;
+   const int fd = net_open(SOCK_DGRAM, net_loopback_ipv4(), 0);
+   if (fd < 0)
+      return -1;
+   /* its peer is itself */
+   net_addr(&sin, net_loopback_ipv4(), net_local_port(fd));
+   if (connect(fd, (const struct sockaddr*)&sin, sizeof(sin)) != 0 || !socket_set_block(fd, false))
+   {
+      socket_close(fd);
+      return -1;
+   }
+   return fd;
 }
 
 void net_waker_wake(int waker)
 {
+   /* where there is no room for it, it is woken already */
    if (waker >= 0)
-      net_udp_sendto(waker, "", 0, net_loopback_ipv4(), net_local_port(waker));
+      send(waker, "", 0, COMMON_SEND_FLAGS);
 }
 
 bool net_wait_readable_or_woken(int fd, int waker)
 {
+   return net_wait_or_woken(fd, false, waker);
+}
+
+bool net_wait_or_woken(int fd, bool is_to_send, int waker)
+{
    for (;;)
    {
-      fd_set fds;
+      fd_set fds, send_fds, error_fds;
       FD_ZERO(&fds);
+      FD_ZERO(&send_fds);
+      FD_ZERO(&error_fds);
       FD_SET(fd, &fds);
       FD_SET(waker, &fds);
-      if (select((fd > waker ? fd : waker) + 1, &fds, NULL, NULL, NULL) < 0)
+      if (is_to_send)
+      {
+         FD_SET(fd, &send_fds);
+         FD_SET(fd, &error_fds); /* where Winsock has a connection that failed */
+      }
+      if (select((fd > waker ? fd : waker) + 1, &fds, &send_fds, &error_fds, NULL) < 0)
       {
 #ifndef _WIN32
          if (errno == EINTR)
@@ -146,8 +170,10 @@ bool net_wait_readable_or_woken(int fd, int waker)
       }
       if (FD_ISSET(waker, &fds))
       {
+         /* all of them, for one time */
          char byte;
-         net_udp_recvfrom(waker, &byte, sizeof(byte), NULL, NULL);
+         while (recv(waker, &byte, sizeof(byte), 0) >= 0)
+            ;
          return false;
       }
       return true;

@@ -3,8 +3,11 @@
 
 #ifdef _WIN32
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #else
+#include <errno.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #ifndef __SWITCH__
@@ -26,19 +29,24 @@
 
 #define HDLC_FLAG 0x7e
 
+/* Holds what is on its way out where the server does not take it; a frame there is no more room for
+ * is lost */
+#define TAP_SEND_RING_SIZE (128 * 1024)
+
 void tap_server_init(tap_server_t *server, const char *destination, size_t max_frame_size,
-      tap_server_receive_t receive, void *user)
+      tap_server_room_t room, tap_server_received_t received, tap_server_answered_t answered,
+      void *user)
 {
    const size_t length = strlen(destination) + 1;
    memset(server, 0, sizeof(*server));
-   server->receive        = receive;
+   server->room           = room;
+   server->received       = received;
+   server->answered       = answered;
    server->user           = user;
    server->max_frame_size = max_frame_size;
-   server->fd             = -1;
    server->waker          = -1;
    server->destination    = (char*)malloc(length);
-   server->frame          = (u8*)malloc(max_frame_size);
-   if (!server->destination || !server->frame)
+   if (!server->destination || !retro_spsc_init(&server->sent, TAP_SEND_RING_SIZE))
       abort();
    memcpy(server->destination, destination, length);
    common_socket_context_init(&server->socket_context);
@@ -47,12 +55,43 @@ void tap_server_init(tap_server_t *server, const char *destination, size_t max_f
 void tap_server_deinit(tap_server_t *server)
 {
    tap_server_deactivate(server);
-   free(server->frame);
+   retro_spsc_free(&server->sent);
    free(server->destination);
    common_socket_context_free(&server->socket_context);
 }
 
-static int tap_server_connect_to(int domain, const struct sockaddr *address, size_t address_size)
+/* The connection's thread, which alone has the socket */
+
+/* A connection that is being made: whether it is there now. False also where the thread is to end
+ * first. */
+static bool tap_server_finish_connect(tap_server_t *server, int fd)
+{
+   int error        = 0;
+   socklen_t length = sizeof(error);
+   while (!net_wait_or_woken(fd, true, server->waker))
+      if (common_flag_is_set(&server->is_stopping))
+         return false;
+   if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (char*)&error, &length) != 0)
+      return false;
+#ifdef _WIN32
+   WSASetLastError(error);
+#else
+   errno = error;
+#endif
+   return !error;
+}
+
+static bool tap_is_connecting(void)
+{
+#ifdef _WIN32
+   return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+   return errno == EINPROGRESS;
+#endif
+}
+
+static int tap_server_connect_to(tap_server_t *server, int domain, const struct sockaddr *address,
+      size_t address_size)
 {
    const int fd = (int)socket(domain, SOCK_STREAM, domain == AF_INET ? IPPROTO_TCP : 0);
    if (fd < 0)
@@ -63,8 +102,15 @@ static int tap_server_connect_to(int domain, const struct sockaddr *address, siz
    }
 
    common_net_set_platform_socket_options(fd);
+   if (domain == AF_INET)
+   {
+      /* a frame does not wait for the last one to be acknowledged */
+      const int one = 1;
+      setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof(one));
+   }
 
-   if (connect(fd, address, (int)address_size) != 0)
+   if (!net_set_blocking(fd, false) || (connect(fd, address, (int)address_size) != 0
+            && (!tap_is_connecting() || !tap_server_finish_connect(server, fd))))
    {
       common_log(TAP_LOG(COMMON_LOG_LINFO),
             "Couldn't connect socket (%s), unable to create tapserver connection",
@@ -75,9 +121,10 @@ static int tap_server_connect_to(int domain, const struct sockaddr *address, siz
    return fd;
 }
 
-static int tap_server_connect_ip(const char *destination)
+static int tap_server_connect_ip(tap_server_t *server)
 {
-   const char *const colon = strchr(destination, ':');
+   const char *const destination = server->destination;
+   const char *const colon       = strchr(destination, ':');
    struct sockaddr_in address;
    uint32_t ip;
    char host[256];
@@ -111,18 +158,20 @@ static int tap_server_connect_ip(const char *destination)
    address.sin_family      = AF_INET;
    address.sin_addr.s_addr = ip;
    address.sin_port        = htons((uint16_t)port);
-   return tap_server_connect_to(AF_INET, (const struct sockaddr*)&address, sizeof(address));
+   return tap_server_connect_to(server, AF_INET, (const struct sockaddr*)&address,
+         sizeof(address));
 }
 
-static int tap_server_connect(const char *destination)
+static int tap_server_connect(tap_server_t *server)
 {
+   const char *const destination = server->destination;
    if (!destination[0])
    {
       common_log(TAP_LOG(COMMON_LOG_LERROR), "Cannot connect: destination is empty");
       return -1;
    }
    if (destination[0] != '/')
-      return tap_server_connect_ip(destination);
+      return tap_server_connect_ip(server);
 
 #if defined(_WIN32) || defined(__SWITCH__)
    common_log(TAP_LOG(COMMON_LOG_LERROR), "UNIX sockets are not supported here");
@@ -139,111 +188,145 @@ static int tap_server_connect(const char *destination)
       }
       address.sun_family = AF_UNIX;
       strcpy(address.sun_path, destination);
-      return tap_server_connect_to(AF_UNIX, (const struct sockaddr*)&address, sizeof(address));
+      return tap_server_connect_to(server, AF_UNIX, (const struct sockaddr*)&address,
+            sizeof(address));
    }
 #endif
 }
 
-/* Exactly size bytes; false where the thread is to end first */
-static bool tap_server_read(tap_server_t *server, u8 *data, size_t size)
+/* Sends what is there from its ring; false where the server went. *is_left is whether some of it
+ * has to wait for room. */
+static bool tap_server_flush(tap_server_t *server, int fd, bool *is_left)
 {
-   while (size)
+   const void *data;
+   size_t size;
+   *is_left = false;
+   while ((size = retro_spsc_read_begin(&server->sent, &data)) != 0)
    {
-      int got;
-      if (!net_wait_readable_or_woken(server->fd, server->waker))
+      const int sent = net_tcp_send(fd, data, size);
+      retro_spsc_read_end(&server->sent, sent > 0 ? (size_t)sent : 0);
+      if (sent < 0)
+         return false;
+      if ((size_t)sent < size)
       {
-         if (common_flag_is_set(&server->is_stopping))
-            return false;
-         continue;
+         *is_left = true;
+         break;
       }
-      got = net_tcp_recv(server->fd, data, size);
-      if (got < 0)
+   }
+   return true;
+}
+
+/* Exactly size bytes, with what is to be sent sent meanwhile; false where this is to end */
+static bool tap_server_read(tap_server_t *server, int fd, u8 *data, size_t size)
+{
+   for (;;)
+   {
+      bool is_left;
+      int got;
+      if (common_flag_is_set(&server->is_stopping))
+         return false;
+      if (!tap_server_flush(server, fd, &is_left)
+            || (got = net_tcp_recv(fd, data, size)) < 0)
       {
          common_log(TAP_LOG(COMMON_LOG_LERROR), "The tapserver closed the connection");
          return false;
       }
       data += got;
       size -= (size_t)got;
+      if (!size)
+         return true;
+      if (!got)
+         net_wait_or_woken(fd, is_left, server->waker);
    }
-   return true;
 }
 
-/* The protocol is very simple: the size of a frame, 16 bits of little-endian, and that many bytes
- * of it */
-static void tap_server_read_thread(void *user)
+/* The protocol is very simple, each way: the size of a frame, 16 bits of little-endian, and that
+ * many bytes of it */
+static void tap_server_run(tap_server_t *server, int fd)
 {
-   tap_server_t *const server = (tap_server_t*)user;
    u8 size_bytes[2];
 
-   while (tap_server_read(server, size_bytes, sizeof(size_bytes)))
+   while (tap_server_read(server, fd, size_bytes, sizeof(size_bytes)))
    {
-      size_t size       = size_bytes[0] | ((size_t)size_bytes[1] << 8);
-      const bool is_fit = size <= server->max_frame_size;
+      size_t size = size_bytes[0] | ((size_t)size_bytes[1] << 8);
+      if (!size)
+         continue;
 
-      if (!is_fit)
-         common_log(TAP_LOG(COMMON_LOG_LERROR), "Packet is too large (%u bytes); dropping it",
-               (unsigned)size);
-
-      if (is_fit)
+      if (size <= server->max_frame_size)
       {
-         if (!tap_server_read(server, server->frame, size))
-            break;
-         server->receive(server->user, server->frame, size);
+         u8 *const data = server->room(server->user, size);
+         if (!tap_server_read(server, fd, data, size))
+            return;
+         server->received(server->user, data, size);
+         continue;
       }
-      else
+
+      common_log(TAP_LOG(COMMON_LOG_LERROR), "Packet is too large (%u bytes); dropping it",
+            (unsigned)size);
+      /* It has to be read all the same, or the other end would have to wait */
+      while (size)
       {
-         /* It has to be read all the same, or the other end would have to wait */
-         while (size)
-         {
-            const size_t run = size < server->max_frame_size ? size : server->max_frame_size;
-            if (!tap_server_read(server, server->frame, run))
-               break;
-            size -= run;
-         }
-         if (size)
-            break;
+         u8 dropped[1024];
+         const size_t run = size < sizeof(dropped) ? size : sizeof(dropped);
+         if (!tap_server_read(server, fd, dropped, run))
+            return;
+         size -= run;
       }
    }
-   retro_atomic_store_release_int(&server->is_gone, 1);
+}
+
+static void tap_server_thread(void *user)
+{
+   tap_server_t *const server = (tap_server_t*)user;
+   const int fd               = tap_server_connect(server);
+
+   retro_atomic_store_release_int(&server->state, fd >= 0 ? TAP_SERVER_UP : TAP_SERVER_GONE);
+   if (server->answered)
+      server->answered(server->user);
+   if (fd < 0)
+      return;
+   tap_server_run(server, fd);
+   net_close(fd);
+   retro_atomic_store_release_int(&server->state, TAP_SERVER_GONE);
+}
+
+/* The CPU thread */
+
+tap_server_state_t tap_server_state(const tap_server_t *server)
+{
+   return server->thread
+      ? (tap_server_state_t)retro_atomic_load_acquire_int(&server->state) : TAP_SERVER_GONE;
 }
 
 bool tap_server_activate(tap_server_t *server)
 {
-   if (server->fd >= 0)
-   {
-      if (!retro_atomic_load_acquire_int(&server->is_gone))
-         return true;
-      tap_server_deactivate(server);
-   }
+   if (tap_server_state(server) != TAP_SERVER_GONE)
+      return true;
+   tap_server_deactivate(server);
 
-   server->fd = tap_server_connect(server->destination);
-   if (server->fd < 0)
-      return false;
    server->waker = net_waker_open();
-   retro_atomic_store_release_int(&server->is_gone, 0);
-   common_flag_set(&server->is_stopping, false);
-   if (server->waker >= 0)
-      server->read_thread = sthread_create(tap_server_read_thread, server);
-   if (!server->read_thread)
-   {
-      tap_server_deactivate(server);
+   if (server->waker < 0)
       return false;
-   }
-   return true;
+   retro_atomic_store_release_int(&server->state, TAP_SERVER_CONNECTING);
+   common_flag_set(&server->is_stopping, false);
+   server->thread = sthread_create(tap_server_thread, server);
+   if (!server->thread)
+      tap_server_deactivate(server);
+   return server->thread != NULL;
 }
 
 void tap_server_deactivate(tap_server_t *server)
 {
-   if (server->read_thread)
+   if (server->thread)
    {
       common_flag_set(&server->is_stopping, true);
       net_waker_wake(server->waker);
-      common_join_thread(&server->read_thread);
+      common_join_thread(&server->thread);
    }
    net_close(server->waker);
-   net_close(server->fd);
    server->waker = -1;
-   server->fd    = -1;
+   /* Its two ends are quiet now */
+   retro_spsc_clear(&server->sent);
 }
 
 bool tap_server_send(tap_server_t *server, const u8 *frame, u32 size)
@@ -252,15 +335,15 @@ bool tap_server_send(tap_server_t *server, const u8 *frame, u32 size)
    size_bytes[0] = (u8)size;
    size_bytes[1] = (u8)(size >> 8);
 
-   if (server->fd < 0)
+   if (tap_server_state(server) == TAP_SERVER_GONE)
       return false;
-   if (send(server->fd, (const char*)size_bytes, 2, COMMON_SEND_FLAGS) != 2
-         || (u32)send(server->fd, (const char*)frame, (int)size, COMMON_SEND_FLAGS) != size)
+   if (size > 0xffff
+         || !retro_spsc_write_pair(&server->sent, size_bytes, sizeof(size_bytes), frame, size))
    {
-      common_log(TAP_LOG(COMMON_LOG_LERROR), "A frame of %u bytes could not be sent: %s", size,
-            common_net_str_error());
+      common_log(TAP_LOG(COMMON_LOG_LERROR), "A frame of %u bytes could not be sent", size);
       return false;
    }
+   net_waker_wake(server->waker);
    return true;
 }
 
@@ -274,8 +357,9 @@ size_t tap_server_send_hdlc(tap_server_t *server, const u8 *data, size_t size)
       if (!start)
          break;
       end = (const u8*)memchr(start + 1, HDLC_FLAG, (size_t)(data + size - start) - 1);
-      if (!end || !tap_server_send(server, start, (u32)(end + 1 - start)))
+      if (!end)
          break;
+      tap_server_send(server, start, (u32)(end + 1 - start));
       sent = (size_t)(end + 1 - data);
    }
    return sent;

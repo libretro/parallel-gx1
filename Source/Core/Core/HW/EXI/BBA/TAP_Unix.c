@@ -162,6 +162,5 @@ bool bba_tap_send(struct bba_tap *tap, const u8 *frame, u32 size)
       common_log(TAP_LOG(COMMON_LOG_LERROR), "A frame of %u bytes could not be sent", size);
       return false;
    }
-   exi_ethernet_send_complete(tap->eth);
    return true;
 }

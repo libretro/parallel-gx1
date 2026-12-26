@@ -346,6 +346,5 @@ bool bba_tap_send(struct bba_tap *tap, const u8 *frame, u32 size)
    }
 
    /* Always report the packet as being sent successfully, even though it might be a lie */
-   exi_ethernet_send_complete(tap->eth);
    return true;
 }

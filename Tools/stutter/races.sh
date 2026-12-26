@@ -4,7 +4,8 @@
 # renderer and on Vulkan (Mesa's lavapipe will do), with settings that change
 # while it runs. Then frontend.c changes discs, saves and loads states, runs
 # a second game and changes every option by chance, with each CPU core among
-# them, while a program runs.
+# them, while a program runs. adapters.sh then has each adapter with a network
+# at work.
 #
 #    make SANITIZER=thread TARGET=stutter-out/tsan.so
 #    Tools/stutter/races.sh stutter-out/tsan.so
@@ -103,6 +104,12 @@ i=1
 while [ $i -le "$ROUNDS" ]; do
    run_frontend options $i
    i=$((i + 1))
+done
+
+RUN="env LD_PRELOAD=$LIB" OUT=$OUT CC=$CC sh "$HERE/adapters.sh" "$CORE" || status=1
+for log in "$OUT"/adapters-run/*.log; do
+   name=${log%.log}
+   check "$name" "$(basename "$name")" 0
 done
 
 [ $status -ne 0 ] || echo "races: PASS"

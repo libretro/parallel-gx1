@@ -1077,11 +1077,29 @@ static void net_run_requests(struct bba_builtin *net)
    }
 }
 
+/* Here, as to look a name up can take seconds */
+static void net_set_up(struct bba_builtin *net)
+{
+   u32 ip;
+
+   /* Workaround to get the host IP (might not be accurate) */
+   if (!net_resolve_ipv4(net->local_address, &ip) && !net_local_ipv4(&ip))
+      ip = 0;
+   net->current_ip = ip;
+   net->router_mac = common_mac_address_generate(COMMON_MAC_CONSUMER_BBA);
+   memcpy(&net->router_ip, &ip, sizeof(ip));
+   ((u8*)&net->router_ip)[3] = 1;
+   arp_set(net, net->current_ip, &net->current_mac);
+   arp_set(net, net->router_ip, &net->router_mac);
+   net->upnp_listener = net_tcp_listen_on(ip, COMMON_SSDP_PORT);
+}
+
 static void net_thread(void *user)
 {
    struct bba_builtin *const net = (struct bba_builtin*)user;
    bool was_full                 = false;
 
+   net_set_up(net);
    while (!common_flag_is_set(&net->is_stopping))
    {
       if (net->is_idle)
@@ -1155,25 +1173,10 @@ void bba_builtin_free(struct bba_builtin *net)
 
 bool bba_builtin_activate(struct bba_builtin *net)
 {
-   u32 ip;
-
    if (net->thread)
       return true;
-
-   /* Workaround to get the host IP (might not be accurate) */
-   if (!net_resolve_ipv4(net->local_address, &ip) && !net_local_ipv4(&ip))
-      ip = 0;
-   net->current_ip  = ip;
    net->current_mac = exi_ethernet_mac_address(net->eth);
-   net->router_mac  = common_mac_address_generate(COMMON_MAC_CONSUMER_BBA);
-   memcpy(&net->router_ip, &ip, sizeof(ip));
-   ((u8*)&net->router_ip)[3] = 1;
-   arp_set(net, net->current_ip, &net->current_mac);
-   arp_set(net, net->router_ip, &net->router_mac);
-
-   net_close(net->upnp_listener);
-   net->upnp_listener = net_tcp_listen_on(ip, COMMON_SSDP_PORT);
-   net->thread        = sthread_create(net_thread, net);
+   net->thread      = sthread_create(net_thread, net);
    return net->thread != NULL;
 }
 
@@ -1213,10 +1216,7 @@ bool bba_builtin_send(struct bba_builtin *net, const u8 *frame, u32 size)
       common_log(NET_LOG(COMMON_LOG_LERROR), "Unable to send a frame of %u bytes", size);
       return false;
    }
-   /* one there is no room for is lost, as on any network */
-   net_request(net, REQUEST_FRAME, frame, size);
-   exi_ethernet_send_complete(net->eth);
-   return true;
+   return net_request(net, REQUEST_FRAME, frame, size);
 }
 
 void bba_builtin_set_receiving(struct bba_builtin *net, bool receiving)
