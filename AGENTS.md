@@ -603,8 +603,9 @@ delivery summary, not in the commit message.
   `Tools/stutter/races.sh <core>` plays the corpus and a FIFO log in dual
   core with a core built with the thread sanitizer (`make
   SANITIZER=thread TARGET=stutter-out/tsan.so`, which rebuilds everything),
-  on the software renderer and Vulkan, changing settings while it runs, and
-  fails on any data race in the core's code. Run it for any change to what
+  on the software renderer and Vulkan, changing settings while it runs. Then
+  it changes discs, saves and loads states, runs a second game, and changes
+  every option by chance. It fails on any data race in the core's code. Run it for any change to what
   two threads share.
 
 ### Measuring honestly

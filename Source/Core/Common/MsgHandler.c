@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <retro_atomic.h>
+
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -44,8 +46,9 @@ static bool default_msg_handler(const char *caption, const char *text, bool yes_
 }
 
 static common_msg_alert_handler_t s_msg_handler = default_msg_handler;
-static bool s_alert_enabled                     = true;
-static bool s_abort_on_panic_alert              = false;
+/* Any thread alerts, and the settings change them on the frontend's */
+static retro_atomic_int_t s_alert_disabled;
+static retro_atomic_int_t s_abort_on_panic_alert;
 
 static const char *get_caption(int style)
 {
@@ -86,12 +89,12 @@ void common_register_msg_alert_handler(common_msg_alert_handler_t handler)
 
 void common_set_enable_alert(bool enable)
 {
-   s_alert_enabled = enable;
+   retro_atomic_store_relaxed_int(&s_alert_disabled, !enable);
 }
 
 void common_set_abort_on_panic_alert(bool should_abort)
 {
-   s_abort_on_panic_alert = should_abort;
+   retro_atomic_store_relaxed_int(&s_abort_on_panic_alert, should_abort);
 }
 
 bool common_msg_alert(bool yes_no, int style, int log_type, const char *file, int line,
@@ -110,12 +113,14 @@ bool common_msg_alert(bool yes_no, int style, int log_type, const char *file, in
          message);
 
    /* Panic alerts. */
-   if (style == COMMON_MSG_WARNING && s_abort_on_panic_alert)
+   if (style == COMMON_MSG_WARNING
+         && retro_atomic_load_relaxed_int(&s_abort_on_panic_alert))
       abort();
 
    /* Don't ignore questions, especially AskYesNo, PanicYesNo could be ignored */
    if (s_msg_handler &&
-         (s_alert_enabled || style == COMMON_MSG_QUESTION || style == COMMON_MSG_CRITICAL))
+         (!retro_atomic_load_relaxed_int(&s_alert_disabled) || style == COMMON_MSG_QUESTION
+               || style == COMMON_MSG_CRITICAL))
       return s_msg_handler(caption, message, yes_no, style);
 
    return true;

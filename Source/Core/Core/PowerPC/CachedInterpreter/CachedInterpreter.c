@@ -291,11 +291,11 @@ static void execute_one_block(jit_base_t *jit)
 
 void cached_interp_run(jit_base_t *jit)
 {
-   const ppc_state_t *state   = jit->m_ppc_state;
-   core_timing_t *timing      = core_system_timing(jit->m_system);
-   const cpu_state_t *running = cpu_state_ptr(core_system_cpu(jit->m_system));
+   const ppc_state_t *state = jit->m_ppc_state;
+   core_timing_t *timing    = core_system_timing(jit->m_system);
+   const cpu_manager_t *cpu = core_system_cpu(jit->m_system);
 
-   while (*running == CPU_STATE_RUNNING)
+   while (cpu_state(cpu) == CPU_STATE_RUNNING)
    {
       /* Start new timing slice
        * NOTE: Exceptions may change PC */
@@ -304,7 +304,7 @@ void cached_interp_run(jit_base_t *jit)
       do
       {
          execute_one_block(jit);
-      } while (state->downcount > 0 && *running == CPU_STATE_RUNNING);
+      } while (state->downcount > 0 && cpu_state(cpu) == CPU_STATE_RUNNING);
    }
 }
 

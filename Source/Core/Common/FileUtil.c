@@ -517,19 +517,48 @@ const char *common_file_user_path(unsigned int dir_index)
    return s_user_paths[dir_index];
 }
 
-void common_file_set_user_path(unsigned int dir_index, const char *path)
+/* The path's length without the separators at its end: directories should end with one, files
+ * should not */
+static size_t trimmed_length(const char *path)
 {
-   const bool is_directory = dir_index < FIRST_FILE_USER_PATH_IDX;
-   size_t len              = strlen(path);
-   char *out               = s_user_paths[dir_index];
-
-   /* Directories should end with a separator, files should not. */
+   size_t len = strlen(path);
    while (len && (path[len - 1] == '/'
 #ifdef _WIN32
                   || path[len - 1] == '\\'
 #endif
          ))
       len--;
+   return len;
+}
+
+bool common_file_is_user_path(unsigned int dir_index, const char *path)
+{
+   const char *const now = s_user_paths[dir_index];
+   const size_t len      = trimmed_length(path);
+   size_t i;
+
+   if (!len)
+      return true;
+   if (len != trimmed_length(now))
+      return false;
+   for (i = 0; i < len; i++)
+   {
+#ifdef _WIN32
+      if (path[i] == '\\' && now[i] == '/')
+         continue;
+#endif
+      if (path[i] != now[i])
+         return false;
+   }
+   return true;
+}
+
+void common_file_set_user_path(unsigned int dir_index, const char *path)
+{
+   const bool is_directory = dir_index < FIRST_FILE_USER_PATH_IDX;
+   size_t len              = trimmed_length(path);
+   char *out               = s_user_paths[dir_index];
+
    if (!len || len + is_directory >= sizeof(s_user_paths[dir_index]))
       return;
 

@@ -157,6 +157,9 @@ const char *common_file_user_path(unsigned int dir_index);
 /* Sets a user directory path
  * Rebuilds internal directory structure to compensate for the new directory */
 void common_file_set_user_path(unsigned int dir_index, const char *path);
+/* Whether that would leave the path as it is, which other threads may be reading: path is the one
+ * there, or empty */
+bool common_file_is_user_path(unsigned int dir_index, const char *path);
 
 /* Returns the path to where the sys files are, with its separator */
 const char *common_file_sys_directory(void);

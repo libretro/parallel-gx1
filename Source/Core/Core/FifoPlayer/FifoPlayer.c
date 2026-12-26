@@ -164,9 +164,10 @@ static bool analyze_frames(fifo_player_t *fp)
 
 static void fifop_refresh_config(void *user)
 {
-   fifo_player_t *const fp  = (fifo_player_t*)user;
-   fp->loop                 = config_get_bool(&MAIN_FIFOPLAYER_LOOP_REPLAY);
-   fp->early_memory_updates = config_get_bool(&MAIN_FIFOPLAYER_EARLY_MEMORY_UPDATES);
+   fifo_player_t *const fp = (fifo_player_t*)user;
+   retro_atomic_store_relaxed_int(&fp->loop, config_get_bool(&MAIN_FIFOPLAYER_LOOP_REPLAY));
+   retro_atomic_store_relaxed_int(&fp->early_memory_updates,
+         config_get_bool(&MAIN_FIFOPLAYER_EARLY_MEMORY_UPDATES));
 }
 
 void fifop_construct(fifo_player_t *fp, core_system_t *system)
@@ -561,7 +562,8 @@ static void write_frame(fifo_player_t *fp, const fdf_frame_t *frame,
 {
    const video_interface_t *const vi = core_system_video_interface(fp->system);
    /* those that were written before the first frame are not written again */
-   u32 next_update = fp->early_memory_updates ? frame->num_memory_updates : 0;
+   u32 next_update = retro_atomic_load_relaxed_int(&fp->early_memory_updates)
+      ? frame->num_memory_updates : 0;
    u32 object      = 0;
    size_t i;
 
@@ -635,7 +637,7 @@ void fifop_core_run(fifo_player_t *fp)
    {
       if (fp->current_frame > fp->frame_range_end)
       {
-         if (!fp->loop)
+         if (!retro_atomic_load_relaxed_int(&fp->loop))
          {
             cpu_break(cpu);
             host_stop();
@@ -647,7 +649,8 @@ void fifop_core_run(fifo_player_t *fp)
          load_texture_memory(fp->file);
          flush_gather_pipe(fp);
       }
-      if (fp->early_memory_updates && fp->current_frame == fp->frame_range_start)
+      if (retro_atomic_load_relaxed_int(&fp->early_memory_updates)
+            && fp->current_frame == fp->frame_range_start)
          write_all_memory_updates(fp);
       write_frame(fp, &fp->file->frames[fp->current_frame], &fp->frame_info[fp->current_frame]);
       fp->current_frame++;

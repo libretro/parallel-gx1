@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include <boolean.h>
+#include <retro_atomic.h>
 #include <retro_common_api.h>
 #include <retro_inline.h>
 
@@ -75,9 +76,10 @@ typedef struct fifo_player
    cpu_core_t base; /* first: the CPU core it is */
    core_system_t *system;
 
-   bool loop;
+   /* the settings, which any thread changes */
+   retro_atomic_int_t loop;
    /* all memory updates happen at once before the first frame */
-   bool early_memory_updates;
+   retro_atomic_int_t early_memory_updates;
 
    u32 current_frame;
    u32 frame_range_start;

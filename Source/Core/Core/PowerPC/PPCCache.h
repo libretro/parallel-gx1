@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include <boolean.h>
+#include <retro_atomic.h>
 #include <retro_common_api.h>
 
 #include "Common/CommonTypes.h"
@@ -55,7 +56,7 @@ typedef struct ppc_icache
    ppc_cache_t cache;
    size_t config_callback_id;
    bool has_config_callback;
-   bool disable_icache;
+   retro_atomic_int_t disable_icache; /* any thread changes it */
 } ppc_icache_t;
 
 void ppc_cache_construct(ppc_cache_t *cache);

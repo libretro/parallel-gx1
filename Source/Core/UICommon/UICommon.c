@@ -44,53 +44,70 @@ static void make_user_path_in(unsigned index, const char *name)
    common_file_create_full_path(path);
 }
 
+/* The settings' paths. Every change of any setting comes here, on the thread that made it, while
+ * the game's threads read the paths: one is only written, and its folders made, where it is
+ * another. */
+
+typedef struct path_setting
+{
+   unsigned index;
+   bool is_new;
+} path_setting_t;
+
 static void take_path(void *user, const char *value)
 {
-   common_file_set_user_path(*(const unsigned*)user, value);
+   path_setting_t *const path = (path_setting_t*)user;
+   if (common_file_is_user_path(path->index, value))
+      return;
+   common_file_set_user_path(path->index, value);
+   path->is_new = true;
 }
 
-static void take_path_if_given(void *user, const char *value)
+/* An empty setting leaves the path as it is; true where it is another now */
+static bool take_path_setting(const config_string_t *setting, unsigned index)
 {
-   if (*value)
-      take_path(user, value);
+   path_setting_t path;
+   path.index  = index;
+   path.is_new = false;
+   config_read_string(setting, take_path, &path);
+   return path.is_new;
 }
 
-static void set_user_path(const config_string_t *setting, unsigned index)
-{
-   config_read_string(setting, take_path, &index);
-}
-
-/* An empty setting leaves the path as it is */
-static void set_user_path_if_given(const config_string_t *setting, unsigned index)
-{
-   config_read_string(setting, take_path_if_given, &index);
-}
+/* The folders in them were made since the user directory was set */
+static bool s_has_folders;
 
 static void init_custom_paths(void)
 {
-   set_user_path(&MAIN_FS_PATH, D_WIIROOT_IDX);
+   const bool is_first = !s_has_folders;
+   s_has_folders       = true;
 
-   set_user_path_if_given(&MAIN_LOAD_PATH, D_LOAD_IDX);
-   make_user_path(D_HIRESTEXTURES_IDX);
-   make_user_path(D_GRAPHICSMOD_IDX);
-   make_user_path(D_DYNAMICINPUT_IDX);
+   take_path_setting(&MAIN_FS_PATH, D_WIIROOT_IDX);
 
-   set_user_path_if_given(&MAIN_DUMP_PATH, D_DUMP_IDX);
-   make_user_path(D_DUMPAUDIO_IDX);
-   make_user_path(D_DUMPDSP_IDX);
-   make_user_path(D_DUMPSSL_IDX);
-   make_user_path(D_DUMPOBJECTS_IDX);
-   make_user_path(D_DUMPTEXTURES_IDX);
+   if (take_path_setting(&MAIN_LOAD_PATH, D_LOAD_IDX) || is_first)
+   {
+      make_user_path(D_HIRESTEXTURES_IDX);
+      make_user_path(D_GRAPHICSMOD_IDX);
+      make_user_path(D_DYNAMICINPUT_IDX);
+   }
 
-   set_user_path_if_given(&MAIN_WFS_PATH, D_WFSROOT_IDX);
+   if (take_path_setting(&MAIN_DUMP_PATH, D_DUMP_IDX) || is_first)
+   {
+      make_user_path(D_DUMPAUDIO_IDX);
+      make_user_path(D_DUMPDSP_IDX);
+      make_user_path(D_DUMPSSL_IDX);
+      make_user_path(D_DUMPOBJECTS_IDX);
+      make_user_path(D_DUMPTEXTURES_IDX);
+   }
 
-   set_user_path(&MAIN_WII_SD_CARD_IMAGE_PATH, F_WIISDCARDIMAGE_IDX);
-   set_user_path(&MAIN_WII_SD_CARD_SYNC_FOLDER_PATH, D_WIISDCARDSYNCFOLDER_IDX);
-   make_user_path(D_WIISDCARDSYNCFOLDER_IDX);
+   take_path_setting(&MAIN_WFS_PATH, D_WFSROOT_IDX);
+
+   take_path_setting(&MAIN_WII_SD_CARD_IMAGE_PATH, F_WIISDCARDIMAGE_IDX);
+   if (take_path_setting(&MAIN_WII_SD_CARD_SYNC_FOLDER_PATH, D_WIISDCARDSYNCFOLDER_IDX) || is_first)
+      make_user_path(D_WIISDCARDSYNCFOLDER_IDX);
 #ifdef HAS_LIBMGBA
-   set_user_path(&MAIN_GBA_BIOS_PATH, F_GBABIOS_IDX);
-   set_user_path(&MAIN_GBA_SAVES_PATH, D_GBASAVES_IDX);
-   make_user_path(D_GBASAVES_IDX);
+   take_path_setting(&MAIN_GBA_BIOS_PATH, F_GBABIOS_IDX);
+   if (take_path_setting(&MAIN_GBA_SAVES_PATH, D_GBASAVES_IDX) || is_first)
+      make_user_path(D_GBASAVES_IDX);
 #endif
 }
 
@@ -100,6 +117,7 @@ void ui_common_set_user_directory(const char *path)
    snprintf(folder, sizeof(folder), "%s" DIR_SEP, path);
    common_file_create_full_path(folder);
    common_file_set_user_path(D_USER_IDX, path);
+   s_has_folders = false;
 }
 
 void ui_common_create_directories(void)

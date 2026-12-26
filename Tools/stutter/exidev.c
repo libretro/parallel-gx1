@@ -21,7 +21,8 @@
  *    net    puts the broadband adapter in SP1 on its network, and takes
  *           commands: "send <hex>" for a frame of the program's, "run <n>"
  *           for n runs, each frame that comes then being a line "got <hex>",
- *           and "echo <n>", which sends each back with its two addresses
+ *           "await <n>" for runs until n frames came since the start, and
+ *           "echo <n>", which sends each back with its two addresses
  *           swapped instead
  *    modem  dials with the modem in SP1 and sends back what comes, for the
  *           rounds, dialing again when told to by a "+"
@@ -47,6 +48,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <time.h>
 #endif
 
 #include <libretro.h>
@@ -58,6 +60,8 @@ typedef void (*func_t)(void);
 #define MAILBOX 0x00500000u
 #define LIST 0x100u
 #define LIST_MAX 4000u
+/* A frame that does not come back is given up after that many, of a millisecond and more */
+#define AWAIT_RUNS 10000
 #define BUFFER 0x00600000u
 #define BUFFER_SIZE 0x10000u
 
@@ -1027,10 +1031,24 @@ static int net_receive(unsigned char *frame)
    return list_run() ? (int)size - 4 : -1;
 }
 
+/* The other instance runs on a clock of its own: a moment for it */
+static void let_others_run(void)
+{
+#ifdef _WIN32
+   Sleep(1);
+#else
+   struct timespec moment;
+   moment.tv_sec  = 0;
+   moment.tv_nsec = 1000000;
+   nanosleep(&moment, NULL);
+#endif
+}
+
 static int net(void)
 {
    static char line[0x1400];
    static unsigned char frame[0x900];
+   int received = 0;
    channel     = 0;
    list_length = 0;
    bba_write(BBA_NCRB, 0x11, 1);          /* any frame */
@@ -1048,7 +1066,8 @@ static int net(void)
 
    while (fgets(line, sizeof(line), stdin))
    {
-      const int is_echo = !strncmp(line, "echo ", 5);
+      const int is_echo  = !strncmp(line, "echo ", 5);
+      const int is_await = !strncmp(line, "await ", 6);
       if (!strncmp(line, "send ", 5))
       {
          u32 size = 0;
@@ -1058,12 +1077,15 @@ static int net(void)
          if (!net_send(frame, size))
             return 1;
       }
-      else if (is_echo || !strncmp(line, "run ", 4))
+      else if (is_echo || is_await || !strncmp(line, "run ", 4))
       {
-         int runs = atoi(line + 4);
-         for (; runs > 0; runs--)
+         const int wanted = is_await ? atoi(line + 6) : 0;
+         int runs         = is_await ? AWAIT_RUNS : atoi(line + 4);
+         for (; runs > 0 && (!is_await || received < wanted); runs--)
          {
             int size;
+            if (is_await)
+               let_others_run();
             while ((size = net_receive(frame)) > 0)
             {
                int i;
@@ -1079,6 +1101,7 @@ static int net(void)
                      return 1;
                   continue;
                }
+               received++;
                printf("got ");
                for (i = 0; i < size; i++)
                   printf("%02x", frame[i]);

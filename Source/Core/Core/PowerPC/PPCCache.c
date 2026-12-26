@@ -279,7 +279,8 @@ void ppc_cache_do_state(ppc_cache_t *cache, memory_manager_t *memory, pointer_wr
 
 static void refresh_config(void *icache)
 {
-   ((ppc_icache_t*)icache)->disable_icache = config_get_bool(&MAIN_DISABLE_ICACHE);
+   retro_atomic_store_relaxed_int(&((ppc_icache_t*)icache)->disable_icache,
+         config_get_bool(&MAIN_DISABLE_ICACHE));
 }
 
 void ppc_icache_construct(ppc_icache_t *icache)
@@ -287,7 +288,7 @@ void ppc_icache_construct(ppc_icache_t *icache)
    ppc_cache_construct(&icache->cache);
    icache->config_callback_id  = COMMON_CONFIG_NO_CALLBACK;
    icache->has_config_callback = false;
-   icache->disable_icache      = false;
+   retro_atomic_int_init(&icache->disable_icache, 0);
 }
 
 void ppc_icache_destroy(ppc_icache_t *icache)
@@ -317,7 +318,7 @@ static INLINE u32 read_word(const ppc_cache_t *cache, u32 addr, u32 way)
 u32 ppc_icache_read_instruction(ppc_icache_t *icache, memory_manager_t *memory,
       const ppc_state_t *ppc_state, u32 addr)
 {
-   if (HID0(*ppc_state).ICE && !icache->disable_icache)
+   if (HID0(*ppc_state).ICE && !retro_atomic_load_relaxed_int(&icache->disable_icache))
    {
       const u32 way = use_way(&icache->cache, memory, addr, HID0(*ppc_state).ILOCK);
       if (way != NO_WAY)
@@ -329,7 +330,7 @@ u32 ppc_icache_read_instruction(ppc_icache_t *icache, memory_manager_t *memory,
 u32 ppc_icache_peek_instruction(const ppc_icache_t *icache, memory_manager_t *memory,
       const ppc_state_t *ppc_state, u32 addr)
 {
-   if (HID0(*ppc_state).ICE && !icache->disable_icache)
+   if (HID0(*ppc_state).ICE && !retro_atomic_load_relaxed_int(&icache->disable_icache))
    {
       const u32 way = *lookup_entry(&icache->cache, memory, addr);
       if (way)

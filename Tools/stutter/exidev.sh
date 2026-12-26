@@ -125,16 +125,21 @@ mkdir -p "$DIR/save" "$DIR/other"
 echo "echo 1000000" | "$OUT/exidev$EXE" "$CORE" "$DIR/exi.dol" "$DIR/system" "$DIR/other" \
    255 255 14 net > "$DIR/net-echo.txt" 2> "$DIR/net-echo.log" &
 echoes=$!
-sleep 2
+n=0
+until grep -q ready "$DIR/net-echo.txt" || [ $n -ge 30 ]; do
+   sleep 1
+   n=$((n + 1))
+done
 n=0
 while [ $n -lt $frames ]; do
    # of 60 bytes and more, over the ends of the adapter's pages
    body=$(printf "%0$((92 + n * 74))d" $n)
    echo "send 0009bf0000020009bf00000188b5$body"
-   echo "run 4"
+   # no more on the way than either adapter holds, however slow the other is
+   echo "await $((n - 1))"
    n=$((n + 1))
 done > "$DIR/net-in.txt"
-echo "run 60" >> "$DIR/net-in.txt"
+echo "await $frames" >> "$DIR/net-in.txt"
 "$OUT/exidev$EXE" "$CORE" "$DIR/exi.dol" "$DIR/system" "$DIR/save" 255 255 14 net \
    < "$DIR/net-in.txt" 2> "$DIR/net.log" | tr -d '\r' > "$DIR/net.txt" || true
 kill $echoes
