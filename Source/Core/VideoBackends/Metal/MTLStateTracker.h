@@ -1,307 +1,118 @@
-// Copyright 2022 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2022 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+/* The command buffers being recorded and their encoders, what is bound in them and what the next
+ * draw wants bound, and the buffers what the CPU writes goes through. The video thread's. */
 
-#pragma once
+#ifndef METAL_MTL_STATE_TRACKER_H
+#define METAL_MTL_STATE_TRACKER_H
 
-#include <Metal/Metal.h>
-#include <memory>
+#include <stddef.h>
+#include <stdint.h>
 
-#include <retro_atomic.h>
+#include <boolean.h>
 
-#include "Common/Assert.h"
-#include "Common/CommonTypes.h"
-
-#include "VideoBackends/Metal/MRCHelpers.h"
-#include "VideoBackends/Metal/MTLObjectCache.h"
+#include "VideoBackends/Metal/MTLContext.h"
 #include "VideoBackends/Metal/MTLProgress.h"
-#include "VideoBackends/Metal/MTLTexture.h"
-#include "VideoBackends/Metal/MTLUtil.h"
-
-#include "VideoCommon/Constants.h"
-#include "VideoCommon/FramebufferManager.h"
+#include "VideoCommon/GfxBackend.h"
 #include "VideoCommon/GfxRect.h"
-#include "VideoCommon/PerfQueryBase.h"
 
-namespace Metal
+struct mtl_compute_shader;
+struct mtl_framebuffer;
+struct mtl_pipeline;
+
+enum mtl_upload_buffer
 {
-class Pipeline;
-class ComputePipeline;
-
-class StateTracker
-{
-public:
-  enum class UploadBuffer
-  {
-    Other,
-    Uniform,
-    Vertex,
-    Index,
-    Texels,
-    Last = Texels
-  };
-
-  struct Map
-  {
-    id<MTLBuffer> gpu_buffer;
-    size_t gpu_offset;
-    void* cpu_buffer;
-  };
-
-  enum class AlignMask : size_t
-  {
-    None = 0,
-    Other = 15,
-    Uniform = 255,
-  };
-
-  StateTracker(StateTracker&&) = delete;
-  explicit StateTracker();
-  ~StateTracker();
-
-  Framebuffer* GetCurrentFramebuffer() { return m_current_framebuffer; }
-  void SetCurrentFramebuffer(Framebuffer* framebuffer);
-  void BeginClearRenderPass(MTLClearColor color, float depth);
-  void BeginRenderPass(MTLLoadAction load_action);
-  void BeginRenderPass(MTLRenderPassDescriptor* descriptor);
-  void BeginComputePass();
-  MTLRenderPassDescriptor* GetRenderPassDescriptor(Framebuffer* framebuffer,
-                                                   MTLLoadAction load_action);
-
-  void EndRenderPass();
-  void FlushEncoders();
-  void WaitForFlushedEncoders();
-  bool HasUnflushedData() { return static_cast<bool>(m_current_render_cmdbuf); }
-  bool GPUBusy() { return m_current_draw != 1 + u64(mtl_progress_last_draw(m_progress)); }
-  /// What the GPU has finished, which completion handlers report without a lock
-  mtl_progress_t* Progress() const { return m_progress; }
-  void ReloadSamplers();
-  void NotifyOfCPUGPUSync()
-  {
-    if (!g_features.manual_buffer_upload || !m_manual_buffer_upload)
-      return;
-    if (m_upload_cmdbuf || m_current_render_cmdbuf)
-      return;
-    SetManualBufferUpload(false);
-  }
-
-  void SetPipeline(const Pipeline* pipe);
-  void SetPipeline(const ComputePipeline* pipe);
-  void SetScissor(const struct gfx_rect& rect);
-  void SetViewport(float x, float y, float width, float height, float near_depth, float far_depth);
-  void SetTexture(u32 idx, id<MTLTexture> texture);
-  void SetSampler(u32 idx, const SamplerState& sampler);
-  void InvalidateUniforms(bool vertex, bool geometry, bool fragment);
-  void SetUtilityUniform(const void* buffer, size_t size);
-  void SetTexelBuffer(id<MTLBuffer> buffer, u32 offset0, u32 offset1);
-  void SetVerticesAndIndices(id<MTLBuffer> vertices, id<MTLBuffer> indices);
-  void SetBBoxBuffer(id<MTLBuffer> bbox, id<MTLFence> upload, id<MTLFence> download);
-  void SetVertexBufferNow(u32 idx, id<MTLBuffer> buffer, u32 offset);
-  void SetFragmentBufferNow(u32 idx, id<MTLBuffer> buffer, u32 offset);
-  /// Use around utility draws that are commonly used immediately before gx draws to the same buffer
-  void EnableEncoderLabel(bool enabled) { m_flags.should_apply_label = enabled; }
-  void EnablePerfQuery(PerfQueryGroup group, u32 query_id);
-  void DisablePerfQuery();
-  void UnbindTexture(id<MTLTexture> texture);
-
-  void Draw(u32 base_vertex, u32 num_vertices);
-  void DrawIndexed(u32 base_index, u32 num_indices, u32 base_vertex);
-  void DispatchComputeShader(u32 groupsize_x, u32 groupsize_y, u32 groupsize_z, u32 groups_x,
-                             u32 groups_y, u32 groups_z);
-  void ResolveTexture(id<MTLTexture> src, id<MTLTexture> dst, u32 layer, u32 level);
-
-  size_t Align(size_t amt, AlignMask align)
-  {
-    return (amt + static_cast<size_t>(align)) & ~static_cast<size_t>(align);
-  }
-  Map AllocateForTextureUpload(size_t amt);
-  Map Allocate(UploadBuffer buffer_idx, size_t amt, AlignMask align)
-  {
-    size_t pos;
-    Preallocate(buffer_idx, amt, &pos);
-    return CommitPreallocation(buffer_idx, amt, align);
-  }
-  /// The CPU pointer to the space, and in pos its offset into the buffer
-  void* Preallocate(UploadBuffer buffer_idx, size_t amt, size_t* pos);
-  /// Must follow a call to Preallocate where amt is >= to the one provided here
-  Map CommitPreallocation(UploadBuffer buffer_idx, size_t amt, AlignMask align)
-  {
-    DEBUG_ASSERT((m_upload_buffers[static_cast<int>(buffer_idx)].usage.Pos() &
-                  static_cast<size_t>(align)) == 0);
-    return CommitPreallocation(buffer_idx, Align(amt, align));
-  }
-  id<MTLBlitCommandEncoder> GetUploadEncoder();
-  id<MTLBlitCommandEncoder> GetTextureUploadEncoder();
-  id<MTLCommandBuffer> GetRenderCmdBuf();
-
-private:
-  class UsageTracker
-  {
-    struct UsageEntry
-    {
-      u64 drawno;
-      size_t pos;
-    };
-    // Oldest first, in a ring of m_usage_capacity (a power of two) grown by doubling and kept
-    UsageEntry* m_usage = nullptr;
-    size_t m_usage_head = 0;
-    size_t m_usage_count = 0;
-    size_t m_usage_capacity = 0;
-    size_t m_size = 0;
-    size_t m_pos = 0;
-
-  public:
-    UsageTracker() = default;
-    ~UsageTracker();
-    UsageTracker(const UsageTracker&) = delete;
-    UsageTracker& operator=(const UsageTracker&) = delete;
-    size_t Size() { return m_size; }
-    size_t Pos() { return m_pos; }
-    bool PrepareForAllocation(u64 last_draw, size_t amt);
-    size_t Allocate(u64 current_draw, size_t amt);
-    void Reset(size_t new_size);
-  };
-
-  struct CPUBuffer
-  {
-    UsageTracker usage;
-    MRCOwned<id<MTLBuffer>> mtlbuffer;
-    void* buffer = nullptr;
-  };
-
-  struct BufferPair
-  {
-    UsageTracker usage;
-    MRCOwned<id<MTLBuffer>> cpubuffer;
-    MRCOwned<id<MTLBuffer>> gpubuffer;
-    void* buffer = nullptr;
-    size_t last_upload = 0;
-  };
-
-  struct PerfQueryTracker;
-
-  mtl_progress_t* const m_progress;
-  // Query buffers the GPU is done with
-  mpsc_stack_node_t* m_free_perf_queries = nullptr;
-  MRCOwned<id<MTLFence>> m_fence;
-  MRCOwned<id<MTLCommandBuffer>> m_upload_cmdbuf;
-  MRCOwned<id<MTLBlitCommandEncoder>> m_upload_encoder;
-  MRCOwned<id<MTLCommandBuffer>> m_texture_upload_cmdbuf;
-  MRCOwned<id<MTLBlitCommandEncoder>> m_texture_upload_encoder;
-  MRCOwned<id<MTLCommandBuffer>> m_current_render_cmdbuf;
-  MRCOwned<id<MTLCommandBuffer>> m_last_render_cmdbuf;
-  MRCOwned<id<MTLRenderCommandEncoder>> m_current_render_encoder;
-  MRCOwned<id<MTLComputeCommandEncoder>> m_current_compute_encoder;
-  MRCOwned<MTLRenderPassDescriptor*> m_resolve_pass_desc;
-  Framebuffer* m_current_framebuffer;
-  CPUBuffer m_texture_upload_buffer;
-  BufferPair m_upload_buffers[static_cast<int>(UploadBuffer::Last) + 1];
-  u64 m_current_draw = 1;
-
-  MRCOwned<id<MTLTexture>> m_dummy_texture;
-
-  // Compute has a set of samplers and a set of writable images
-  static constexpr u32 MAX_COMPUTE_TEXTURES = VideoCommon::MAX_COMPUTE_SHADER_SAMPLERS * 2;
-  static constexpr u32 MAX_PIXEL_TEXTURES = VideoCommon::MAX_PIXEL_SHADER_SAMPLERS;
-  static constexpr u32 MAX_TEXTURES = std::max(MAX_PIXEL_TEXTURES, MAX_COMPUTE_TEXTURES);
-  static constexpr u32 MAX_SAMPLERS =
-      std::max(VideoCommon::MAX_PIXEL_SHADER_SAMPLERS, VideoCommon::MAX_COMPUTE_SHADER_SAMPLERS);
-
-  // MARK: State
-  u16 m_dirty_textures;
-  u16 m_dirty_samplers;
-  static_assert(sizeof(m_dirty_textures) * 8 >= MAX_TEXTURES, "Make this bigger");
-  static_assert(sizeof(m_dirty_samplers) * 8 >= MAX_SAMPLERS, "Make this bigger");
-  union Flags
-  {
-    struct
-    {
-      // clang-format off
-      bool has_gx_vs_uniform      : 1;
-      bool has_gx_gs_uniform      : 1;
-      bool has_gx_ps_uniform      : 1;
-      bool has_utility_vs_uniform : 1;
-      bool has_utility_ps_uniform : 1;
-      bool has_pipeline           : 1;
-      bool has_scissor            : 1;
-      bool has_viewport           : 1;
-      bool has_vertices           : 1;
-      bool has_texel_buffer       : 1;
-      bool bbox_fence             : 1;
-      bool should_apply_label     : 1;
-      // clang-format on
-    };
-    u16 bits = 0;
-    void NewEncoder()
-    {
-      Flags reset_mask;
-      // Set the flags you *don't* want to reset
-      reset_mask.should_apply_label = true;
-      bits &= reset_mask.bits;
-    }
-  } m_flags;
-
-  /// Things that represent the state of the encoder
-  struct Current
-  {
-    NSString* label;
-    id<MTLRenderPipelineState> pipeline;
-    id<MTLBuffer> vertex_buffers[2];
-    id<MTLBuffer> fragment_buffers[3];
-    u32 width;
-    u32 height;
-    struct gfx_rect scissor_rect = {0, 0, 0, 0};
-    Util::Viewport viewport;
-    MTLDepthClipMode depth_clip_mode;
-    MTLCullMode cull_mode;
-    DepthStencilSelector depth_stencil;
-    PerfQueryGroup perf_query_group;
-  } m_current;
-  PerfQueryTracker* m_current_perf_query = nullptr;
-
-  /// Things that represent what we'd *like* to have on the encoder for the next draw
-  struct State
-  {
-    struct gfx_rect scissor_rect = {0, 0, 0, 0};
-    Util::Viewport viewport;
-    const Pipeline* render_pipeline = nullptr;
-    const ComputePipeline* compute_pipeline = nullptr;
-    id<MTLTexture> textures[MAX_TEXTURES] = {};
-    id<MTLSamplerState> samplers[MAX_SAMPLERS] = {};
-    float sampler_min_lod[MAX_SAMPLERS];
-    float sampler_max_lod[MAX_SAMPLERS];
-    SamplerState sampler_states[MAX_SAMPLERS];
-    const Texture* compute_texture = nullptr;
-    std::unique_ptr<u8[]> utility_uniform;
-    u32 utility_uniform_size = 0;
-    u32 utility_uniform_capacity = 0;
-    id<MTLBuffer> bbox = nullptr;
-    id<MTLFence> bbox_upload_fence = nullptr;
-    id<MTLFence> bbox_download_fence = nullptr;
-    id<MTLBuffer> vertices = nullptr;
-    id<MTLBuffer> indices = nullptr;
-    id<MTLBuffer> texels = nullptr;
-    u32 texel_buffer_offset0;
-    u32 texel_buffer_offset1;
-    PerfQueryGroup perf_query_group = static_cast<PerfQueryGroup>(-1);
-    u32 perf_query_id;
-  } m_state;
-
-  u32 m_perf_query_tracker_counter = 0;
-  bool m_manual_buffer_upload = false;
-
-  void SetManualBufferUpload(bool enable);
-  PerfQueryTracker* NewPerfQueryTracker();
-  static void FreePerfQueryTracker(mpsc_stack_node_t* tracker);
-  static void ReturnPerfQuery(mtl_progress_t* progress, PerfQueryTracker* query);
-  void SubmitPerfQuery();
-  void SetSamplerForce(u32 idx, const SamplerState& sampler);
-  void Sync(BufferPair& buffer);
-  Map CommitPreallocation(UploadBuffer buffer_idx, size_t actual_amt);
-  void CheckViewport();
-  void CheckScissor();
-  void PrepareRender();
-  void PrepareCompute();
+   MTL_UPLOAD_UNIFORM = 0,
+   MTL_UPLOAD_VERTEX,
+   MTL_UPLOAD_INDEX,
+   MTL_UPLOAD_TEXELS,
+   MTL_UPLOAD_BUFFERS
 };
 
-extern std::unique_ptr<StateTracker> g_state_tracker;
-}  // namespace Metal
+/* What an offset into a buffer is a multiple of; the least is what a copy to the GPU takes */
+#define MTL_ALIGN_COPY    4u
+#define MTL_ALIGN_OTHER   16u
+#define MTL_ALIGN_UNIFORM 256u
+
+/* Memory the CPU writes at cpu and the GPU reads in buffer at offset; cpu is NULL when out of
+ * memory */
+struct mtl_map
+{
+   id<MTLBuffer> buffer;
+   size_t        offset;
+   void         *cpu;
+};
+
+/* links, which are to stay, are where the constants are; false when out of memory */
+bool mtl_state_create(const struct gfx_links *links);
+/* Ends what is recorded. Nothing below does anything after. */
+void mtl_state_destroy(void);
+
+/* The framebuffer drawn to, whose render pass starts with the next draw, or with these */
+void mtl_state_set_framebuffer(struct mtl_framebuffer *framebuffer);
+void mtl_state_begin_clear_pass(MTLClearColor color, float depth);
+void mtl_state_begin_discard_pass(void);
+/* Before anything that is not a draw or a dispatch is recorded in the command buffer */
+void mtl_state_end_pass(void);
+
+/* The one draws are recorded in, for blits after them; and one ahead of all of it, for textures
+ * that are filled before they are drawn with */
+id<MTLCommandBuffer> mtl_state_command_buffer(void);
+id<MTLBlitCommandEncoder> mtl_state_texture_upload_encoder(void);
+
+/* Sends what is recorded to the GPU, and waits until the last of it is done */
+void mtl_state_flush(void);
+void mtl_state_wait(void);
+/* Nothing is recorded, and the GPU is done with all there was */
+bool mtl_state_is_idle(void);
+/* The CPU is about to wait for the GPU, so no copy of the next buffers would run beside a render:
+ * they are read from the CPU's memory */
+void mtl_state_cpu_waits(void);
+/* What the GPU has finished, which completion handlers report without a lock */
+mtl_progress_t *mtl_state_progress(void);
+
+/* size bytes to upload a texture or the like from */
+struct mtl_map mtl_state_allocate_for_texture(size_t size);
+struct mtl_map mtl_state_allocate(enum mtl_upload_buffer which, size_t size, size_t align);
+/* The same in two steps: room for size bytes, at *pos in the buffer, and then as many of them as
+ * are used */
+void *mtl_state_reserve(enum mtl_upload_buffer which, size_t size, size_t *pos);
+struct mtl_map mtl_state_commit(enum mtl_upload_buffer which, size_t size, size_t align);
+
+/* What the next draw or dispatch has */
+void mtl_state_set_pipeline(const struct mtl_pipeline *pipeline);
+void mtl_state_set_compute_shader(const struct mtl_compute_shader *shader);
+void mtl_state_set_scissor(const struct gfx_rect *rect);
+void mtl_state_set_viewport(const MTLViewport *viewport);
+void mtl_state_set_texture(uint32_t index, id<MTLTexture> texture);
+/* A compute shader's writable image */
+void mtl_state_set_image(uint32_t index, id<MTLTexture> texture);
+void mtl_state_unbind_texture(id<MTLTexture> texture);
+void mtl_state_set_sampler(uint32_t index, const struct gfx_sampler_state *state);
+/* They were all made again */
+void mtl_state_reload_samplers(void);
+/* VideoCommon's constants that changed go up with the next draw of the game's */
+void mtl_state_update_constants(void);
+void mtl_state_set_utility_uniforms(const void *data, size_t size);
+void mtl_state_set_texel_buffer(const struct mtl_map *map, size_t palette_offset);
+void mtl_state_set_vertices(id<MTLBuffer> vertices, id<MTLBuffer> indices);
+void mtl_state_set_bounding_box(id<MTLBuffer> buffer, id<MTLFence> upload, id<MTLFence> download);
+/* Draws that are often just before the game's in the same pass leave the pass its label */
+void mtl_state_enable_labels(bool enable);
+
+/* The samples that pass are counted for group (enum gfx_query_group) of query_id, or not */
+void mtl_state_enable_query(uint32_t group, uint32_t query_id);
+void mtl_state_disable_query(void);
+
+void mtl_state_draw(uint32_t base_vertex, uint32_t num_vertices);
+void mtl_state_draw_indexed(uint32_t base_index, uint32_t num_indices, uint32_t base_vertex);
+void mtl_state_dispatch(MTLSize group_size, MTLSize groups);
+/* Averages all of a multisampled texture into one's layer and level */
+void mtl_state_resolve(id<MTLTexture> src, id<MTLTexture> dst, uint32_t layer, uint32_t level);
+
+/* These go, and are not what is bound */
+void mtl_state_forget_pipeline(const struct mtl_pipeline *pipeline);
+void mtl_state_forget_compute_shader(const struct mtl_compute_shader *shader);
+void mtl_state_forget_framebuffer(const struct mtl_framebuffer *framebuffer);
+
+#endif

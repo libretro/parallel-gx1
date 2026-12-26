@@ -6,7 +6,7 @@
 #   OS_WIN / OS_ANDROID / OS_UNIX / OS_SWITCH  OS family (OS_UNIX: Linux, webOS)
 #   OS_APPLE, with OS_MACOS or OS_IOS        Apple (OS_IOS covers iOS and tvOS)
 #   HAVE_LIBUSB HAVE_HIDAPI                  optional components
-#   HAVE_VULKAN HAVE_D3D HAVE_DEKO3D
+#   HAVE_VULKAN HAVE_D3D HAVE_DEKO3D HAVE_METAL
 #
 # Units only the standalone frontends use are left out.
 
@@ -864,6 +864,15 @@ ifeq ($(HAVE_VULKAN),1)
 	$(CORE_DIR)/Source/Core/VideoBackends/Vulkan/VulkanLoader.c \
 	$(CORE_DIR)/Source/Core/DolphinLibretro/OutputVulkan.c \
 	$(CORE_DIR)/Source/Core/DolphinLibretro/Vulkan.c
+endif
+ifeq ($(HAVE_METAL),1)
+   DOLPHIN_SOURCES_OBJC += \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLContext.m \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLGfx.m \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLMain.m \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLObjects.m \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLStateTracker.m \
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLTexture.m
 endif
 ifeq ($(HAVE_DEKO3D),1)
    DOLPHIN_SOURCES_C += \

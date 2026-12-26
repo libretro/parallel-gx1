@@ -78,6 +78,7 @@ HAVE_LIBUSB        := 0
 HAVE_HIDAPI        := 0
 HAVE_D3D           := 0
 HAVE_DEKO3D        ?= 0
+HAVE_METAL         ?= 0
 
 FLAGS    :=
 CFLAGS   :=
@@ -277,6 +278,11 @@ endif
 ifeq ($(HAVE_LIBUSB),1)
    FLAGS += -D__LIBUSB__
 endif
+# Apple's: a renderer of its own device, that presents nothing yet
+ifeq ($(HAVE_METAL),1)
+   FLAGS += -DHAVE_METAL
+   LIBS  += -framework Metal
+endif
 ifeq ($(HAVE_DEKO3D),1)
    FLAGS += -DHAVE_DEKO3D
    # where another machine than the console has deko3d.h and a library
@@ -339,7 +345,7 @@ DEPS := $(OBJECTS:.o=.d)
 
 # The toolchain and configuration a tree was built with; a change wipes it,
 # since nothing in an object's name says which compiler produced it.
-BUILD_TAG := $(CC)|$(platform)|$(arch)|$(DEBUG)|$(LTO)|$(SANITIZER)|$(HAVE_VULKAN)$(HAVE_DEKO3D:0=)
+BUILD_TAG := $(CC)|$(platform)|$(arch)|$(DEBUG)|$(LTO)|$(SANITIZER)|$(HAVE_VULKAN)$(HAVE_DEKO3D:0=)$(HAVE_METAL:0=)
 BUILD_TAG_STATUS := $(shell \
 	if [ "`cat $(OBJ_DIR)/.build-tag 2>/dev/null`" != "$(BUILD_TAG)" ]; then \
 		rm -rf $(OBJ_DIR); mkdir -p $(OBJ_DIR); \

@@ -72,6 +72,9 @@ static const struct video_backend *const s_backends[] = {
 #ifdef HAVE_DEKO3D
       &g_deko3d_backend,
 #endif
+#ifdef HAVE_METAL
+      &g_metal_backend,
+#endif
 #ifdef HAS_OPENGL
       &g_software_backend,
 #endif

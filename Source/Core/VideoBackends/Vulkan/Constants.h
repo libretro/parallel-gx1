@@ -82,8 +82,7 @@ enum vulkan_uniform_buffer_binding
 /* Number of texel buffer binding points. */
 #define NUM_COMPUTE_TEXEL_BUFFERS 2
 
-/* Texture slots of the pixel shaders and of the compute ones, which have as many images
- * (VideoCommon/Constants.h) */
+/* Texture slots of the pixel shaders and of the compute ones, which have as many images */
 #define NUM_PIXEL_SAMPLERS 16
 #define NUM_COMPUTE_SAMPLERS 8
 

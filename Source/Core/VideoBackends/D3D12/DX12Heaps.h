@@ -22,7 +22,7 @@
 #define D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE 2048
 #endif
 
-/* The pixel stage's samplers (VideoCommon::MAX_PIXEL_SHADER_SAMPLERS) */
+/* The pixel stage's samplers */
 #define DX12_SAMPLERS 16
 /* The sampler groups a shader-visible sampler heap holds */
 #define DX12_SAMPLER_GROUPS (D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE / DX12_SAMPLERS)

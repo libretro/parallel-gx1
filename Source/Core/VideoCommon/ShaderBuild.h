@@ -18,7 +18,8 @@ enum shader_build_api
 {
    SHADER_BUILD_VULKAN = 0,
    SHADER_BUILD_D3D,
-   SHADER_BUILD_OPENGL
+   SHADER_BUILD_OPENGL,
+   SHADER_BUILD_METAL
 };
 
 /* What the backend's shaders can do: the OpenGL context's GLSL in layouts,
@@ -42,6 +43,7 @@ struct shader_build
    unsigned                api;     /* enum shader_build_api */
    unsigned                flags;   /* SHADER_BUILD_* */
    bool                    compute;
+   bool                    vertex;
 };
 
 /* Builds one stage into sb; false where something could not be built
@@ -50,7 +52,7 @@ struct shader_build
 typedef bool (*shader_build_fn)(struct shader_build *sb, const void *arg);
 
 void shader_build_init(struct shader_build *sb, struct rslc_builder *b, unsigned api,
-      unsigned flags, bool compute);
+      unsigned flags, enum rslc_stage stage);
 
 /* fn's stage compiled for opts (dst, version, err) in this thread's
  * shader arena: built again from the start where the arena had to grow.

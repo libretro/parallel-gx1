@@ -33,6 +33,7 @@ struct video_backend
 extern const struct video_backend g_d3d11_backend;
 extern const struct video_backend g_d3d12_backend;
 extern const struct video_backend g_deko3d_backend;
+extern const struct video_backend g_metal_backend;
 extern const struct video_backend g_null_backend;
 extern const struct video_backend g_ogl_backend;
 extern const struct video_backend g_software_backend;

@@ -23,7 +23,7 @@
 #include "VideoCommon/VideoBackendKind.h"
 #include "VideoCommon/VideoConfigC.h"
 
-/* MAX_PIXEL_SHADER_SAMPLERS and MAX_COMPUTE_SHADER_SAMPLERS (VideoCommon/Constants.h) */
+/* Texture slots of the pixel shaders and of the compute ones */
 #define NUM_PIXEL_SAMPLERS 8
 #define NUM_COMPUTE_SAMPLERS 2
 

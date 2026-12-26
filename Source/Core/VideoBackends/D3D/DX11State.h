@@ -12,7 +12,7 @@
 
 RETRO_BEGIN_DECLS
 
-/* VideoCommon::MAX_PIXEL_SHADER_SAMPLERS, MAX_COMPUTE_SHADER_SAMPLERS */
+/* The pixel stage's samplers and the compute one's */
 #define DX11_PIXEL_SAMPLERS   16
 #define DX11_COMPUTE_SAMPLERS 8
 

@@ -31,7 +31,7 @@
 #define DX12_MAX_RTVS     8192
 #define DX12_MAX_DSVS     128
 #define DX12_MAX_SAMPLERS 16384
-/* VideoCommon::MAX_PIXEL_SHADER_SAMPLERS */
+/* the pixel stage's samplers */
 #define DX12_PIXEL_SAMPLERS 16
 /* the per-list descriptors: 8 for each of as many draws as a frame has */
 #define DX12_TEMPORARY_SLOTS (8192 * 8)

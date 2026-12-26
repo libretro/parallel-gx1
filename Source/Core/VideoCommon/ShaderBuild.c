@@ -10,14 +10,15 @@
 #define SB_MAX_ARGS 8
 
 void shader_build_init(struct shader_build *sb, struct rslc_builder *b, unsigned api,
-      unsigned flags, bool compute)
+      unsigned flags, enum rslc_stage stage)
 {
    unsigned k;
    memset(sb, 0, sizeof(*sb));
    sb->b       = b;
    sb->api     = api;
    sb->flags   = flags;
-   sb->compute = compute;
+   sb->compute = stage == RSLC_STAGE_COMPUTE;
+   sb->vertex  = stage == RSLC_STAGE_VERTEX;
    for (k = 1; k <= 4; k++)
    {
       sb->f[k] = rslc_b_vec(b, RSLC_BASE_FLOAT, k);
@@ -41,7 +42,7 @@ bool shader_build_compile(shader_build_fn fn, const void *arg, enum rslc_stage s
       b = rslc_b_begin(opts, stage);
       if (!b)
          return false;
-      shader_build_init(&sb, b, api, flags, stage == RSLC_STAGE_COMPUTE);
+      shader_build_init(&sb, b, api, flags, stage);
       built = fn(&sb, arg);
       if (rslc_b_end(b, result))
       {
@@ -76,14 +77,21 @@ uint32_t sb_varying_location(const struct shader_build *sb, unsigned x)
 /* Vulkan: uniform blocks in set 0, from binding 0; graphics samplers in
  * set 1, texel buffers after the eight samplers, storage blocks in set 2;
  * compute packs everything into set 0. Direct3D: registers by kind, the
- * uniform blocks from 0. OpenGL: bindings by kind as given. */
+ * uniform blocks from 0. OpenGL: bindings by kind as given. Metal: the
+ * index a stage's argument is at, by kind, blocks and buffers sharing
+ * theirs: the vertex stage has the vertices it loads itself at 0, its
+ * constants at 1 and those of expanded lines and points at 2; the others
+ * have the uniform blocks from 0 and storage from 2. */
 void sb_ubo(const struct shader_build *sb, struct rslc_b_quals *q, unsigned x)
 {
    q->storage = RSLC_B_ST_UNIFORM;
    q->std140  = true;
    if (SB_GL_NO(sb, SHADER_BUILD_GL_BINDINGS))
       return;
-   q->binding = sb->api == SHADER_BUILD_OPENGL ? x : x - 1;
+   if (sb->api == SHADER_BUILD_METAL && sb->vertex)
+      q->binding = 1 + x / 4;
+   else
+      q->binding = sb->api == SHADER_BUILD_OPENGL ? x : x - 1;
    if (sb->api == SHADER_BUILD_VULKAN)
       q->set = 0;
 }
@@ -112,6 +120,8 @@ void sb_ssbo(const struct shader_build *sb, struct rslc_b_quals *q, unsigned x)
       q->set     = 2;
       q->binding = x;
    }
+   else if (sb->api == SHADER_BUILD_METAL)
+      q->binding = sb->vertex ? x - 1 : x + 2;
    else
       q->binding = sb->api == SHADER_BUILD_D3D ? x + 2 : x;
 }

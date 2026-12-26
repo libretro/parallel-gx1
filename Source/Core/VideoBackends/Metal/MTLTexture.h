@@ -1,83 +1,44 @@
-// Copyright 2022 Dolphin Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+/* Copyright 2022 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 
-#pragma once
+#ifndef METAL_MTL_TEXTURE_H
+#define METAL_MTL_TEXTURE_H
 
-#include <Metal/Metal.h>
+#include <boolean.h>
+#include <retro_inline.h>
 
-#include "VideoCommon/AbstractFramebuffer.h"
-#include "VideoCommon/AbstractStagingTexture.h"
-#include "VideoCommon/AbstractTexture.h"
-#include "VideoCommon/GfxRect.h"
+#include "VideoBackends/Metal/MTLContext.h"
+#include "VideoCommon/GfxBackend.h"
 
-#include "VideoBackends/Metal/MRCHelpers.h"
-
-namespace Metal
+struct mtl_texture
 {
-class Texture final : public AbstractTexture
-{
-public:
-  explicit Texture(MRCOwned<id<MTLTexture>> tex, const TextureConfig& config);
-  ~Texture();
-
-  void CopyRectangleFromTexture(const AbstractTexture* src, const struct gfx_rect& src_rect,
-                                u32 src_layer, u32 src_level, const struct gfx_rect& dst_rect,
-                                u32 dst_layer, u32 dst_level) override;
-  void ResolveFromTexture(const AbstractTexture* src, const struct gfx_rect& rect, u32 layer,
-                          u32 level) override;
-  void Load(u32 level, u32 width, u32 height, u32 row_length, const u8* buffer, size_t buffer_size,
-            u32 layer) override;
-
-  id<MTLTexture> GetMTLTexture() const { return m_tex; }
-
-private:
-  MRCOwned<id<MTLTexture>> m_tex;
+   struct gfx_texture base;
+   id<MTLTexture>     texture;
 };
 
-class StagingTexture final : public AbstractStagingTexture
+struct mtl_framebuffer
 {
-public:
-  StagingTexture(MRCOwned<id<MTLBuffer>> buffer, StagingTextureType type,
-                 const TextureConfig& config);
-  ~StagingTexture();
-
-  void CopyFromTexture(const AbstractTexture* src, const struct gfx_rect& src_rect, u32 src_layer,
-                       u32 src_level, const struct gfx_rect& dst_rect) override;
-  void CopyToTexture(const struct gfx_rect& src_rect, AbstractTexture* dst,
-                     const struct gfx_rect& dst_rect, u32 dst_layer, u32 dst_level) override;
-
-  bool Map() override;
-  void Unmap() override;
-  void Flush() override;
-
-private:
-  MRCOwned<id<MTLBuffer>> m_buffer;
-  MRCOwned<id<MTLCommandBuffer>> m_wait_buffer;
+   struct gfx_framebuffer   base;
+   /* a pass that draws to it, reused by each */
+   MTLRenderPassDescriptor *pass;
+   MTLLoadAction            load_action;
+   bool                     has_stencil;
 };
 
-class Framebuffer final : public AbstractFramebuffer
+/* The one there is, nil for NULL */
+static INLINE id<MTLTexture> mtl_texture_of(const struct gfx_texture *texture)
 {
-public:
-  Framebuffer(AbstractTexture* color, AbstractTexture* depth, u32 width, u32 height, u32 layers,
-              u32 samples);
-  ~Framebuffer();
+   return texture ? ((const struct mtl_texture*)texture)->texture : nil;
+}
 
-  MTLRenderPassDescriptor* PassDesc() const { return m_pass_descriptor; }
+/* What the next pass begins with */
+void mtl_framebuffer_set_load_action(struct mtl_framebuffer *framebuffer, MTLLoadAction action);
 
-  void SetLoadAction(MTLLoadAction action)
-  {
-    if (m_current_load_action != action)
-      ActualSetLoadAction(action);
-  }
+/* Names those that have none from 0 again */
+void mtl_texture_reset_names(void);
 
-  void UpdateBackbufferTexture(id<MTLTexture> tex)
-  {
-    [m_pass_descriptor colorAttachments][0].texture = tex;
-  }
+/* create_texture, create_staging_texture, create_framebuffer, texture_*, staging_* and
+ * framebuffer_delete */
+void mtl_texture_fill_ops(struct gfx_backend_ops *ops);
 
-private:
-  MRCOwned<MTLRenderPassDescriptor*> m_pass_descriptor;
-  MTLLoadAction m_current_load_action = MTLLoadActionLoad;
-  void ActualSetLoadAction(MTLLoadAction action);
-};
-}  // namespace Metal
+#endif
