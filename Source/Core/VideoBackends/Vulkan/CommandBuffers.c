@@ -201,7 +201,7 @@ void vulkan_defer_framebuffer(VkFramebuffer framebuffer)
 
 static VkDescriptorPool create_descriptor_pool(uint32_t num_sets)
 {
-   /* Each type for the most of it one set of any layout holds (ObjectCache.cpp), so the pool runs
+   /* Each type for the most of it one set of any layout holds (ObjectCache.c), so the pool runs
     * out of sets before it runs out of any type: sets of the layouts that hold more of a type than
     * a fixed share (the compute set's eight storage images, the standard set's four uniform
     * buffers) would otherwise empty the pool of that type early, and a driver that doesn't check

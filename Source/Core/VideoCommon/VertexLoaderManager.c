@@ -22,7 +22,11 @@
 #include "VideoCommon/VideoConfigC.h"
 #include "VideoCommon/XFMemory.h"
 
+#ifdef _MSC_VER
+#define CACHE_ALIGNED __declspec(align(16))
+#else
 #define CACHE_ALIGNED __attribute__((aligned(16)))
+#endif
 
 u32 vlm_position_matrix_index_cache[3];
 CACHE_ALIGNED float vlm_position_cache[3][4];

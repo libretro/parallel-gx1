@@ -475,8 +475,8 @@ static void cp_read_pointer_hi_write(core_system_t *system, uintptr_t ctx, u32 a
 /* A register that is only memory, over its two halves' addresses */
 static void cp_register_direct(mmio_mapping_t *mmio, u32 addr, retro_atomic_int_t *reg)
 {
-   u16 *const low  = mmio_low_part(reg);
-   u16 *const high = mmio_high_part(reg);
+   u16 *const low  = mmio_low_part((void*)reg);
+   u16 *const high = mmio_high_part((void*)reg);
    mmio_register16(mmio, addr, mmio_direct_read16(low, 0xFFFFFFFF),
          mmio_direct_write16(low, WMASK_LO_ALIGN_32BIT));
    mmio_register16(mmio, addr + 2, mmio_direct_read16(high, 0xFFFFFFFF),
@@ -487,8 +487,8 @@ void cp_register_mmio(command_processor_t *cp, mmio_mapping_t *mmio, u32 base)
 {
    cp_fifo_t *const fifo   = &cp->fifo;
    const uintptr_t ctx     = (uintptr_t)cp;
-   u16 *const distance     = mmio_low_part(&fifo->CPReadWriteDistance);
-   u16 *const read_pointer = mmio_low_part(&fifo->CPReadPointer);
+   u16 *const distance     = mmio_low_part((void*)&fifo->CPReadWriteDistance);
+   u16 *const read_pointer = mmio_low_part((void*)&fifo->CPReadPointer);
    /* some read differently on one core and on two */
    const bool is_on_thread = cp->gpu->is_dual_core;
    u32 i;

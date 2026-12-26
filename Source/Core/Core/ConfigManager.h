@@ -30,7 +30,7 @@ typedef struct core_config
    bool boot_to_pause;
    bool jit_no_block_cache;
    bool jit_no_block_linking;
-   /* For the hack in IOS/ES/Views.cpp */
+   /* For the hack in IOS/ES */
    bool disc_booted_from_game_list;
    disc_region_t region;
    char *boot_rom_path; /* owned; NULL before the first boot */

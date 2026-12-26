@@ -91,9 +91,8 @@ ifneq (,$(filter unix webos,$(platform)))
    fpic    := -fPIC
    SHARED  := -shared -Wl,--no-undefined -Wl,--version-script=link.T
    ifeq ($(platform), webos)
-      FLAGS += -D__WEBOS__ -DSKIP_WIMOTESCANNER_THREAD -DSKIP_GCMEMCARD_THREAD \
-	-DSKIP_SAVESTATE_THREAD -DSKIP_NETWORK_WORKER_THREAD -DSKIP_ASSETLOADER_THREAD \
-	-DSKIP_WICONNECT24_WORKER_THREAD -DSKIP_RESOURCE_WORKER_THREAD
+      FLAGS += -D__WEBOS__ -DSKIP_WIMOTESCANNER_THREAD -DSKIP_NETWORK_WORKER_THREAD \
+	-DSKIP_ASSETLOADER_THREAD -DSKIP_WICONNECT24_WORKER_THREAD -DSKIP_RESOURCE_WORKER_THREAD
       HAVE_VULKAN := 0
    else
       HAVE_LIBUSB := 1
@@ -217,8 +216,7 @@ else
    OS_WIN := 1
    TARGET := $(TARGET_NAME)_libretro.dll
    SHARED := -shared -Wl,--no-undefined -Wl,--version-script=link.T
-   FLAGS  += -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 \
-	-DWINDOWS_FOUNDATION_UNIVERSALAPICONTRACT_VERSION=0x50000
+   FLAGS  += -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00
    HAVE_LIBUSB      := 1
    HAVE_HIDAPI      := 1
    HAVE_D3D         := 1
@@ -256,7 +254,7 @@ include Makefile.common
 # Compiler flags
 # ----------------------------------------------------------------------------
 FLAGS += -D__LIBRETRO__ -D_ARCH_64=1 -D_DEFAULT_SOURCE -DHAS_OPENGL \
-	-DDATA_DIR=\"/usr/local/share/dolphin-emu/\" -I$(SRC_DIR)
+	-I$(SRC_DIR)
 ifeq ($(ARCH_X86_64),1)
    FLAGS += -D_M_X86_64=1 -msse2
    ifeq ($(OS_MACOS),1)

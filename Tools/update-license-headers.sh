@@ -1,15 +1,18 @@
-#!/bin/bash
-# Updates a file's license header to the first year a commit touched it.
-# Example: find -name \*.cpp -o -name \*.h|xargs -n1 -P8 /path/to/Tools/update-license-headers.sh
+#!/bin/sh
+# Sets the year in a file's license header to that of the first commit that
+# touched it, and adds the header where there is none. For the whole core:
+#   git ls-files 'Source/*.[ch]' | xargs -n1 Tools/update-license-headers.sh
 
-filename=$1
-echo "Updating $filename..."
-year=$(git log --diff-filter=A --follow --format=%ad --date=short "$1"|tail -n1|cut -d- -f1)
-if [[ "$(head -n1 "$filename" | grep Copyright)" == "" ]]
-then
-    tmp="$(mktemp)"
-    echo -e "// Copyright $year Dolphin Emulator Project\n// Licensed under GPLv2+\n// Refer to the license.txt file included.\n"|cat - "$filename" >"$tmp"
-    mv "$tmp" "$filename"
+file=$1
+year=$(git log --diff-filter=A --follow --format=%ad --date=short "$file" | tail -n1 | cut -d- -f1)
+[ -n "$year" ] || exit 1
+tmp=$(mktemp) || exit 1
+if head -n1 "$file" | grep -q Copyright; then
+   sed "1s/Copyright [0-9-]* Dolphin/Copyright $year Dolphin/" "$file" > "$tmp"
 else
-    sed -ri "1 s|// Copyright ([0-9-]+) Dolphin Emulator Project|// Copyright $year Dolphin Emulator Project|" "$filename"
+   printf '/* Copyright %s Dolphin Emulator Project\n * SPDX-License-Identifier: GPL-2.0-or-later */\n\n' \
+      "$year" > "$tmp"
+   cat "$file" >> "$tmp"
 fi
+cat "$tmp" > "$file"
+rm -f "$tmp"

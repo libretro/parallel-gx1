@@ -355,7 +355,7 @@ CULL_INLINE void CULL_NAME(transform_all)(cull_vector *output, const u8 *vertice
 }
 
 #ifndef CULL_FMA
-/* As the software renderer's Clipper.cpp has it: whether nothing is seen of a triangle */
+/* As the software renderer's Clipper.c has it: whether nothing is seen of a triangle */
 CULL_INLINE bool CULL_NAME(cull_triangle)(
       const cull_vector *pa, const cull_vector *pb, const cull_vector *pc, CullMode mode)
 {

@@ -214,7 +214,7 @@ void cp_update_interrupts(command_processor_t* cp, bool set);
 
 static INLINE bool cp_is_interrupt_waiting(const command_processor_t* cp)
 {
-  return retro_atomic_load_seq_cst_int(&cp->interrupt_waiting) != 0;
+  return retro_atomic_load_seq_cst_int((retro_atomic_int_t*)&cp->interrupt_waiting) != 0;
 }
 
 void cp_set_control_register(command_processor_t* cp);

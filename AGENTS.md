@@ -6,9 +6,8 @@ section that covers the code you touch before touching it.
 ## MSVC C89
 
 The core is C89 that MSVC compiles, and builds without a C++ compiler. No
-C++ comes back, in new files or in a change to an old one. The Metal
-backend's files (`VideoBackends/Metal`) are C++ still; no makefile builds
-them.
+C++ comes back, in new files or in a change to an old one, and no
+Objective-C: Metal is called through the runtime (`VideoBackends/Metal`).
 
 - **C89 it is.** The core, test harnesses and tools: declarations at the
   top of a block, `/* */` comments, no designated initializers, compound
@@ -29,6 +28,9 @@ them.
   `-Wl,--gc-sections,--print-gc-sections` names it; what only another
   platform calls stays, and so does a feature the frontend cannot reach
   yet.
+- **MSVC's side is compiled.** `Tools/msvc89.sh` has clang read the
+  Windows build's sources as MSVC does, in C89 and without GNU C. It must
+  print PASS for any change to a file that Windows builds.
 - **Warnings are read, not only errors.** After a build, the logs of all
   three platforms are searched for warnings in the files the change
   touched; `-Waddress`, `-Wstring-compare` and `-Wformat-truncation`

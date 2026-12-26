@@ -9,7 +9,7 @@
 #include <boolean.h>
 #include <retro_inline.h>
 
-#if defined(_MSC_VER) && !defined(__clang__)
+#ifdef _MSC_VER
 #include <intrin.h>
 #endif
 

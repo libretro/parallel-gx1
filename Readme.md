@@ -38,18 +38,18 @@ Dolphin can only be installed on devices that satisfy the above requirements. At
 
 ## Building
 
-This tree builds the parallel_gamecubewii libretro core with the static Makefile.
+This tree builds the parallel_gx1 libretro core with the static Makefile.
 Every dependency is in the tree. Run `make` from the top of the tree. Linux, macOS and Windows (MSYS2, any
 environment) are detected; other targets take `platform=`:
 
 | Target | Command | Output |
 |---|---|---|
-| Linux, webOS | `make` | `parallel_gamecubewii_libretro.so` |
-| Windows (MinGW-w64) | `make` | `parallel_gamecubewii_libretro.dll` |
-| macOS | `make` | `parallel_gamecubewii_libretro.dylib` |
-| iOS | `make platform=ios-arm64` | `parallel_gamecubewii_libretro_ios.dylib` |
-| tvOS | `make platform=tvos-arm64` | `parallel_gamecubewii_libretro_tvos.dylib` |
-| Android | `make platform=android-arm64` (or `android-x86_64`), NDK from `ANDROID_NDK_ROOT` | `parallel_gamecubewii_libretro_android.so` |
+| Linux, webOS | `make` | `parallel_gx1_libretro.so` |
+| Windows (MinGW-w64) | `make` | `parallel_gx1_libretro.dll` |
+| macOS | `make` | `parallel_gx1_libretro.dylib` |
+| iOS | `make platform=ios-arm64` | `parallel_gx1_libretro_ios.dylib` |
+| tvOS | `make platform=tvos-arm64` | `parallel_gx1_libretro_tvos.dylib` |
+| Android | `make platform=android-arm64` (or `android-x86_64`), NDK from `ANDROID_NDK_ROOT` | `parallel_gx1_libretro_android.so` |
 
 Cross builds pass the compiler, e.g. `make CC=aarch64-linux-gnu-gcc`.
 `DEBUG=1`, `LTO=-flto` and `SANITIZER=address,undefined` are available everywhere.

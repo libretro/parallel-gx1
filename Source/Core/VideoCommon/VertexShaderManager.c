@@ -276,7 +276,7 @@ static void vsm_set_viewport(vertex_shader_manager_t *vsm)
    VertexShaderConstants *const constants = &vsm->constants;
    /* The console GPU places the pixel center at 7/12 unless antialiasing
     * is enabled, while D3D and OpenGL place it at 0.5. See the comment
-    * in VertexShaderGen.cpp for details.
+    * in VertexShaderGen.c for details.
     * NOTE: If we ever emulate antialiasing, the sample locations set by
     * BP registers 0x01-0x04 need to be considered here. */
    const float pixel_center_correction = 7.0f / 12.0f - 0.5f;

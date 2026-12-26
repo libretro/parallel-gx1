@@ -21,7 +21,11 @@
 /* vertex_loader_code_base, which all that is addressed is near */
 #define BASE_REG RBX
 
+#ifdef _MSC_VER
+#define LOADER_ALIGNED __declspec(align(16))
+#else
 #define LOADER_ALIGNED __attribute__((aligned(16)))
+#endif
 
 /* The loaders' code, one behind another in blocks made as the last fills up. Few games need a
  * second. */

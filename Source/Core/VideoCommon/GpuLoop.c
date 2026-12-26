@@ -132,8 +132,8 @@ int gpu_loop_caught_up(const gpu_loop_t *loop)
    if (!retro_atomic_load_acquire_int(&loop->armed))
       return 1;
    /* the signal first: a step that takes it has put dry down before */
-   return !retro_atomic_load_seq_cst_int(&loop->signal) &&
-          retro_atomic_load_seq_cst_int(&loop->dry);
+   return !retro_atomic_load_seq_cst_int((retro_atomic_int_t*)&loop->signal)
+         && retro_atomic_load_seq_cst_int((retro_atomic_int_t*)&loop->dry);
 }
 
 void gpu_loop_wait(gpu_loop_t *loop)

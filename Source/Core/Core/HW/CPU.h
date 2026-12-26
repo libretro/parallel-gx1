@@ -96,7 +96,7 @@ void cpu_break(cpu_manager_t* cpu);
 
 static INLINE cpu_state_t cpu_state(const cpu_manager_t* cpu)
 {
-  return (cpu_state_t)retro_atomic_load_seq_cst_int(&cpu->state);
+  return (cpu_state_t)retro_atomic_load_seq_cst_int((retro_atomic_int_t*)&cpu->state);
 }
 
 /* CPU_STATE_POWER_DOWN is not stepping */

@@ -43,7 +43,7 @@ void xf_state_set_tex_matrix_changed_a(xf_state_t *xf, u32 value);
 void xf_state_set_tex_matrix_changed_b(xf_state_t *xf, u32 value);
 
 /* A range's change taken */
-static inline void xf_state_reset_range(int minmax[2])
+static INLINE void xf_state_reset_range(int minmax[2])
 {
    minmax[0] = minmax[1] = -1;
 }

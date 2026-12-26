@@ -48,7 +48,7 @@ static void fifo_set_seen_ptr(fifo_manager_t* fifo, u8* ptr)
 
 static bool fifo_emu_running(const fifo_manager_t* fifo)
 {
-  return retro_atomic_load_seq_cst_int(&fifo->emu_running) != 0;
+  return retro_atomic_load_seq_cst_int((retro_atomic_int_t*)&fifo->emu_running) != 0;
 }
 
 /* Sync GPU: the CPU thread on, once, if it waits */

@@ -256,7 +256,7 @@ static void mem_release_arena(memory_manager_t *mem, int count)
  * host_address = RMEM + u32(ppc_address_base + ppc_address_offset)
  *
  * If the resulting host address is backed by real memory, the memory access will simply work.
- * If not, a segfault handler will backpatch the JIT code to instead call functions in MMU.cpp.
+ * If not, a segfault handler will backpatch the JIT code to instead call functions in MMU.c.
  * This way, most memory accesses will be super fast. We do pay a performance penalty for memory
  * accesses that need special handling, but they're rare enough that it's very beneficial overall.
  *
