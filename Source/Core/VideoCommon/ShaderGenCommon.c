@@ -130,7 +130,7 @@ void shader_cache_file_name(char *out, size_t size, api_type_t api_type, const c
    strlcat(out, ".cache", size);
 }
 
-uint32_t sb_place_ref(const struct shader_build *sb, const struct sb_place *p)
+static uint32_t sb_place_ref(const struct shader_build *sb, const struct sb_place *p)
 {
    uint32_t e = sb_ref(sb, p->var);
    if (p->index_var)

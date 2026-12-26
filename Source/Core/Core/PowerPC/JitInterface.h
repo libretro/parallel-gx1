@@ -51,9 +51,6 @@ void jiti_clear_safe(jit_interface_t *jiti);
  * differ from what the blocks were made from. Okay to run from inside a JIT'ed block. */
 void jiti_suspend_all(jit_interface_t *jiti);
 
-/* If forced is true, a recompile is being requested on code that hasn't been modified. The JITs
- * call the line invalidations and the exception check from their code. */
-void jiti_invalidate_icache(jit_interface_t *jiti, u32 address, u32 size, bool forced);
 void jiti_invalidate_icache_line(jit_interface_t *jiti, u32 address);
 void jiti_invalidate_icache_lines(jit_interface_t *jiti, u32 address, u32 count);
 

@@ -573,7 +573,6 @@ static INLINE arm64_emitter_t common_arm64_emitter(uint8_t *code, uint8_t *code_
 
 void common_arm64_set_code_ptr_unsafe(arm64_emitter_t *e, uint8_t *ptr, uint8_t *end,
                                       bool write_failed);
-void common_arm64_set_code_ptr(arm64_emitter_t *e, uint8_t *ptr, uint8_t *end, bool write_failed);
 void common_arm64_reserve_code_space(arm64_emitter_t *e, uint32_t bytes);
 uint8_t *common_arm64_align_code16(arm64_emitter_t *e);
 uint8_t *common_arm64_align_code_page(arm64_emitter_t *e);
@@ -635,7 +634,6 @@ void common_arm64_encode_load_store_unscaled(arm64_emitter_t *e, uint32_t size, 
                                              ARM64Reg Rt, ARM64Reg Rn, int32_t imm);
 /* arm64_fixup_branch_t branching */
 void common_arm64_set_jump_target(arm64_emitter_t *e, arm64_fixup_branch_t branch);
-arm64_fixup_branch_t common_arm64_write_fixup_branch(arm64_emitter_t *e);
 arm64_fixup_branch_t common_arm64_cbz(arm64_emitter_t *e, ARM64Reg Rt);
 arm64_fixup_branch_t common_arm64_cbnz(arm64_emitter_t *e, ARM64Reg Rt);
 arm64_fixup_branch_t common_arm64_b_cc(arm64_emitter_t *e, CCFlags cond);
@@ -645,12 +643,7 @@ arm64_fixup_branch_t common_arm64_b(arm64_emitter_t *e);
 arm64_fixup_branch_t common_arm64_bl(arm64_emitter_t *e);
 /* Conditional Branch */
 void common_arm64_b_cc_to(arm64_emitter_t *e, CCFlags cond, const void *ptr);
-void common_arm64_quick_call_function(arm64_emitter_t *e, ARM64Reg scratchreg, const void *func);
 /* System */
-void common_arm64_msr_imm(arm64_emitter_t *e, arm64_pstate_field_t field, uint8_t imm);
-void common_arm64_msr(arm64_emitter_t *e, arm64_pstate_field_t field, ARM64Reg Rt);
-void common_arm64_mrs(arm64_emitter_t *e, ARM64Reg Rt, arm64_pstate_field_t field);
-void common_arm64_cntvct(arm64_emitter_t *e, ARM64Reg Rt);
 /* Add/Subtract (extended register) */
 void common_arm64_add(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
 void common_arm64_adds(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
@@ -662,7 +655,6 @@ void common_arm64_cmn_opt(arm64_emitter_t *e, ARM64Reg Rn, ARM64Reg Rm,
 void common_arm64_cmp(arm64_emitter_t *e, ARM64Reg Rn, ARM64Reg Rm);
 void common_arm64_cmp_opt(arm64_emitter_t *e, ARM64Reg Rn, ARM64Reg Rm,
                           arm64_arith_option_t Option);
-void common_arm64_mov_opt(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rm, arm64_arith_option_t Shift);
 void common_arm64_mov(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rm);
 void common_arm64_mvn(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rm);
 void common_arm64_lsl(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rm, int shift);
@@ -677,16 +669,6 @@ void common_arm64_bfxil(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint32_t l
 void common_arm64_ubfiz(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint32_t lsb, uint32_t width);
 void common_arm64_extr(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, uint32_t shift);
 void common_arm64_sxtw(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_stxr(arm64_emitter_t *e, ARM64Reg Rs, ARM64Reg Rt, ARM64Reg Rn);
-void common_arm64_stlxr(arm64_emitter_t *e, ARM64Reg Rs, ARM64Reg Rt, ARM64Reg Rn);
-void common_arm64_stxp(arm64_emitter_t *e, ARM64Reg Rs, ARM64Reg Rt, ARM64Reg Rt2, ARM64Reg Rn);
-void common_arm64_stlxp(arm64_emitter_t *e, ARM64Reg Rs, ARM64Reg Rt, ARM64Reg Rt2, ARM64Reg Rn);
-void common_arm64_ldxr(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn);
-void common_arm64_ldaxr(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn);
-void common_arm64_ldxp(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rt2, ARM64Reg Rn);
-void common_arm64_ldaxp(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rt2, ARM64Reg Rn);
-void common_arm64_stlr(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn);
-void common_arm64_ldar(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn);
 /* Load/Store register (immediate post-indexed) */
 /* XXX: Most of these support vectors */
 void common_arm64_strb(arm64_emitter_t *e, arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn,
@@ -705,31 +687,19 @@ void common_arm64_str(arm64_emitter_t *e, arm64_index_type_t type, ARM64Reg Rt, 
                       int32_t imm);
 void common_arm64_ldr(arm64_emitter_t *e, arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn,
                       int32_t imm);
-void common_arm64_ldrsw(arm64_emitter_t *e, arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn,
-                        int32_t imm);
-void common_arm64_ldrsb_reg(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, arm64_arith_option_t Rm);
-void common_arm64_ldrsh_reg(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, arm64_arith_option_t Rm);
 void common_arm64_str_reg(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, arm64_arith_option_t Rm);
 void common_arm64_ldr_reg(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, arm64_arith_option_t Rm);
-void common_arm64_ldursb(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, int32_t imm);
-void common_arm64_ldursh(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, int32_t imm);
 void common_arm64_stur(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, int32_t imm);
 void common_arm64_ldur(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, int32_t imm);
-void common_arm64_ldursw(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, int32_t imm);
 /* This is using a hand-rolled algorithm. The goal is zero memory allocations, not necessarily */
 /* the best JIT-time time complexity. (The number of moves is usually very small.) */
 void common_arm64_movi2r(arm64_emitter_t *e, ARM64Reg Rd, uint64_t imm);
-bool common_arm64_movi2r2(arm64_emitter_t *e, ARM64Reg Rd, uint64_t imm1, uint64_t imm2);
 void common_arm64_abi_push_registers(arm64_emitter_t *e, uint32_t registers);
 void common_arm64_abi_pop_registers(arm64_emitter_t *e, uint32_t registers, uint32_t ignore_mask);
 /* Float Emitter */
 void common_arm64_fp_emit_load_store_immediate(arm64_emitter_t *e, uint8_t size, uint32_t opc,
                                                arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn,
                                                int32_t imm);
-void common_arm64_fp_emit_scalar2_source(arm64_emitter_t *e, bool M, bool S, uint32_t type,
-                                         uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
-void common_arm64_fp_emit_scalar_three_same(arm64_emitter_t *e, bool U, uint32_t size,
-                                            uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
 void common_arm64_fp_emit_three_same(arm64_emitter_t *e, bool U, uint32_t size, uint32_t opcode,
                                      ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
 void common_arm64_fp_emit2_reg_misc(arm64_emitter_t *e, bool Q, bool U, uint32_t size,
@@ -740,10 +710,6 @@ void common_arm64_fp_emit_load_store_single_structure(arm64_emitter_t *e, bool L
 void common_arm64_fp_emit_load_store_single_structure_post(arm64_emitter_t *e, bool L, bool R,
                                                            uint32_t opcode, bool S, uint32_t size,
                                                            ARM64Reg Rt, ARM64Reg Rn, ARM64Reg Rm);
-void common_arm64_fp_emit1_source(arm64_emitter_t *e, bool M, bool S, uint32_t type,
-                                  uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_emit_conversion(arm64_emitter_t *e, bool sf, bool S, uint32_t type,
-                                     uint32_t rmode, uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_emit_convert_scalar_to_int(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn,
                                                 arm64_rounding_mode_t round, bool sign);
 void common_arm64_fp_emit_compare(arm64_emitter_t *e, bool M, bool S, uint32_t op, uint32_t opcode2,
@@ -756,75 +722,32 @@ void common_arm64_fp_emit_extract(arm64_emitter_t *e, uint32_t imm4, uint32_t op
                                   ARM64Reg Rn, ARM64Reg Rm);
 void common_arm64_fp_emit_scalar_imm(arm64_emitter_t *e, bool M, bool S, uint32_t type,
                                      uint32_t imm5, ARM64Reg Rd, uint32_t imm8);
-void common_arm64_fp_emit_shift_imm(arm64_emitter_t *e, bool Q, bool U, uint32_t imm,
-                                    uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_emit_load_store_multiple_structure(arm64_emitter_t *e, uint32_t size, bool L,
-                                                        uint32_t opcode, ARM64Reg Rt, ARM64Reg Rn);
-void common_arm64_fp_emit_load_store_multiple_structure_post(arm64_emitter_t *e, uint32_t size,
-                                                             bool L, uint32_t opcode, ARM64Reg Rt,
-                                                             ARM64Reg Rn, ARM64Reg Rm);
-void common_arm64_fp_emit_scalar1_source(arm64_emitter_t *e, bool M, bool S, uint32_t type,
-                                         uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_emit_vectorx_element(arm64_emitter_t *e, bool U, uint32_t size, bool L,
-                                          uint32_t opcode, bool H, ARM64Reg Rd, ARM64Reg Rn,
-                                          ARM64Reg Rm);
-void common_arm64_fp_emit_load_store_unscaled(arm64_emitter_t *e, uint32_t size, uint32_t op,
-                                              ARM64Reg Rt, ARM64Reg Rn, int32_t imm);
 void common_arm64_fp_encode_load_store_pair(arm64_emitter_t *e, uint32_t size, bool load,
                                             arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rt2,
                                             ARM64Reg Rn, int32_t imm);
 void common_arm64_fp_encode_load_store_register_offset(arm64_emitter_t *e, uint32_t size, bool load,
                                                        ARM64Reg Rt, ARM64Reg Rn,
                                                        arm64_arith_option_t Rm);
-void common_arm64_fp_encode_mod_imm(arm64_emitter_t *e, bool Q, uint8_t op, uint8_t cmode,
-                                    uint8_t o2, ARM64Reg Rd, uint8_t abcdefgh);
 /* Loadstore unscaled */
 void common_arm64_fp_ldur(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, ARM64Reg Rn, int32_t imm);
 void common_arm64_fp_stur(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, ARM64Reg Rn, int32_t imm);
 /* Loadstore single structure */
-void common_arm64_fp_ld1_lane(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, uint8_t index,
-                              ARM64Reg Rn);
-void common_arm64_fp_ld1_lane_post(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, uint8_t index,
-                                   ARM64Reg Rn, ARM64Reg Rm);
-void common_arm64_fp_st1_lane(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, uint8_t index,
-                              ARM64Reg Rn);
-void common_arm64_fp_st1_lane_post(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, uint8_t index,
-                                   ARM64Reg Rn, ARM64Reg Rm);
 /* Loadstore multiple structure */
-void common_arm64_fp_ld1(arm64_emitter_t *e, uint8_t size, uint8_t count, ARM64Reg Rt, ARM64Reg Rn);
-void common_arm64_fp_ld1_post(arm64_emitter_t *e, uint8_t size, uint8_t count,
-                              arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn, ARM64Reg Rm);
-void common_arm64_fp_st1(arm64_emitter_t *e, uint8_t size, uint8_t count, ARM64Reg Rt, ARM64Reg Rn);
-void common_arm64_fp_st1_post(arm64_emitter_t *e, uint8_t size, uint8_t count,
-                              arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn, ARM64Reg Rm);
 /* Scalar - 1 Source */
 void common_arm64_fp_fmov(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, bool top);
 void common_arm64_fp_fabs(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_fneg(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_fsqrt(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_frinti(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_frecpe(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_frsqrte(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
 /* Scalar - pairwise */
-void common_arm64_fp_faddp(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_fmaxp(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_fminp(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_fmaxnmp(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_fminnmp(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
 /* Scalar - 2 Source */
-void common_arm64_fp_add(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
 void common_arm64_fp_fadd(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
 void common_arm64_fp_fmul(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
 void common_arm64_fp_fsub(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
 void common_arm64_fp_fdiv(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
-void common_arm64_fp_fmax(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
-void common_arm64_fp_fmin(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
-void common_arm64_fp_fmaxnm(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
-void common_arm64_fp_fminnm(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
-void common_arm64_fp_fnmul(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm);
 void common_arm64_fp_fmadd(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, ARM64Reg Ra);
-void common_arm64_fp_fmsub(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, ARM64Reg Ra);
-void common_arm64_fp_fnmadd(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, ARM64Reg Ra);
 void common_arm64_fp_fnmsub(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, ARM64Reg Ra);
 void common_arm64_fp_emit_scalar3_source(arm64_emitter_t *e, bool isDouble, ARM64Reg Rd,
                                          ARM64Reg Rn, ARM64Reg Rm, ARM64Reg Ra, int opcode);
@@ -837,16 +760,11 @@ void common_arm64_fp_fcvtzu(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64
 void common_arm64_fp_fneg_v(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_frecpe_v(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_frsqrte_v(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_not(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_rev16(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_rev32(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_rev64(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_scvtf_v(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_ucvtf_v(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_scvtf_v_fixed(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn,
-                                   int scale);
-void common_arm64_fp_ucvtf_v_fixed(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn,
-                                   int scale);
 /* Move */
 void common_arm64_fp_dup(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_ins(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, uint8_t index, ARM64Reg Rn);
@@ -854,25 +772,13 @@ void common_arm64_fp_ins_elem(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, uin
                               ARM64Reg Rn, uint8_t index2);
 void common_arm64_fp_umov(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn,
                           uint8_t index);
-void common_arm64_fp_smov(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn,
-                          uint8_t index);
 /* One source */
 void common_arm64_fp_fcvt(arm64_emitter_t *e, uint8_t size_to, uint8_t size_from, ARM64Reg Rd,
                           ARM64Reg Rn);
 void common_arm64_fp_scvtf(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_ucvtf(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_scvtf_fixed(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, int scale);
-void common_arm64_fp_ucvtf_fixed(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, int scale);
-void common_arm64_fp_cmeq_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_cmge_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_cmgt_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_cmle(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_cmlt(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_fcmeq_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
 void common_arm64_fp_fcmge_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_fcmgt_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_fcmle(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
-void common_arm64_fp_fcmlt(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn);
 /* Scalar shift by immediate */
 void common_arm64_fp_shl(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint32_t shift);
 void common_arm64_fp_urshr(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint32_t shift);
@@ -913,16 +819,6 @@ void common_arm64_add_immediate(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ui
 void common_arm64_addi2_r_internal(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm,
                                    bool negative, bool flags, ARM64Reg scratch);
 void common_arm64_cmpi2r(arm64_emitter_t *e, ARM64Reg Rn, uint64_t imm, ARM64Reg scratch);
-bool common_arm64_try_addi2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm);
-bool common_arm64_try_subi2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm);
-bool common_arm64_try_cmpi2r(arm64_emitter_t *e, ARM64Reg Rn, uint64_t imm);
-bool common_arm64_try_andi2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm);
-bool common_arm64_try_orri2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm);
-bool common_arm64_try_eori2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm);
-void common_arm64_fp_movi2f(arm64_emitter_t *e, ARM64Reg Rd, float value, ARM64Reg scratch,
-                            bool negate);
-/* TODO: Quite a few values could be generated easily using the MOVI instruction and friends. */
-void common_arm64_fp_movi2fdup(arm64_emitter_t *e, ARM64Reg Rd, float value, ARM64Reg scratch);
 
 #define common_arm64_encode_unconditional_branch_inst1(e, opc, op2, op3, op4, Rn) \
    common_arm64_write32((e), (0x6B << 25) | ((opc) << 21) | ((op2) << 16) | ((op3) << 10) | \
@@ -1842,9 +1738,7 @@ void common_arm64_block_set_code_ptr(arm64_code_block_t *block, uint8_t *ptr, ui
                                      bool write_failed);
 /* Call this when shutting down. */
 void common_arm64_block_free_code_space(arm64_code_block_t *block);
-void common_arm64_block_reset_code_ptr(arm64_code_block_t *block);
 size_t common_arm64_block_get_space_left(const arm64_code_block_t *block);
-uint8_t *common_arm64_block_alloc_child_code_space(arm64_code_block_t *block, size_t child_size);
 void common_arm64_block_add_child_code_space(arm64_code_block_t *block, arm64_code_block_t *child,
                                              size_t child_size);
 

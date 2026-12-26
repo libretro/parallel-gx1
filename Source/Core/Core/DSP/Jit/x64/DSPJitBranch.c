@@ -103,7 +103,7 @@ static void dspjit_conditional(dsp_emitter_t *jit, u16 opc, dspjit_fn_t emit_op)
    common_x64_set_jump_target(emit, skip_code);
 }
 
-void dspjit_write_branch_exit(dsp_emitter_t *jit)
+static void dspjit_write_branch_exit(dsp_emitter_t *jit)
 {
    /* a block of the branch alone takes a cycle too, or the dispatcher runs it for ever */
    u16 cycles = jit->block_size[jit->start_address];

@@ -107,7 +107,6 @@ static INLINE struct sb_place sb_place_by(struct rslc_var *var, struct rslc_var 
    p.index_var = index_var;
    return p;
 }
-uint32_t sb_place_ref(const struct shader_build *sb, const struct sb_place *p);
 
 /* VS_OUTPUT's members as they are laid out, each with quals (RSLC_B_*);
  * the index of each in it, -1 where absent. */

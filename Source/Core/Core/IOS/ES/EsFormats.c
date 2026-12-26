@@ -92,7 +92,8 @@ void es_blob_do_state(es_blob_t *blob, pointer_wrap_t *p)
 
 /* Signatures */
 
-size_t es_signature_size(uint32_t type)
+/* The size of a whole signature of that type, 0 for others */
+static size_t es_signature_size(uint32_t type)
 {
    switch (type)
    {

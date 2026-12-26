@@ -10,7 +10,9 @@
 #include "Common/Image.h"
 #include "Common/RFile.h"
 
-bool input_image_make(input_image_t *image, uint32_t width, uint32_t height, input_pixel_t fill)
+/* image, freed first, width by height of fill; false when out of memory */
+static bool input_image_make(
+      input_image_t *image, uint32_t width, uint32_t height, input_pixel_t fill)
 {
    const size_t count = (size_t)width * height;
    size_t i;

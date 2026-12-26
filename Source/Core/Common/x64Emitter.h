@@ -322,29 +322,13 @@ static INLINE int common_x64_oparg_get_imm_bits(x64_oparg_t arg)
 /* Moves the memory an operand addresses by val bytes */
 #define common_x64_oparg_add_mem_offset(arg, val) ((void)((arg)->offset += (val)))
 
-void common_x64_set_code_ptr(x64_emitter_t *e, uint8_t *ptr, uint8_t *end, bool write_failed);
-void common_x64_write8(x64_emitter_t *e, uint8_t value);
-void common_x64_write16(x64_emitter_t *e, uint16_t value);
 void common_x64_write32(x64_emitter_t *e, uint32_t value);
-void common_x64_write64(x64_emitter_t *e, uint64_t value);
 void common_x64_reserve_code_space(x64_emitter_t *e, int bytes);
 uint8_t *common_x64_align_code_to(x64_emitter_t *e, size_t alignment);
-/* This operation modifies flags; check to see the flags are locked. */
-/* If the flags are locked, we should immediately and loudly fail before */
-/* causing a subtle JIT bug. */
-void common_x64_check_flags(x64_emitter_t *e);
-void common_x64_write_mod_rm(x64_emitter_t *e, int mod, int reg, int rm);
 void common_x64_oparg_write_rex(const x64_oparg_t *arg, x64_emitter_t *emit, int opBits, int bits,
                                 int customOp);
-void common_x64_oparg_write_vex(const x64_oparg_t *arg, x64_emitter_t *emit, X64Reg regOp1,
-                                X64Reg regOp2, int L, int pp, int mmmmm, int W);
 void common_x64_oparg_write_rest(const x64_oparg_t *arg, x64_emitter_t *emit, int extraBytes,
                                  X64Reg _operandReg, bool warn_64bit_offset);
-/* W = operand extended width (1 if 64-bit) */
-/* R = register# upper bit */
-/* X = scale amnt upper bit */
-/* B = base register# upper bit */
-void common_x64_rex(x64_emitter_t *e, int w, int r, int x, int b);
 void common_x64_jmp(x64_emitter_t *e, const uint8_t *addr, bool force_near_padding);
 void common_x64_jmpptr(x64_emitter_t *e, x64_oparg_t arg2);
 /* Can be used to trap other processors, before overwriting their code */
@@ -369,8 +353,6 @@ void common_x64_stc(x64_emitter_t *e);
 /* TODO: xchg ah, al ??? */
 /* These two can not be executed on early Intel 64-bit CPU:s, only on AMD! */
 void common_x64_write_simple1_byte(x64_emitter_t *e, int bits, uint8_t byte, X64Reg reg);
-void common_x64_write_simple2_byte(x64_emitter_t *e, int bits, uint8_t byte1, uint8_t byte2,
-                                   X64Reg reg);
 void common_x64_cwd(x64_emitter_t *e, int bits);
 void common_x64_push(x64_emitter_t *e, int bits, x64_oparg_t reg);
 void common_x64_pop(x64_emitter_t *e, int bits, x64_oparg_t reg);
@@ -420,18 +402,12 @@ void common_x64_imul_ri(x64_emitter_t *e, int bits, X64Reg regOp, x64_oparg_t a1
 void common_x64_imul_r(x64_emitter_t *e, int bits, X64Reg regOp, x64_oparg_t a);
 void common_x64_write_sse_op(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X64Reg regOp,
                              x64_oparg_t arg, int extrabytes);
-void common_x64_write_vex_op(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X64Reg regOp1,
-                             X64Reg regOp2, x64_oparg_t arg, int W, int extrabytes);
-void common_x64_write_vex_op4(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X64Reg regOp1,
-                              X64Reg regOp2, x64_oparg_t arg, X64Reg regOp3, int W);
 void common_x64_write_avx_op(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X64Reg regOp1,
                              X64Reg regOp2, x64_oparg_t arg, int W, int extrabytes);
 void common_x64_write_avx_op4(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X64Reg regOp1,
                               X64Reg regOp2, x64_oparg_t arg, X64Reg regOp3, int W);
 void common_x64_write_fma3_op(x64_emitter_t *e, uint8_t op, X64Reg regOp1, X64Reg regOp2,
                               x64_oparg_t arg, int W);
-void common_x64_write_bmi_op(x64_emitter_t *e, int size, uint8_t opPrefix, uint16_t op,
-                             X64Reg regOp1, X64Reg regOp2, x64_oparg_t arg, int extrabytes);
 void common_x64_write_bmi1_op(x64_emitter_t *e, int size, uint8_t opPrefix, uint16_t op,
                               X64Reg regOp1, X64Reg regOp2, x64_oparg_t arg, int extrabytes);
 void common_x64_write_bmi2_op(x64_emitter_t *e, int size, uint8_t opPrefix, uint16_t op,
@@ -921,10 +897,6 @@ void common_x64_abi_call_function_prr(x64_emitter_t *e, const void *func, const 
                                       X64Reg reg1, X64Reg reg2);
 void common_x64_abi_call_function_pac(x64_emitter_t *e, int bits, const void *func,
                                       const void *ptr1, x64_oparg_t arg2, uint32_t param3);
-
-/* Helper for the functions above. May be used by itself as well. */
-void common_x64_movtwo(x64_emitter_t *e, int bits, X64Reg dst1, X64Reg src1, int32_t offset,
-                       X64Reg dst2, X64Reg src2);
 
 /* Saves/restores the registers of mask and adjusts the stack to be aligned as required by the
  * ABI, where the previous alignment was as specified. Push returns the size of the shadow

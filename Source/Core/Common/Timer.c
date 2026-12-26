@@ -8,7 +8,7 @@
 #include "Common/FrameClock.h"
 
 /* Elapsed time is the frontend's: the frame clock, not the host's. */
-uint64_t common_timer_now_ms(void)
+static uint64_t common_timer_now_ms(void)
 {
    return frame_clock_time_us() / 1000;
 }

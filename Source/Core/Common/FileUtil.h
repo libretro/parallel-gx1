@@ -108,9 +108,6 @@ bool common_file_exists(const char *path);
 /* Returns true if the path exists and is a directory */
 bool common_file_is_directory(const char *path);
 
-/* Returns true if the path exists and is a file */
-bool common_file_is_file(const char *path);
-
 /* Returns the size of a file (or returns 0 if the path isn't a file that exists) */
 uint64_t common_file_size(const char *path);
 

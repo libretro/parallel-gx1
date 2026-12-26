@@ -28,7 +28,6 @@ struct efb_copy_params
    bool apply_gamma;
 };
 
-u16 efb_encoding_sample_count(EFBCopyFormat format);
 /* What the encoder reads from its copy_flags uniform */
 u32 efb_encoding_flags(const struct efb_copy_params *params);
 

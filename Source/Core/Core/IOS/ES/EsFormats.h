@@ -238,8 +238,6 @@ void es_blob_do_state(es_blob_t *blob, struct pointer_wrap *p);
 /* Signatures, each at the start of what it signs. Only the first two take any data: the others need
  * it to have a signature. */
 
-/* The size of a whole signature of that type, 0 for others */
-size_t es_signature_size(uint32_t type);
 /* Whether there is a whole one; that it is right is not checked */
 bool es_has_signature(const uint8_t *data, size_t size);
 uint32_t es_signature_type(const uint8_t *data);

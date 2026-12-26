@@ -104,8 +104,8 @@ void ini_data_free(struct ini_data *ini)
    ini_data_init(ini);
 }
 
-struct ini_section *ini_data_section(const struct ini_data *ini,
-      const char *name, size_t name_len)
+static struct ini_section *ini_data_section(
+      const struct ini_data *ini, const char *name, size_t name_len)
 {
    size_t i;
    for (i = 0; i < ini->num_sections; i++)

@@ -333,7 +333,8 @@ int config_base_or_current(const config_key_t *at)
       : CONFIG_LAYER_CURRENT_RUN;
 }
 
-void config_set_text(int layer, const config_key_t *at, const char *text)
+/* The key's text in a layer of the store, a change calling the callbacks */
+static void config_set_text(int layer, const config_key_t *at, const char *text)
 {
    config_layer_t *const to = common_config_enter_layer(layer);
    const bool changed       = to

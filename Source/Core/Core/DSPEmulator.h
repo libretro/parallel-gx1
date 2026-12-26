@@ -39,7 +39,6 @@ uint16_t dsp_emu_read_mailbox_low(dsp_emulator_t *emulator, bool cpu_mailbox);
 uint16_t dsp_emu_read_control_register(dsp_emulator_t *emulator);
 uint16_t dsp_emu_write_control_register(dsp_emulator_t *emulator, uint16_t value);
 void dsp_emu_update(dsp_emulator_t *emulator, int cycles);
-void dsp_emu_stop_sound_stream(dsp_emulator_t *emulator);
 /* The cycles from one update to the next */
 uint32_t dsp_emu_update_rate(dsp_emulator_t *emulator);
 

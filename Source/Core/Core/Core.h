@@ -24,8 +24,6 @@ typedef enum core_state
 } core_state_t;
 
 core_state_t core_get_state(core_system_t *system);
-/* Paused or running, from any thread; nothing while it is neither */
-void core_set_state(core_system_t *system, core_state_t state);
 
 /* Boots what core_init was given and runs it: in dual core on a thread of its own, false when that
  * cannot be made; in single core here, returning once it has booted. A boot that failed leaves the

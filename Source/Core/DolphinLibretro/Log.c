@@ -91,7 +91,8 @@ void libretro_log_init(void)
    common_log_enable_listener(COMMON_LOG_CONSOLE_LISTENER, false);
 }
 
-enum retro_log_level libretro_log_level(int level)
+/* The frontend's level for a COMMON_LOG_L* level, and for a COMMON_MSG_* style */
+static enum retro_log_level libretro_log_level(int level)
 {
    switch (level)
    {
@@ -109,7 +110,7 @@ enum retro_log_level libretro_log_level(int level)
    return RETRO_LOG_INFO;
 }
 
-enum retro_log_level libretro_log_level_for_msg_type(int style)
+static enum retro_log_level libretro_log_level_for_msg_type(int style)
 {
    switch (style)
    {

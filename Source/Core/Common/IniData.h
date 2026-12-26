@@ -59,10 +59,6 @@ bool ini_data_load(struct ini_data *ini, const char *path, bool keep);
  * replaced whole or not at all. */
 bool ini_data_save(const struct ini_data *ini, const char *path);
 
-/* The section of that name, or NULL. */
-struct ini_section *ini_data_section(const struct ini_data *ini,
-      const char *name, size_t name_len);
-
 /* The section of that name, made empty if there is none. NULL only when
  * out of memory. */
 struct ini_section *ini_data_section_make(struct ini_data *ini,

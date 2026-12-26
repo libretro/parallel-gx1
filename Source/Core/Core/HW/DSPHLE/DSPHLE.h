@@ -81,8 +81,6 @@ void dsp_hle_set_ucode(dsp_hle_t *hle, uint32_t crc);
  * callers are deleted. */
 void dsp_hle_swap_ucode(dsp_hle_t *hle, uint32_t crc);
 
-/* The ucode for crc built in the slot neither live ucode is in; NULL for UCODE_NULL */
-dsp_ucode_t *dsp_hle_build_ucode(dsp_hle_t *hle, uint32_t crc);
 static INLINE dsp_mail_handler_t *dsp_hle_mail_handler(dsp_hle_t *hle)
 {
    return &hle->mail_handler;

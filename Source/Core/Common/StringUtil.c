@@ -144,7 +144,7 @@ common_log_text_t common_sjis_to_utf8_text(const char *in, size_t length)
    return text;
 }
 
-bool common_string_format_v(char *out, size_t size, const char *format, va_list args)
+static bool common_string_format_v(char *out, size_t size, const char *format, va_list args)
 {
    int written_count;
 #ifdef _WIN32

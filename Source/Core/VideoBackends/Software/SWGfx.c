@@ -37,7 +37,7 @@ static struct gfx_backend_ops s_sw_ops;
 static uint32_t *s_picture;
 static size_t    s_picture_capacity;
 
-uint8_t *sw_texture_data(const struct gfx_texture *texture, uint32_t layer, uint32_t level)
+static uint8_t *sw_texture_data(const struct gfx_texture *texture, uint32_t layer, uint32_t level)
 {
    const struct sw_texture *sw = (const struct sw_texture*)texture;
    return sw->data + layer * sw->layer_size + sw->level_offsets[level];

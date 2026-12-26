@@ -97,14 +97,14 @@ int32_t nand_fs_ipc_result(nand_fs_result_t result)
 
 /* Paths */
 
-bool nand_fs_is_valid_non_root_path(const char *path)
+static bool nand_fs_is_valid_non_root_path(const char *path)
 {
    /* one past the longest valid length is enough to tell */
    const char *const end = (const char*)memchr(path, '\0', NAND_FS_MAX_PATH_LENGTH + 1);
    return end && end - path > 1 && path[0] == '/' && end[-1] != '/';
 }
 
-bool nand_fs_is_valid_path(const char *path)
+static bool nand_fs_is_valid_path(const char *path)
 {
    return (path[0] == '/' && !path[1]) || nand_fs_is_valid_non_root_path(path);
 }

@@ -2116,7 +2116,7 @@ const char *libretro_options_get_cached_string(const char *key, const char *def)
    return (i < 0) ? def : s_cache[i].raw;
 }
 
-bool libretro_options_get_variable(const char *key, const char **out_value)
+static bool libretro_options_get_variable(const char *key, const char **out_value)
 {
    struct retro_variable var;
    var.key = key;

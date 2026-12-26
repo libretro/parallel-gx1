@@ -102,12 +102,6 @@ void dsp_emu_update(dsp_emulator_t *emulator, int cycles)
       dsp_hle_update(HLE(emulator), cycles);
 }
 
-void dsp_emu_stop_sound_stream(dsp_emulator_t *emulator)
-{
-   if (emulator->is_lle)
-      dsp_lle_stop_sound_stream(LLE(emulator));
-}
-
 uint32_t dsp_emu_update_rate(dsp_emulator_t *emulator)
 {
    if (emulator->is_lle)

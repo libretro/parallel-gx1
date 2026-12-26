@@ -19,8 +19,6 @@ typedef struct common_timer
    bool running;
 } common_timer_t;
 
-uint64_t common_timer_now_ms(void);
-
 void common_timer_start(common_timer_t *timer);
 /* Up to now while running; 0 if never started */
 uint64_t common_timer_elapsed_ms(const common_timer_t *timer);

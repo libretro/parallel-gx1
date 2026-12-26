@@ -21,7 +21,6 @@ void ciface_initialize(void);
 /* Any thread, at any time once initialized */
 void ciface_refresh_devices(void);
 void ciface_shutdown(void);
-bool ciface_is_init(void);
 /* Takes the caller's reference to device */
 bool ciface_add_device(ciface_device_t *device);
 /* Removes the devices should_remove returns true to, handed the context. With

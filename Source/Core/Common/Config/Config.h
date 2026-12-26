@@ -153,8 +153,6 @@ bool config_key_equal(const config_key_t *a, const config_key_t *b);
 int config_key_layer(const config_key_t *at);
 /* Where a change goes that a layer above the base one would hide there: the current run then */
 int config_base_or_current(const config_key_t *at);
-/* The key's text in a layer of the store, a change calling the callbacks */
-void config_set_text(int layer, const config_key_t *at, const char *text);
 
 /* The settings, by type. cache has the count of changes the value was read at in its high half,
  * the value's bits in the low one, and is 0 while it was never read: a read is one load. */

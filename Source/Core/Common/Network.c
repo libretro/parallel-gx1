@@ -370,8 +370,8 @@ uint16_t common_net_checksum(const void *data, uint16_t length, uint32_t initial
 }
 
 /* Compute the TCP checksum with its pseudo header */
-uint16_t common_net_tcp_checksum(const common_ip_address_t *from, const common_ip_address_t *to,
-                                 const void *data, uint16_t length, uint8_t protocol)
+static uint16_t common_net_tcp_checksum(const common_ip_address_t *from,
+      const common_ip_address_t *to, const void *data, uint16_t length, uint8_t protocol)
 {
    const uint32_t source_addr      = net_ip_value(from);
    const uint32_t destination_addr = net_ip_value(to);
@@ -438,9 +438,9 @@ void common_tcp_header_init_data(common_tcp_header_t *header, const struct socka
    header->checksum = htons((uint16_t)tcp_checksum);
 }
 
-void common_tcp_header_init_flags(common_tcp_header_t *header, const struct sockaddr_in *from,
-                                  const struct sockaddr_in *to, uint32_t seq, uint32_t ack,
-                                  uint16_t flags)
+static void common_tcp_header_init_flags(common_tcp_header_t *header,
+      const struct sockaddr_in *from, const struct sockaddr_in *to, uint32_t seq, uint32_t ack,
+      uint16_t flags)
 {
    memset(header, 0, sizeof(*header));
    header->source_port            = from->sin_port;

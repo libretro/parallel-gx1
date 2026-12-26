@@ -24,7 +24,8 @@ void ciface_device_init(ciface_device_t *device, const ciface_device_ops_t *ops,
    retro_atomic_store_relaxed_int(&device->refs, 1);
 }
 
-void ciface_device_deinit(ciface_device_t *device)
+/* Frees the control lists, not the controls */
+static void ciface_device_deinit(ciface_device_t *device)
 {
    free(device->inputs);
    free(device->outputs);

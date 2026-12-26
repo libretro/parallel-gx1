@@ -288,7 +288,6 @@ u32 interp_helper_carry(u32 value1, u32 value2);
 
 /* For the instructions' own files */
 void interp_check_exceptions(interpreter_t *interpreter);
-void interp_helper_update_cr0(struct ppc_state *ppc_state, u32 value);
 void interp_helper_float_compare_ordered(struct ppc_state *ppc_state, UGeckoInstruction inst,
       double a, double b);
 void interp_helper_float_compare_unordered(struct ppc_state *ppc_state, UGeckoInstruction inst,

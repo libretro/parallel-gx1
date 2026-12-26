@@ -208,7 +208,6 @@ void cp_do_state(command_processor_t* cp, struct pointer_wrap* p);
 void cp_register_mmio(command_processor_t* cp, struct mmio_mapping* mmio, u32 base);
 
 void cp_set_status_from_gpu(command_processor_t* cp);
-void cp_set_status_from_cpu(command_processor_t* cp);
 void cp_gather_pipe_bursted(command_processor_t* cp);
 void cp_update_interrupts(command_processor_t* cp, bool set);
 

@@ -406,8 +406,6 @@ static INLINE void gfx_staging_flush(struct gfx_staging_texture *staging)
    g_gfx_ops->staging_flush(staging);
 }
 
-/* Maps it with its copies done, where it is not already */
-bool gfx_staging_prepare(struct gfx_staging_texture *staging);
 /* Copy texels out or in, mapping it for that */
 void gfx_staging_read_texels(struct gfx_staging_texture *staging, const struct gfx_rect *rect,
       void *out, u32 out_stride);

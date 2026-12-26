@@ -37,7 +37,6 @@ int libretro_options_get_cached_int(const char *key, int def);
 const char *libretro_options_get_cached_string(const char *key, const char *def);
 
 /* The frontend's value asked for now, or def; the text is good until the next one is asked for */
-bool libretro_options_get_variable(const char *key, const char **out_value);
 bool libretro_options_get_bool(const char *key, bool def);
 int libretro_options_get_int(const char *key, int def);
 double libretro_options_get_double(const char *key, double def);

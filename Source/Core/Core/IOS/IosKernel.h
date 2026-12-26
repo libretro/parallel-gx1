@@ -72,8 +72,6 @@ void ios_device_init(ios_device_t *device, const ios_device_ops_t *ops, ios_kern
 void ios_device_do_state(ios_device_t *device, struct pointer_wrap *p);
 ios_reply_t ios_device_open(ios_device_t *device);
 ios_reply_t ios_device_close(ios_device_t *device);
-/* To an IPC_CMD_* that it does not have */
-ios_reply_t ios_device_unsupported(const ios_device_t *device, uint32_t command);
 /* One that says yes to its commands and does nothing */
 ios_device_t *ios_stub_device_new(ios_kernel_t *kernel, const char *name);
 
@@ -139,7 +137,6 @@ uint32_t ios_kernel_version(const ios_kernel_t *ios);
 void ios_kernel_add_device(ios_kernel_t *ios, ios_device_t *device);
 /* Lent; NULL when there is none */
 ios_device_t *ios_kernel_find_device(const ios_kernel_t *ios, const char *name);
-ios_device_t *ios_kernel_device_of(const ios_kernel_t *ios, uint32_t fd);
 void ios_kernel_update_devices(ios_kernel_t *ios);
 
 /* The IPC with the PPC: a request it makes, and the next one or a reply when it can take them */

@@ -251,7 +251,8 @@ void common_log_save_settings(void)
    common_config_save();
 }
 
-int common_log_effective_level(void)
+/* The level the log goes down to: the configured one, kept within what the build logs */
+static int common_log_effective_level(void)
 {
    return retro_atomic_load_relaxed_int(&s_effective_level);
 }

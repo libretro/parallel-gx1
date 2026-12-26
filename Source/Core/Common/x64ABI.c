@@ -130,8 +130,8 @@ void common_x64_abi_pop_registers_and_adjust_stack(x64_emitter_t *e, uint32_t ma
       common_x64_pop_r(e, RBP);
 }
 
-void common_x64_movtwo(x64_emitter_t *e, int bits, X64Reg dst1, X64Reg src1, int32_t offset1,
-                       X64Reg dst2, X64Reg src2)
+static void common_x64_movtwo(x64_emitter_t *e, int bits, X64Reg dst1, X64Reg src1, int32_t offset1,
+      X64Reg dst2, X64Reg src2)
 {
    if (dst1 == src2 && dst2 == src1)
    {

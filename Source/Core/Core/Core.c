@@ -153,7 +153,8 @@ static void reset_rumble(void)
       pad_reset_rumble(i);
 }
 
-void core_set_state(core_system_t *system, core_state_t state)
+/* Paused or running, from any thread; nothing while it is neither */
+static void core_set_state(core_system_t *system, core_state_t state)
 {
    /* It cannot be controlled until the CPU thread is operational */
    if (!core_is_running(system))

@@ -33,9 +33,6 @@ typedef struct symbol
 
 /* Sets the name to a copy of name; keeps the old one when out of memory */
 void symbol_rename(symbol_t *symbol, const char *name);
-/* Whether the stripped function name, the name up to a '(' or ' ', is name's length chars */
-bool symbol_has_function_name(const symbol_t *symbol, const char *function_name,
-      size_t length);
 
 /* Symbols sorted by address, with no two at one address; all zeroes is an empty list */
 typedef struct symbol_list

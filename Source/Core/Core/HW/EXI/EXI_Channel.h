@@ -58,8 +58,6 @@ void exi_channel_send_transfer_complete(exi_channel_t *channel);
 
 /* A new device, or the one that waits for this, in the place of the one there */
 void exi_channel_add_device(exi_channel_t *channel, exi_device_type_t type, int device_num);
-/* By the bits of the status register: NULL where they are not one device's */
-exi_device_t *exi_channel_device(const exi_channel_t *channel, u32 chip_select);
 
 bool exi_channel_is_causing_interrupt(exi_channel_t *channel);
 /* Only for the interrupt of SP1, which goes to channel 2 */

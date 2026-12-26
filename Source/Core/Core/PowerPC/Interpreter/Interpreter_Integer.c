@@ -10,7 +10,7 @@
 
 /* ---- What the instructions share */
 
-void interp_helper_update_cr0(ppc_state_t *state, u32 value)
+static void interp_helper_update_cr0(ppc_state_t *state, u32 value)
 {
    u64 cr = (u64)(s64)(s32)value;
 

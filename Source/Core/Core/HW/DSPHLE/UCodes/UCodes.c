@@ -33,7 +33,8 @@ void dsp_ucode_update_interrupt(dsp_ucode_t *ucode)
       dspi_generate_interrupt_from_emu(ucode->mail_handler->dsp, DSP_INT_DSP, 0);
 }
 
-void dsp_ucode_dump(const u8 *code, u32 size, u32 crc)
+/* The microcode of @crc, which came from @size bytes at @code, dumped if that is asked for */
+static void dsp_ucode_dump(const u8 *code, u32 size, u32 crc)
 {
    if (config_get_bool(&MAIN_DUMP_UCODE))
       dsp_dump_code(code, size, crc);

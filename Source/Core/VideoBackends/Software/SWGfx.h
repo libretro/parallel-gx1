@@ -17,9 +17,6 @@ RETRO_BEGIN_DECLS
 /* Makes the backend interface the software backend's (g_gfx_ops) */
 void sw_gfx_install(void);
 
-/* A layer's level, in RGBA8; lent */
-uint8_t *sw_texture_data(const struct gfx_texture *texture, uint32_t layer, uint32_t level);
-
 /* Draws what is gathered (SWVertexLoader.c) */
 void sw_draw_current_batch(struct gfx_vertex_manager *self, uint32_t base_index,
       uint32_t num_indices, uint32_t base_vertex);

@@ -39,8 +39,6 @@ bool common_log_is_enabled(int type, int level);
 void common_log_v(int level, int type, const char *file, int line, const char *format,
                   va_list args);
 
-/* The level the log goes down to: the configured one, kept within what the build logs */
-int common_log_effective_level(void);
 void common_log_set_config_level(int level);
 
 void common_log_set_enable(int type, bool enable);

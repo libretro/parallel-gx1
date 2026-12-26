@@ -86,7 +86,7 @@ void dspjit_reg_load_stack(dsp_emitter_t *jit, int stack_reg, X64Reg host_dreg)
       common_x64_mov(emit, 16, common_x64_r(host_dreg), common_x64_r(EDX));
 }
 
-void dspjit_reg_store_stack_imm(dsp_emitter_t *jit, int stack_reg, u16 val)
+static void dspjit_reg_store_stack_imm(dsp_emitter_t *jit, int stack_reg, u16 val)
 {
    x64_emitter_t *emit = &jit->code.emit;
    dspjit_reg_stack_push(jit, stack_reg);

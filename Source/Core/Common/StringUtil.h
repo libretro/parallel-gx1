@@ -33,7 +33,6 @@ typedef struct common_log_text
 /* printf into out, which has room for size characters, in the C locale whatever the frontend
  * set: for text that is stored. False, with out cut and terminated, when the text is empty or
  * does not fit. */
-bool common_string_format_v(char *out, size_t size, const char *format, va_list args);
 bool common_string_format(char *out, size_t size, const char *format, ...)
 #if defined(__MINGW32__)
    __attribute__((format(__MINGW_PRINTF_FORMAT, 3, 4)))

@@ -66,7 +66,7 @@ common_quat_t common_quat_rotate_z(float rad)
    return common_quat_rotate(rad, &axis);
 }
 
-float common_quat_norm(const common_quat_t *q)
+static float common_quat_norm(const common_quat_t *q)
 {
    return sqrtf(common_vec4_dot(q->data, q->data));
 }

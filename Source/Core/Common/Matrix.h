@@ -357,7 +357,6 @@ common_quat_t common_quat_identity(void);
 common_quat_t common_quat_rotate_x(float rad);
 common_quat_t common_quat_rotate_z(float rad);
 common_quat_t common_quat_rotate(float rad, const common_vec3_t *axis);
-float common_quat_norm(const common_quat_t *q);
 common_quat_t common_quat_normalized(const common_quat_t *q);
 common_quat_t common_quat_conjugate(const common_quat_t *q);
 common_quat_t common_quat_inverted(const common_quat_t *q);

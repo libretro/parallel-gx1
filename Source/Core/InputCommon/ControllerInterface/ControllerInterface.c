@@ -160,7 +160,7 @@ void ciface_unregister_devices_changed(ciface_hook_t *hook)
    quiesce_retire(&s_hook_quiesce, &hook->node, free_hook);
 }
 
-bool ciface_is_init(void)
+static bool ciface_is_init(void)
 {
    return retro_atomic_load_acquire_int(&s_is_init) != 0;
 }

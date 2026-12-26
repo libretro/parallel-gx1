@@ -92,7 +92,7 @@ u32 fbm_color_format(void)
    return GFX_TEXFMT_RGBA8;
 }
 
-u32 fbm_depth_format(void)
+static u32 fbm_depth_format(void)
 {
    /* 32-bit depth clears are broken in the Adreno Vulkan driver, and have no effect. To work around
     * this, we use a D24_S8 buffer instead, which results in a loss of accuracy. We still resolve
@@ -100,7 +100,7 @@ u32 fbm_depth_format(void)
    return driver_has_bug(DRIVER_BUG_BROKEN_D32F_CLEAR) ? GFX_TEXFMT_D24_S8 : GFX_TEXFMT_D32F;
 }
 
-u32 fbm_depth_copy_format(void)
+static u32 fbm_depth_copy_format(void)
 {
    return GFX_TEXFMT_R32F;
 }

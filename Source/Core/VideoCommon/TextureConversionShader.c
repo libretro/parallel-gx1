@@ -17,7 +17,7 @@
 #include "VideoCommon/TextureFormats.h"
 #include "VideoCommon/VideoConfigC.h"
 
-u16 efb_encoding_sample_count(EFBCopyFormat format)
+static u16 efb_encoding_sample_count(EFBCopyFormat format)
 {
    switch (format)
    {

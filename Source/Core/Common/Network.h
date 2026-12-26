@@ -248,9 +248,6 @@ void common_ipv4_header_init(common_ipv4_header_t *header, uint16_t data_size, u
 void common_tcp_header_init_data(common_tcp_header_t *header, const struct sockaddr_in *from,
                                  const struct sockaddr_in *to, uint32_t seq,
                                  const uint8_t *data, uint16_t length);
-void common_tcp_header_init_flags(common_tcp_header_t *header, const struct sockaddr_in *from,
-                                  const struct sockaddr_in *to, uint32_t seq, uint32_t ack,
-                                  uint16_t flags);
 /* The header's length with its options, from its data offset */
 uint8_t common_tcp_header_size(const common_tcp_header_t *header);
 void common_udp_header_init(common_udp_header_t *header, const struct sockaddr_in *from,
@@ -328,8 +325,6 @@ bool common_string_to_mac_address(const char *mac_string, size_t length,
                                   common_mac_address_t *out);
 
 uint16_t common_net_checksum(const void *data, uint16_t length, uint32_t initial_value);
-uint16_t common_net_tcp_checksum(const common_ip_address_t *from, const common_ip_address_t *to,
-                                 const void *data, uint16_t length, uint8_t protocol);
 
 common_net_error_state_t common_net_error_state_save(void);
 void common_net_error_state_restore(const common_net_error_state_t *state);

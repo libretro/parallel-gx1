@@ -193,7 +193,8 @@ bool gfx_texture_save(const struct gfx_texture *texture, const char *path, u32 l
    return saved;
 }
 
-bool gfx_staging_prepare(struct gfx_staging_texture *staging)
+/* Maps it with its copies done, where it is not already */
+static bool gfx_staging_prepare(struct gfx_staging_texture *staging)
 {
    if (staging->needs_flush)
    {

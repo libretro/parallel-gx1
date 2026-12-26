@@ -139,7 +139,6 @@ void dspjit_sbset(dsp_emitter_t *jit, u16 opc);
 void dspjit_srbith(dsp_emitter_t *jit, u16 opc);
 
 /* ---- Branches (DSPJitBranch.c) ---- */
-void dspjit_write_branch_exit(dsp_emitter_t *jit);
 void dspjit_jcc(dsp_emitter_t *jit, u16 opc);
 void dspjit_jmprcc(dsp_emitter_t *jit, u16 opc);
 void dspjit_call(dsp_emitter_t *jit, u16 opc);
@@ -269,7 +268,6 @@ void dspjit_reg_stack_push(dsp_emitter_t *jit, int stack_reg);
 void dspjit_reg_stack_pop(dsp_emitter_t *jit, int stack_reg);
 void dspjit_reg_store_stack(dsp_emitter_t *jit, int stack_reg, X64Reg host_sreg);
 void dspjit_reg_load_stack(dsp_emitter_t *jit, int stack_reg, X64Reg host_dreg);
-void dspjit_reg_store_stack_imm(dsp_emitter_t *jit, int stack_reg, u16 val);
 void dspjit_op_write_reg(dsp_emitter_t *jit, int reg, X64Reg host_sreg);
 void dspjit_op_write_reg_imm(dsp_emitter_t *jit, int reg, u16 val);
 void dspjit_conditional_extend_accum(dsp_emitter_t *jit, int reg);

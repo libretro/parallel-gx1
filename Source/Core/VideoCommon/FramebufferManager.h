@@ -123,8 +123,6 @@ void fbm_recompile_shaders(void);
 
 /* The formats it is made in; the CPU reads the depth as the last */
 u32 fbm_color_format(void);
-u32 fbm_depth_format(void);
-u32 fbm_depth_copy_format(void);
 
 static INLINE u32 fbm_width(void)
 {

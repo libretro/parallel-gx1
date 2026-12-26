@@ -55,7 +55,7 @@ bool common_file_is_directory(const char *path)
    return path_is_directory(path);
 }
 
-bool common_file_is_file(const char *path)
+static bool common_file_is_file(const char *path)
 {
    const int flags = path_stat(path);
    return (flags & RETRO_VFS_STAT_IS_VALID) && !(flags & RETRO_VFS_STAT_IS_DIRECTORY);

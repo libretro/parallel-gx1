@@ -19,8 +19,9 @@ void symbol_rename(symbol_t *symbol, const char *name)
    symbol->function_name_length = (uint32_t)strcspn(copy, "( ");
 }
 
-bool symbol_has_function_name(const symbol_t *symbol, const char *function_name,
-      size_t length)
+/* Whether the stripped function name, the name up to a '(' or ' ', is name's length chars */
+static bool symbol_has_function_name(
+      const symbol_t *symbol, const char *function_name, size_t length)
 {
    return symbol->name && symbol->function_name_length == length
        && !memcmp(symbol->name, function_name, length);

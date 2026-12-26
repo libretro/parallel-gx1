@@ -112,7 +112,8 @@ void arm64_rc_update_last_used(arm64_reg_cache_t *rc, u32 regs_used)
 
 /* ---- Host registers */
 
-u32 arm64_rc_num_unlocked(const arm64_reg_cache_t *rc)
+/* How many more arm64_rc_get_reg has without dumping a guest register */
+static u32 arm64_rc_num_unlocked(const arm64_reg_cache_t *rc)
 {
    return common_popcount32(rc->available & ~rc->locked);
 }

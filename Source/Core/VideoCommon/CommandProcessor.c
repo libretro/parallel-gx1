@@ -189,7 +189,7 @@ void cp_set_status_from_gpu(command_processor_t *cp)
             CT_FROM_NON_CPU);
 }
 
-void cp_set_status_from_cpu(command_processor_t *cp)
+static void cp_set_status_from_cpu(command_processor_t *cp)
 {
    const bool interrupt = cp_check_watermarks(cp);
    if (interrupt == CP_FLAG(cp->interrupt_set) || CP_FLAG(cp->interrupt_waiting))

@@ -91,7 +91,8 @@ void exi_channel_shutdown(exi_channel_t *channel)
    }
 }
 
-exi_device_t *exi_channel_device(const exi_channel_t *channel, u32 chip_select)
+/* By the bits of the status register: NULL where they are not one device's */
+static exi_device_t *exi_channel_device(const exi_channel_t *channel, u32 chip_select)
 {
    switch (chip_select)
    {

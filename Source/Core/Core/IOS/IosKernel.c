@@ -63,7 +63,8 @@ ios_reply_t ios_device_close(ios_device_t *device)
    return ios_reply(IPC_SUCCESS);
 }
 
-ios_reply_t ios_device_unsupported(const ios_device_t *device, uint32_t command)
+/* To an IPC_CMD_* that it does not have */
+static ios_reply_t ios_device_unsupported(const ios_device_t *device, uint32_t command)
 {
    static const char *const names[] = {
       "Unknown", "Open", "Close", "Read", "Write", "Seek", "IOCtl", "IOCtlV"
@@ -168,7 +169,7 @@ void ios_kernel_add_device(ios_kernel_t *ios, ios_device_t *device)
    ios->device_ages[index] = ios->num_devices_made++;
 }
 
-ios_device_t *ios_kernel_device_of(const ios_kernel_t *ios, uint32_t fd)
+static ios_device_t *ios_kernel_device_of(const ios_kernel_t *ios, uint32_t fd)
 {
    if (fd < IOS_MAX_DESCRIPTORS)
       return ios->descriptors[fd];

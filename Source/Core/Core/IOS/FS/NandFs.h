@@ -121,9 +121,6 @@ typedef struct nand_fs_list
 
 void nand_fs_list_free(nand_fs_list_t *list);
 
-bool nand_fs_is_valid_path(const char *path);
-bool nand_fs_is_valid_non_root_path(const char *path);
-
 /* What IOS answers for it */
 int32_t nand_fs_ipc_result(nand_fs_result_t result);
 

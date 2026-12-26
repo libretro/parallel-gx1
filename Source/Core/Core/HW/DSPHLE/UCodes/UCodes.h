@@ -119,8 +119,6 @@ bool dsp_ucode_needs_resume_mail(dsp_ucode_t *ucode);
 void dsp_ucode_do_state_shared(dsp_ucode_t *ucode, struct pointer_wrap *p);
 /* An update that raises the interrupt as long as there are mails to read */
 void dsp_ucode_update_interrupt(dsp_ucode_t *ucode);
-/* The microcode of @crc, which came from @size bytes at @code, dumped if that is asked for */
-void dsp_ucode_dump(const u8 *code, u32 size, u32 crc);
 
 /* Computes two 32 bit integers to be returned to the game, based on the
  * provided crypto parameters at the provided MRAM address. The integers are

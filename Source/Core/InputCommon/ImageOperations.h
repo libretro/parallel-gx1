@@ -47,8 +47,6 @@ static INLINE uint32_t input_rect_height(const input_rect_t *r)
    return r->bottom > r->top ? r->bottom - r->top : r->top - r->bottom;
 }
 
-/* image, freed first, width by height of fill; false when out of memory */
-bool input_image_make(input_image_t *image, uint32_t width, uint32_t height, input_pixel_t fill);
 /* dst, freed first, a copy of src */
 bool input_image_copy(input_image_t *dst, const input_image_t *src);
 void input_image_free(input_image_t *image);

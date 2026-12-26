@@ -98,20 +98,6 @@ static void arm64_assert_failed(const char *condition, int line, const char *fun
       Crash();
 }
 
-static float arm64_bit_cast_float(uint32_t value)
-{
-   float f;
-   memcpy(&f, &value, sizeof(f));
-   return f;
-}
-
-static uint32_t arm64_bit_cast_uint32_t(float value)
-{
-   uint32_t u;
-   memcpy(&u, &value, sizeof(u));
-   return u;
-}
-
 /* The number of zero bits below the lowest set one: 64 for 0 */
 static int arm64_ctz64(uint64_t value)
 {
@@ -211,59 +197,6 @@ arm64_logical_imm_t common_arm64_logical_imm(uint64_t value, arm64_gpr_size_t si
    return imm;
 }
 
-/* For ADD/SUB: the 12-bit immediate and whether it is shifted left by 12 */
-static bool IsImmArithmetic(uint64_t input, uint32_t *val, bool *shift)
-{
-   if (input < 4096)
-   {
-      *val = ((uint32_t)(input));
-      *shift = false;
-      return true;
-   }
-
-   if ((input & 0xFFF000) == input)
-   {
-      *val = ((uint32_t)(input >> 12));
-      *shift = true;
-      return true;
-   }
-
-   return false;
-}
-
-static float FPImm8ToFloat(uint8_t bits)
-{
-   const uint32_t sign = bits >> 7;
-   const uint32_t bit6 = (bits >> 6) & 1;
-   const uint32_t exp = ((!bit6) << 7) | (0x7C * bit6) | ((bits >> 4) & 3);
-   const uint32_t mantissa = (bits & 0xF) << 19;
-   const uint32_t f = (sign << 31) | (exp << 23) | mantissa;
-
-   return arm64_bit_cast_float(f);
-}
-
-static bool FPImm8FromFloat(float value, uint8_t *out)
-{
-   float new_float;
-   uint8_t imm8;
-   const uint32_t f = arm64_bit_cast_uint32_t(value);
-   const uint32_t mantissa4 = (f & 0x7FFFFF) >> 19;
-   const uint32_t exponent = (f >> 23) & 0xFF;
-   const uint32_t sign = f >> 31;
-
-   if ((exponent >> 7) == ((exponent >> 6) & 1))
-      return false;
-
-   imm8 = (sign << 7) | ((!(exponent >> 7)) << 6) | ((exponent & 3) << 4) | mantissa4;
-   new_float = FPImm8ToFloat(imm8);
-
-   if (new_float != value)
-      return false;
-
-   *out = imm8;
-   return true;
-}
-
 void common_arm64_set_code_ptr_unsafe(arm64_emitter_t *e, uint8_t *ptr, uint8_t *end,
                                       bool write_failed)
 {
@@ -272,7 +205,8 @@ void common_arm64_set_code_ptr_unsafe(arm64_emitter_t *e, uint8_t *ptr, uint8_t 
    e->write_failed = write_failed;
 }
 
-void common_arm64_set_code_ptr(arm64_emitter_t *e, uint8_t *ptr, uint8_t *end, bool write_failed)
+static void common_arm64_set_code_ptr(
+      arm64_emitter_t *e, uint8_t *ptr, uint8_t *end, bool write_failed)
 {
    common_arm64_set_code_ptr_unsafe(e, ptr, end, write_failed);
    e->last_cache_flush_end = ptr;
@@ -1020,7 +954,7 @@ void common_arm64_set_jump_target(arm64_emitter_t *e, arm64_fixup_branch_t branc
    memcpy(branch.ptr + e->writable_region_diff, &inst, sizeof(inst));
 }
 
-arm64_fixup_branch_t common_arm64_write_fixup_branch(arm64_emitter_t *e)
+static arm64_fixup_branch_t common_arm64_write_fixup_branch(arm64_emitter_t *e)
 {
    arm64_fixup_branch_t branch = {0};
    branch.ptr = e->code;
@@ -1102,7 +1036,8 @@ void common_arm64_b_cc_to(arm64_emitter_t *e, CCFlags cond, const void *ptr)
    common_arm64_write32(e, (0x54 << 24) | (MaskImm19(distance) << 5) | cond);
 }
 
-void common_arm64_quick_call_function(arm64_emitter_t *e, ARM64Reg scratchreg, const void *func)
+static void common_arm64_quick_call_function(
+      arm64_emitter_t *e, ARM64Reg scratchreg, const void *func)
 {
    int64_t distance = (int64_t)func - (int64_t)e->code;
    distance >>= 2; /* Can only branch to opcode-aligned (4) addresses */
@@ -1115,101 +1050,6 @@ void common_arm64_quick_call_function(arm64_emitter_t *e, ARM64Reg scratchreg, c
    {
       common_arm64_bl_to(e, func);
    }
-}
-
-/* System */
-void common_arm64_msr_imm(arm64_emitter_t *e, arm64_pstate_field_t field, uint8_t imm)
-{
-   uint32_t op1 = 0, op2 = 0;
-   switch (field)
-   {
-      case ARM64_PSTATE_SPSEL:
-         op1 = 0;
-         op2 = 5;
-         break;
-      case ARM64_PSTATE_DAIFSET:
-         op1 = 3;
-         op2 = 6;
-         break;
-      case ARM64_PSTATE_DAIFCLR:
-         op1 = 3;
-         op2 = 7;
-         break;
-      default:
-         ARM64_ASSERT(false, "Invalid PStateField to do a imm move to");
-         break;
-   }
-   common_arm64_encode_system_inst(e, 0, op1, 4, imm, op2, ARM64_REG_WSP);
-}
-
-static void GetSystemReg(arm64_pstate_field_t field, int *o0, int *op1, int *CRn, int *CRm,
-                         int *op2)
-{
-   switch (field)
-   {
-      case ARM64_PSTATE_NZCV:
-         *o0 = 3;
-         *op1 = 3;
-         *CRn = 4;
-         *CRm = 2;
-         *op2 = 0;
-         break;
-      case ARM64_PSTATE_FPCR:
-         *o0 = 3;
-         *op1 = 3;
-         *CRn = 4;
-         *CRm = 4;
-         *op2 = 0;
-         break;
-      case ARM64_PSTATE_FPSR:
-         *o0 = 3;
-         *op1 = 3;
-         *CRn = 4;
-         *CRm = 4;
-         *op2 = 1;
-         break;
-      case ARM64_PSTATE_PMCR_EL0:
-         *o0 = 3;
-         *op1 = 3;
-         *CRn = 9;
-         *CRm = 6;
-         *op2 = 0;
-         break;
-      case ARM64_PSTATE_PMCCNTR_EL0:
-         *o0 = 3;
-         *op1 = 3;
-         *CRn = 9;
-         *CRm = 7;
-         *op2 = 0;
-         break;
-      default:
-         ARM64_ASSERT(false, "Invalid PStateField to do a register move from/to");
-         break;
-   }
-}
-
-void common_arm64_msr(arm64_emitter_t *e, arm64_pstate_field_t field, ARM64Reg Rt)
-{
-   int o0 = 0, op1 = 0, CRn = 0, CRm = 0, op2 = 0;
-   ARM64_ASSERT(common_arm64_is_64bit(Rt), "MSR: Rt must be 64-bit");
-   GetSystemReg(field, &o0, &op1, &CRn, &CRm, &op2);
-   common_arm64_encode_system_inst(e, o0, op1, CRn, CRm, op2, Rt);
-}
-
-void common_arm64_mrs(arm64_emitter_t *e, ARM64Reg Rt, arm64_pstate_field_t field)
-{
-   int o0 = 0, op1 = 0, CRn = 0, CRm = 0, op2 = 0;
-   ARM64_ASSERT(common_arm64_is_64bit(Rt), "MRS: Rt must be 64-bit");
-   GetSystemReg(field, &o0, &op1, &CRn, &CRm, &op2);
-   common_arm64_encode_system_inst(e, o0 | 4, op1, CRn, CRm, op2, Rt);
-}
-
-void common_arm64_cntvct(arm64_emitter_t *e, ARM64Reg Rt)
-{
-   ARM64_ASSERT(common_arm64_is_64bit(Rt), "CNTVCT: Rt must be 64-bit");
-
-   /* MRS <Xt>, CNTVCT_EL0 ; Read CNTVCT_EL0 into Xt */
-   common_arm64_encode_system_inst(e, 3 | 4, 3, 0xe, 0, 2, Rt);
 }
 
 /* Add/Subtract (extended register) */
@@ -1255,11 +1095,6 @@ void common_arm64_cmp_opt(arm64_emitter_t *e, ARM64Reg Rn, ARM64Reg Rm, arm64_ar
 {
    common_arm64_encode_arithmetic_inst(
          e, 1, true, common_arm64_is_64bit(Rn) ? ARM64_REG_ZR : ARM64_REG_WZR, Rn, Rm, Option);
-}
-
-void common_arm64_mov_opt(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rm, arm64_arith_option_t Shift)
-{
-   common_arm64_orr_opt(e, Rd, common_arm64_is_64bit(Rd) ? ARM64_REG_ZR : ARM64_REG_WZR, Rm, Shift);
 }
 
 void common_arm64_mov(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rm)
@@ -1354,55 +1189,6 @@ void common_arm64_sxtw(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
    common_arm64_sbfm(e, Rd, Rn, 0, 31);
 }
 
-void common_arm64_stxr(arm64_emitter_t *e, ARM64Reg Rs, ARM64Reg Rt, ARM64Reg Rn)
-{
-   common_arm64_encode_load_store_exc_inst(e, 12 + common_arm64_is_64bit(Rt), Rs, ARM64_REG_SP, Rt,
-                                           Rn);
-}
-void common_arm64_stlxr(arm64_emitter_t *e, ARM64Reg Rs, ARM64Reg Rt, ARM64Reg Rn)
-{
-   common_arm64_encode_load_store_exc_inst(e, 14 + common_arm64_is_64bit(Rt), Rs, ARM64_REG_SP, Rt,
-                                           Rn);
-}
-void common_arm64_stxp(arm64_emitter_t *e, ARM64Reg Rs, ARM64Reg Rt, ARM64Reg Rt2, ARM64Reg Rn)
-{
-   common_arm64_encode_load_store_exc_inst(e, 16 + common_arm64_is_64bit(Rt), Rs, Rt2, Rt, Rn);
-}
-void common_arm64_stlxp(arm64_emitter_t *e, ARM64Reg Rs, ARM64Reg Rt, ARM64Reg Rt2, ARM64Reg Rn)
-{
-   common_arm64_encode_load_store_exc_inst(e, 18 + common_arm64_is_64bit(Rt), Rs, Rt2, Rt, Rn);
-}
-void common_arm64_ldxr(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn)
-{
-   common_arm64_encode_load_store_exc_inst(e, 20 + common_arm64_is_64bit(Rt), ARM64_REG_SP,
-                                           ARM64_REG_SP, Rt, Rn);
-}
-void common_arm64_ldaxr(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn)
-{
-   common_arm64_encode_load_store_exc_inst(e, 22 + common_arm64_is_64bit(Rt), ARM64_REG_SP,
-                                           ARM64_REG_SP, Rt, Rn);
-}
-void common_arm64_ldxp(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rt2, ARM64Reg Rn)
-{
-   common_arm64_encode_load_store_exc_inst(e, 24 + common_arm64_is_64bit(Rt), ARM64_REG_SP, Rt2, Rt,
-                                           Rn);
-}
-void common_arm64_ldaxp(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rt2, ARM64Reg Rn)
-{
-   common_arm64_encode_load_store_exc_inst(e, 26 + common_arm64_is_64bit(Rt), ARM64_REG_SP, Rt2, Rt,
-                                           Rn);
-}
-void common_arm64_stlr(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn)
-{
-   common_arm64_encode_load_store_exc_inst(e, 28 + common_arm64_is_64bit(Rt), ARM64_REG_SP,
-                                           ARM64_REG_SP, Rt, Rn);
-}
-void common_arm64_ldar(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn)
-{
-   common_arm64_encode_load_store_exc_inst(e, 30 + common_arm64_is_64bit(Rt), ARM64_REG_SP,
-                                           ARM64_REG_SP, Rt, Rn);
-}
-
 /* Load/Store register (immediate post-indexed) */
 /* XXX: Most of these support vectors */
 void common_arm64_strb(arm64_emitter_t *e, arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn,
@@ -1481,26 +1267,7 @@ void common_arm64_ldr(arm64_emitter_t *e, arm64_index_type_t type, ARM64Reg Rt, 
       common_arm64_encode_load_store_indexed_inst2(e, common_arm64_is_64bit(Rt) ? 0x3E1 : 0x2E1,
                                                    type == ARM64_INDEX_POST ? 1 : 3, Rt, Rn, imm);
 }
-void common_arm64_ldrsw(arm64_emitter_t *e, arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn,
-                        int32_t imm)
-{
-   if (type == ARM64_INDEX_UNSIGNED)
-      common_arm64_encode_load_store_indexed_inst1(e, 0x2E6, Rt, Rn, imm, 32);
-   else
-      common_arm64_encode_load_store_indexed_inst2(e, 0x2E2, type == ARM64_INDEX_POST ? 1 : 3, Rt,
-                                                   Rn, imm);
-}
 
-void common_arm64_ldrsb_reg(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, arm64_arith_option_t Rm)
-{
-   bool b64Bit = common_arm64_is_64bit(Rt);
-   common_arm64_encode_load_store_register_offset(e, 0, 3 - b64Bit, Rt, Rn, Rm);
-}
-void common_arm64_ldrsh_reg(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, arm64_arith_option_t Rm)
-{
-   bool b64Bit = common_arm64_is_64bit(Rt);
-   common_arm64_encode_load_store_register_offset(e, 1, 3 - b64Bit, Rt, Rn, Rm);
-}
 void common_arm64_str_reg(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, arm64_arith_option_t Rm)
 {
    bool b64Bit = common_arm64_is_64bit(Rt);
@@ -1512,14 +1279,6 @@ void common_arm64_ldr_reg(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, arm64_ar
    common_arm64_encode_load_store_register_offset(e, 2 + b64Bit, 1, Rt, Rn, Rm);
 }
 
-void common_arm64_ldursb(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, int32_t imm)
-{
-   common_arm64_encode_load_store_unscaled(e, 0, common_arm64_is_64bit(Rt) ? 2 : 3, Rt, Rn, imm);
-}
-void common_arm64_ldursh(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, int32_t imm)
-{
-   common_arm64_encode_load_store_unscaled(e, 1, common_arm64_is_64bit(Rt) ? 2 : 3, Rt, Rn, imm);
-}
 void common_arm64_stur(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, int32_t imm)
 {
    common_arm64_encode_load_store_unscaled(e, common_arm64_is_64bit(Rt) ? 3 : 2, 0, Rt, Rn, imm);
@@ -1528,13 +1287,8 @@ void common_arm64_ldur(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, int32_t imm
 {
    common_arm64_encode_load_store_unscaled(e, common_arm64_is_64bit(Rt) ? 3 : 2, 1, Rt, Rn, imm);
 }
-void common_arm64_ldursw(arm64_emitter_t *e, ARM64Reg Rt, ARM64Reg Rn, int32_t imm)
-{
-   ARM64_ASSERT(!common_arm64_is_64bit(Rt), "Must have a 64bit destination register!");
-   common_arm64_encode_load_store_unscaled(e, 2, 2, Rt, Rn, imm);
-}
 
-bool common_arm64_movi2r2(arm64_emitter_t *e, ARM64Reg Rd, uint64_t imm1, uint64_t imm2)
+static bool common_arm64_movi2r2(arm64_emitter_t *e, ARM64Reg Rd, uint64_t imm1, uint64_t imm2)
 {
    bool element;
    int size2;
@@ -1634,23 +1388,13 @@ void common_arm64_fp_emit_load_store_immediate(arm64_emitter_t *e, uint8_t size,
                                  (common_arm64_decode_reg(Rn) << 5) | common_arm64_decode_reg(Rt));
 }
 
-void common_arm64_fp_emit_scalar2_source(arm64_emitter_t *e, bool M, bool S, uint32_t type,
-                                         uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
+static void common_arm64_fp_emit_scalar2_source(arm64_emitter_t *e, bool M, bool S, uint32_t type,
+      uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
 {
    ARM64_ASSERT(!common_arm64_is_quad(Rd), "Only double and single registers are supported!");
 
    common_arm64_write32(e, (M << 31) | (S << 29) | (0xF1 << 21) | (type << 22) |
                                  (common_arm64_decode_reg(Rm) << 16) | (opcode << 12) | (1 << 11) |
-                                 (common_arm64_decode_reg(Rn) << 5) | common_arm64_decode_reg(Rd));
-}
-
-void common_arm64_fp_emit_scalar_three_same(arm64_emitter_t *e, bool U, uint32_t size,
-                                            uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
-{
-   ARM64_ASSERT(!common_arm64_is_quad(Rd), "Only double and single registers are supported!");
-
-   common_arm64_write32(e, (1 << 30) | (U << 29) | (0xF1 << 21) | (size << 22) |
-                                 (common_arm64_decode_reg(Rm) << 16) | (opcode << 11) | (1 << 10) |
                                  (common_arm64_decode_reg(Rn) << 5) | common_arm64_decode_reg(Rd));
 }
 
@@ -1703,8 +1447,8 @@ void common_arm64_fp_emit_load_store_single_structure_post(arm64_emitter_t *e, b
                                  common_arm64_decode_reg(Rt));
 }
 
-void common_arm64_fp_emit1_source(arm64_emitter_t *e, bool M, bool S, uint32_t type,
-                                  uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn)
+static void common_arm64_fp_emit1_source(
+      arm64_emitter_t *e, bool M, bool S, uint32_t type, uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn)
 {
    ARM64_ASSERT(!common_arm64_is_quad(Rd), "Vector is not supported!");
 
@@ -1713,8 +1457,8 @@ void common_arm64_fp_emit1_source(arm64_emitter_t *e, bool M, bool S, uint32_t t
                                  common_arm64_decode_reg(Rd));
 }
 
-void common_arm64_fp_emit_conversion(arm64_emitter_t *e, bool sf, bool S, uint32_t type,
-                                     uint32_t rmode, uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn)
+static void common_arm64_fp_emit_conversion(arm64_emitter_t *e, bool sf, bool S, uint32_t type,
+      uint32_t rmode, uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn)
 {
    ARM64_ASSERT(Rn <= ARM64_REG_SP, "Only GPRs are supported as source!");
 
@@ -1858,8 +1602,8 @@ void common_arm64_fp_emit_scalar_imm(arm64_emitter_t *e, bool M, bool S, uint32_
                                  common_arm64_decode_reg(Rd));
 }
 
-void common_arm64_fp_emit_shift_imm(arm64_emitter_t *e, bool Q, bool U, uint32_t imm,
-                                    uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn)
+static void common_arm64_fp_emit_shift_imm(
+      arm64_emitter_t *e, bool Q, bool U, uint32_t imm, uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn)
 {
    ARM64_ASSERT((imm & 0x78) != 0, "Can't have zero immh");
 
@@ -1868,27 +1612,8 @@ void common_arm64_fp_emit_shift_imm(arm64_emitter_t *e, bool Q, bool U, uint32_t
                                  common_arm64_decode_reg(Rd));
 }
 
-void common_arm64_fp_emit_load_store_multiple_structure(arm64_emitter_t *e, uint32_t size, bool L,
-                                                        uint32_t opcode, ARM64Reg Rt, ARM64Reg Rn)
-{
-   bool quad = common_arm64_is_quad(Rt);
-   uint32_t encoded_size = 0;
-
-   if (size == 16)
-      encoded_size = 1;
-   else if (size == 32)
-      encoded_size = 2;
-   else if (size == 64)
-      encoded_size = 3;
-
-   common_arm64_write32(e, (quad << 30) | (3 << 26) | (L << 22) | (opcode << 12) |
-                                 (encoded_size << 10) | (common_arm64_decode_reg(Rn) << 5) |
-                                 common_arm64_decode_reg(Rt));
-}
-
-void common_arm64_fp_emit_load_store_multiple_structure_post(arm64_emitter_t *e, uint32_t size,
-                                                             bool L, uint32_t opcode, ARM64Reg Rt,
-                                                             ARM64Reg Rn, ARM64Reg Rm)
+static void common_arm64_fp_emit_load_store_multiple_structure_post(arm64_emitter_t *e,
+      uint32_t size, bool L, uint32_t opcode, ARM64Reg Rt, ARM64Reg Rn, ARM64Reg Rm)
 {
    bool quad = common_arm64_is_quad(Rt);
    uint32_t encoded_size = 0;
@@ -1906,8 +1631,8 @@ void common_arm64_fp_emit_load_store_multiple_structure_post(arm64_emitter_t *e,
                                  common_arm64_decode_reg(Rt));
 }
 
-void common_arm64_fp_emit_scalar1_source(arm64_emitter_t *e, bool M, bool S, uint32_t type,
-                                         uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn)
+static void common_arm64_fp_emit_scalar1_source(
+      arm64_emitter_t *e, bool M, bool S, uint32_t type, uint32_t opcode, ARM64Reg Rd, ARM64Reg Rn)
 {
    ARM64_ASSERT(!common_arm64_is_quad(Rd), "Vector is not supported!");
 
@@ -1916,9 +1641,8 @@ void common_arm64_fp_emit_scalar1_source(arm64_emitter_t *e, bool M, bool S, uin
                                  common_arm64_decode_reg(Rd));
 }
 
-void common_arm64_fp_emit_vectorx_element(arm64_emitter_t *e, bool U, uint32_t size, bool L,
-                                          uint32_t opcode, bool H, ARM64Reg Rd, ARM64Reg Rn,
-                                          ARM64Reg Rm)
+static void common_arm64_fp_emit_vectorx_element(arm64_emitter_t *e, bool U, uint32_t size, bool L,
+      uint32_t opcode, bool H, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
 {
    bool quad = common_arm64_is_quad(Rd);
 
@@ -1927,8 +1651,8 @@ void common_arm64_fp_emit_vectorx_element(arm64_emitter_t *e, bool U, uint32_t s
                                  (common_arm64_decode_reg(Rn) << 5) | common_arm64_decode_reg(Rd));
 }
 
-void common_arm64_fp_emit_load_store_unscaled(arm64_emitter_t *e, uint32_t size, uint32_t op,
-                                              ARM64Reg Rt, ARM64Reg Rn, int32_t imm)
+static void common_arm64_fp_emit_load_store_unscaled(
+      arm64_emitter_t *e, uint32_t size, uint32_t op, ARM64Reg Rt, ARM64Reg Rn, int32_t imm)
 {
    if (!(!(imm < -256 || imm > 255)))
       arm64_assert_failed("!(imm < -256 || imm > 255)", __LINE__, ARM64_FUNCTION,
@@ -2044,8 +1768,8 @@ void common_arm64_fp_encode_load_store_register_offset(arm64_emitter_t *e, uint3
                                  common_arm64_decode_reg(Rt));
 }
 
-void common_arm64_fp_encode_mod_imm(arm64_emitter_t *e, bool Q, uint8_t op, uint8_t cmode,
-                                    uint8_t o2, ARM64Reg Rd, uint8_t abcdefgh)
+static void common_arm64_fp_encode_mod_imm(arm64_emitter_t *e, bool Q, uint8_t op, uint8_t cmode,
+      uint8_t o2, ARM64Reg Rd, uint8_t abcdefgh)
 {
    common_arm64_write32(e, (Q << 30) | (op << 29) | (0xF << 24) | (((abcdefgh >> 5) & 7) << 16) |
                                  (cmode << 12) | (o2 << 11) | (1 << 10) | ((abcdefgh & 0x1F) << 5) |
@@ -2120,239 +1844,8 @@ void common_arm64_fp_stur(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, ARM64Re
    common_arm64_fp_emit_load_store_unscaled(e, encoded_size, encoded_op, Rt, Rn, imm);
 }
 
-/* Loadstore single structure */
-void common_arm64_fp_ld1_lane(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, uint8_t index,
-                              ARM64Reg Rn)
-{
-   bool S = 0;
-   uint32_t opcode = 0;
-   uint32_t encoded_size = 0;
-   ARM64Reg encoded_reg = ARM64_REG_INVALID_REG;
-
-   if (size == 8)
-   {
-      S = (index & 4) != 0;
-      opcode = 0;
-      encoded_size = index & 3;
-      if (index & 8)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 16)
-   {
-      S = (index & 2) != 0;
-      opcode = 2;
-      encoded_size = (index & 1) << 1;
-      if (index & 4)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 32)
-   {
-      S = (index & 1) != 0;
-      opcode = 4;
-      encoded_size = 0;
-      if (index & 2)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 64)
-   {
-      S = 0;
-      opcode = 4;
-      encoded_size = 1;
-      if (index == 1)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-
-   common_arm64_fp_emit_load_store_single_structure(e, 1, 0, opcode, S, encoded_size, encoded_reg,
-                                                    Rn);
-}
-
-void common_arm64_fp_ld1_lane_post(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, uint8_t index,
-                                   ARM64Reg Rn, ARM64Reg Rm)
-{
-   bool S = 0;
-   uint32_t opcode = 0;
-   uint32_t encoded_size = 0;
-   ARM64Reg encoded_reg = ARM64_REG_INVALID_REG;
-
-   if (size == 8)
-   {
-      S = (index & 4) != 0;
-      opcode = 0;
-      encoded_size = index & 3;
-      if (index & 8)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 16)
-   {
-      S = (index & 2) != 0;
-      opcode = 2;
-      encoded_size = (index & 1) << 1;
-      if (index & 4)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 32)
-   {
-      S = (index & 1) != 0;
-      opcode = 4;
-      encoded_size = 0;
-      if (index & 2)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 64)
-   {
-      S = 0;
-      opcode = 4;
-      encoded_size = 1;
-      if (index == 1)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-
-   common_arm64_fp_emit_load_store_single_structure_post(e, 1, 0, opcode, S, encoded_size,
-                                                         encoded_reg, Rn, Rm);
-}
-
-void common_arm64_fp_st1_lane(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, uint8_t index,
-                              ARM64Reg Rn)
-{
-   bool S = 0;
-   uint32_t opcode = 0;
-   uint32_t encoded_size = 0;
-   ARM64Reg encoded_reg = ARM64_REG_INVALID_REG;
-
-   if (size == 8)
-   {
-      S = (index & 4) != 0;
-      opcode = 0;
-      encoded_size = index & 3;
-      if (index & 8)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 16)
-   {
-      S = (index & 2) != 0;
-      opcode = 2;
-      encoded_size = (index & 1) << 1;
-      if (index & 4)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 32)
-   {
-      S = (index & 1) != 0;
-      opcode = 4;
-      encoded_size = 0;
-      if (index & 2)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 64)
-   {
-      S = 0;
-      opcode = 4;
-      encoded_size = 1;
-      if (index == 1)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-
-   common_arm64_fp_emit_load_store_single_structure(e, 0, 0, opcode, S, encoded_size, encoded_reg,
-                                                    Rn);
-}
-
-void common_arm64_fp_st1_lane_post(arm64_emitter_t *e, uint8_t size, ARM64Reg Rt, uint8_t index,
-                                   ARM64Reg Rn, ARM64Reg Rm)
-{
-   bool S = 0;
-   uint32_t opcode = 0;
-   uint32_t encoded_size = 0;
-   ARM64Reg encoded_reg = ARM64_REG_INVALID_REG;
-
-   if (size == 8)
-   {
-      S = (index & 4) != 0;
-      opcode = 0;
-      encoded_size = index & 3;
-      if (index & 8)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 16)
-   {
-      S = (index & 2) != 0;
-      opcode = 2;
-      encoded_size = (index & 1) << 1;
-      if (index & 4)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 32)
-   {
-      S = (index & 1) != 0;
-      opcode = 4;
-      encoded_size = 0;
-      if (index & 2)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-   else if (size == 64)
-   {
-      S = 0;
-      opcode = 4;
-      encoded_size = 1;
-      if (index == 1)
-         encoded_reg = common_arm64_encode_reg_to_quad(Rt);
-      else
-         encoded_reg = common_arm64_encode_reg_to_double(Rt);
-   }
-
-   common_arm64_fp_emit_load_store_single_structure_post(e, 0, 0, opcode, S, encoded_size,
-                                                         encoded_reg, Rn, Rm);
-}
-
-/* Loadstore multiple structure */
-void common_arm64_fp_ld1(arm64_emitter_t *e, uint8_t size, uint8_t count, ARM64Reg Rt, ARM64Reg Rn)
-{
-   uint32_t opcode;
-   if (!(!(count == 0 || count > 4)))
-      arm64_assert_failed("!(count == 0 || count > 4)", __LINE__, ARM64_FUNCTION,
-                          "Must have a count of 1 to 4 registers! (%u)", (unsigned)count);
-   opcode = 0;
-   if (count == 1)
-      opcode = 0x7;
-   else if (count == 2)
-      opcode = 0xA;
-   else if (count == 3)
-      opcode = 0x6;
-   else if (count == 4)
-      opcode = 0x2;
-   common_arm64_fp_emit_load_store_multiple_structure(e, size, 1, opcode, Rt, Rn);
-}
-void common_arm64_fp_ld1_post(arm64_emitter_t *e, uint8_t size, uint8_t count,
-                              arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn, ARM64Reg Rm)
+static void common_arm64_fp_ld1_post(arm64_emitter_t *e, uint8_t size, uint8_t count,
+      arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn, ARM64Reg Rm)
 {
    uint32_t opcode;
    if (!(!(count == 0 || count > 4)))
@@ -2371,25 +1864,8 @@ void common_arm64_fp_ld1_post(arm64_emitter_t *e, uint8_t size, uint8_t count,
       opcode = 0x2;
    common_arm64_fp_emit_load_store_multiple_structure_post(e, size, 1, opcode, Rt, Rn, Rm);
 }
-void common_arm64_fp_st1(arm64_emitter_t *e, uint8_t size, uint8_t count, ARM64Reg Rt, ARM64Reg Rn)
-{
-   uint32_t opcode;
-   if (!(!(count == 0 || count > 4)))
-      arm64_assert_failed("!(count == 0 || count > 4)", __LINE__, ARM64_FUNCTION,
-                          "Must have a count of 1 to 4 registers! (%u)", (unsigned)count);
-   opcode = 0;
-   if (count == 1)
-      opcode = 0x7;
-   else if (count == 2)
-      opcode = 0xA;
-   else if (count == 3)
-      opcode = 0x6;
-   else if (count == 4)
-      opcode = 0x2;
-   common_arm64_fp_emit_load_store_multiple_structure(e, size, 0, opcode, Rt, Rn);
-}
-void common_arm64_fp_st1_post(arm64_emitter_t *e, uint8_t size, uint8_t count,
-                              arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn, ARM64Reg Rm)
+static void common_arm64_fp_st1_post(arm64_emitter_t *e, uint8_t size, uint8_t count,
+      arm64_index_type_t type, ARM64Reg Rt, ARM64Reg Rn, ARM64Reg Rm)
 {
    uint32_t opcode;
    if (!(!(count == 0 || count > 4)))
@@ -2453,10 +1929,6 @@ void common_arm64_fp_fneg(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
 {
    common_arm64_fp_emit_scalar1_source(e, 0, 0, common_arm64_is_double(Rd), 2, Rd, Rn);
 }
-void common_arm64_fp_fsqrt(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit_scalar1_source(e, 0, 0, common_arm64_is_double(Rd), 3, Rd, Rn);
-}
 void common_arm64_fp_frinti(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
 {
    common_arm64_fp_emit_scalar1_source(e, 0, 0, common_arm64_is_double(Rd), 15, Rd, Rn);
@@ -2471,34 +1943,11 @@ void common_arm64_fp_frsqrte(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
    common_arm64_fp_emit_scalar2_reg_misc(e, 1, common_arm64_is_double(Rd) ? 3 : 2, 0x1D, Rd, Rn);
 }
 
-/* Scalar - pairwise */
-void common_arm64_fp_faddp(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit_scalar_pairwise(e, 1, common_arm64_is_double(Rd), 0xD, Rd, Rn);
-}
 void common_arm64_fp_fmaxp(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
 {
    common_arm64_fp_emit_scalar_pairwise(e, 1, common_arm64_is_double(Rd), 0xF, Rd, Rn);
 }
-void common_arm64_fp_fminp(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit_scalar_pairwise(e, 1, common_arm64_is_double(Rd) ? 3 : 2, 0xF, Rd, Rn);
-}
-void common_arm64_fp_fmaxnmp(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit_scalar_pairwise(e, 1, common_arm64_is_double(Rd), 0xC, Rd, Rn);
-}
-void common_arm64_fp_fminnmp(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit_scalar_pairwise(e, 1, common_arm64_is_double(Rd) ? 3 : 2, 0xC, Rd, Rn);
-}
 
-/* Scalar - 2 Source */
-void common_arm64_fp_add(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
-{
-   ARM64_ASSERT(common_arm64_is_double(Rd), "Only double registers are supported!");
-   common_arm64_fp_emit_scalar_three_same(e, 0, 3, 0x10, Rd, Rn, Rm);
-}
 void common_arm64_fp_fadd(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
 {
    common_arm64_fp_emit_scalar2_source(e, 0, 0, common_arm64_is_double(Rd), 2, Rd, Rn, Rm);
@@ -2515,38 +1964,10 @@ void common_arm64_fp_fdiv(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg
 {
    common_arm64_fp_emit_scalar2_source(e, 0, 0, common_arm64_is_double(Rd), 1, Rd, Rn, Rm);
 }
-void common_arm64_fp_fmax(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
-{
-   common_arm64_fp_emit_scalar2_source(e, 0, 0, common_arm64_is_double(Rd), 4, Rd, Rn, Rm);
-}
-void common_arm64_fp_fmin(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
-{
-   common_arm64_fp_emit_scalar2_source(e, 0, 0, common_arm64_is_double(Rd), 5, Rd, Rn, Rm);
-}
-void common_arm64_fp_fmaxnm(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
-{
-   common_arm64_fp_emit_scalar2_source(e, 0, 0, common_arm64_is_double(Rd), 6, Rd, Rn, Rm);
-}
-void common_arm64_fp_fminnm(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
-{
-   common_arm64_fp_emit_scalar2_source(e, 0, 0, common_arm64_is_double(Rd), 7, Rd, Rn, Rm);
-}
-void common_arm64_fp_fnmul(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
-{
-   common_arm64_fp_emit_scalar2_source(e, 0, 0, common_arm64_is_double(Rd), 8, Rd, Rn, Rm);
-}
 
 void common_arm64_fp_fmadd(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, ARM64Reg Ra)
 {
    common_arm64_fp_emit_scalar3_source(e, common_arm64_is_double(Rd), Rd, Rn, Rm, Ra, 0);
-}
-void common_arm64_fp_fmsub(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, ARM64Reg Ra)
-{
-   common_arm64_fp_emit_scalar3_source(e, common_arm64_is_double(Rd), Rd, Rn, Rm, Ra, 1);
-}
-void common_arm64_fp_fnmadd(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, ARM64Reg Ra)
-{
-   common_arm64_fp_emit_scalar3_source(e, common_arm64_is_double(Rd), Rd, Rn, Rm, Ra, 2);
 }
 void common_arm64_fp_fnmsub(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, ARM64Reg Ra)
 {
@@ -2621,10 +2042,6 @@ void common_arm64_fp_frsqrte_v(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, AR
 {
    common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 1, 2 | (size >> 6), 0x1D, Rd, Rn);
 }
-void common_arm64_fp_not(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 1, 0, 5, Rd, Rn);
-}
 void common_arm64_fp_rev16(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
 {
    common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 0, common_arm64_int_log2(size) - 3,
@@ -2647,16 +2064,6 @@ void common_arm64_fp_scvtf_v(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM6
 void common_arm64_fp_ucvtf_v(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
 {
    common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 1, size >> 6, 0x1D, Rd, Rn);
-}
-void common_arm64_fp_scvtf_v_fixed(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn,
-                                   int scale)
-{
-   common_arm64_fp_emit_shift_imm(e, common_arm64_is_quad(Rd), 0, size * 2 - scale, 0x1C, Rd, Rn);
-}
-void common_arm64_fp_ucvtf_v_fixed(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn,
-                                   int scale)
-{
-   common_arm64_fp_emit_shift_imm(e, common_arm64_is_quad(Rd), 1, size * 2 - scale, 0x1C, Rd, Rn);
 }
 
 /* Move */
@@ -2766,32 +2173,6 @@ void common_arm64_fp_umov(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Re
 
    common_arm64_fp_emit_copy(e, b64Bit, 0, imm5, 7, Rd, Rn);
 }
-void common_arm64_fp_smov(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn, uint8_t index)
-{
-   uint32_t imm5;
-   bool b64Bit = common_arm64_is_64bit(Rd);
-   ARM64_ASSERT(Rd < ARM64_REG_SP, "Destination must be a GPR!");
-   ARM64_ASSERT(size != 64, "SMOV doesn't support 64bit destination. Use UMOV!");
-   imm5 = 0;
-
-   if (size == 8)
-   {
-      imm5 = 1;
-      imm5 |= index << 1;
-   }
-   else if (size == 16)
-   {
-      imm5 = 2;
-      imm5 |= index << 2;
-   }
-   else if (size == 32)
-   {
-      imm5 = 4;
-      imm5 |= index << 3;
-   }
-
-   common_arm64_fp_emit_copy(e, b64Bit, 0, imm5, 5, Rd, Rn);
-}
 
 /* One source */
 void common_arm64_fp_fcvt(arm64_emitter_t *e, uint8_t size_to, uint8_t size_from, ARM64Reg Rd,
@@ -2860,52 +2241,6 @@ void common_arm64_fp_ucvtf(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn)
    }
 }
 
-void common_arm64_fp_scvtf_fixed(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, int scale)
-{
-   bool sf = common_arm64_is_64bit(Rn);
-   uint32_t type = 0;
-   if (common_arm64_is_double(Rd))
-      type = 1;
-
-   common_arm64_fp_emit_conversion2(e, sf, 0, false, type, 0, 2, 64 - scale, Rd, Rn);
-}
-
-void common_arm64_fp_ucvtf_fixed(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, int scale)
-{
-   bool sf = common_arm64_is_64bit(Rn);
-   uint32_t type = 0;
-   if (common_arm64_is_double(Rd))
-      type = 1;
-
-   common_arm64_fp_emit_conversion2(e, sf, 0, false, type, 0, 3, 64 - scale, Rd, Rn);
-}
-
-void common_arm64_fp_cmeq_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 0, common_arm64_int_log2(size) - 3,
-                                  0x9, Rd, Rn);
-}
-void common_arm64_fp_cmge_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 1, common_arm64_int_log2(size) - 3,
-                                  0x8, Rd, Rn);
-}
-void common_arm64_fp_cmgt_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 0, common_arm64_int_log2(size) - 3,
-                                  0x8, Rd, Rn);
-}
-void common_arm64_fp_cmle(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 1, common_arm64_int_log2(size) - 3,
-                                  0x9, Rd, Rn);
-}
-void common_arm64_fp_cmlt(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 0, common_arm64_int_log2(size) - 3,
-                                  0xA, Rd, Rn);
-}
-
 void common_arm64_fp_fcmeq_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
 {
    common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 0, 2 | (size >> 6), 0xD, Rd, Rn);
@@ -2913,18 +2248,6 @@ void common_arm64_fp_fcmeq_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, A
 void common_arm64_fp_fcmge_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
 {
    common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 1, 2 | (size >> 6), 0x0C, Rd, Rn);
-}
-void common_arm64_fp_fcmgt_zero(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 0, 2 | (size >> 6), 0x0C, Rd, Rn);
-}
-void common_arm64_fp_fcmle(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 1, 2 | (size >> 6), 0xD, Rd, Rn);
-}
-void common_arm64_fp_fcmlt(arm64_emitter_t *e, uint8_t size, ARM64Reg Rd, ARM64Reg Rn)
-{
-   common_arm64_fp_emit2_reg_misc(e, common_arm64_is_quad(Rd), 0, 2 | (size >> 6), 0xE, Rd, Rn);
 }
 
 /* Scalar shift by immediate */
@@ -3473,60 +2796,7 @@ void common_arm64_cmpi2r(arm64_emitter_t *e, ARM64Reg Rn, uint64_t imm, ARM64Reg
                                  imm, true, true, scratch);
 }
 
-bool common_arm64_try_addi2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm)
-{
-   uint32_t val;
-   bool shift;
-   if (IsImmArithmetic(imm, &val, &shift))
-   {
-      common_arm64_add_imm(e, Rd, Rn, val, shift);
-      return true;
-   }
-
-   return false;
-}
-
-bool common_arm64_try_subi2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm)
-{
-   uint32_t val;
-   bool shift;
-   if (IsImmArithmetic(imm, &val, &shift))
-   {
-      common_arm64_sub_imm(e, Rd, Rn, val, shift);
-      return true;
-   }
-
-   return false;
-}
-
-bool common_arm64_try_cmpi2r(arm64_emitter_t *e, ARM64Reg Rn, uint64_t imm)
-{
-   uint32_t val;
-   bool shift;
-   if (IsImmArithmetic(imm, &val, &shift))
-   {
-      common_arm64_cmp_imm(e, Rn, val, shift);
-      return true;
-   }
-
-   return false;
-}
-
-bool common_arm64_try_andi2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm)
-{
-   arm64_logical_imm_t result;
-   if ((result = common_arm64_logical_imm(imm, common_arm64_is_64bit(Rd) ? ARM64_GPR_B64
-                                                                         : ARM64_GPR_B32))
-             .valid)
-   {
-      common_arm64_and_imm(e, Rd, Rn, result);
-      return true;
-   }
-
-   return false;
-}
-
-bool common_arm64_try_orri2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm)
+static bool common_arm64_try_orri2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm)
 {
    arm64_logical_imm_t result;
    if ((result = common_arm64_logical_imm(imm, common_arm64_is_64bit(Rd) ? ARM64_GPR_B64
@@ -3538,64 +2808,6 @@ bool common_arm64_try_orri2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint6
    }
 
    return false;
-}
-
-bool common_arm64_try_eori2r(arm64_emitter_t *e, ARM64Reg Rd, ARM64Reg Rn, uint64_t imm)
-{
-   arm64_logical_imm_t result;
-   if ((result = common_arm64_logical_imm(imm, common_arm64_is_64bit(Rd) ? ARM64_GPR_B64
-                                                                         : ARM64_GPR_B32))
-             .valid)
-   {
-      common_arm64_eor_imm(e, Rd, Rn, result);
-      return true;
-   }
-
-   return false;
-}
-
-void common_arm64_fp_movi2f(arm64_emitter_t *e, ARM64Reg Rd, float value, ARM64Reg scratch,
-                            bool negate)
-{
-   uint8_t imm;
-   ARM64_ASSERT(!common_arm64_is_double(Rd), "MOVI2F does not yet support double precision");
-
-   if (value == 0.0f)
-   {
-      common_arm64_fp_fmov(e, Rd, common_arm64_is_double(Rd) ? ARM64_REG_ZR : ARM64_REG_WZR, false);
-      if (negate)
-         common_arm64_fp_fneg(e, Rd, Rd);
-      /* TODO: There are some other values we could generate with the float-imm instruction, like */
-      /* 1.0... */
-   }
-   else if (FPImm8FromFloat(value, &imm))
-   {
-      common_arm64_fp_fmov_imm(e, Rd, imm);
-   }
-   else
-   {
-      uint32_t ival;
-      if (!(scratch != ARM64_REG_INVALID_REG))
-         arm64_assert_failed("scratch != ARM64Reg::INVALID_REG", __LINE__, ARM64_FUNCTION,
-                             "Failed to find a way to generate FP immediate %g without scratch",
-                             (double)value);
-      if (negate)
-         value = -value;
-
-      ival = arm64_bit_cast_uint32_t(value);
-      common_arm64_movi2r(e, scratch, ival);
-      common_arm64_fp_fmov(e, Rd, scratch, false);
-   }
-}
-
-/* TODO: Quite a few values could be generated easily using the MOVI instruction and friends. */
-void common_arm64_fp_movi2fdup(arm64_emitter_t *e, ARM64Reg Rd, float value, ARM64Reg scratch)
-{
-   /* TODO: Make it work with more element sizes */
-   /* TODO: Optimize - there are shorter solution for many values */
-   ARM64Reg s = ARM64_REG_S0 + common_arm64_decode_reg(Rd);
-   common_arm64_fp_movi2f(e, s, value, scratch, false);
-   common_arm64_fp_dup_elem(e, 32, Rd, Rd, 0);
 }
 
 /* This is using a hand-rolled algorithm. The goal is zero memory allocations, not necessarily
@@ -4202,7 +3414,7 @@ void common_arm64_block_free_code_space(arm64_code_block_t *block)
    block->num_children = 0;
 }
 
-void common_arm64_block_reset_code_ptr(arm64_code_block_t *block)
+static void common_arm64_block_reset_code_ptr(arm64_code_block_t *block)
 {
    arm64_block_note_code_ptr(block, block->emit.code);
    common_arm64_set_code_ptr(&block->emit, block->region, block->region + block->region_size,
@@ -4215,7 +3427,8 @@ size_t common_arm64_block_get_space_left(const arm64_code_block_t *block)
    return block->region_size - (size_t)(block->emit.code - block->region);
 }
 
-uint8_t *common_arm64_block_alloc_child_code_space(arm64_code_block_t *block, size_t child_size)
+static uint8_t *common_arm64_block_alloc_child_code_space(
+      arm64_code_block_t *block, size_t child_size)
 {
    uint8_t *child_region;
 

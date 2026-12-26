@@ -103,8 +103,6 @@ void arm64_rc_unlock_reg(arm64_reg_cache_t *rc, ARM64Reg reg);
  * guest registers in them are flushed, from the lowest. */
 void arm64_rc_lock(arm64_reg_cache_t *rc, u32 host_regs);
 void arm64_rc_unlock(arm64_reg_cache_t *rc, u32 host_regs);
-/* How many more arm64_rc_get_reg has without dumping a guest register */
-u32 arm64_rc_num_unlocked(const arm64_reg_cache_t *rc);
 /* The registers in use that a call to C would change */
 u32 arm64_rc_caller_saved_used(const arm64_reg_cache_t *rc);
 

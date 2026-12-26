@@ -40,7 +40,8 @@ void dsp_hle_delete(dsp_hle_t *hle)
    free(hle);
 }
 
-dsp_ucode_t *dsp_hle_build_ucode(dsp_hle_t *hle, uint32_t crc)
+/* The ucode for crc built in the slot neither live ucode is in; NULL for UCODE_NULL */
+static dsp_ucode_t *dsp_hle_build_ucode(dsp_hle_t *hle, uint32_t crc)
 {
    uint8_t *slot = hle->ucode_storage;
    if ((uint8_t*)hle->ucode == slot || (uint8_t*)hle->last_ucode == slot)

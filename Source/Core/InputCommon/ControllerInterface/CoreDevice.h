@@ -90,8 +90,6 @@ struct ciface_device
 
 void ciface_device_init(ciface_device_t *device, const ciface_device_ops_t *ops, const char *name,
                         const char *source);
-/* Frees the control lists, not the controls */
-void ciface_device_deinit(ciface_device_t *device);
 /* Lists the control among the device's inputs or outputs, which hold it for the device's life;
  * the lists grow while the device is made, and running out of memory there ends the program. */
 void ciface_device_add_input(ciface_device_t *device, ciface_control_t *input);

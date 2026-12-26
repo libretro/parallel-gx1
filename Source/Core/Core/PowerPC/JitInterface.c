@@ -160,7 +160,9 @@ void jiti_suspend_all(jit_interface_t *jiti)
       jit_blocks_suspend_all(&jiti->jit->blocks, false);
 }
 
-void jiti_invalidate_icache(jit_interface_t *jiti, u32 address, u32 size, bool forced)
+/* If forced is true, a recompile is being requested on code that hasn't been modified. The JITs
+ * call the line invalidations and the exception check from their code. */
+static void jiti_invalidate_icache(jit_interface_t *jiti, u32 address, u32 size, bool forced)
 {
    if (jiti->jit)
       jit_blocks_invalidate_icache(&jiti->jit->blocks, address, size, forced);

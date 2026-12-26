@@ -128,14 +128,14 @@ uint32_t common_x64_ptr_offset(const void *ptr, const void *base)
    return (uint32_t)distance;
 }
 
-void common_x64_set_code_ptr(x64_emitter_t *e, uint8_t *ptr, uint8_t *end, bool write_failed)
+static void common_x64_set_code_ptr(x64_emitter_t *e, uint8_t *ptr, uint8_t *end, bool write_failed)
 {
    e->code = ptr;
    e->code_end = end;
    e->write_failed = write_failed;
 }
 
-void common_x64_write8(x64_emitter_t *e, uint8_t value)
+static void common_x64_write8(x64_emitter_t *e, uint8_t value)
 {
    if (e->code >= e->code_end)
    {
@@ -147,7 +147,7 @@ void common_x64_write8(x64_emitter_t *e, uint8_t value)
    *e->code++ = value;
 }
 
-void common_x64_write16(x64_emitter_t *e, uint16_t value)
+static void common_x64_write16(x64_emitter_t *e, uint16_t value)
 {
    if (e->code + sizeof(uint16_t) > e->code_end)
    {
@@ -173,7 +173,7 @@ void common_x64_write32(x64_emitter_t *e, uint32_t value)
    e->code += sizeof(uint32_t);
 }
 
-void common_x64_write64(x64_emitter_t *e, uint64_t value)
+static void common_x64_write64(x64_emitter_t *e, uint64_t value)
 {
    if (e->code + sizeof(uint64_t) > e->code_end)
    {
@@ -216,12 +216,12 @@ uint8_t *common_x64_align_code_to(x64_emitter_t *e, size_t alignment)
 /* This operation modifies flags; check to see the flags are locked. */
 /* If the flags are locked, we should immediately and loudly fail before */
 /* causing a subtle JIT bug. */
-void common_x64_check_flags(x64_emitter_t *e)
+static void common_x64_check_flags(x64_emitter_t *e)
 {
    X64_ASSERT(!e->flags_locked, "Attempt to modify flags while flags locked!");
 }
 
-void common_x64_write_mod_rm(x64_emitter_t *e, int mod, int reg, int rm)
+static void common_x64_write_mod_rm(x64_emitter_t *e, int mod, int reg, int rm)
 {
    common_x64_write8(e, (uint8_t)((mod << 6) | ((reg & 7) << 3) | (rm & 7)));
 }
@@ -256,8 +256,8 @@ void common_x64_oparg_write_rex(const x64_oparg_t *arg, x64_emitter_t *emit, int
    }
 }
 
-void common_x64_oparg_write_vex(const x64_oparg_t *arg, x64_emitter_t *emit, X64Reg regOp1,
-                                X64Reg regOp2, int L, int pp, int mmmmm, int W)
+static void common_x64_oparg_write_vex(const x64_oparg_t *arg, x64_emitter_t *emit, X64Reg regOp1,
+      X64Reg regOp2, int L, int pp, int mmmmm, int W)
 {
    int R = !(regOp1 & 8);
    int X = !(arg->index_reg & 8);
@@ -421,7 +421,7 @@ void common_x64_oparg_write_rest(const x64_oparg_t *arg, x64_emitter_t *emit, in
 /* R = register# upper bit */
 /* X = scale amnt upper bit */
 /* B = base register# upper bit */
-void common_x64_rex(x64_emitter_t *e, int w, int r, int x, int b)
+static void common_x64_rex(x64_emitter_t *e, int w, int r, int x, int b)
 {
    uint8_t rx;
    w = w ? 1 : 0;
@@ -774,8 +774,8 @@ void common_x64_write_simple1_byte(x64_emitter_t *e, int bits, uint8_t byte, X64
    common_x64_write8(e, byte + ((int)reg & 7));
 }
 
-void common_x64_write_simple2_byte(x64_emitter_t *e, int bits, uint8_t byte1, uint8_t byte2,
-                                   X64Reg reg)
+static void common_x64_write_simple2_byte(
+      x64_emitter_t *e, int bits, uint8_t byte1, uint8_t byte2, X64Reg reg)
 {
    if (bits == 16)
       common_x64_write8(e, 0x66);
@@ -1618,8 +1618,8 @@ void common_x64_write_sse_op(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X6
    common_x64_oparg_write_rest(&arg, e, extrabytes, INVALID_REG, true);
 }
 
-void common_x64_write_vex_op(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X64Reg regOp1,
-                             X64Reg regOp2, x64_oparg_t arg, int W, int extrabytes)
+static void common_x64_write_vex_op(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X64Reg regOp1,
+      X64Reg regOp2, x64_oparg_t arg, int W, int extrabytes)
 {
    int mmmmm = GetVEXmmmmm(op);
    int pp = GetVEXpp(opPrefix);
@@ -1630,8 +1630,8 @@ void common_x64_write_vex_op(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X6
    common_x64_oparg_write_rest(&arg, e, extrabytes, regOp1, true);
 }
 
-void common_x64_write_vex_op4(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X64Reg regOp1,
-                              X64Reg regOp2, x64_oparg_t arg, X64Reg regOp3, int W)
+static void common_x64_write_vex_op4(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X64Reg regOp1,
+      X64Reg regOp2, x64_oparg_t arg, X64Reg regOp3, int W)
 {
    common_x64_write_vex_op(e, opPrefix, op, regOp1, regOp2, arg, W, 1);
    common_x64_write8(e, (uint8_t)regOp3 << 4);
@@ -1663,8 +1663,8 @@ void common_x64_write_fma3_op(x64_emitter_t *e, uint8_t op, X64Reg regOp1, X64Re
    common_x64_write_vex_op(e, 0x66, 0x3800 | op, regOp1, regOp2, arg, W, 0);
 }
 
-void common_x64_write_bmi_op(x64_emitter_t *e, int size, uint8_t opPrefix, uint16_t op,
-                             X64Reg regOp1, X64Reg regOp2, x64_oparg_t arg, int extrabytes)
+static void common_x64_write_bmi_op(x64_emitter_t *e, int size, uint8_t opPrefix, uint16_t op,
+      X64Reg regOp1, X64Reg regOp2, x64_oparg_t arg, int extrabytes)
 {
    if (common_x64_oparg_is_imm(arg))
       common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__,
