@@ -109,6 +109,7 @@ LIBRETRO_COMMON_SOURCES_C += \
 	$(CORE_DIR)/Externals/libretro-common/file/archive_file_zstd.c \
 	$(CORE_DIR)/Externals/libretro-common/file/file_path_io.c \
 	$(CORE_DIR)/Externals/libretro-common/file/retro_dirent.c \
+	$(CORE_DIR)/Externals/libretro-common/gfx/shaders/rslc_air.c \
 	$(CORE_DIR)/Externals/libretro-common/gfx/shaders/rslc_dxbc.c \
 	$(CORE_DIR)/Externals/libretro-common/gfx/shaders/rslc_dxil.c \
 	$(CORE_DIR)/Externals/libretro-common/gfx/shaders/rslc_emit.c \
@@ -872,7 +873,8 @@ ifeq ($(HAVE_METAL),1)
 	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLMain.m \
 	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLObjects.m \
 	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLStateTracker.m \
-	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLTexture.m
+	$(CORE_DIR)/Source/Core/VideoBackends/Metal/MTLTexture.m \
+	$(CORE_DIR)/Source/Core/DolphinLibretro/OutputMetal.m
 endif
 ifeq ($(HAVE_DEKO3D),1)
    DOLPHIN_SOURCES_C += \
@@ -998,6 +1000,9 @@ FATFS_FLAGS := -w -I$(EXT_DIR)/FatFs
 # RSLC_BUILD: the generators build their stages by calls.
 LIBRETRO_COMMON_FLAGS := -DHAVE_THREADS -DHAVE_THREAD_STORAGE -DRSLC_EXTENDED -DRSLC_BUILD \
 	-I$(EXT_DIR)/libretro-common/include
+ifeq ($(HAVE_METAL),1)
+   LIBRETRO_COMMON_FLAGS += -DRSLC_AIR
+endif
 ifeq (,$(filter 1,$(OS_WIN) $(OS_SWITCH)))
    LIBRETRO_COMMON_FLAGS += -DHAVE_MMAP
 endif

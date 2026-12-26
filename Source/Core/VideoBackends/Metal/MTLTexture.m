@@ -110,8 +110,25 @@ static void mtl_texture_delete(struct gfx_texture *base)
    if (!texture)
       return;
    mtl_state_unbind_texture(texture->texture);
+   [texture->picture release];
    [texture->texture release];
    free(texture);
+}
+
+id<MTLTexture> mtl_texture_picture(struct mtl_texture *texture)
+{
+   const struct gfx_texture_config *const config = &texture->base.config;
+   if (config->samples > 1 || config->type == GFX_TEXTYPE_CUBE_MAP)
+      return nil;
+   if (config->type == GFX_TEXTYPE_2D)
+      return texture->texture;
+   if (!texture->picture)
+      texture->picture = [texture->texture
+            newTextureViewWithPixelFormat:[texture->texture pixelFormat]
+                              textureType:MTLTextureType2D
+                                   levels:NSMakeRange(0, 1)
+                                   slices:NSMakeRange(0, 1)];
+   return texture->picture;
 }
 
 static MTLSize rect_size(const struct gfx_rect *rect)

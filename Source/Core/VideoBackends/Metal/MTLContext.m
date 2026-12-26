@@ -6,74 +6,77 @@
 #include <TargetConditionals.h>
 #include <string.h>
 
-#if TARGET_OS_OSX
-#include <AppKit/NSScreen.h>
-#endif
-
 #include "Common/Logging/LogC.h"
 #include "VideoCommon/DriverDetails.h"
 #include "VideoCommon/GfxBackend.h"
+#include "VideoCommon/ShaderArena.h"
 #include "VideoCommon/VideoConfigC.h"
 
 struct mtl_context g_mtl;
 
-/* ---- the devices */
+/* ---- shaders */
 
-/* The one at index, retained, the system's default first; NULL past the last. *count gets how many
- * there are. */
-static id<MTLDevice> device_at(int index, uint32_t *count)
+void mtl_air_opts(struct rslc_opts *opts, char *err, size_t err_cap)
 {
-   id<MTLDevice> first = MTLCreateSystemDefaultDevice();
-   id<MTLDevice> found = nil;
-   uint32_t num        = 0;
-   if (first)
-   {
-      if (index == 0)
-         found = [first retain];
-      num++;
-   }
+   memset(opts, 0, sizeof(*opts));
+   opts->dst     = RSLC_DST_AIR;
 #if TARGET_OS_OSX
-   {
-      NSArray *devices = MTLCopyAllDevices();
-      NSUInteger i;
-      for (i = 0; i < [devices count]; i++)
-      {
-         id<MTLDevice> device = [devices objectAtIndex:i];
-         if (device == first)
-            continue;
-         if ((uint32_t)index == num)
-            found = [device retain];
-         num++;
-      }
-      [devices release];
-   }
+   opts->version = RSLC_AIR_MACOS_11;
+#else
+   opts->version = RSLC_AIR_IOS_14;
 #endif
-   [first release];
-   *count = num;
-   return found;
+   opts->err     = err;
+   opts->err_cap = err_cap;
+   err[0]        = '\0';
 }
 
-/* The one the settings pick, retained: the default for one there is not */
-static id<MTLDevice> device_in_settings(uint32_t *count)
+id<MTLLibrary> mtl_air_library(id<MTLDevice> device, dispatch_data_t air, NSError **error)
 {
-   id<MTLDevice> device = device_at(g_Config.iAdapter > 0 ? g_Config.iAdapter : 0, count);
-   if (!device && *count)
-   {
-      common_log(COMMON_LOG_LWARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
-            "Metal adapter index out of range, selecting default adapter.");
-      device = device_at(0, count);
-   }
-   return device;
+   return [device newLibraryWithData:air error:error];
 }
 
-/* ---- what they can do */
+/* ---- what the device can do */
 
-/* Draws one pixel over px_in with fs_triangle and the named fragment function of source, and
- * reads it back into *px_out, to find out what a driver does. False where the library, the
- * pipeline or the draw fails. */
-static bool draw_pixel(id<MTLDevice> device, const char *source, NSString *fragment, uint32_t px_in,
+/* The function that source is, for a probe; nil where it does not compile */
+static id<MTLFunction> probe_function(id<MTLDevice> device, const char *source,
+      enum rslc_stage stage)
+{
+   char err[256];
+   struct rslc_opts opts;
+   struct rslc_result result;
+   id<MTLLibrary> library = nil;
+   id<MTLFunction> function;
+   mtl_air_opts(&opts, err, sizeof(err));
+   if (!rslc_compile(source, strlen(source), stage, &opts, &result))
+   {
+      common_log(COMMON_LOG_LERROR, COMMON_LOG_VIDEO, __FILE__, __LINE__,
+            "A Metal probe does not compile: %s", err);
+      return nil;
+   }
+   {
+      dispatch_data_t air = dispatch_data_create(result.spirv, result.spirv_len * 4, NULL,
+            DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+      library = mtl_air_library(device, air, NULL);
+      dispatch_release(air);
+   }
+   rslc_result_free(&result, &opts);
+   function = [library newFunctionWithName:@"main0"];
+   [library release];
+   return function;
+}
+
+/* Draws one pixel over px_in with the fragment stage that source is, and reads it back into
+ * *px_out, to find out what a driver does. False where a library, the pipeline or the draw
+ * fails. */
+static bool draw_pixel(id<MTLDevice> device, const char *source, uint32_t px_in,
       uint32_t *px_out)
 {
+   static const char triangle[] =
+      "#version 450\n"
+      "void main() {\n"
+      "  gl_Position = vec4((gl_VertexIndex & 1) != 0 ? 3.0 : -1.0,\n"
+      "      (gl_VertexIndex & 2) != 0 ? 3.0 : -1.0, 0.0, 1.0);\n"
+      "}\n";
    MTLRenderPipelineDescriptor *pipeline_desc;
    MTLRenderPassDescriptor *pass;
    MTLRenderPassColorAttachmentDescriptor *color;
@@ -87,15 +90,10 @@ static bool draw_pixel(id<MTLDevice> device, const char *source, NSString *fragm
    id<MTLRenderCommandEncoder> render;
    id<MTLFunction> vs;
    id<MTLFunction> fs;
-   bool ok                = false;
-   id<MTLLibrary> library = [device newLibraryWithSource:[NSString stringWithUTF8String:source]
-                                                 options:nil
-                                                   error:NULL];
-   if (!library)
-      return false;
+   bool ok = false;
 
-   vs            = [library newFunctionWithName:@"fs_triangle"];
-   fs            = [library newFunctionWithName:fragment];
+   vs            = probe_function(device, triangle, RSLC_STAGE_VERTEX);
+   fs            = probe_function(device, source, RSLC_STAGE_FRAGMENT);
    pipeline_desc = [MTLRenderPipelineDescriptor new];
    [pipeline_desc setVertexFunction:vs];
    [pipeline_desc setFragmentFunction:fs];
@@ -165,14 +163,8 @@ static bool draw_pixel(id<MTLDevice> device, const char *source, NSString *fragm
    [pipeline_desc release];
    [fs release];
    [vs release];
-   [library release];
    return ok;
 }
-
-#define PROBE_TRIANGLE                                                                            \
-   "vertex float4 fs_triangle(uint vid [[vertex_id]]) {\n"                                        \
-   "  return float4(vid & 1 ? 3 : -1, vid & 2 ? 3 : -1, 0, 1);\n"                                 \
-   "}\n"
 
 #if TARGET_OS_OSX
 /* Some Intel GPUs fetch from the framebuffer though no feature set says so, and others build the
@@ -181,38 +173,47 @@ static bool draw_pixel(id<MTLDevice> device, const char *source, NSString *fragm
 static bool has_intel_fb_fetch(id<MTLDevice> device)
 {
    static const char source[] =
-      PROBE_TRIANGLE
-      "fragment float4 fbfetch_test(float4 in [[color(0), raster_order_group(0)]]) {\n"
-      "  return in * 2;\n"
-      "}\n";
+      "#version 450\n"
+      "layout(input_attachment_index = 0, binding = 0) uniform subpassInput before;\n"
+      "layout(location = 0) out vec4 color;\n"
+      "void main() { color = subpassLoad(before) * 2.0; }\n";
    uint32_t px = 0;
-   return draw_pixel(device, source, @"fbfetch_test", 0x11223344, &px) && px == 0x22446688;
+   return draw_pixel(device, source, 0x11223344, &px) && px == 0x22446688;
 }
 #endif
 
-/* Whether simd_is_helper_thread() answers inverted: the drawn pixel is no helper (0.5) and its
+/* What asking for helper invocations gives */
+enum helper_answer
+{
+   HELPER_MISSING = 0, /* no pipeline has the question */
+   HELPER_WORKS,
+   HELPER_INVERTED,
+   HELPER_UNSURE
+};
+
+/* Whether gl_HelperInvocation answers inverted: the drawn pixel is no helper (0.5) and its
  * right and lower neighbours are (1.0), so a working driver gives 0.5 and derivatives of
- * 0.5 + 0.5, an inverted one 1.0 and derivatives of -0.5 + 0.5. 1 inverted, 0 working, -1
- * unsure. */
-static int is_helper_inverted(id<MTLDevice> device)
+ * 0.5 + 0.5, an inverted one 1.0 and derivatives of -0.5 + 0.5. */
+static enum helper_answer ask_helper(id<MTLDevice> device)
 {
    static const char source[] =
-      PROBE_TRIANGLE
-      "fragment float4 is_helper_test() {\n"
-      "  float val = metal::simd_is_helper_thread() ? 1 : 0.5;\n"
-      "  return float4(val, metal::dfdx(val) + 0.5, metal::dfdy(val) + 0.5, 0);\n"
+      "#version 450\n"
+      "layout(location = 0) out vec4 color;\n"
+      "void main() {\n"
+      "  float val = gl_HelperInvocation ? 1.0 : 0.5;\n"
+      "  color = vec4(val, dFdx(val) + 0.5, dFdy(val) + 0.5, 0.0);\n"
       "}\n";
    uint32_t px = 0;
-   if (!draw_pixel(device, source, @"is_helper_test", 0, &px))
-      return -1;
+   if (!draw_pixel(device, source, 0, &px))
+      return HELPER_MISSING;
    if (px == 0xffff80)
-      return 0;
+      return HELPER_WORKS;
    if (px == 0x0000ff)
-      return 1;
+      return HELPER_INVERTED;
    common_log(COMMON_LOG_LWARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
-         "metal::simd_is_helper_thread might be broken! Test shader returned %06x!",
+         "gl_HelperInvocation might be broken! Test shader returned %06x!",
          (unsigned)px);
-   return -1;
+   return HELPER_UNSURE;
 }
 
 static enum driver_vendor vendor_of(id<MTLDevice> device)
@@ -257,14 +258,11 @@ static void fill_common_info(void)
    g_backend_info.bSupportsVSLinePointExpand        = true;
    /* and not: a multisample resolve is a render pass, over the whole of the texture */
    g_backend_info.bSupportsPartialMultisampleResolve = false;
-#if TARGET_OS_OSX
-   g_backend_info.bSupportsHDROutput =
-         [[NSScreen deepestScreen] maximumPotentialExtendedDynamicRangeColorComponentValue] > 1.0;
-#endif
 }
 
-/* What the device can do, with its driver's bugs known first */
-static void fill_device_info(id<MTLDevice> device)
+/* What the device can do, with its driver's bugs known first; what has to be drawn to be known only
+ * where it is asked for */
+static void fill_device_info(id<MTLDevice> device, bool probes)
 {
    const enum driver_vendor vendor = vendor_of(device);
    uint32_t samples;
@@ -301,62 +299,60 @@ static void fill_device_info(id<MTLDevice> device)
 
    g_mtl.subgroup_ops = [device supportsFamily:MTLGPUFamilyMac2]
          || [device supportsFamily:MTLGPUFamilyApple7];
-   if (g_mtl.subgroup_ops)
+   if (g_mtl.subgroup_ops && probes)
    {
-      const int inverted = is_helper_inverted(device);
-      if (inverted >= 0 && (inverted != 0) != driver_has_bug(DRIVER_BUG_INVERTED_IS_HELPER))
-         driver_override_bug(DRIVER_BUG_INVERTED_IS_HELPER, inverted != 0);
+      const enum helper_answer answer = ask_helper(device);
+      const bool inverted             = answer == HELPER_INVERTED;
+      if (answer == HELPER_MISSING)
+         g_mtl.subgroup_ops = false;
+      else if (answer != HELPER_UNSURE && inverted != driver_has_bug(DRIVER_BUG_INVERTED_IS_HELPER))
+         driver_override_bug(DRIVER_BUG_INVERTED_IS_HELPER, inverted);
    }
 
    g_backend_info.bSupportsFramebufferFetch = [device supportsFamily:MTLGPUFamilyApple1];
 #if TARGET_OS_OSX
-   if (vendor == DRIVER_VENDOR_INTEL && has_intel_fb_fetch(device))
+   if (probes && vendor == DRIVER_VENDOR_INTEL && has_intel_fb_fetch(device))
       g_backend_info.bSupportsFramebufferFetch = true;
 #endif
    if (driver_has_bug(DRIVER_BUG_BROKEN_DYNAMIC_SAMPLER_INDEXING))
       g_backend_info.bSupportsDynamicSamplerIndexing = false;
 }
 
-/* The device it is of, retained */
-static id<MTLDevice> fill_backend_info(void)
+static void fill_info(id<MTLDevice> device, bool probes)
 {
-   id<MTLDevice> device;
    memset(&g_backend_info, 0, sizeof(g_backend_info));
    fill_common_info();
-   device = device_in_settings(&g_backend_info.num_adapters);
    if (device)
-      fill_device_info(device);
-   return device;
+      fill_device_info(device, probes);
 }
 
 void mtl_fill_backend_info(void)
 {
    @autoreleasepool
    {
-      [fill_backend_info() release];
+      id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+      fill_info(device, false);
+      [device release];
    }
 }
 
-bool mtl_context_create(void)
+void mtl_context_create(id<MTLDevice> device, id<MTLCommandQueue> queue)
 {
+   g_mtl.device = [device retain];
+   g_mtl.queue  = [queue retain];
    @autoreleasepool
    {
-      g_mtl.device = fill_backend_info();
+      fill_info(device, true);
 #if TARGET_OS_OSX
       /* macOS 13.3 has it, but some devices with the drivers of OpenCore Legacy Patcher (Intel's
        * Ivy Bridge and Haswell and NVIDIA's Kepler) do not: found out at runtime */
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunguarded-availability"
-      if ([g_mtl.device respondsToSelector:@selector(setShouldMaximizeConcurrentCompilation:)])
-         [g_mtl.device setShouldMaximizeConcurrentCompilation:YES];
+      if ([device respondsToSelector:@selector(setShouldMaximizeConcurrentCompilation:)])
+         [device setShouldMaximizeConcurrentCompilation:YES];
 #pragma clang diagnostic pop
 #endif
-      g_mtl.queue = [g_mtl.device newCommandQueue];
    }
-   if (g_mtl.queue)
-      return true;
-   mtl_context_destroy();
-   return false;
 }
 
 void mtl_context_destroy(void)

@@ -78,7 +78,6 @@ HAVE_LIBUSB        := 0
 HAVE_HIDAPI        := 0
 HAVE_D3D           := 0
 HAVE_DEKO3D        ?= 0
-HAVE_METAL         ?= 0
 
 FLAGS    :=
 CFLAGS   :=
@@ -109,6 +108,7 @@ ifneq (,$(filter unix webos,$(platform)))
 else ifeq ($(platform), osx)
    OS_APPLE := 1
    OS_MACOS := 1
+   HAVE_METAL ?= 1
    FLAGS    += -D_DARWIN_C_SOURCE
    TARGET   := $(TARGET_NAME)_libretro.dylib
    fpic     := -fPIC
@@ -131,6 +131,7 @@ else ifeq ($(platform), osx)
 else ifneq (,$(filter ios-arm64 tvos-arm64,$(platform)))
    OS_APPLE := 1
    OS_IOS   := 1
+   HAVE_METAL ?= 1
    FLAGS    += -D_DARWIN_C_SOURCE
    fpic     := -fPIC
    SHARED   := -dynamiclib
@@ -278,7 +279,7 @@ endif
 ifeq ($(HAVE_LIBUSB),1)
    FLAGS += -D__LIBUSB__
 endif
-# Apple's: a renderer of its own device, that presents nothing yet
+# Apple's, on the frontend's Metal device
 ifeq ($(HAVE_METAL),1)
    FLAGS += -DHAVE_METAL
    LIBS  += -framework Metal

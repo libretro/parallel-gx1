@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <compat/strl.h>
 #include <gfx/shaders/rslc.h>
 #include <retro_atomic.h>
 #include <retro_miscellaneous.h>
@@ -15,7 +16,6 @@
 #include "Common/AtomicMap.h"
 #include "Common/FileUtil.h"
 #include "Common/MsgHandler.h"
-#include "Common/Version.h"
 #include "VideoBackends/Metal/MTLStateTracker.h"
 #include "VideoCommon/DriverDetails.h"
 #include "VideoCommon/GfxFormat.h"
@@ -205,7 +205,7 @@ static void note_arguments(NSArray *arguments, uint32_t *textures, uint32_t *sam
 
 /* ---- shaders */
 
-/* The stages' headers. A binding is the Metal index the resource is bound at, as rslc prints it:
+/* The stages' headers. A binding is the Metal index the resource is bound at, and has in the AIR:
  * the vertex stage's uniform blocks at buffers 1 and 2 (that of expanded lines and points), the
  * vertices it loads itself at 0; the pixel stage's blocks at 0 and 1, the bounding box at 2;
  * textures and samplers at their own; compute's block at 0, its buffers at 2 and 3, and its images
@@ -260,8 +260,8 @@ static const char s_compute_header[] =
    "#define SSBO_BINDING(x) layout(std430, binding = ((x) + 2))\n"
    "#define IMAGE_BINDING(format, x) layout(format, binding = (8 + (x)))\n" HEADER_TYPES;
 
-/* The bounding box's subgroup reduction, where the GPU has simdgroup functions, which rslc prints
- * it with */
+/* The bounding box's subgroup reduction, where the GPU has simdgroup functions, which rslc makes it
+ * of */
 static const char s_subgroup_header[] =
    "#extension GL_KHR_shader_subgroup_basic : enable\n"
    "#extension GL_KHR_shader_subgroup_arithmetic : enable\n"
@@ -270,56 +270,6 @@ static const char s_subgroup_header[] =
    "#define IS_FIRST_ACTIVE_INVOCATION (subgroupElect())\n"
    "#define SUBGROUP_MIN(value) value = subgroupMin(value)\n"
    "#define SUBGROUP_MAX(value) value = subgroupMax(value)\n";
-
-/* What the generators make has variables that are not used, and switches that Metal's compiler
- * does not see are exhaustive */
-static const char s_msl_header[] =
-   "#pragma clang diagnostic ignored \"-Wunused-variable\"\n"
-   "#pragma clang diagnostic ignored \"-Wreturn-type\"\n";
-
-/* The ubershaders' lighting loop is unrolled whatever the compiler makes of it: that takes far
- * fewer registers on AMD */
-static const char s_loop[]   = "for (uint chan = 0u; chan < 2u; chan++)";
-static const char s_unroll[] = "_Pragma(\"unroll\") ";
-
-/* Takes compiled apart around the loops, into a block of its own with the header in front; NULL
- * when out of memory */
-static char *msl_finish(const char *compiled, size_t compiled_len, size_t *len)
-{
-   const char *const end = compiled + compiled_len;
-   const char *at        = compiled;
-   const char *loop;
-   size_t loops = 0;
-   char *msl, *out;
-
-   while ((loop = strstr(at, s_loop)))
-   {
-      loops++;
-      at = loop + sizeof(s_loop) - 1;
-   }
-   *len = sizeof(s_msl_header) - 1 + compiled_len + loops * (sizeof(s_unroll) - 1);
-   msl  = (char*)malloc(*len + 1);
-   if (!msl)
-      return NULL;
-
-   memcpy(msl, s_msl_header, sizeof(s_msl_header) - 1);
-   out = msl + sizeof(s_msl_header) - 1;
-   at  = compiled;
-   while (loops--)
-   {
-      loop = strstr(at, s_loop);
-      memcpy(out, at, (size_t)(loop - at));
-      out += loop - at;
-      memcpy(out, s_unroll, sizeof(s_unroll) - 1);
-      out += sizeof(s_unroll) - 1;
-      memcpy(out, s_loop, sizeof(s_loop) - 1);
-      out += sizeof(s_loop) - 1;
-      at = loop + sizeof(s_loop) - 1;
-   }
-   memcpy(out, at, (size_t)(end - at));
-   out[end - at] = '\0';
-   return msl;
-}
 
 static const char *stage_name(uint32_t stage)
 {
@@ -348,35 +298,31 @@ static bool rslc_stage_of(uint32_t stage, enum rslc_stage *out)
    }
 }
 
-/* MSL 2.3, for framebuffer fetch and the simdgroup reductions */
-static void opts_init(struct rslc_opts *opts, char *err, size_t err_cap)
+/* Into the file beside path that suffix makes its name */
+static void dump_air(const char *path, const char *suffix, const void *air, size_t size)
 {
-   memset(opts, 0, sizeof(*opts));
-   opts->dst     = RSLC_DST_MSL;
-   opts->version = 23;
-   opts->err     = err;
-   opts->err_cap = err_cap;
-   err[0]        = '\0';
+   char name[PATH_MAX_LENGTH];
+   FILE *file;
+   strlcpy(name, path, sizeof(name));
+   strlcat(name, suffix, sizeof(name));
+   file = fopen(name, "wb");
+   if (!file)
+      return;
+   fwrite(air, 1, size, file);
+   fclose(file);
 }
 
 /* Into a file for whoever looks into it, said where */
-static void dump_shader(uint32_t stage, const char *name, const char *msl, const char *what,
-      NSError *error)
+static void dump_shader(uint32_t stage, const char *name, const void *air, size_t size,
+      const char *what, NSError *error)
 {
    char path[PATH_MAX_LENGTH];
-   FILE *file;
    shader_dump_path(path, sizeof(path), stage_name(stage));
    common_file_create_full_path(path);
-   file = fopen(path, "w");
-   if (file)
-   {
-      fprintf(file, "%s\n/*\n%s %s\nError:\n%s\n\nDolphin Version: %s\nVideo Backend: %s\n*/\n",
-            msl, what, name, error ? [[error localizedDescription] UTF8String] : "none",
-            common_scm_rev_str(), video_backend_config_name());
-      fclose(file);
-   }
+   dump_air(path, ".metallib", air, size);
    common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
-         "%s %s (written to %s)", what, name, path);
+         "%s %s (written to %s.metallib): %s", what, name, path,
+         error ? [[error localizedDescription] UTF8String] : "no reason given");
 }
 
 static NSString *shader_label(uint32_t stage, const char *name, size_t name_len)
@@ -410,40 +356,35 @@ static bool compute_pipeline_create(struct mtl_compute_shader *shader, NSString 
 
 static void mtl_shader_delete(struct gfx_shader *base);
 
-/* Takes msl's block: the shader keeps it, or it is freed */
-static struct gfx_shader *shader_from_msl(uint32_t stage, char *msl, size_t msl_len,
+static struct gfx_shader *shader_from_air(uint32_t stage, const void *air, size_t size,
       const char *name, size_t name_len)
 {
-   const bool compute = stage == GFX_STAGE_COMPUTE;
-   struct mtl_shader *shader;
-   const char *failed = NULL;
-   if (!msl)
-      return NULL;
-   shader = (struct mtl_shader*)calloc(1,
+   const bool compute        = stage == GFX_STAGE_COMPUTE;
+   const char *failed        = NULL;
+   struct mtl_shader *shader = (struct mtl_shader*)calloc(1,
          compute ? sizeof(struct mtl_compute_shader) : sizeof(*shader));
-   if (!shader)
+   void *const bytes         = malloc(size);
+   if (!shader || !bytes)
    {
-      free(msl);
+      free(shader);
+      free(bytes);
       return NULL;
    }
+   memcpy(bytes, air, size);
    shader->base.stage = stage;
-   shader->msl        = msl;
-   shader->msl_len    = msl_len;
+   shader->bytes      = bytes;
+   shader->size       = size;
+   /* Metal may go on reading them after the library is made: whoever is last frees them */
+   shader->air        = dispatch_data_create(bytes, size, NULL, DISPATCH_DATA_DESTRUCTOR_FREE);
    mpsc_stack_init(&shader->pipelines);
 
    @autoreleasepool
    {
-      NSString *const label = shader_label(stage, name, name_len);
-      NSError *error        = nil;
-      /* read where it is */
-      NSString *const source = [[NSString alloc] initWithBytesNoCopy:msl
-                                                              length:msl_len
-                                                            encoding:NSUTF8StringEncoding
-                                                        freeWhenDone:NO];
-      id<MTLLibrary> library = source
-         ? [g_mtl.device newLibraryWithSource:source options:nil error:&error] : nil;
+      NSString *const label  = shader_label(stage, name, name_len);
+      NSError *error         = nil;
+      id<MTLLibrary> library = mtl_air_library(g_mtl.device, shader->air, &error);
       if (!library)
-         failed = "Failed to compile";
+         failed = "Metal does not take";
       else
       {
          [library setLabel:label];
@@ -456,9 +397,8 @@ static struct gfx_shader *shader_from_msl(uint32_t stage, char *msl, size_t msl_
             failed = "Failed to make a pipeline of";
       }
       if (failed)
-         dump_shader(stage, [label UTF8String], msl, failed, error);
+         dump_shader(stage, [label UTF8String], bytes, size, failed, error);
       [library release];
-      [source release];
    }
    if (!failed)
       return &shader->base;
@@ -470,10 +410,10 @@ static struct gfx_shader *shader_from_msl(uint32_t stage, char *msl, size_t msl_
 static struct gfx_shader *shader_from_result(uint32_t stage, const struct rslc_result *result,
       const char *name, size_t name_len)
 {
-   size_t len;
-   char *const msl = msl_finish(result->text, result->text_len, &len);
+   struct gfx_shader *const shader =
+      shader_from_air(stage, result->spirv, result->spirv_len * 4, name, name_len);
    shader_arena_blob_release(result->blob);
-   return shader_from_msl(stage, msl, len, name, name_len);
+   return shader;
 }
 
 static struct gfx_shader *mtl_create_shader_from_source(struct gfx_device *self, uint32_t stage,
@@ -513,7 +453,7 @@ static struct gfx_shader *mtl_create_shader_from_source(struct gfx_device *self,
       return NULL;
    }
    len += shader_text_len(source);
-   opts_init(&opts, err, sizeof(err));
+   mtl_air_opts(&opts, err, sizeof(err));
    for (;;)
    {
       err[0] = '\0';
@@ -547,7 +487,7 @@ static struct gfx_shader *mtl_create_shader_from_build(struct gfx_device *self, 
    if (driver_has_bug(DRIVER_BUG_BROKEN_SUBGROUP_OPS_WITH_DISCARD))
       flags |= SHADER_BUILD_SUBGROUP_BROKEN_DISCARD;
 
-   opts_init(&opts, err, sizeof(err));
+   mtl_air_opts(&opts, err, sizeof(err));
    if (!shader_build_compile(fn, arg, rstage, SHADER_BUILD_METAL, flags, &opts, &result))
    {
       common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
@@ -562,20 +502,15 @@ static struct gfx_shader *mtl_create_shader_from_build(struct gfx_device *self, 
 static struct gfx_shader *mtl_create_shader_from_binary(struct gfx_device *self, uint32_t stage,
       const void *data, size_t length, const char *name, size_t name_len)
 {
-   char *const msl = (char*)malloc(length + 1);
    (void)self;
-   if (!msl)
-      return NULL;
-   memcpy(msl, data, length);
-   msl[length] = '\0';
-   return shader_from_msl(stage, msl, length, name, name_len);
+   return shader_from_air(stage, data, length, name, name_len);
 }
 
 static const uint8_t *mtl_shader_get_binary(const struct gfx_shader *base, size_t *size)
 {
    const struct mtl_shader *const shader = (const struct mtl_shader*)base;
-   *size = shader->msl_len;
-   return (const uint8_t*)shader->msl;
+   *size = shader->size;
+   return (const uint8_t*)shader->bytes;
 }
 
 static void entry_free(struct pipeline_entry *entry)
@@ -609,7 +544,7 @@ static void mtl_shader_delete(struct gfx_shader *base)
       [compute->state release];
    }
    [shader->function release];
-   free(shader->msl);
+   dispatch_release(shader->air);
    free(shader);
 }
 
@@ -831,9 +766,9 @@ static void dump_pipeline(const struct gfx_pipeline_config *config, NSError *err
       }
       else
          fprintf(file, "Blend Disabled\n");
-      fprintf(file, "========= Vertex Shader MSL =========\n%s\n", vs->msl);
-      fprintf(file, "========== Pixel Shader MSL =========\n%s\n", ps->msl);
       fclose(file);
+      dump_air(path, ".vs.metallib", vs->bytes, vs->size);
+      dump_air(path, ".ps.metallib", ps->bytes, ps->size);
    }
    common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
          "Failed to make a Metal pipeline of %s and %s, written to %s: %s",

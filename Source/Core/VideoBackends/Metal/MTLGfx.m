@@ -5,7 +5,6 @@
 
 #include <string.h>
 
-#include "Common/HookableEvent.h"
 #include "VideoBackends/Metal/MTLContext.h"
 #include "VideoBackends/Metal/MTLObjects.h"
 #include "VideoBackends/Metal/MTLStateTracker.h"
@@ -16,7 +15,6 @@
 #include "VideoCommon/GfxQuery.h"
 #include "VideoCommon/VideoBackendKind.h"
 #include "VideoCommon/VideoConfigC.h"
-#include "VideoCommon/VideoEvents.h"
 
 /* The indices a vertex is of are 16 bits, the last the end of a strip */
 #define MAX_VERTICES 65535u
@@ -33,7 +31,10 @@ static struct
    bool             reserved;
 
    uint32_t         query_id;
-   event_hook_t     frame_end;
+
+   /* gfx_output_* */
+   void            *output;
+   float            scale;
 
    id<MTLBuffer>    box;
    int32_t         *box_values;
@@ -217,14 +218,6 @@ static void mtl_flush(struct gfx_device *self)
    }
 }
 
-/* No picture is presented that a frame would go to the GPU with */
-static void on_frame_end(void *user, void *data)
-{
-   (void)user;
-   (void)data;
-   mtl_flush(NULL);
-}
-
 static void mtl_wait_for_gpu_idle(struct gfx_device *self)
 {
    (void)self;
@@ -243,6 +236,58 @@ static void mtl_on_config_changed(struct gfx_device *self, uint32_t changed_bits
       mtl_samplers_clear();
       mtl_state_reload_samplers();
    }
+}
+
+/* ---- the picture: an output's target, or a texture that is handed on where it is */
+
+static bool mtl_bind_backbuffer(struct gfx_device *self, const float *clear_color)
+{
+   struct gfx_framebuffer *const framebuffer = gfx_output_acquire(s_gfx.output);
+   if (!framebuffer)
+      return false;
+   mtl_set_and_clear_framebuffer(self, framebuffer, clear_color, 0.0f);
+   return true;
+}
+
+/* What is recorded is on the queue before the frontend is told, whose reads follow it there */
+static void mtl_present_backbuffer(struct gfx_device *self)
+{
+   mtl_flush(self);
+   gfx_output_present(s_gfx.output);
+}
+
+static bool mtl_present_texture(struct gfx_device *self, const struct gfx_texture *texture,
+      uint32_t width, uint32_t height)
+{
+   if (!mtl_texture_picture((struct mtl_texture*)texture))
+      return false;
+   mtl_flush(self);
+   return gfx_output_present_texture(s_gfx.output, texture, width, height);
+}
+
+static bool mtl_is_texture_held(struct gfx_device *self, const struct gfx_texture *texture)
+{
+   (void)self;
+   return gfx_output_is_texture_held(s_gfx.output, texture);
+}
+
+static struct gfx_surface_info mtl_get_surface_info(const struct gfx_device *self)
+{
+   (void)self;
+   return gfx_output_surface_info(s_gfx.output, s_gfx.scale);
+}
+
+static bool mtl_is_headless(const struct gfx_device *self)
+{
+   (void)self;
+   return !s_gfx.output;
+}
+
+static void mtl_device_delete(struct gfx_device *self)
+{
+   gfx_output_delete(s_gfx.output);
+   s_gfx.output = NULL;
+   gfx_default_ops.device_delete(self);
 }
 
 /* ---- vertices, constants and texels */
@@ -517,6 +562,13 @@ bool mtl_gfx_create(void)
    s_ops.upload_utility_uniforms     = mtl_upload_utility_uniforms;
    s_ops.upload_texel_buffer         = mtl_upload_texel_buffer;
    s_ops.upload_texel_buffer_palette = mtl_upload_texel_buffer_palette;
+   s_ops.bind_backbuffer             = mtl_bind_backbuffer;
+   s_ops.present_backbuffer          = mtl_present_backbuffer;
+   s_ops.present_texture             = mtl_present_texture;
+   s_ops.is_texture_held             = mtl_is_texture_held;
+   s_ops.get_surface_info            = mtl_get_surface_info;
+   s_ops.is_headless                 = mtl_is_headless;
+   s_ops.device_delete               = mtl_device_delete;
    s_ops.flush                       = mtl_flush;
    s_ops.wait_for_gpu_idle           = mtl_wait_for_gpu_idle;
    s_ops.on_config_changed           = mtl_on_config_changed;
@@ -532,14 +584,17 @@ bool mtl_gfx_create(void)
    mtl_objects_fill_ops(&s_ops);
    g_gfx_ops            = &s_ops;
    g_video_backend_kind = VIDEO_BACKEND_METAL;
-   event_hook_register(&s_gfx.frame_end, &video_events_get()->after_frame_event, on_frame_end,
-         NULL);
    return true;
+}
+
+void mtl_gfx_set_output(void *output, float scale)
+{
+   s_gfx.output = output;
+   s_gfx.scale  = scale;
 }
 
 void mtl_gfx_destroy(void)
 {
-   event_hook_remove(&s_gfx.frame_end);
    mtl_state_destroy();
    mtl_objects_destroy();
 }

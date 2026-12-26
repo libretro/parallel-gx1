@@ -46,6 +46,9 @@
 #ifdef HAVE_DEKO3D
 #include "VideoBackends/Deko3D/DKGfx.h"
 #endif
+#ifdef HAVE_METAL
+#include "DolphinLibretro/OutputMetal.h"
+#endif
 
 /* The frontend's callback, behind one that counts what each retro_run hands over: a run whose
  * fields only repeated the last picture, or that ran out of time before its field ended, draws
@@ -218,6 +221,10 @@ static bool start_backend(void)
       case RETRO_HW_CONTEXT_DEKO3D:
          return start_deko3d(libretro_video_efb_scale());
 #endif
+#ifdef HAVE_METAL
+      case RETRO_HW_CONTEXT_METAL:
+         return libretro_metal_start((float)libretro_video_efb_scale());
+#endif
       default:
          break;
    }
@@ -302,6 +309,8 @@ static const char *finish_context(enum retro_hw_context_type type)
 #endif
       case RETRO_HW_CONTEXT_DEKO3D:
          return "Deko3D";
+      case RETRO_HW_CONTEXT_METAL:
+         return "Metal";
       case RETRO_HW_CONTEXT_OPENGL_CORE:
          return "OGL";
       default:
@@ -325,6 +334,10 @@ typedef struct context_kind
  * the frontend gives the highest version it has, but for a context that is not a core one, which is
  * not to be asked for above 3.0. */
 static const context_kind_t s_contexts[] = {
+#ifdef HAVE_METAL
+   /* Apple's own, ahead of an OpenGL it no longer keeps up */
+   { RETRO_HW_CONTEXT_METAL, 1, 0, "Metal" },
+#endif
 #ifdef HAS_OPENGL
 #if !defined(ANDROID) && !defined(__WEBOS__)
    { RETRO_HW_CONTEXT_OPENGL_CORE, 3, 3, "OpenGL Core" },
@@ -359,8 +372,10 @@ static bool ask_context(const context_kind_t *kind)
    hw->context_destroy = context_destroy;
    hw->version_major   = kind->major;
    hw->version_minor   = kind->minor;
-   /* deko3d draws y down on a device with its origin at the lower left: the top row comes first */
-   hw->bottom_left_origin = kind->type != RETRO_HW_CONTEXT_DEKO3D;
+   /* deko3d draws y down on a device with its origin at the lower left: the top row comes first, as
+    * it does with Metal */
+   hw->bottom_left_origin =
+         kind->type != RETRO_HW_CONTEXT_DEKO3D && kind->type != RETRO_HW_CONTEXT_METAL;
    if (!libretro_environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, hw))
    {
       common_log(COMMON_LOG_LINFO, COMMON_LOG_VIDEO, __FILE__, __LINE__,

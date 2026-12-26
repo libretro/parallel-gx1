@@ -19,9 +19,10 @@ struct mtl_shader
 {
    struct gfx_shader base;
    id<MTLFunction>   function;
-   /* its source, which a shader cache keeps */
-   char             *msl;
-   size_t            msl_len;
+   /* the AIR it is made from, which a shader cache keeps, and the bytes in it */
+   dispatch_data_t   air;
+   const void       *bytes;
+   size_t            size;
    /* the shared pipeline states made with it, which any thread adds to */
    mpsc_stack_t      pipelines;
 };
