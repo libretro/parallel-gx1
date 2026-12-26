@@ -198,10 +198,14 @@ static void dx11_texture_copy_rectangle(struct gfx_texture *texture,
    box.bottom = src_rect->bottom;
    box.front  = 0;
    box.back   = 1;
+   /* the whole subresource without a box: a depth texture is copied only that way */
    CTX->lpVtbl->CopySubresourceRegion(CTX, (ID3D11Resource*)dst_tex->texture,
          DX11_SUBRESOURCE(dst_level, dst_layer, dst_tex->base.config.levels), dst_rect->left,
          dst_rect->top, 0, (ID3D11Resource*)src_tex->texture,
-         DX11_SUBRESOURCE(src_level, src_layer, src_tex->base.config.levels), &box);
+         DX11_SUBRESOURCE(src_level, src_layer, src_tex->base.config.levels),
+         src_rect->left == 0 && src_rect->top == 0 && src_level == 0
+               && (uint32_t)src_rect->right == src_tex->base.config.width
+               && (uint32_t)src_rect->bottom == src_tex->base.config.height ? NULL : &box);
 }
 
 static void dx11_texture_resolve(struct gfx_texture *texture, const struct gfx_texture *src,

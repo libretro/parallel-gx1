@@ -47,6 +47,7 @@
 #include "VideoCommon/AsyncRequests.h"
 #include "VideoCommon/Fifo.h"
 #include "VideoCommon/Gfx.h"
+#include "VideoCommon/HeldStates.h"
 #include "VideoCommon/Present.h"
 #include "VideoCommon/TextureCache.h"
 #include "VideoCommon/Upscaler.h"
@@ -111,13 +112,16 @@ static struct
 
 /* The size of a state the frontend was told, 0 before that */
 static size_t s_state_size;
+/* and of one whose pictures stay on the GPU */
+static size_t s_held_state_size;
 /* The last state had to do without some of the EFB copies */
 static bool s_is_state_tight;
 
 void libretro_reset_run(void)
 {
-   s_state_size     = 0;
-   s_is_state_tight = false;
+   s_state_size      = 0;
+   s_held_state_size = 0;
+   s_is_state_tight  = false;
    memset(&s_told, 0, sizeof(s_told));
    libretro_video_reset_run();
 }
@@ -255,10 +259,32 @@ static void wake_for_request(void)
    fifo_run_gpu(core_system_fifo(core_system_instance()));
 }
 
+/* What a state starts with whose pictures stay on the GPU (HeldStates.h), before what any other
+ * has */
+struct held_header
+{
+   uint32_t magic;
+   uint32_t index;
+};
+#define HELD_MAGIC 0x444c4548u
+#define HELD_HEADER_SIZE 16
+
+/* Any thread */
+static void RETRO_CALLCONV release_state(const void *data, size_t size)
+{
+   struct held_header header;
+   if (!data || size < HELD_HEADER_SIZE || gbp_hle_active())
+      return;
+   memcpy(&header, data, sizeof(header));
+   if (header.magic == HELD_MAGIC)
+      held_state_release(header.index);
+}
+
 void retro_init(void)
 {
    uint64_t quirks                = RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE;
    enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
+   struct retro_savestate_lifetime lifetime;
 
    common_cpu_detect();
    /* the frontend thread's SIMD state is the default the GPU decodes with */
@@ -268,6 +294,9 @@ void retro_init(void)
    async_requests_set_hooks(flush_before_requests, wake_for_request);
 
    libretro_environ_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
+   lifetime.version = RETRO_SAVESTATE_LIFETIME_VERSION;
+   lifetime.release = release_state;
+   libretro_environ_cb(RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME, &lifetime);
    libretro_environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
    libretro_environ_cb(RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION,
          &libretro_msg_interface_version);
@@ -643,10 +672,20 @@ void retro_run(void)
 
 /* ---- Savestates */
 
+static int savestate_context(void)
+{
+   int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   if (!libretro_environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context))
+      return RETRO_SAVESTATE_CONTEXT_NORMAL;
+   return context;
+}
+
 /* The whole state goes through data in mode, on this thread, which is the CPU thread meanwhile and
  * the video thread too: it is written and read in place. False when it did not fit, or something in
- * it refused. */
-static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode)
+ * it refused. With is_held its pictures stay on the GPU: *held is what has them, for one that is
+ * written taken here. */
+static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, bool is_held,
+      uint32_t *held)
 {
    core_system_t *const system = core_system_instance();
    const bool is_dual_core     = core_system_is_dual_core(system);
@@ -664,14 +703,21 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode)
 
    libretro_video_lock();
    pointer_wrap_init(&p, data, size, mode);
-   core_do_state(system, &p);
+   p.is_held = is_held;
+   if (is_held && mode == POINTER_WRAP_WRITE)
+      *held = held_state_take();
+   /* to measure, any will do */
+   held_state_select(!is_held ? HELD_STATE_NONE : mode == POINTER_WRAP_MEASURE ? 0 : *held);
+   if (is_held && !held_state_current())
+      p.mode = POINTER_WRAP_VERIFY; /* there is none */
+   else
+      core_do_state(system, &p);
+   held_state_select(HELD_STATE_NONE);
    if (mode == POINTER_WRAP_READ)
    {
       /* run-ahead and netplay load what they ran before, a frame at a time: what is shown goes
        * on */
-      int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
-      if (!libretro_environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context)
-            || context == RETRO_SAVESTATE_CONTEXT_NORMAL)
+      if (savestate_context() == RETRO_SAVESTATE_CONTEXT_NORMAL)
          upscaler_reset();
       else
          upscaler_rewound();
@@ -692,10 +738,10 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode)
 #define STATE_SIZE_STEP 0x100000u
 
 /* 0 where there is no game */
-static size_t measure_state(void)
+static size_t measure_state(bool is_held)
 {
    uint8_t *end = NULL; /* counted up from 0 */
-   do_state(&end, 0, POINTER_WRAP_MEASURE);
+   do_state(&end, 0, POINTER_WRAP_MEASURE, is_held, NULL);
    return (size_t)(uintptr_t)end;
 }
 
@@ -706,7 +752,14 @@ size_t retro_serialize_size(void)
    size_t size;
    if (gbp_hle_active())
       return gbp_hle_serialize_size();
-   size = measure_state();
+   if (savestate_context() == RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED)
+   {
+      size = measure_state(true);
+      if (size && size + HELD_HEADER_SIZE > s_held_state_size)
+         s_held_state_size = size + HELD_HEADER_SIZE + STATE_RESERVE;
+      return size ? s_held_state_size : 0;
+   }
+   size = measure_state(false);
    if (!size)
       return 0;
    if (size > s_state_size)
@@ -723,7 +776,7 @@ size_t retro_serialize_size(void)
 /* Has the next state leave out as many EFB copies as it takes to fit; false where it would not */
 static bool shrink_state(size_t size)
 {
-   const size_t needed = measure_state();
+   const size_t needed = measure_state(false);
    const size_t copies = texture_cache_state_bytes();
    s_is_state_tight    = needed > size;
    if (!needed || needed > size + copies)
@@ -734,34 +787,66 @@ static bool shrink_state(size_t size)
 }
 
 /* Whether what is behind the state in its memory matters: running ahead, it only goes back here */
-static bool is_state_whole(void)
+static bool is_state_whole(int context)
 {
-   int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
-   return !libretro_environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context)
-      || (context != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE
-            && context != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY);
+   return context != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE
+      && context != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY;
+}
+
+static bool save_held_state(uint8_t *data, size_t size)
+{
+   uint8_t *at = data + HELD_HEADER_SIZE;
+   struct held_header header;
+   header.magic = HELD_MAGIC;
+   header.index = HELD_STATE_NONE;
+   if (size < HELD_HEADER_SIZE)
+      return false;
+   if (!do_state(&at, size - HELD_HEADER_SIZE, POINTER_WRAP_WRITE, true, &header.index))
+   {
+      held_state_release(header.index);
+      return false;
+   }
+   memcpy(data, &header, sizeof(header));
+   return true;
+}
+
+/* One that is not there any more is refused before anything of it is loaded */
+static bool load_held_state(const uint8_t *data, size_t size)
+{
+   uint8_t *at = (uint8_t*)data + HELD_HEADER_SIZE;
+   struct held_header header;
+   if (size < HELD_HEADER_SIZE)
+      return false;
+   memcpy(&header, data, sizeof(header));
+   return header.magic == HELD_MAGIC && held_state_is_there(header.index)
+      && do_state(&at, size - HELD_HEADER_SIZE, POINTER_WRAP_READ, true, &header.index);
 }
 
 bool retro_serialize(void *data, size_t size)
 {
    uint8_t *at = (uint8_t*)data;
    bool is_saved;
+   int context;
 
    if (gbp_hle_active())
       return gbp_hle_serialize(data, size) != 0;
+   context = savestate_context();
+   if (context == RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED)
+      return save_held_state((uint8_t*)data, size);
 
    /* measured before only where the last one did not fit, as the next will not either */
-   is_saved = (!s_is_state_tight || shrink_state(size)) && do_state(&at, size, POINTER_WRAP_WRITE);
+   is_saved = (!s_is_state_tight || shrink_state(size))
+      && do_state(&at, size, POINTER_WRAP_WRITE, false, NULL);
    texture_cache_limit_state(false, 0);
    if (!is_saved && !s_is_state_tight && shrink_state(size))
    {
       at       = (uint8_t*)data;
-      is_saved = do_state(&at, size, POINTER_WRAP_WRITE);
+      is_saved = do_state(&at, size, POINTER_WRAP_WRITE, false, NULL);
       texture_cache_limit_state(false, 0);
    }
 
    /* The same state is the same memory, as netplay compares it and rewinding keeps what differs */
-   if (is_saved && is_state_whole())
+   if (is_saved && is_state_whole(context))
       memset(at, 0, size - (size_t)(at - (uint8_t*)data));
    return is_saved;
 }
@@ -771,7 +856,9 @@ bool retro_unserialize(const void *data, size_t size)
    uint8_t *at = (uint8_t*)data;
    if (gbp_hle_active())
       return gbp_hle_unserialize(data, size) != 0;
-   return do_state(&at, size, POINTER_WRAP_READ);
+   if (savestate_context() == RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED)
+      return load_held_state((const uint8_t*)data, size);
+   return do_state(&at, size, POINTER_WRAP_READ, false, NULL);
 }
 
 /* ---- Memory */

@@ -8,7 +8,10 @@
 #
 # Each has to fit and load, the size the core says has to stay, and the
 # pictures have to be those of a run without states. So too with less memory
-# than the core asked for, where the state has to do without older copies.
+# than the core asked for, where the state has to do without older copies, and
+# where the frontend says when it is done with a state, whose copies stay on
+# the GPU then. With runs in between, which are taken back, one and several at
+# a time, none may fail.
 #
 # Exits 0 and prints PASS when every check holds, 1 and a FAIL line for
 # each that does not. BACKENDS (software vulkan) and FRAMES (60) are what is
@@ -64,9 +67,22 @@ play() {
       --system "$DIR/system" --save "$DIR/save" --opt dolphin_efb_scale="$scale" --check "$@" \
       > "$DIR/$name.txt" 2> "$DIR/$name.log" || fail "the core stopped"
    tr -d '\r' < "$DIR/$name.txt" |
-      sed -n 's/^picture .*corpus=\([0-9]*\) .*hash=\(.*\)/\1 \2/p' | sort -u > "$DIR/$name.sums"
+      sed -n 's/^picture .*corpus=\([0-9]*\) .*hash=\(.*\)/\1 \2/p' |
+      LC_ALL=C sort -u > "$DIR/$name.sums"
 }
 said() { tr -d '\r' < "$DIR/$name.txt" | sed -n "s/^ahead_$1 //p"; }
+
+all_there() {
+   [ "$(said failed)" = 0 ] || fail "$(said failed) states not saved or loaded"
+   [ "$(said size)" = "$(said largest)" ] ||
+      fail "the size went from $(said size) to $(said largest)"
+}
+same_pictures() {
+   # which frames there is a picture of is up to the time they take
+   LC_ALL=C join "$plain" "$DIR/$name.sums" > "$DIR/$name.both"
+   [ "$(wc -l < "$DIR/$name.both")" -gt $((FRAMES / 2)) ] || fail "too few pictures"
+   awk '$2 != $3 { n++ } END { exit n > 0 }' "$DIR/$name.both" || fail "other pictures"
+}
 
 for backend in $BACKENDS; do
    for scale in 1 2; do
@@ -76,14 +92,18 @@ for backend in $BACKENDS; do
       # some more: all but two are taken away
       copies=$((18 - scale * 4))
       for short in 0 $((scale * scale * copies * 1351680 + 4194304)); do
-         play "short-$short" --ahead 3 --ahead-short "$short"
-         [ "$(said failed)" = 0 ] || fail "$(said failed) states not saved or loaded"
-         [ "$(said size)" = "$(said largest)" ] ||
-            fail "the size went from $(said size) to $(said largest)"
-         # which frames there is a picture of is up to the time they take
-         join "$plain" "$DIR/$name.sums" > "$DIR/$name.both"
-         [ "$(wc -l < "$DIR/$name.both")" -gt $((FRAMES / 2)) ] || fail "too few pictures"
-         awk '$2 != $3 { n++ } END { exit n > 0 }' "$DIR/$name.both" || fail "other pictures"
+         play "short-$short" --ahead 3 --ahead-back 0 --ahead-short "$short"
+         all_there
+         same_pictures
+      done
+      play held --ahead 3 --ahead-back 0 --ahead-managed
+      all_there
+      same_pictures
+      for back in 1 4; do
+         play "back-$back" --ahead 3 --ahead-back $back
+         all_there
+         play "held-back-$back" --ahead 3 --ahead-back $back --ahead-managed
+         all_there
       done
    done
 done

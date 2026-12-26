@@ -630,14 +630,14 @@ void mem_do_state(memory_manager_t *mem, pointer_wrap_t *p)
       return;
    }
 
-   pointer_wrap_do(p, mem->ram, ram_size);
+   pointer_wrap_do_memory(p, mem->ram, ram_size);
    pointer_wrap_do(p, mem->l1_cache, l1_cache_size);
    pointer_wrap_do_marker(p, "Memory RAM");
    if (has_fake_vmem)
-      pointer_wrap_do(p, mem->fake_vmem, fake_vmem_size);
+      pointer_wrap_do_memory(p, mem->fake_vmem, fake_vmem_size);
    pointer_wrap_do_marker(p, "Memory FakeVMEM");
    if (has_exram)
-      pointer_wrap_do(p, mem->exram, exram_size);
+      pointer_wrap_do_memory(p, mem->exram, exram_size);
    pointer_wrap_do_marker(p, "Memory EXRAM");
 }
 

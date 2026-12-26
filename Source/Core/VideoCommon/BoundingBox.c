@@ -6,6 +6,7 @@
 #include <stdlib.h>
 
 #include "Common/PointerWrap.h"
+#include "VideoCommon/HeldStates.h"
 #include "VideoCommon/PixelShaderManager.h"
 #include "VideoCommon/VideoConfigC.h"
 
@@ -28,6 +29,7 @@ static bool box_on_gpu(void)
 void bounding_box_set_active(struct pixel_shader_manager *psm, bool active)
 {
    g_bounding_box->active = active;
+   g_bounding_box->was_active |= active;
    psm_set_bounding_box_active(psm, active);
 }
 
@@ -108,6 +110,10 @@ void bounding_box_do_state(struct pointer_wrap *p)
     * so that we don't mess up the current cache state. Stored as a counted array. */
    s32 backend_values[NUM_BBOX_VALUES] = {0};
    u32 count = NUM_BBOX_VALUES;
+   /* To read them back takes the GPU to be done: not each time a frontend runs ahead, in a game
+    * that does not use them */
+   const bool has_gpu_values =
+      g_backend_info.bSupportsBBox && (box->was_active || !held_state_current());
 
    pointer_wrap_do(p, box->fallback, sizeof(box->fallback));
    pointer_wrap_do_bool(p, &box->active);
@@ -115,7 +121,7 @@ void bounding_box_do_state(struct pointer_wrap *p)
    pointer_wrap_do(p, box->dirty, sizeof(box->dirty));
    pointer_wrap_do_bool(p, &box->valid);
 
-   if (!pointer_wrap_is_read(p) && g_backend_info.bSupportsBBox)
+   if (!pointer_wrap_is_read(p) && has_gpu_values)
       g_gfx_ops->bounding_box_read(box, 0, NUM_BBOX_VALUES, backend_values);
    POINTER_WRAP_DO(p, count);
    if (count != NUM_BBOX_VALUES)
@@ -124,6 +130,6 @@ void bounding_box_do_state(struct pointer_wrap *p)
       return;
    }
    pointer_wrap_do(p, backend_values, sizeof(backend_values));
-   if (pointer_wrap_is_read(p) && g_backend_info.bSupportsBBox)
+   if (pointer_wrap_is_read(p) && has_gpu_values)
       g_gfx_ops->bounding_box_write(box, 0, backend_values, NUM_BBOX_VALUES);
 }

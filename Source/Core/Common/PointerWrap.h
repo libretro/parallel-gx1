@@ -32,6 +32,9 @@ typedef struct pointer_wrap
    uint8_t **ptr_current;
    uint8_t *ptr_end;
    enum pointer_wrap_mode mode;
+   /* It stays with this instance of the core, which says when it is done with it: its bytes need
+    * not be all there (pointer_wrap_do_memory) */
+   bool is_held;
 } pointer_wrap_t;
 
 /* What do_marker expects after a part of the state */
@@ -43,6 +46,7 @@ static INLINE void pointer_wrap_init(pointer_wrap_t *p, uint8_t **ptr, size_t si
    p->ptr_current = ptr;
    p->ptr_end     = *ptr + size;
    p->mode        = mode;
+   p->is_held     = false;
 }
 
 static INLINE bool pointer_wrap_is_read(const pointer_wrap_t *p)
@@ -53,6 +57,10 @@ static INLINE bool pointer_wrap_is_read(const pointer_wrap_t *p)
 /* The size bytes at data to or from the state, as the mode says; past the buffer's end the
  * wrap only measures from then on */
 void pointer_wrap_do(pointer_wrap_t *p, void *data, uint32_t size);
+
+/* The same for one of the console's memories, megabytes of it: on every core there is. A held state
+ * leaves out what is zero, and what is there already is not written again. */
+void pointer_wrap_do_memory(pointer_wrap_t *p, void *data, uint32_t size);
 
 /* A variable of plain data, whole: anything without pointers but a bool or an atomic word, which
  * have their own. An array is all of its elements. */

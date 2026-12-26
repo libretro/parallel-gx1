@@ -157,7 +157,7 @@ void fifo_do_state(fifo_manager_t* fifo, pointer_wrap_t* p)
 {
   const bool is_read = pointer_wrap_is_read(p);
   u8* write_ptr = fifo_write_ptr(fifo);
-  pointer_wrap_do(p, fifo->video_buffer, FIFO_VIDEO_BUFFER_SIZE);
+  pointer_wrap_do_memory(p, fifo->video_buffer, FIFO_VIDEO_BUFFER_SIZE);
   pointer_wrap_do_offset(p, &write_ptr, fifo->video_buffer);
   pointer_wrap_do_offset(p, &fifo->video_buffer_read_ptr, fifo->video_buffer);
   if (is_read &&

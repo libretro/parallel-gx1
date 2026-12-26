@@ -436,6 +436,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/VideoCommon/XFStructs.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/CustomTexture.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/FramebufferManager.c \
+	$(CORE_DIR)/Source/Core/VideoCommon/HeldStates.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/HiresTextures.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/Gfx.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/GfxBackend.c \

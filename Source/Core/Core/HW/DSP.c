@@ -107,7 +107,7 @@ void dspi_destroy(dsp_interface_t *dspi)
 void dspi_do_state(dsp_interface_t *dspi, pointer_wrap_t *p)
 {
    if (!dspi->aram.wii_mode)
-      pointer_wrap_do(p, dspi->aram.ptr, dspi->aram.size);
+      pointer_wrap_do_memory(p, dspi->aram.ptr, dspi->aram.size);
    POINTER_WRAP_DO(p, dspi->dsp_control);
    POINTER_WRAP_DO(p, dspi->audio_dma);
    POINTER_WRAP_DO(p, dspi->aram_dma);

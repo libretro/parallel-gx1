@@ -6,6 +6,7 @@
 #include "Common/CommonFuncs.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MsgHandler.h"
+#include "Common/ParallelFor.h"
 
 #if COMMON_LOG_HAS_DEBUG
 /* A verify mode mismatch, as a debug assert reports it */
@@ -50,6 +51,83 @@ void pointer_wrap_do(pointer_wrap_t *p, void *data, uint32_t size)
          break;
    }
    *p->ptr_current = current + size;
+}
+
+/* What a core copies at a time, and what is compared at a time */
+#define MEMORY_CHUNK 0x40000u
+#define MEMORY_PAGE 0x1000u
+
+struct memory_job
+{
+   uint8_t *to;
+   const uint8_t *from;
+   /* For a held state, a byte for each chunk: whether it is all zero, and not in the state */
+   uint8_t *is_zero;
+   uint32_t size;
+   bool is_read;
+};
+
+static bool is_all_zero(const uint8_t *data, uint32_t size)
+{
+   static const uint8_t none[sizeof(uint64_t)];
+   if (size < sizeof(none))
+      return !memcmp(data, none, size);
+   return !memcmp(data, none, sizeof(none))
+      && !memcmp(data, data + sizeof(none), size - sizeof(none));
+}
+
+static void copy_changed(uint8_t *to, const uint8_t *from, uint32_t size)
+{
+   uint32_t at;
+   for (at = 0; at < size; at += MEMORY_PAGE)
+   {
+      const uint32_t left = size - at < MEMORY_PAGE ? size - at : MEMORY_PAGE;
+      if (memcmp(to + at, from + at, left))
+         memcpy(to + at, from + at, left);
+   }
+}
+
+static void copy_chunk(void *ctx, size_t index)
+{
+   const struct memory_job *const job = (const struct memory_job*)ctx;
+   const uint32_t at                  = (uint32_t)index * MEMORY_CHUNK;
+   const uint32_t left                = job->size - at;
+   const uint32_t size                = left < MEMORY_CHUNK ? left : MEMORY_CHUNK;
+
+   if (!job->is_zero)
+      memcpy(job->to + at, job->from + at, size);
+   else if (!job->is_read)
+   {
+      job->is_zero[index] = is_all_zero(job->from + at, size);
+      if (!job->is_zero[index])
+         copy_changed(job->to + at, job->from + at, size);
+   }
+   else if (!job->is_zero[index])
+      copy_changed(job->to + at, job->from + at, size);
+   else if (!is_all_zero(job->to + at, size))
+      memset(job->to + at, 0, size);
+}
+
+void pointer_wrap_do_memory(pointer_wrap_t *p, void *data, uint32_t size)
+{
+   const uint32_t count = (size + MEMORY_CHUNK - 1) / MEMORY_CHUNK;
+   struct memory_job job;
+   uint8_t *saved;
+
+   if (p->mode == POINTER_WRAP_VERIFY)
+   {
+      pointer_wrap_do(p, data, size);
+      return;
+   }
+   job.is_zero = p->is_held ? pointer_wrap_skip(p, count) : NULL;
+   saved       = pointer_wrap_skip(p, size);
+   if (p->mode == POINTER_WRAP_MEASURE)
+      return;
+   job.is_read = p->mode == POINTER_WRAP_READ;
+   job.to      = job.is_read ? (uint8_t*)data : saved;
+   job.from    = job.is_read ? saved : (const uint8_t*)data;
+   job.size    = size;
+   parallel_for(count, copy_chunk, &job);
 }
 
 void pointer_wrap_do_bool(pointer_wrap_t *p, bool *x)

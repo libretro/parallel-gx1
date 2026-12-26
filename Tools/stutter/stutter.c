@@ -26,10 +26,18 @@
  *    --state-in FILE             load this state after run --state-frame
  *    --state-frame N             where (the last boot run)
  *    --state-new N               or where the N-th new picture came
- *    --ahead N                   from run N on, save a state after each run and
- *                                load it, into memory of the size the core
- *                                said at the first of them, as frontends do to
- *                                run ahead and to rewind ("ahead ..." lines)
+ *    --ahead N                   from run N on, run ahead: save a state, run
+ *                                once more with its picture thrown away, and
+ *                                load it, in memory of the size the core said
+ *                                at the first of them ("ahead ..." lines)
+ *    --ahead-back K              keep the states of K runs, and after each go
+ *                                back to the first of them and run on from
+ *                                there, saving each again; 0 to load the
+ *                                state at once, with no run in between. A
+ *                                FIFO log goes on where it was all the same:
+ *                                with runs in between its pictures differ
+ *    --ahead-managed             tell the core when each is done with, so that
+ *                                it can have some of it elsewhere
  *    --ahead-short BYTES         with that much less room than it said
  *    --ram FILE                  write main RAM to FILE at the end
  *    --upscaler WxH              stand in for a temporal upscaler asking for
@@ -174,6 +182,21 @@ static struct retro_hw_render_interface_vulkan iface;
 static const struct retro_vulkan_image *last_image;
 static unsigned sync_index, frame_no, frames_new, frames_repeat, refresh_calls, bad_runs;
 static int failed;
+
+/* Running ahead */
+#define MAX_AHEAD 16
+static unsigned ahead, ahead_back = 1, ahead_saved, ahead_failed, ahead_runs;
+static size_t ahead_short, ahead_size, ahead_largest;
+static double ahead_save_ms, ahead_load_ms;
+static void *ahead_states[MAX_AHEAD];
+static int ahead_owned[MAX_AHEAD];
+static int is_ahead_managed, is_speculative;
+static int state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+static struct retro_savestate_lifetime lifetime;
+static void (*p_run)(void);
+static size_t (*p_serialize_size)(void);
+static bool (*p_serialize)(void *, size_t);
+static bool (*p_unserialize)(const void *, size_t);
 
 static PFN_vkGetInstanceProcAddr gipa;
 static VkInstance inst;
@@ -1186,6 +1209,8 @@ static void check_upscaler(unsigned w, unsigned h)
 
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
+   if (is_speculative)
+      return;
    refresh_calls++;
    if (!strcmp(backend, "software"))
    {
@@ -1421,6 +1446,16 @@ static bool env_cb(unsigned cmd, void *data)
                   (const struct retro_hw_render_interface *)&d3d12_iface;
 #endif
          return true;
+      case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+         if (!ahead)
+            return false;
+         *(int *)data = state_context;
+         return true;
+      case RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME:
+         if (!is_ahead_managed)
+            return false;
+         lifetime = *(const struct retro_savestate_lifetime *)data;
+         return true;
       case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
       {
          const int turn = frame_no / TURN_RUNS % 2;
@@ -1560,6 +1595,108 @@ static void *read_file(const char *path, size_t *size)
 #define SYM(var, type, name) do { var = (type)lib_sym(core, name); \
    if (!var) { fprintf(stderr, "the core has no %s\n", name); return 2; } } while (0)
 
+static void ahead_release(unsigned i)
+{
+   if (ahead_owned[i])
+      lifetime.release(ahead_states[i], ahead_size);
+   ahead_owned[i] = 0;
+}
+
+static void ahead_save(unsigned i)
+{
+   double t;
+   if (!ahead_states[i])
+      ahead_states[i] = calloc(1, ahead_size);
+   t = now_ms();
+   ahead_release(i);
+   state_context = is_ahead_managed ? RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED
+      : RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
+   if (ahead_states[i] && p_serialize(ahead_states[i], ahead_size))
+   {
+      ahead_save_ms += now_ms() - t;
+      ahead_saved++;
+      ahead_owned[i] = is_ahead_managed;
+   }
+   else
+      ahead_failed++;
+   state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+}
+
+static void ahead_load(unsigned i)
+{
+   const double t = now_ms();
+   state_context  = is_ahead_managed ? RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED
+      : RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
+   if (!ahead_states[i] || !p_unserialize(ahead_states[i], ahead_size))
+      ahead_failed++;
+   ahead_load_ms += now_ms() - t;
+   state_context  = RETRO_SAVESTATE_CONTEXT_NORMAL;
+}
+
+static void run_speculative(void)
+{
+   is_speculative = 1;
+   p_run();
+   is_speculative = 0;
+}
+
+static void run_ahead(void)
+{
+   const unsigned now = ahead_runs++ % (ahead_back ? ahead_back : 1);
+   unsigned i;
+   size_t size;
+   state_context = is_ahead_managed ? RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED
+      : RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
+   size          = p_serialize_size();
+   state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   if (!ahead_size)
+   {
+      ahead_size = size > ahead_short ? size - ahead_short : 0;
+      printf("ahead_size %lu\n", (unsigned long)size);
+      if (is_ahead_managed && !lifetime.release)
+      {
+         fprintf(stderr, "the core does not take part in when its states are done with\n");
+         failed = 1;
+         ahead  = 0;
+         return;
+      }
+   }
+   if (size > ahead_largest)
+      ahead_largest = size;
+
+   ahead_save(now);
+   if (ahead_back <= 1)
+   {
+      if (ahead_back)
+         run_speculative();
+      ahead_load(0);
+      return;
+   }
+   if (ahead_runs < ahead_back)
+      return;
+   ahead_load((now + 1) % ahead_back);
+   for (i = 2; i <= ahead_back; i++)
+   {
+      run_speculative();
+      ahead_save((now + i) % ahead_back);
+   }
+}
+
+static void end_ahead(void)
+{
+   unsigned i;
+   printf("ahead_largest %lu\nahead_saved %u\nahead_failed %u\n", (unsigned long)ahead_largest,
+         ahead_saved, ahead_failed);
+   printf("ahead_save_ms %.3f\nahead_load_ms %.3f\n",
+         ahead_saved ? ahead_save_ms / ahead_saved : 0.0,
+         ahead_runs ? ahead_load_ms / ahead_runs : 0.0);
+   for (i = 0; i < MAX_AHEAD; i++)
+   {
+      ahead_release(i);
+      free(ahead_states[i]);
+   }
+}
+
 int main(int argc, char **argv)
 {
    void *core;
@@ -1571,14 +1708,6 @@ int main(int argc, char **argv)
    void (*p_set_input_state)(retro_input_state_t);
    void (*p_init)(void);
    bool (*p_load_game)(const struct retro_game_info *);
-   void (*p_run)(void);
-   unsigned ahead = 0, ahead_saved = 0, ahead_failed = 0;
-   size_t ahead_short = 0, ahead_size = 0, ahead_largest = 0;
-   double ahead_save_ms = 0.0;
-   void *ahead_state = NULL;
-   size_t (*p_serialize_size)(void);
-   bool (*p_serialize)(void *, size_t);
-   bool (*p_unserialize)(const void *, size_t);
    void (*p_unload_game)(void);
    void (*p_deinit)(void);
    stats_fn p_stats;
@@ -1602,6 +1731,11 @@ int main(int argc, char **argv)
       if (!strcmp(a, "--check"))
       {
          check = 1;
+         continue;
+      }
+      if (!strcmp(a, "--ahead-managed"))
+      {
+         is_ahead_managed = 1;
          continue;
       }
       if (!strcmp(a, "--probe"))
@@ -1638,6 +1772,12 @@ int main(int argc, char **argv)
          state_in = v;
       else if (!strcmp(a, "--ahead"))
          ahead = (unsigned)atoi(v);
+      else if (!strcmp(a, "--ahead-back"))
+      {
+         ahead_back = (unsigned)atoi(v);
+         if (ahead_back > MAX_AHEAD)
+            return 2;
+      }
       else if (!strcmp(a, "--ahead-short"))
          ahead_short = (size_t)strtoul(v, NULL, 10);
       else if (!strcmp(a, "--state-out"))
@@ -1836,27 +1976,7 @@ int main(int argc, char **argv)
       if (frame_no + 1 == boot && allocs)
          allocs_count(1);
       if (ahead && frame_no >= ahead)
-      {
-         const size_t size = p_serialize_size();
-         if (!ahead_state)
-         {
-            ahead_size  = size > ahead_short ? size - ahead_short : 0;
-            ahead_state = calloc(1, ahead_size);
-            printf("ahead_size %lu\n", (unsigned long)size);
-         }
-         if (size > ahead_largest)
-            ahead_largest = size;
-         t = now_ms();
-         if (!ahead_state || !p_serialize(ahead_state, ahead_size))
-            ahead_failed++;
-         else
-         {
-            ahead_save_ms += now_ms() - t;
-            ahead_saved++;
-            if (!p_unserialize(ahead_state, ahead_size))
-               ahead_failed++;
-         }
-      }
+         run_ahead();
       if (!state_done && (state_new ? frames_new >= state_new : frame_no + 1 == state_frame))
       {
          state_done = 1;
@@ -1885,12 +2005,7 @@ int main(int argc, char **argv)
       }
    }
    if (ahead)
-   {
-      printf("ahead_largest %lu\nahead_saved %u\nahead_failed %u\n",
-            (unsigned long)ahead_largest, ahead_saved, ahead_failed);
-      printf("ahead_save_ms %.3f\n", ahead_saved ? ahead_save_ms / ahead_saved : 0.0);
-      free(ahead_state);
-   }
+      end_ahead();
    if (allocs)
       allocs_count(0);
    if (p_stats)

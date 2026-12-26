@@ -17,6 +17,7 @@
 #include "Core/SystemC.h"
 #include "VideoCommon/DriverDetails.h"
 #include "VideoCommon/FramebufferShaderGen.h"
+#include "VideoCommon/HeldStates.h"
 #include "VideoCommon/PixelShaderManager.h"
 #include "VideoCommon/Present.h"
 #include "VideoCommon/ShaderCache.h"
@@ -1174,8 +1175,32 @@ static void save_efb(struct pointer_wrap *p)
    save_texture(depth, fbm_depth_copy_format(), p);
 }
 
+/* Draws the EFB into what a state holds; false where there is nothing to draw it to */
+static bool hold_efb(struct held_state *held)
+{
+   const struct gfx_rect whole = gfx_texture_config_rect(&g_fbm.color->config, 0);
+   struct gfx_texture_config config = g_fbm.color->config;
+   struct gfx_framebuffer *color;
+   struct gfx_framebuffer *depth;
+
+   config.samples = 1;
+   config.format = fbm_color_format();
+   config.flags = GFX_TEXFLAG_RENDER_TARGET;
+   color = held_state_efb(held, 0, &config);
+   config.format = fbm_depth_copy_format();
+   depth = held_state_efb(held, 1, &config);
+   if (!color || !depth)
+      return false;
+
+   draw_over(color, g_fbm.color_cache.copy_pipeline, fbm_resolve_color(&whole), whole);
+   draw_over(depth, is_multisampled() ? g_fbm.resolve_depth_pipeline
+         : g_fbm.depth_cache.copy_pipeline, g_fbm.depth, whole);
+   return true;
+}
+
 static void load_efb(struct pointer_wrap *p)
 {
+   struct held_state *held = held_state_current();
    struct gfx_framebuffer *framebuffers[2] = {NULL, NULL};
    struct gfx_texture *color;
    struct gfx_texture *depth;
@@ -1183,9 +1208,17 @@ static void load_efb(struct pointer_wrap *p)
 
    fbm_invalidate_peeks(true);
 
-   /* This could fail. */
-   color = texture_cache_deserialize_texture(p, &framebuffers[0]);
-   depth = texture_cache_deserialize_texture(p, &framebuffers[1]);
+   if (held)
+   {
+      color = held->efb[0];
+      depth = held->efb[1];
+   }
+   else
+   {
+      /* This could fail. */
+      color = texture_cache_deserialize_texture(p, &framebuffers[0]);
+      depth = texture_cache_deserialize_texture(p, &framebuffers[1]);
+   }
 
    /* If the stereo mode is different in the save state, throw it away. */
    if (!color || !depth || color->config.layers != fbm_layers())
@@ -1213,6 +1246,8 @@ static void load_efb(struct pointer_wrap *p)
       gfx_end_utility_drawing();
    }
 
+   if (held)
+      return;
    /* the backend keeps them until the GPU is done */
    for (i = 0; i < 2; i++)
       gfx_framebuffer_delete(framebuffers[i]);
@@ -1222,7 +1257,8 @@ static void load_efb(struct pointer_wrap *p)
 
 void fbm_do_state(struct pointer_wrap *p)
 {
-   bool save_efb_state = config_get_bool(&GFX_SAVE_TEXTURE_CACHE_TO_STATE);
+   struct held_state *held = held_state_current();
+   bool save_efb_state = held || config_get_bool(&GFX_SAVE_TEXTURE_CACHE_TO_STATE);
 
    fbm_flush_pokes();
    POINTER_WRAP_DO(p, g_fbm.pixel_format);
@@ -1230,7 +1266,14 @@ void fbm_do_state(struct pointer_wrap *p)
    if (!save_efb_state)
       return;
 
-   if (p->mode == POINTER_WRAP_WRITE || p->mode == POINTER_WRAP_MEASURE)
+   if (held && p->mode == POINTER_WRAP_WRITE)
+   {
+      if (!hold_efb(held))
+         p->mode = POINTER_WRAP_MEASURE;
+   }
+   else if (held && p->mode == POINTER_WRAP_MEASURE)
+      return;
+   else if (p->mode == POINTER_WRAP_WRITE || p->mode == POINTER_WRAP_MEASURE)
       save_efb(p);
    else
       load_efb(p);

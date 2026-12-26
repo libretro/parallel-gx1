@@ -24,6 +24,8 @@ struct gfx_bounding_box
    s32  values[NUM_BBOX_VALUES]; /* left, right, top, bottom */
    bool dirty[NUM_BBOX_VALUES];
    bool active;
+   /* it was active once: the GPU's are not what they started as */
+   bool was_active;
    /* the values are those in GPU memory */
    bool valid;
    /* Nintendo's SDK seems to write "default" bounding box values before every draw (1023 0 1023 0

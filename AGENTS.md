@@ -214,6 +214,13 @@ reason a reader can see.
   on. One that does not fit does without the EFB copies used longest ago.
   `Tools/stutter/ahead.sh <core>` saves and loads after every run that way;
   it must print PASS. Run it for any change to what a state has.
+- **A state the frontend manages stays on the GPU.** Where it takes
+  `SET_SAVESTATE_LIFETIME`, the states it runs ahead with hold the texture
+  cache's copies by reference and the EFB in textures of their own
+  (`VideoCommon/HeldStates.h`): nothing is read back or decoded again. The
+  console's memories go through `pointer_wrap_do_memory`, on every core; a
+  held state leaves out what is zero and writes only the pages that changed.
+  `ahead.sh` covers these too.
 - **libretro-common comes from upstream as it is.** A file it lacks is
   copied in unchanged from libretro/libretro-common; its files are not
   edited here.

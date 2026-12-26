@@ -29,6 +29,7 @@
 #include "VideoBackends/Software/TextureEncoder.h"
 #include "VideoCommon/CustomTexture.h"
 #include "VideoCommon/FramebufferManager.h"
+#include "VideoCommon/HeldStates.h"
 #include "VideoCommon/HiresTextures.h"
 #include "VideoCommon/PixelShaderManager.h"
 #include "VideoCommon/TMEM.h"
@@ -437,12 +438,18 @@ static void link_entries(struct tcache_entry *a, struct tcache_entry *b)
    add_reference(b, a);
 }
 
-/* Nobody holds it any more */
-static void free_entry(struct tcache_entry *entry)
+static void unlink_entry(struct tcache_entry *entry)
 {
    u32 i;
    for (i = 0; i < entry->num_references; i++)
       remove_reference(entry->references[i], entry);
+   entry->num_references = 0;
+}
+
+/* Nobody holds it any more */
+static void free_entry(struct tcache_entry *entry)
+{
+   unlink_entry(entry);
    if (entry->references != entry->inline_references)
       free(entry->references);
    if (entry->texture)
@@ -783,6 +790,33 @@ static void drop_everything(void)
       delete_pooled(s_cache.pool_count - 1);
 }
 
+/* Takes out what a state brings itself, and leaves what was decoded from RAM: that is looked at
+ * again where it is used, as after any other change to the memory */
+static void drop_copies(void)
+{
+   struct texture_index_node *node;
+   u32 i;
+
+   texture_cache_flush_efb_copies();
+   tmem_invalidate();
+   for (i = 0; i < NUM_STAGES; i++)
+      tcache_entry_set(&s_cache.bound[i], NULL);
+   s_cache.xfb_copy = NULL;
+   for (node = texture_index_first(&s_cache.by_address); node;)
+   {
+      struct tcache_entry *entry = node->entry;
+      if (tcache_entry_is_copy(entry) || entry->is_xfb_container || entry->num_references)
+      {
+         drop_hash_node(entry);
+         node = texture_index_erase(&s_cache.by_address, node);
+         continue;
+      }
+      /* the copies over it are others now */
+      entry->may_have_overlapping_textures = true;
+      node = texture_index_next(node);
+   }
+}
+
 static void clean_up(int frame)
 {
    struct texture_index_node *node = texture_index_first(&s_cache.by_address);
@@ -846,6 +880,7 @@ static void on_frame_end(void *user, void *arg)
    /* A game that does not wait for the vertical blank would end up with a huge list of them */
    texture_cache_flush_efb_copies();
    clean_up(presenter_frame_count());
+   held_states_frame_end();
 
    /* they can be GPU memory the CPU sees */
    if (s_cache.readback_idle_frames < READBACK_IDLE_FRAMES
@@ -970,6 +1005,7 @@ void texture_cache_free(void)
    if (!s_cache.initialized)
       return;
    event_hook_remove(&s_cache.frame_event);
+   held_states_free();
    clear_pending_copies();
    texture_index_free(&s_cache.by_hash);
    texture_index_free(&s_cache.by_address);
@@ -2970,7 +3006,8 @@ static u32 save_references(const struct saved_entries *saved, struct pointer_wra
 
 static void save_state(struct pointer_wrap *p)
 {
-   const bool saves_cache = config_get_bool(&GFX_SAVE_TEXTURE_CACHE_TO_STATE);
+   struct held_state *held = held_state_current();
+   const bool saves_cache = held || config_get_bool(&GFX_SAVE_TEXTURE_CACHE_TO_STATE);
    struct saved_entries saved;
    struct texture_index_node *node;
    struct tcache_entry *entry;
@@ -3007,7 +3044,10 @@ static void save_state(struct pointer_wrap *p)
    POINTER_WRAP_DO(p, saved.count);
    for (entry = saved.first; entry; entry = entry->save_next)
    {
-      texture_cache_serialize_texture(entry->texture, &entry->texture->config, p);
+      if (!held)
+         texture_cache_serialize_texture(entry->texture, &entry->texture->config, p);
+      else if (p->mode == POINTER_WRAP_WRITE && !held_state_add(held, entry))
+         p->mode = POINTER_WRAP_MEASURE;
       do_entry_state(entry, p);
    }
    pointer_wrap_do_marker(p, "TextureCacheEntries");
@@ -3069,12 +3109,15 @@ static struct tcache_entry *read_loaded(struct loaded_entries *loaded, struct po
 
 static void load_state(struct pointer_wrap *p)
 {
+   struct held_state *held = held_state_current();
    struct loaded_entries loaded;
    struct tcache_entry *entry;
    u32 count = 0;
    u32 i;
 
-   if (pointer_wrap_is_read(p))
+   if (held)
+      drop_copies();
+   else if (pointer_wrap_is_read(p))
       drop_everything();
 
    memset(&loaded, 0, sizeof(loaded));
@@ -3087,7 +3130,21 @@ static void load_state(struct pointer_wrap *p)
       if (loaded.entries)
          loaded.count = count;
    }
-   for (i = 0; i < count; i++)
+   for (i = 0; held && i < count; i++)
+   {
+      struct tcache_entry unread;
+      entry = i < held->count ? held->entries[i] : NULL;
+      if (entry)
+      {
+         /* It is out of the cache: what it was linked to comes with the state too, or is gone */
+         unlink_entry(entry);
+         entry->hash_node = NULL;
+      }
+      do_entry_state(entry ? entry : &unread, p);
+      if (entry && i < loaded.count)
+         tcache_entry_set(&loaded.entries[i], entry);
+   }
+   for (i = 0; !held && i < count; i++)
    {
       struct gfx_framebuffer *framebuffer;
       struct gfx_texture *texture = texture_cache_deserialize_texture(p, &framebuffer);
