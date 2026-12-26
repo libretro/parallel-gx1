@@ -171,6 +171,14 @@ struct gfx_texture *texture_cache_deserialize_texture(struct pointer_wrap *p,
       struct gfx_framebuffer **framebuffer);
 
 void texture_cache_do_state(struct pointer_wrap *p);
+/* The bytes of the pictures in the last state that was saved or measured, those that a limit left
+ * out too, and the room for them that is enough for most of a game */
+size_t texture_cache_state_bytes(void);
+size_t texture_cache_state_room(void);
+/* With a limit, the next states have up to that many bytes of them, those that are shown before
+ * others and those used last before older ones: a copy that is left out is decoded from RAM after a
+ * load, which has it only where it was copied there */
+void texture_cache_limit_state(bool is_limited, size_t bytes);
 
 RETRO_END_DECLS
 

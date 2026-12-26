@@ -48,6 +48,7 @@
 #include "VideoCommon/Fifo.h"
 #include "VideoCommon/Gfx.h"
 #include "VideoCommon/Present.h"
+#include "VideoCommon/TextureCache.h"
 #include "VideoCommon/Upscaler.h"
 #include "VideoCommon/VertexManager.h"
 #include "VideoCommon/VideoBackendKind.h"
@@ -108,8 +109,15 @@ static struct
    bool is_rate_settled;
 } s_told;
 
+/* The size of a state the frontend was told, 0 before that */
+static size_t s_state_size;
+/* The last state had to do without some of the EFB copies */
+static bool s_is_state_tight;
+
 void libretro_reset_run(void)
 {
+   s_state_size     = 0;
+   s_is_state_tight = false;
    memset(&s_told, 0, sizeof(s_told));
    libretro_video_reset_run();
 }
@@ -678,22 +686,84 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode)
    return p.mode == mode;
 }
 
-size_t retro_serialize_size(void)
+/* What a state has room for besides the EFB copies: events and disc reads that wait, and a GBA that
+ * is plugged in */
+#define STATE_RESERVE 0x400000u
+#define STATE_SIZE_STEP 0x100000u
+
+/* 0 where there is no game */
+static size_t measure_state(void)
 {
-   /* counted up from 0 */
-   uint8_t *end = NULL;
-   if (gbp_hle_active())
-      return gbp_hle_serialize_size();
+   uint8_t *end = NULL; /* counted up from 0 */
    do_state(&end, 0, POINTER_WRAP_MEASURE);
    return (size_t)(uintptr_t)end;
+}
+
+/* A frontend that saves many states has the memory for them from the first time on, so the size has
+ * to stay as it is while the state grows with the game. */
+size_t retro_serialize_size(void)
+{
+   size_t size;
+   if (gbp_hle_active())
+      return gbp_hle_serialize_size();
+   size = measure_state();
+   if (!size)
+      return 0;
+   if (size > s_state_size)
+   {
+      const size_t copies = texture_cache_state_bytes();
+      const size_t room   = texture_cache_state_room();
+      size               += STATE_RESERVE + (copies < room ? room - copies : 0);
+      /* and the same for two that run the same game, not to the byte at the same point */
+      s_state_size        = (size + STATE_SIZE_STEP - 1) / STATE_SIZE_STEP * STATE_SIZE_STEP;
+   }
+   return s_state_size;
+}
+
+/* Has the next state leave out as many EFB copies as it takes to fit; false where it would not */
+static bool shrink_state(size_t size)
+{
+   const size_t needed = measure_state();
+   const size_t copies = texture_cache_state_bytes();
+   s_is_state_tight    = needed > size;
+   if (!needed || needed > size + copies)
+      return false;
+   if (s_is_state_tight)
+      texture_cache_limit_state(true, copies - (needed - size));
+   return true;
+}
+
+/* Whether what is behind the state in its memory matters: running ahead, it only goes back here */
+static bool is_state_whole(void)
+{
+   int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   return !libretro_environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context)
+      || (context != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE
+            && context != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY);
 }
 
 bool retro_serialize(void *data, size_t size)
 {
    uint8_t *at = (uint8_t*)data;
+   bool is_saved;
+
    if (gbp_hle_active())
       return gbp_hle_serialize(data, size) != 0;
-   return do_state(&at, size, POINTER_WRAP_WRITE);
+
+   /* measured before only where the last one did not fit, as the next will not either */
+   is_saved = (!s_is_state_tight || shrink_state(size)) && do_state(&at, size, POINTER_WRAP_WRITE);
+   texture_cache_limit_state(false, 0);
+   if (!is_saved && !s_is_state_tight && shrink_state(size))
+   {
+      at       = (uint8_t*)data;
+      is_saved = do_state(&at, size, POINTER_WRAP_WRITE);
+      texture_cache_limit_state(false, 0);
+   }
+
+   /* The same state is the same memory, as netplay compares it and rewinding keeps what differs */
+   if (is_saved && is_state_whole())
+      memset(at, 0, size - (size_t)(at - (uint8_t*)data));
+   return is_saved;
 }
 
 bool retro_unserialize(const void *data, size_t size)

@@ -100,6 +100,12 @@ struct pattern_hash
 };
 #define NUM_PATTERN_HASHES 4
 
+/* What a state has room for: so many copies of the whole EFB, or this much memory where they are
+ * large, but some in any case */
+#define STATE_ROOM_MAX_COPIES 16
+#define STATE_ROOM_MIN_COPIES 4
+#define STATE_ROOM_BYTES (64u * 1024u * 1024u)
+
 /* The settings the cache was filled under */
 struct cache_settings
 {
@@ -168,6 +174,10 @@ struct texture_cache
    struct gfx_staging_texture *readback[GFX_TEXFMT_UNDEFINED];
    u32 readback_idle_frames;
    u32 save_stamp;
+   /* What the pictures of the last save, or measure, are without a limit, and that limit */
+   size_t state_bytes;
+   size_t state_limit;
+   bool is_state_limited;
 
    struct pattern_hash pattern_hashes[NUM_PATTERN_HASHES];
    u32 num_pattern_hashes;
@@ -2849,6 +2859,7 @@ struct saved_entries
    struct tcache_entry *last;
    u32 count;
    u32 stamp;
+   size_t bytes; /* of their pictures */
 };
 
 /* Copies, and what is out of the cache: the rest can be decoded from the RAM of the state, and
@@ -2864,6 +2875,7 @@ static void meet_entry(struct saved_entries *saved, struct tcache_entry *entry)
       return;
    entry->save_stamp = saved->stamp;
    entry->save_id = saved->count++;
+   saved->bytes += packed_bytes(&entry->texture->config);
    entry->save_next = NULL;
    if (saved->last)
       saved->last->save_next = entry;
@@ -2872,19 +2884,62 @@ static void meet_entry(struct saved_entries *saved, struct tcache_entry *entry)
    saved->last = entry;
 }
 
-static u32 meet_index(struct saved_entries *saved, const struct texture_index *index)
+static void meet_index(struct saved_entries *saved, const struct texture_index *index)
+{
+   struct texture_index_node *node;
+   for (node = texture_index_first(index); node; node = texture_index_next(node))
+      if (is_saved(node->entry))
+         meet_entry(saved, node->entry);
+}
+
+static u32 count_met(const struct saved_entries *saved, const struct texture_index *index)
 {
    struct texture_index_node *node;
    u32 count = 0;
    for (node = texture_index_first(index); node; node = texture_index_next(node))
-   {
-      if (is_saved(node->entry))
-      {
-         meet_entry(saved, node->entry);
+      if (node->entry->save_stamp == saved->stamp)
          count++;
-      }
-   }
    return count;
+}
+
+/* Whether entry is the one to do without: what is shown stays longest, and then what was used last;
+ * frame 0 is the one that goes on */
+static bool is_staler(const struct tcache_entry *entry, const struct tcache_entry *other)
+{
+   if (entry->is_xfb_copy != other->is_xfb_copy)
+      return other->is_xfb_copy;
+   if (entry->frame != other->frame)
+      return other->frame == 0 || (entry->frame != 0 && entry->frame < other->frame);
+   return entry->id < other->id;
+}
+
+/* Leaves out those not used for the longest until the rest is within the limit */
+static void leave_out_stale(struct saved_entries *saved)
+{
+   struct tcache_entry *entry;
+   while (saved->first && saved->bytes > s_cache.state_limit)
+   {
+      struct tcache_entry *stalest = saved->first;
+      struct tcache_entry *before = NULL;
+      struct tcache_entry *last;
+      for (last = saved->first; last->save_next; last = last->save_next)
+      {
+         if (is_staler(last->save_next, stalest))
+         {
+            stalest = last->save_next;
+            before = last;
+         }
+      }
+      if (before)
+         before->save_next = stalest->save_next;
+      else
+         saved->first = stalest->save_next;
+      stalest->save_stamp = saved->stamp - 1;
+      saved->bytes -= packed_bytes(&stalest->texture->config);
+   }
+   saved->count = 0;
+   for (entry = saved->first; entry; entry = entry->save_next)
+      entry->save_id = saved->count++;
 }
 
 /* Writes the pairs of saved entries that refer to each other, or counts them: each once, from the
@@ -2931,17 +2986,23 @@ static void save_state(struct pointer_wrap *p)
    saved.stamp = ++s_cache.save_stamp;
    if (saves_cache)
    {
-      num_by_address = meet_index(&saved, &s_cache.by_address);
-      num_by_hash = meet_index(&saved, &s_cache.by_hash);
+      meet_index(&saved, &s_cache.by_address);
+      meet_index(&saved, &s_cache.by_hash);
       for (i = 0; i < NUM_STAGES; i++)
-      {
          if (s_cache.bound[i] && is_saved(s_cache.bound[i]))
-         {
             meet_entry(&saved, s_cache.bound[i]);
+      s_cache.state_bytes = saved.bytes;
+      if (s_cache.is_state_limited)
+         leave_out_stale(&saved);
+
+      num_by_address = count_met(&saved, &s_cache.by_address);
+      num_by_hash = count_met(&saved, &s_cache.by_hash);
+      for (i = 0; i < NUM_STAGES; i++)
+         if (s_cache.bound[i] && s_cache.bound[i]->save_stamp == saved.stamp)
             num_bound++;
-         }
-      }
    }
+   else
+      s_cache.state_bytes = 0;
 
    POINTER_WRAP_DO(p, saved.count);
    for (entry = saved.first; entry; entry = entry->save_next)
@@ -2960,7 +3021,7 @@ static void save_state(struct pointer_wrap *p)
    for (node = texture_index_first(&s_cache.by_address); saves_cache && node;
          node = texture_index_next(node))
    {
-      if (is_saved(node->entry))
+      if (node->entry->save_stamp == saved.stamp)
       {
          u32 address = (u32)node->key;
          POINTER_WRAP_DO(p, address);
@@ -2971,7 +3032,7 @@ static void save_state(struct pointer_wrap *p)
    for (node = texture_index_first(&s_cache.by_hash); saves_cache && node;
          node = texture_index_next(node))
    {
-      if (is_saved(node->entry))
+      if (node->entry->save_stamp == saved.stamp)
       {
          POINTER_WRAP_DO(p, node->key);
          POINTER_WRAP_DO(p, node->entry->save_id);
@@ -2980,7 +3041,7 @@ static void save_state(struct pointer_wrap *p)
    POINTER_WRAP_DO(p, num_bound);
    for (i = 0; saves_cache && i < NUM_STAGES; i++)
    {
-      if (s_cache.bound[i] && is_saved(s_cache.bound[i]))
+      if (s_cache.bound[i] && s_cache.bound[i]->save_stamp == saved.stamp)
       {
          u32 stage = i;
          POINTER_WRAP_DO(p, stage);
@@ -3092,6 +3153,24 @@ static void load_state(struct pointer_wrap *p)
       tcache_entry_set(&loaded.entries[i], NULL);
    if (loaded.entries != loaded.few)
       free(loaded.entries);
+}
+
+size_t texture_cache_state_bytes(void)
+{
+   return s_cache.state_bytes;
+}
+
+size_t texture_cache_state_room(void)
+{
+   const size_t copy = (size_t)fbm_width() * (size_t)fbm_height() * fbm_layers() * sizeof(u32);
+   return MAX(copy * STATE_ROOM_MIN_COPIES,
+         MIN(copy * STATE_ROOM_MAX_COPIES, (size_t)STATE_ROOM_BYTES));
+}
+
+void texture_cache_limit_state(bool is_limited, size_t bytes)
+{
+   s_cache.is_state_limited = is_limited;
+   s_cache.state_limit = bytes;
 }
 
 void texture_cache_do_state(struct pointer_wrap *p)

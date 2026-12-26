@@ -208,6 +208,12 @@ reason a reader can see.
   say) is taken in its old form too, on its first use after loading,
   and replaced with the new one; the old function stays for that.
   Check it with a state the parent saved, loaded by the candidate.
+- **The size of a state stays.** `retro_serialize_size` says one size for
+  a whole game, with room for what a state gains as it goes: frontends that
+  run ahead or rewind have the memory for their states from the first time
+  on. One that does not fit does without the EFB copies used longest ago.
+  `Tools/stutter/ahead.sh <core>` saves and loads after every run that way;
+  it must print PASS. Run it for any change to what a state has.
 - **libretro-common comes from upstream as it is.** A file it lacks is
   copied in unchanged from libretro/libretro-common; its files are not
   edited here.

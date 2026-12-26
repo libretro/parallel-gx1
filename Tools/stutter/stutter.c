@@ -26,6 +26,11 @@
  *    --state-in FILE             load this state after run --state-frame
  *    --state-frame N             where (the last boot run)
  *    --state-new N               or where the N-th new picture came
+ *    --ahead N                   from run N on, save a state after each run and
+ *                                load it, into memory of the size the core
+ *                                said at the first of them, as frontends do to
+ *                                run ahead and to rewind ("ahead ..." lines)
+ *    --ahead-short BYTES         with that much less room than it said
  *    --ram FILE                  write main RAM to FILE at the end
  *    --upscaler WxH              stand in for a temporal upscaler asking for
  *                                pictures of WxH (output twice that): with
@@ -1567,6 +1572,10 @@ int main(int argc, char **argv)
    void (*p_init)(void);
    bool (*p_load_game)(const struct retro_game_info *);
    void (*p_run)(void);
+   unsigned ahead = 0, ahead_saved = 0, ahead_failed = 0;
+   size_t ahead_short = 0, ahead_size = 0, ahead_largest = 0;
+   double ahead_save_ms = 0.0;
+   void *ahead_state = NULL;
    size_t (*p_serialize_size)(void);
    bool (*p_serialize)(void *, size_t);
    bool (*p_unserialize)(const void *, size_t);
@@ -1627,6 +1636,10 @@ int main(int argc, char **argv)
          savedir = v;
       else if (!strcmp(a, "--state-in"))
          state_in = v;
+      else if (!strcmp(a, "--ahead"))
+         ahead = (unsigned)atoi(v);
+      else if (!strcmp(a, "--ahead-short"))
+         ahead_short = (size_t)strtoul(v, NULL, 10);
       else if (!strcmp(a, "--state-out"))
          state_out = v;
       else if (!strcmp(a, "--state-frame"))
@@ -1822,6 +1835,28 @@ int main(int argc, char **argv)
          n_stats = p_stats(c_boot, y_boot, MAX_STATS);
       if (frame_no + 1 == boot && allocs)
          allocs_count(1);
+      if (ahead && frame_no >= ahead)
+      {
+         const size_t size = p_serialize_size();
+         if (!ahead_state)
+         {
+            ahead_size  = size > ahead_short ? size - ahead_short : 0;
+            ahead_state = calloc(1, ahead_size);
+            printf("ahead_size %lu\n", (unsigned long)size);
+         }
+         if (size > ahead_largest)
+            ahead_largest = size;
+         t = now_ms();
+         if (!ahead_state || !p_serialize(ahead_state, ahead_size))
+            ahead_failed++;
+         else
+         {
+            ahead_save_ms += now_ms() - t;
+            ahead_saved++;
+            if (!p_unserialize(ahead_state, ahead_size))
+               ahead_failed++;
+         }
+      }
       if (!state_done && (state_new ? frames_new >= state_new : frame_no + 1 == state_frame))
       {
          state_done = 1;
@@ -1848,6 +1883,13 @@ int main(int argc, char **argv)
             free(state);
          }
       }
+   }
+   if (ahead)
+   {
+      printf("ahead_largest %lu\nahead_saved %u\nahead_failed %u\n",
+            (unsigned long)ahead_largest, ahead_saved, ahead_failed);
+      printf("ahead_save_ms %.3f\n", ahead_saved ? ahead_save_ms / ahead_saved : 0.0);
+      free(ahead_state);
    }
    if (allocs)
       allocs_count(0);

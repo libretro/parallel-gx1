@@ -275,7 +275,7 @@ static int check_second_game(void)
 
 static int check_states(void)
 {
-   void *state;
+   void *state, *again;
    size_t size;
    if (p_serialize_size() || p_serialize(&size, 1) || p_unserialize(&size, 1))
       return fail("a state without a game");
@@ -288,10 +288,17 @@ static int check_states(void)
       return fail("a state");
    if (p_serialize_size() != size)
       return fail("its size");
-   if (p_serialize(state, size - 1))
+   if (p_serialize(state, size / 2))
       return fail("a state in too little room was good");
-   if (!p_serialize(state, size))
+   /* the same state twice is the same memory, whatever that had */
+   again = malloc(size);
+   if (!again)
+      return fail("no memory");
+   memset(state, 0x55, size);
+   memset(again, 0xaa, size);
+   if (!p_serialize(state, size) || !p_serialize(again, size) || memcmp(state, again, size))
       return fail("another state");
+   free(again);
    run_frames(3);
    if (!p_unserialize(state, size) || p_unserialize(state, size / 2)
          || !p_unserialize(state, size))
