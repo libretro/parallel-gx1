@@ -112,6 +112,10 @@ void pixel_shader_uid_get(struct pixel_shader_uid_data *uid_data, bool bounding_
 void pixel_shader_uid_clear_unused(struct pixel_shader_uid_data *uid_data, api_type_t api_type,
       const ShaderHostConfig *host_config);
 
+struct gfx_constant_spans;
+/* What such a shader reads of the PixelShaderConstants */
+void pixel_shader_constant_reads(struct gfx_constant_spans *reads);
+
 /* PSBlock's members, in order */
 enum ps_uniform
 {

@@ -727,15 +727,15 @@ static uint32_t deko_uniform_size(size_t size)
    return ((uint32_t)size + DK_UNIFORM_BUF_ALIGNMENT - 1) & ~(DK_UNIFORM_BUF_ALIGNMENT - 1u);
 }
 
-/* size bytes copied into the uniform ring, at offset within what is
- * reserved, for the uniform buffer index */
-static void deko_write_uniforms(uint32_t index, const void *data, size_t size, uint32_t offset)
+/* size bytes of the uniform ring, at offset within what is reserved, as
+ * the uniform buffer index: returns where they go */
+static void *deko_place_uniforms(uint32_t index, size_t size, uint32_t offset)
 {
    const struct deko_ring *u = &deko.rings[DEKO_RING_UNIFORM];
-   memcpy(u->cpu + u->offset + offset, data, size);
    s_gfx.uniforms[index].addr = u->gpu + u->offset + offset;
    s_gfx.uniforms[index].size = deko_uniform_size(size);
    s_gfx.dirty               |= DIRTY_UNIFORMS << index;
+   return u->cpu + u->offset + offset;
 }
 
 static void deko_upload_uniforms(struct gfx_vertex_manager *self)
@@ -765,9 +765,9 @@ static void deko_upload_uniforms(struct gfx_vertex_manager *self)
    {
       if (!*stages[i]->dirty)
          continue;
-      deko_write_uniforms(indices[i], stages[i]->data, stages[i]->size, offset);
-      offset          += deko_uniform_size(stages[i]->size);
-      *stages[i]->dirty = false;
+      gfx_stage_constants_write(stages[i],
+            deko_place_uniforms(indices[i], stages[i]->size, offset));
+      offset += deko_uniform_size(stages[i]->size);
    }
    deko_ring_commit(u, offset);
 }
@@ -780,7 +780,7 @@ static void deko_upload_utility_uniforms(struct gfx_vertex_manager *self, const 
    gfx_vertex_manager_invalidate_constants();
    if (!deko_ring_room(u, deko_uniform_size(size), DK_UNIFORM_BUF_ALIGNMENT))
       return;
-   deko_write_uniforms(DEKO_UNIFORM_PIXEL, data, size, 0);
+   memcpy(deko_place_uniforms(DEKO_UNIFORM_PIXEL, size, 0), data, size);
    deko_ring_commit(u, deko_uniform_size(size));
 }
 

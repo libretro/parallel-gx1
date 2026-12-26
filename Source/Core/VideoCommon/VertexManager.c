@@ -566,6 +566,21 @@ static void update_pipeline(struct gfx_vertex_manager *vm)
    }
 }
 
+/* What the pipeline reads of the constants; an ubershader may read all of them */
+static void update_constant_reads(const struct gfx_vertex_manager *vm)
+{
+   struct gfx_constant_spans vertex;
+   struct gfx_constant_spans pixel;
+   if (vm->pipeline->config.usage != GFX_PIPELINE_GX)
+   {
+      gfx_set_constant_reads(NULL, NULL);
+      return;
+   }
+   vertex_shader_constant_reads(&vm->pipeline_uid.vs_uid, &vertex);
+   pixel_shader_constant_reads(&pixel);
+   gfx_set_constant_reads(&vertex, &pixel);
+}
+
 /* The draw's motion vector block: the viewport's scale and this frame's jitter, and for a GX
  * pipeline's specialized shaders (gx) the frame before's matrices of the draw it matches */
 static void upload_motion_vectors(
@@ -777,7 +792,11 @@ void vertex_manager_draw_batch(void)
       {
          update_pipeline_uids(vm);
          if (vm->pipeline_config_changed)
+         {
             update_pipeline(vm);
+            if (vm->pipeline)
+               update_constant_reads(vm);
+         }
          if (vm->pipeline)
             draw_with_pipeline(vm, system);
       }

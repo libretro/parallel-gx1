@@ -40,6 +40,79 @@ static void efb_size(uint32_t *width, uint32_t *height)
    *height = fbm_height();
 }
 
+/* What the next draw reads of each stage's constants, and what the last upload wrote */
+static struct gfx_constant_spans s_pixel_reads, s_pixel_written;
+static struct gfx_constant_spans s_vertex_reads, s_vertex_written;
+static struct gfx_constant_spans s_geometry_reads, s_geometry_written;
+
+static void read_whole(struct gfx_constant_spans *reads, size_t size)
+{
+   memset(reads, 0, sizeof(*reads));
+   reads->span[0].size = (uint16_t)size;
+}
+
+/* Whether what is read is all in what was written */
+static bool constants_covered(const struct gfx_constant_spans *reads,
+      const struct gfx_constant_spans *written, size_t size)
+{
+   u32 i;
+   if (written->span[0].size == size)
+      return true;
+   for (i = 0; i < GFX_CONSTANT_SPANS; i++)
+   {
+      const struct gfx_constant_span r = reads->span[i];
+      const struct gfx_constant_span w = written->span[i];
+      if (r.size && (r.offset < w.offset || r.offset + r.size > w.offset + w.size))
+         return false;
+   }
+   return true;
+}
+
+void gfx_set_constant_reads(
+      const struct gfx_constant_spans *vertex, const struct gfx_constant_spans *pixel)
+{
+   core_system_t *const system = core_system_instance();
+   struct vertex_shader_manager *const vsm = core_system_vertex_shader_manager(system);
+   struct pixel_shader_manager *const psm = core_system_pixel_shader_manager(system);
+   if (vertex)
+      s_vertex_reads = *vertex;
+   else
+      read_whole(&s_vertex_reads, sizeof(vsm->constants));
+   if (pixel)
+      s_pixel_reads = *pixel;
+   else
+      read_whole(&s_pixel_reads, sizeof(psm->constants));
+   if (!constants_covered(&s_vertex_reads, &s_vertex_written, sizeof(vsm->constants)))
+      vsm->dirty = true;
+   if (!constants_covered(&s_pixel_reads, &s_pixel_written, sizeof(psm->constants)))
+      psm->dirty = true;
+}
+
+void gfx_stage_constants_write(const struct gfx_stage_constants *stage, void *out)
+{
+   const u8 *const data = (const u8*)stage->data;
+   u32 i = 0;
+#ifndef NDEBUG
+   /* NaN, for a shader that reads what it does not say it does to be seen */
+   memset(out, 0xff, stage->size);
+#endif
+   while (i < GFX_CONSTANT_SPANS)
+   {
+      const u32 start = stage->reads->span[i].offset;
+      u32 end = start + stage->reads->span[i].size;
+      i++;
+      if (end == start)
+         continue;
+      /* those that follow at once go with it */
+      while (i < GFX_CONSTANT_SPANS
+            && (!stage->reads->span[i].size || stage->reads->span[i].offset == end))
+         end += stage->reads->span[i++].size;
+      memcpy((u8*)out + start, data + start, end - start);
+   }
+   *stage->written = *stage->reads;
+   *stage->dirty = false;
+}
+
 void gfx_links_fill(struct gfx_links *out)
 {
    core_system_t *system = core_system_instance();
@@ -51,12 +124,21 @@ void gfx_links_fill(struct gfx_links *out)
    out->pixel.data = &pixel->constants;
    out->pixel.dirty = &pixel->dirty;
    out->pixel.size = sizeof(pixel->constants);
+   out->pixel.reads = &s_pixel_reads;
+   out->pixel.written = &s_pixel_written;
    out->vertex.data = &vertex->constants;
    out->vertex.dirty = &vertex->dirty;
    out->vertex.size = sizeof(vertex->constants);
+   out->vertex.reads = &s_vertex_reads;
+   out->vertex.written = &s_vertex_written;
    out->geometry.data = &geometry->constants;
    out->geometry.dirty = &geometry->dirty;
    out->geometry.size = sizeof(geometry->constants);
+   out->geometry.reads = &s_geometry_reads;
+   out->geometry.written = &s_geometry_written;
+   read_whole(&s_geometry_reads, sizeof(geometry->constants));
+   /* until there is a draw to say what it reads */
+   gfx_set_constant_reads(NULL, NULL);
    out->point_sampler.tm0 = point.tm0.hex;
    out->point_sampler.tm1 = point.tm1.hex;
    out->max_vertex_bytes = VERTEX_MANAGER_MAX_VERTEX_BYTES;

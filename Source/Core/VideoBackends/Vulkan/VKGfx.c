@@ -536,8 +536,7 @@ static void write_stage(const struct gfx_stage_constants *stage,
 {
    vulkan_bind_gx_uniforms(binding, s_vm.uniforms.buffer, s_vm.uniforms.offset + offset,
          stage->size);
-   memcpy(vulkan_stream_buffer_pointer(&s_vm.uniforms) + offset, stage->data, stage->size);
-   *stage->dirty = false;
+   gfx_stage_constants_write(stage, vulkan_stream_buffer_pointer(&s_vm.uniforms) + offset);
 }
 
 /* All of them, in one place: after a submission, which left room for them, but none bound */

@@ -3,10 +3,16 @@
 
 #include "VideoCommon/VertexShaderGen.h"
 
+#include <stddef.h>
 #include <string.h>
+
+#include <compat/intrinsics.h>
+#include <retro_miscellaneous.h>
 
 #include "Common/CommonTypes.h"
 #include "VideoCommon/BPMemory.h"
+#include "VideoCommon/ConstantManager.h"
+#include "VideoCommon/GfxBackend.h"
 #include "VideoCommon/GfxState.h"
 #include "VideoCommon/LightingShaderGen.h"
 #include "VideoCommon/VertexComponents.h"
@@ -86,6 +92,72 @@ void vertex_shader_uid_get(struct vertex_shader_uid_data *uid_data, u32 componen
       }
    }
 }
+
+/* ---- the constants it reads ---- */
+
+/* The members of the VertexShaderConstants from first up to end, or none of them */
+#define READS(k, first, end)                                                                       \
+   (reads->span[k].offset = (u16)offsetof(VertexShaderConstants, first),                           \
+         reads->span[k].size = (u16)(offsetof(VertexShaderConstants, end) - reads->span[k].offset))
+/* The rows from first up to end of an array of them */
+#define READS_ROWS(k, array, first, end)                                                           \
+   (reads->span[k].offset = (u16)(offsetof(VertexShaderConstants, array)                           \
+          + (first) * sizeof(((VertexShaderConstants*)0)->array[0])),                              \
+         reads->span[k].size =                                                                     \
+            (u16)(((end) - (first)) * sizeof(((VertexShaderConstants*)0)->array[0])))
+
+void vertex_shader_constant_reads(
+      const struct vertex_shader_uid_data *uid_data, struct gfx_constant_spans *reads)
+{
+   u32 lights = uid_data->lighting.light_mask;
+   u32 texgen_rows = 0;
+   u32 post_first = 64;
+   u32 post_end = 0;
+   bool indexed = (uid_data->components & VB_HAS_POSMTXIDX) != 0;
+   u32 i;
+
+   memset(reads, 0, sizeof(*reads));
+   /* a channel's lights are 8 bits of the mask */
+   lights = (lights | lights >> 8 | lights >> 16 | lights >> 24) & 0xff;
+
+   for (i = 0; i < uid_data->numTexGens; i++)
+   {
+      const struct vertex_shader_texgen *const info = &uid_data->texGenInfo[i];
+      if (!info->is_regular_texgen)
+      {
+         if (info->other.texgentype == TEX_GEN_TYPE_EMBOSS_MAP)
+            lights |= 1u << info->other.emboss_lightshift;
+         continue;
+      }
+      if (uid_data->components & (VB_HAS_TEXMTXIDX0 << i))
+         indexed = true;
+      else
+         texgen_rows = 3 * (i + 1);
+      if (uid_data->dualTexTrans_enabled)
+      {
+         const u32 row = info->regular.postmtx_index;
+         /* past the last one it goes on from the first */
+         post_first = row + 3 > 64 ? 0 : MIN(post_first, row);
+         post_end = MAX(post_end, MIN(row + 3, 64));
+      }
+   }
+
+   READS(0, components, lights);
+   if (lights)
+      READS_ROWS(1, lights, (u32)compat_ctz(lights), 32 - (u32)compat_clz_u32(lights));
+   if (texgen_rows)
+      READS_ROWS(2, texmatrices, 0, texgen_rows);
+   /* Each vertex has the index of its own. The last ones take rows past the end of the matrices,
+    * which are the first of what comes after them, the normals' as well. */
+   if (indexed)
+      READS(3, transformmatrices, posttransformmatrices[2]);
+   if (post_end)
+      READS_ROWS(4, posttransformmatrices, post_first, post_end);
+   READS(5, pixelcentercorrection, xfmem_pack1);
+   READS(6, cached_normal, vertex_stride);
+}
+#undef READS
+#undef READS_ROWS
 
 /* ---- the stage built by calls ---- */
 

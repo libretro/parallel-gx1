@@ -777,14 +777,10 @@ static void dx12_upload_all_constants(void)
    dx12_set_constant_buffer(0, u->gpu_pointer + u->current_offset + pixel_offset);
    dx12_set_constant_buffer(1, u->gpu_pointer + u->current_offset + vertex_offset);
    dx12_set_constant_buffer(3, u->gpu_pointer + u->current_offset + geometry_offset);
-   memcpy(u->host_pointer + u->current_offset + pixel_offset, l->pixel.data, l->pixel.size);
-   memcpy(u->host_pointer + u->current_offset + vertex_offset, l->vertex.data, l->vertex.size);
-   memcpy(u->host_pointer + u->current_offset + geometry_offset, l->geometry.data,
-         l->geometry.size);
+   gfx_stage_constants_write(&l->pixel, u->host_pointer + u->current_offset + pixel_offset);
+   gfx_stage_constants_write(&l->vertex, u->host_pointer + u->current_offset + vertex_offset);
+   gfx_stage_constants_write(&l->geometry, u->host_pointer + u->current_offset + geometry_offset);
    dx12_stream_buffer_commit(u, size);
-   *l->vertex.dirty   = false;
-   *l->geometry.dirty = false;
-   *l->pixel.dirty    = false;
 }
 
 /* Room for the largest stage's constants; with none, the command list
@@ -813,9 +809,8 @@ static void dx12_upload_stage(const struct gfx_stage_constants *c, uint32_t inde
 {
    struct dx12_stream_buffer *u = &s_vm.uniforms;
    dx12_set_constant_buffer(index, u->gpu_pointer + u->current_offset);
-   memcpy(u->host_pointer + u->current_offset, c->data, c->size);
+   gfx_stage_constants_write(c, u->host_pointer + u->current_offset);
    dx12_stream_buffer_commit(u, (uint32_t)c->size);
-   *c->dirty = false;
 }
 
 static void dx12_upload_uniforms(struct gfx_vertex_manager *self)

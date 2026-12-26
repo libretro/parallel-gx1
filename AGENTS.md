@@ -412,6 +412,11 @@ The plan this section enforces, phase by phase, is
      call it is passed to.
    - Shader text and IR are built in fixed or reused storage, with no
      formatted temporaries and no heap allocation during play.
+   - A draw uploads the constants its shaders read, no others:
+     `vertex_shader_constant_reads` and `pixel_shader_constant_reads` say
+     which. A generator that reads another one adds it there; a `DEBUG=1`
+     build uploads NaN in place of the rest, and its pictures must be the
+     release build's.
 6. **Stable identity.** Keys are uids compared byte for byte:
    - zero the padding before hashing;
    - clear the bits a shader does not read (`*_uid_clear_unused`);

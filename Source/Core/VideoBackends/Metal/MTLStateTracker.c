@@ -996,7 +996,7 @@ static bool constants_upload(const struct gfx_stage_constants *constants, struct
    *map = mtl_state_allocate(MTL_UPLOAD_UNIFORM, constants->size, MTL_ALIGN_UNIFORM);
    if (!map->cpu)
       return false;
-   memcpy(map->cpu, constants->data, constants->size);
+   gfx_stage_constants_write(constants, map->cpu);
    return true;
 }
 

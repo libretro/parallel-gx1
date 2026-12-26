@@ -114,6 +114,10 @@ static INLINE void gfx_set_scissor_rect(const struct gfx_rect *rect)
 
 /* Both cover rect, with the depth's whole range */
 void gfx_set_viewport_and_scissor(struct gfx_rect rect);
+/* What the next draws read of the vertex and the pixel shader's constants, NULL for all: one that
+ * the last upload left out has them uploaded again */
+void gfx_set_constant_reads(
+      const struct gfx_constant_spans *vertex, const struct gfx_constant_spans *pixel);
 
 static INLINE void gfx_set_compute_image_texture(u32 index, struct gfx_texture *texture,
       bool read, bool write)

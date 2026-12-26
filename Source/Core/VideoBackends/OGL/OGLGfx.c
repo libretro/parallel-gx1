@@ -86,6 +86,7 @@ static struct
    ogl_stream_buffer_t *uniforms;
    GLuint texel_views[NUM_TEXEL_FORMATS];
    uint32_t uniform_size; /* all the stages', each at the alignment */
+   uint32_t uniform_slot; /* the part of the buffer between fences they are in */
    GLint uniform_alignment;
 } s_vm;
 
@@ -905,34 +906,51 @@ static void ogl_commit_buffer(struct gfx_vertex_manager *self, uint32_t num_vert
 
 /* ---- its constants */
 
+/* Whether a stage cannot stay bound where it is while others are uploaded: the buffer has them at
+ * its start each time, or begins again, or goes on past the part they are in, whose fence is made
+ * then and does not cover the draws to come */
+static bool uniforms_left_behind(void)
+{
+   const ogl_stream_buffer_t *stream = s_vm.uniforms;
+   return stream->kind == OGL_STREAM_BUFFER_SUB_DATA || stream->kind == OGL_STREAM_BUFFER_DATA
+      || stream->iterator >> stream->bit_per_slot != s_vm.uniform_slot
+      || stream->iterator + s_vm.uniform_size + (uint32_t)s_vm.uniform_alignment >= stream->size;
+}
+
 static void ogl_upload_uniforms(struct gfx_vertex_manager *self)
 {
-   const struct gfx_links *links = &s_gfx.links;
-   const uint32_t alignment      = (uint32_t)s_vm.uniform_alignment;
-   const GLuint buffer           = s_vm.uniforms->buffer;
+   static const GLuint bindings[3] = {1, 2, 4};
+   const struct gfx_stage_constants *stages[3];
+   const uint32_t alignment = (uint32_t)s_vm.uniform_alignment;
+   uint32_t size            = 0;
    uint32_t offset;
-   uint32_t vertex_at, geometry_at;
    uint8_t *mapped;
+   unsigned i;
    (void)self;
-   if (!*links->pixel.dirty && !*links->vertex.dirty && !*links->geometry.dirty)
+   stages[0] = &s_gfx.links.pixel;
+   stages[1] = &s_gfx.links.vertex;
+   stages[2] = &s_gfx.links.geometry;
+   if (!*stages[0]->dirty && !*stages[1]->dirty && !*stages[2]->dirty)
       return;
+   if (uniforms_left_behind())
+      gfx_vertex_manager_invalidate_constants();
+   for (i = 0; i < 3; i++)
+      if (*stages[i]->dirty)
+         size += common_align_up_u32(stages[i]->size, alignment);
 
-   vertex_at   = common_align_up_u32(links->pixel.size, alignment);
-   geometry_at = vertex_at + common_align_up_u32(links->vertex.size, alignment);
-   mapped      = ogl_stream_buffer_map_aligned(s_vm.uniforms, s_vm.uniform_size, alignment,
-         &offset);
-   memcpy(mapped, links->pixel.data, links->pixel.size);
-   memcpy(mapped + vertex_at, links->vertex.data, links->vertex.size);
-   memcpy(mapped + geometry_at, links->geometry.data, links->geometry.size);
-   ogl_stream_buffer_unmap(s_vm.uniforms, s_vm.uniform_size);
-
-   glBindBufferRange(GL_UNIFORM_BUFFER, 1, buffer, offset, links->pixel.size);
-   glBindBufferRange(GL_UNIFORM_BUFFER, 2, buffer, offset + vertex_at, links->vertex.size);
-   glBindBufferRange(GL_UNIFORM_BUFFER, 4, buffer, offset + geometry_at, links->geometry.size);
-
-   *links->pixel.dirty    = false;
-   *links->vertex.dirty   = false;
-   *links->geometry.dirty = false;
+   mapped            = ogl_stream_buffer_map_aligned(s_vm.uniforms, size, alignment, &offset);
+   s_vm.uniform_slot = offset >> s_vm.uniforms->bit_per_slot;
+   for (i = 0; i < 3; i++)
+   {
+      if (!*stages[i]->dirty)
+         continue;
+      gfx_stage_constants_write(stages[i], mapped);
+      glBindBufferRange(GL_UNIFORM_BUFFER, bindings[i], s_vm.uniforms->buffer, offset,
+            stages[i]->size);
+      mapped += common_align_up_u32(stages[i]->size, alignment);
+      offset += common_align_up_u32(stages[i]->size, alignment);
+   }
+   ogl_stream_buffer_unmap(s_vm.uniforms, size);
 }
 
 static void ogl_upload_utility_uniforms(struct gfx_vertex_manager *self, const void *uniforms,

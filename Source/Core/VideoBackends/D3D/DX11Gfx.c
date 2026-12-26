@@ -518,10 +518,12 @@ static void dx11_commit_buffer(struct gfx_vertex_manager *self, uint32_t num_ver
 
 static void stage_upload(ID3D11Buffer *buffer, const struct gfx_stage_constants *stage)
 {
-   if (!*stage->dirty)
+   D3D11_MAPPED_SUBRESOURCE map;
+   if (!*stage->dirty || FAILED(CTX->lpVtbl->Map(CTX, (ID3D11Resource*)buffer, 0,
+               D3D11_MAP_WRITE_DISCARD, 0, &map)))
       return;
-   constant_buffer_update(buffer, stage->data, stage->size);
-   *stage->dirty = false;
+   gfx_stage_constants_write(stage, map.pData);
+   CTX->lpVtbl->Unmap(CTX, (ID3D11Resource*)buffer, 0);
 }
 
 static void dx11_upload_uniforms(struct gfx_vertex_manager *self)

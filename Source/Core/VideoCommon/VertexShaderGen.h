@@ -73,6 +73,12 @@ bool vertex_shader_build(struct shader_build *sb, const void *arg);
 /* What a draw of vertices with components (VB_HAS_*) takes now, into uid_data, zeroed before */
 void vertex_shader_uid_get(struct vertex_shader_uid_data *uid_data, u32 components);
 
+struct gfx_constant_spans;
+/* What such a draw's shaders read of the VertexShaderConstants: this one, and the pixel shader,
+ * which lights with them where the lighting is per pixel */
+void vertex_shader_constant_reads(
+      const struct vertex_shader_uid_data *uid_data, struct gfx_constant_spans *reads);
+
 RETRO_END_DECLS
 
 #endif

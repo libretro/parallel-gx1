@@ -406,14 +406,35 @@ bool gfx_vertex_manager_waits(const struct gfx_vertex_manager *self);
 void gfx_vertex_manager_invalidate_constants(void);
 extern const struct gfx_backend_ops gfx_default_ops;
 
-/* A stage's constants, where VideoCommon keeps them, and whether they
- * changed since they were last uploaded */
+/* What of a stage's constants a shader reads, or an upload wrote. A place
+ * in the list has one part of the block, of size 0 where it is not read;
+ * the first alone can be all of it. */
+#define GFX_CONSTANT_SPANS 7
+struct gfx_constant_span
+{
+   uint16_t offset;
+   uint16_t size;
+};
+struct gfx_constant_spans
+{
+   struct gfx_constant_span span[GFX_CONSTANT_SPANS];
+};
+
+/* A stage's constants, where VideoCommon keeps them, and whether they are
+ * to be uploaded for the next draw: they changed, or it reads some that the
+ * last upload left out */
 struct gfx_stage_constants
 {
-   const void *data;
-   bool       *dirty;
-   uint32_t    size;
+   const void                      *data;
+   bool                            *dirty;
+   const struct gfx_constant_spans *reads;   /* by the next draw */
+   struct gfx_constant_spans       *written; /* by the last upload */
+   uint32_t                         size;
 };
+
+/* Uploads them to out, which has room for size bytes and is written once:
+ * only what the next draw reads. The rest of it is left as it is. */
+void gfx_stage_constants_write(const struct gfx_stage_constants *stage, void *out);
 
 /* What a backend written in C reads where VideoCommon keeps it */
 struct gfx_links

@@ -4,12 +4,15 @@
 #include "VideoCommon/PixelShaderGen.h"
 
 #include <stdarg.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "Common/CommonTypes.h"
 #include "Common/Logging/LogC.h"
 #include "VideoCommon/BPMemory.h"
+#include "VideoCommon/ConstantManager.h"
 #include "VideoCommon/DriverDetails.h"
+#include "VideoCommon/GfxBackend.h"
 #include "VideoCommon/GfxQuery.h"
 #include "VideoCommon/GfxState.h"
 #include "VideoCommon/LightingShaderGen.h"
@@ -287,6 +290,15 @@ static struct rslc_func *pc_iround(const struct shader_build *sb, unsigned n)
    pc_return(sb, sb_con(sb, sb->i[n], 1, sb_call(sb, "round", 1, sb_ref(sb, rslc_b_param(f, 0)))));
    rslc_b_func_end(sb->b);
    return f;
+}
+
+void pixel_shader_constant_reads(struct gfx_constant_spans *reads)
+{
+   memset(reads, 0, sizeof(*reads));
+   reads->span[0].size = (uint16_t)offsetof(PixelShaderConstants, genmode);
+   /* the sampler states, for sampling by hand and a LOD bias the backend has not */
+   reads->span[1].offset = (uint16_t)offsetof(PixelShaderConstants, pack2);
+   reads->span[1].size = (uint16_t)(offsetof(PixelShaderConstants, konst) - reads->span[1].offset);
 }
 
 static u32 pc_uniforms(
