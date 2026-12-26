@@ -1451,6 +1451,13 @@ static bool env_cb(unsigned cmd, void *data)
             return false;
          *(int *)data = state_context;
          return true;
+      case RETRO_ENVIRONMENT_GET_EXECUTION_PHASE:
+         *(int *)data = is_speculative ? RETRO_EXECUTION_PHASE_SPECULATIVE
+            : RETRO_EXECUTION_PHASE_RETAINED;
+         return true;
+      case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
+         *(int *)data = is_speculative ? 0 : RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+         return true;
       case RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME:
          if (!is_ahead_managed)
             return false;

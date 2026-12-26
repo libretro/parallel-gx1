@@ -39,6 +39,7 @@ $CC -std=gnu89 -O2 -g $ARCH_FLAGS -D_ARCH_64 -DHAVE_THREADS -ffp-contract=off $C
    -isystem "$RETRO/include" -o "$OUT/discdrive$EXE" "$HERE/discdrive.c" "$DVD/DVDInterface.c" \
    "$DVD/DVDThread.c" "$DVD/DVDMath.c" "$DVD/FileMonitor.c" "$SRC/Core/HW/MMIO.c" \
    "$SRC/Core/HW/StreamADPCM.c" "$SRC/Common/PathList.c" "$SRC/Common/PointerWrap.c" \
+   "$SRC/Common/ParallelFor.c" "$RETRO/features/features_cpu.c" \
    "$SRC/Common/WorkQueue.c" "$RETRO/rthreads/rthreads.c" "$RETRO/rthreads/retro_eventcount.c" \
    "$RETRO/compat/compat_strl.c" "$RETRO/string/stdstring.c" "$RETRO/encodings/encoding_utf.c" \
    $LIBS

@@ -45,7 +45,8 @@ typedef struct input_motor
    ciface_control_t control; /* first, as above */
    unsigned port;
    retro_atomic_int_t wanted;
-   int sent; /* retro_run only */
+   int sent; /* retro_run only, as the next */
+   int kept;
 } input_motor_t;
 
 typedef struct libretro_device
@@ -354,6 +355,34 @@ static void flush_device(ciface_device_t *device, void *ctx)
       libretro_input_rumble.set_rumble_state(m->port, RETRO_RUMBLE_WEAK, (uint16_t)wanted);
       libretro_input_rumble.set_rumble_state(m->port, RETRO_RUMBLE_STRONG, (uint16_t)wanted);
    }
+}
+
+static void keep_device(ciface_device_t *device, void *ctx)
+{
+   libretro_device_t *const d = (libretro_device_t *)device;
+   unsigned i;
+   if (device->ops != &s_libretro_device_ops)
+      return;
+   for (i = 0; i < d->num_motors; i++)
+   {
+      input_motor_t *const m = &d->motors[i];
+      if (*(const bool *)ctx)
+         m->kept = retro_atomic_load_acquire_int(&m->wanted);
+      else
+         retro_atomic_store_release_int(&m->wanted, m->kept);
+   }
+}
+
+void libretro_input_keep_rumble(void)
+{
+   bool keeps = true;
+   ciface_for_each_device(keep_device, &keeps);
+}
+
+void libretro_input_restore_rumble(void)
+{
+   bool keeps = false;
+   ciface_for_each_device(keep_device, &keeps);
 }
 
 void libretro_input_poll_devices(void)

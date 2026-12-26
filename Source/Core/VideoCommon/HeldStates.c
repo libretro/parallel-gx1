@@ -106,6 +106,11 @@ struct held_state *held_state_current(void)
    return s_current;
 }
 
+u32 held_state_current_index(void)
+{
+   return s_current ? (u32)(s_current - s_states) : HELD_STATE_NONE;
+}
+
 void held_state_release(u32 index)
 {
    if (held_state_is_there(index))

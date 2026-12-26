@@ -17,10 +17,10 @@ struct pointer_wrap;
 /* Puts the XFB on the screen, through the final pass (PostProcessing.h): the video thread's, but
  * for what is marked otherwise */
 
-/* Set while retro_run runs the emulation, the only time the frontend takes pictures: a field
- * swapped at any other time, while a state is saved or loaded say, is not presented, and the next
- * field is. */
-extern bool g_frontend_takes_frames;
+/* The frontend's thread sets this while retro_run runs a frame that is shown, the only time the
+ * frontend takes pictures: a field swapped at any other time, while a state is saved or loaded or
+ * a frame runs ahead unseen, is not presented, and the next field is. */
+void presenter_take_frames(bool is_taking);
 
 /* With the backend's objects there; false where its shaders fail. Freed whether or not it did. */
 bool presenter_init(void);

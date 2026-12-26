@@ -48,6 +48,7 @@ u32 held_state_take(void);
 bool held_state_is_there(u32 index);
 void held_state_select(u32 index);
 struct held_state *held_state_current(void);
+u32 held_state_current_index(void);
 /* Any thread: the frontend is done with it, or it was not saved after all */
 void held_state_release(u32 index);
 

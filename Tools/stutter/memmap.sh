@@ -18,9 +18,9 @@ CC=${CC:-cc}
 
 mkdir -p "$OUT"
 case "$(uname -s)" in
-   MINGW*|MSYS*) EXE=.exe; ARENA=Win; MORE="$ROOT/Source/Core/Common/DynamicLibrary.c" ;;
-   Darwin) EXE=; ARENA=Darwin ;;
-   *) EXE=; ARENA=Unix ;;
+   MINGW*|MSYS*) EXE=.exe; LIBS=; ARENA=Win; MORE="$ROOT/Source/Core/Common/DynamicLibrary.c" ;;
+   Darwin) EXE=; LIBS=-lpthread; ARENA=Darwin ;;
+   *) EXE=; LIBS=-lpthread; ARENA=Unix ;;
 esac
 case "$(uname -m)" in
    arm64|aarch64) ARCH="-D_M_ARM_64 -D_ARCH_64" ;;
@@ -29,8 +29,12 @@ esac
 $CC -std=gnu89 -Wall -O1 -g $ARCH $CFLAGS -I"$ROOT/Source/Core" \
    -isystem "$ROOT/Externals/libretro-common/include" -o "$OUT/memmap$EXE" "$HERE/memmap.c" \
    "$ROOT/Source/Core/Common/MemArena$ARENA.c" "$ROOT/Source/Core/Common/PointerWrap.c" \
+   "$ROOT/Source/Core/Common/ParallelFor.c" \
+   "$ROOT/Externals/libretro-common/features/features_cpu.c" \
+   "$ROOT/Externals/libretro-common/rthreads/rthreads.c" \
+   "$ROOT/Externals/libretro-common/rthreads/retro_eventcount.c" \
    "$ROOT/Source/Core/Common/CommonFuncs.c" \
-   "$ROOT/Externals/libretro-common/compat/compat_strl.c" $MORE
+   "$ROOT/Externals/libretro-common/compat/compat_strl.c" $MORE $LIBS
 
 status=0
 seed=1

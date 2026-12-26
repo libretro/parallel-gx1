@@ -17,6 +17,8 @@ void libretro_audio_push_fields(void);
 /* From retro_run, before the frame is over: the fields that have ended go now, unless the rate
  * has changed, which libretro_audio_push_fields tells the frontend; false then. */
 bool libretro_audio_push_fields_early(void);
+/* From retro_run, instead of both: the frame is one whose sound was heard or never will be */
+void libretro_audio_drop_fields(void);
 
 RETRO_END_DECLS
 

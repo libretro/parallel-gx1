@@ -429,9 +429,10 @@ void exi_memory_card_transfer_byte(exi_device_t *device, u8 *byte)
 void exi_memory_card_do_state(exi_device_t *device, struct pointer_wrap *p)
 {
    exi_memory_card_t *const mc = (exi_memory_card_t*)device;
-   /* What is on the card is kept out of states (only movie sync stored it); a loaded one that has
-    * it still decides, to stay aligned with it */
-   bool store_contents = false;
+   /* What is on the card is kept out of states (only movie sync stored it), but not of those that
+    * are gone back to in play: a frame that is taken back takes what it wrote with it. A loaded
+    * one that has it still decides, to stay aligned with it. */
+   bool store_contents = p->is_held;
    pointer_wrap_do_bool(p, &store_contents);
 
    if (store_contents)

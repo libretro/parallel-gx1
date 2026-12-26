@@ -19,6 +19,7 @@
 #include "Common/FatFsUtil.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MsgHandler.h"
+#include "Common/PointerWrap.h"
 #include "Common/Thread.h"
 #include "Core/Boot/Boot.h"
 #include "Core/BootManager.h"
@@ -596,6 +597,21 @@ void core_step_frame(core_system_t *system)
 {
    s_frame_step = true;
    core_set_state(system, CORE_STATE_RUNNING);
+}
+
+void core_field_audio_do_state(struct pointer_wrap *p)
+{
+   POINTER_WRAP_DO(p, s_audio_last_ticks);
+   POINTER_WRAP_DO(p, s_audio_remainder);
+   field_audio_do_state(p);
+}
+
+/* A state is made between fields: the next one starts where it is */
+void core_restart_field_audio(core_system_t *system)
+{
+   s_audio_last_ticks = ct_ticks(core_system_timing(system));
+   s_audio_remainder  = 0;
+   field_audio_start_over();
 }
 
 /* The field's audio ends here: its length is the emulated time since the last field at the

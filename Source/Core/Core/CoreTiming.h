@@ -167,6 +167,8 @@ void ct_schedule_event(core_timing_t* ct, s64 cycles_into_future, ct_event_type_
 
 /* Every event of the type queued: by the CPU thread, and with those scheduled off it too */
 void ct_remove_event(core_timing_t* ct, ct_event_type_t* event_type);
+/* When the type's event is due; false where there is none queued */
+bool ct_event_ticks(const core_timing_t* ct, const ct_event_type_t* event_type, u64* ticks);
 void ct_remove_all_events(core_timing_t* ct, ct_event_type_t* event_type);
 
 /* At the start of a dispatcher loop, not its end: ends the slice before and begins the next,

@@ -44,6 +44,11 @@ void core_declare_cpu_thread(bool is_cpu_thread);
 /* The frame gate (dual core; Core.c): retro_run lets the CPU thread run the next field; whether
  * one is granted and has not ended */
 void core_run_field(core_system_t *system);
+/* Where the sound is in the field, which other states do without: for one that is gone back to in
+ * play. A state that has none of it is loaded with core_restart_field_audio. */
+struct pointer_wrap;
+void core_field_audio_do_state(struct pointer_wrap *p);
+void core_restart_field_audio(core_system_t *system);
 bool core_is_field_in_flight(void);
 
 RETRO_END_DECLS

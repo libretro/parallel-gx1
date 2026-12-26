@@ -20,8 +20,21 @@
 #define GBPLAYER 0x101
 #define MAX_OPTIONS 512
 
-/* lis r3, 1; loop: addi r3, r3, 1; b loop */
-static const u32 program[] = { 0x3c600001u, 0x38630001u, 0x4bfffffcu };
+/* The sound's DMA, again and again from SOUND on, then a loop that does nothing */
+#define SOUND 0x00600000u
+#define SOUND_FRAMES 32768u /* of 4 bytes: 0x1000 blocks */
+static const u32 program[] = {
+   0x3c60cc00u, /* lis r3, 0xcc00 */
+   0x60635000u, /* ori r3, r3, 0x5000 */
+   0x38800060u, /* li r4, SOUND >> 16 */
+   0xb0830030u, /* sth r4, 0x30(r3) */
+   0x38800000u, /* li r4, 0 */
+   0xb0830032u, /* sth r4, 0x32(r3) */
+   0x38809000u, /* li r4, 0x9000: on, and the blocks */
+   0xb0830036u, /* sth r4, 0x36(r3) */
+   0x38840001u, /* loop: addi r4, r4, 1 */
+   0x4bfffffcu  /* b loop */
+};
 
 static struct
 {
@@ -36,6 +49,7 @@ static bool is_loud;
 static struct retro_disk_control_ext_callback disks;
 static unsigned last_width, last_height;
 static const char *scale = "1";
+static const char *cpu_thread;
 
 static bool (*p_load_game)(const struct retro_game_info *);
 static bool (*p_load_game_special)(unsigned, const struct retro_game_info *, size_t);
@@ -44,8 +58,17 @@ static void (*p_av_info)(struct retro_system_av_info *);
 static size_t (*p_serialize_size)(void);
 static bool (*p_serialize)(void *, size_t);
 static bool (*p_unserialize)(const void *, size_t);
+static void *(*p_memory_data)(unsigned);
 
 static const char *dol;
+
+/* Running ahead */
+static struct retro_savestate_lifetime lifetime;
+static bool is_managed;
+static int state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+static int phase         = RETRO_EXECUTION_PHASE_RETAINED;
+static bool is_shown     = true;
+static unsigned told_ahead; /* what it was told in a run that is taken back */
 
 static int write_dol(const char *path)
 {
@@ -54,8 +77,8 @@ static int write_dol(const char *path)
    if (!f)
       return 2;
    for (i = 0; i < 64; i++)
-      put32(f, i == 0 ? 0x100 : i == 18 || i == 56 ? LOAD_ADDRESS : i == 36 ? 32 : 0);
-   for (i = 0; i < 8; i++)
+      put32(f, i == 0 ? 0x100 : i == 18 || i == 56 ? LOAD_ADDRESS : i == 36 ? 64 : 0);
+   for (i = 0; i < 16; i++)
       put32(f, i < sizeof(program) / 4 ? program[i] : 0);
    return fclose(f) ? 2 : 0;
 }
@@ -73,6 +96,8 @@ static void take_options(const struct retro_core_options_v2 *all)
 static const char *option_value(const char *key)
 {
    unsigned i;
+   if (cpu_thread && !strcmp(key, "dolphin_main_cpu_thread"))
+      return cpu_thread;
    if (!strcmp(key, "dolphin_renderer"))
       return "Software";
    for (i = 0; is_loud && i < num_options; i++)
@@ -89,6 +114,19 @@ static bool frontend_env_cb(unsigned cmd, void *data)
 {
    switch (cmd)
    {
+      case RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME:
+         lifetime = *(const struct retro_savestate_lifetime *)data;
+         return is_managed;
+      case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+         *(int *)data = state_context;
+         return true;
+      case RETRO_ENVIRONMENT_GET_EXECUTION_PHASE:
+         *(int *)data = phase;
+         return true;
+      case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
+         *(int *)data = (is_shown ? RETRO_AV_ENABLE_VIDEO : 0)
+            | (phase == RETRO_EXECUTION_PHASE_RETAINED ? RETRO_AV_ENABLE_AUDIO : 0);
+         return true;
       case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
          *(unsigned *)data = 2;
          return true;
@@ -117,6 +155,7 @@ static bool frontend_env_cb(unsigned cmd, void *data)
       case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
       {
          const struct retro_system_av_info *const info = (const struct retro_system_av_info *)data;
+         told_ahead += phase != RETRO_EXECUTION_PHASE_RETAINED;
          if (is_loud)
             printf("told %ux%u of %ux%u, %.4f\n", info->geometry.base_width,
                   info->geometry.base_height, info->geometry.max_width, info->geometry.max_height,
@@ -309,6 +348,117 @@ static int check_states(void)
    return 0;
 }
 
+/* The sound of the program is a number that counts up: with each frame run ahead of, one or
+ * several, none may be missing or come twice. Of states that are not just gone back to, only
+ * that there is as much of it as without them. */
+static unsigned sound_frames, sound_breaks;
+static int last_sound;
+
+static size_t count_sound(const int16_t *samples, size_t frames)
+{
+   size_t i;
+   if (phase != RETRO_EXECUTION_PHASE_RETAINED)
+   {
+      told_ahead++;
+      return frames;
+   }
+   for (i = 0; i < frames; i++)
+   {
+      const int value = samples[i * 2];
+      if (last_sound >= 0 && value != (int)((last_sound + 1) % SOUND_FRAMES))
+         sound_breaks++;
+      last_sound = value;
+   }
+   sound_frames += (unsigned)frames;
+   return frames;
+}
+
+static int check_ahead_on(const char *thread)
+{
+   void *state;
+   size_t size;
+   unsigned i, plain = 0;
+   int round;
+   cpu_thread = thread;
+   if (!load())
+      return fail("the game did not load");
+   run_frames(5);
+   ram = (unsigned char *)p_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+   if (!ram)
+      return fail("no RAM");
+   for (i = 0; i < SOUND_FRAMES * 4; i += 2)
+   {
+      ram[SOUND + i]     = (unsigned char)(i >> 10);
+      ram[SOUND + i + 1] = (unsigned char)(i >> 2);
+   }
+   run_frames(5);
+   /* the managed states are as large as others, or less */
+   size  = p_serialize_size();
+   state = calloc(1, size);
+   if (!state)
+      return fail("no memory");
+
+   for (round = 0; round < 6; round++)
+   {
+      /* without; one ahead and three, in states of each kind; and one saved and loaded as a file */
+      static const int contexts[] = { RETRO_SAVESTATE_CONTEXT_NORMAL,
+         RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED,
+         RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED,
+         RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE,
+         RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE, RETRO_SAVESTATE_CONTEXT_NORMAL };
+      static const int counts[] = { 0, 1, 3, 1, 3, 1 };
+      const int context         = contexts[round];
+      const int ahead           = counts[round];
+      run_frames(2);
+      sound_frames = sound_breaks = 0;
+      last_sound   = -1;
+      for (i = 0; i < 120; i++)
+      {
+         int k;
+         is_shown = !ahead;
+         run();
+         if (!ahead)
+            continue;
+         state_context = context;
+         if (!p_serialize(state, size))
+            return fail("a state");
+         state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+         phase         = RETRO_EXECUTION_PHASE_SPECULATIVE;
+         for (k = 1; k <= ahead; k++)
+         {
+            is_shown = k == ahead;
+            run();
+         }
+         phase         = RETRO_EXECUTION_PHASE_RETAINED;
+         state_context = context;
+         if (!p_unserialize(state, size))
+            return fail("loading it");
+         if (context == RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED)
+            lifetime.release(state, size);
+         state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+      }
+      is_shown = true;
+      printf("round %d: %u frames of sound, %u breaks\n", round, sound_frames, sound_breaks);
+      if (!round)
+         plain = sound_frames;
+      /* a file has not where the mixing was: some samples of each frame are lost */
+      if (!plain || sound_frames + (round < 5 ? 32 : 640) < plain || sound_frames > plain + 32)
+         return fail("the length of the sound");
+      if (sound_breaks && round < 5)
+         return fail("the sound has breaks");
+   }
+   if (told_ahead)
+      return fail("the frontend heard of a run that was taken back");
+   free(state);
+   p_unload_game();
+   return 0;
+}
+
+static int check_ahead(void)
+{
+   return check_ahead_on("enabled") || check_ahead_on("disabled");
+}
+
 /* ---- The options */
 
 static void choose_values(unsigned long *seed)
@@ -361,7 +511,8 @@ static const struct
    { "no-save-directory", check_no_save_directory },
    { "disks", check_disks },
    { "second-game", check_second_game },
-   { "states", check_states }
+   { "states", check_states },
+   { "ahead", check_ahead }
 };
 
 int main(int argc, char **argv)
@@ -403,7 +554,9 @@ int main(int argc, char **argv)
    SYM(p_serialize_size, size_t (*)(void), "retro_serialize_size");
    SYM(p_serialize, bool (*)(void *, size_t), "retro_serialize");
    SYM(p_unserialize, bool (*)(const void *, size_t), "retro_unserialize");
+   SYM(p_memory_data, void *(*)(unsigned), "retro_get_memory_data");
    SYM(run, void (*)(void), "retro_run");
+   is_managed = !strcmp(argv[5], "ahead");
 
    dol        = argv[2];
    system_dir = argv[3];
@@ -412,7 +565,7 @@ int main(int argc, char **argv)
    p_set_environment(frontend_env_cb);
    p_set_video_refresh(frontend_video_cb);
    p_set_audio_sample(audio_cb);
-   p_set_audio_sample_batch(audio_batch_cb);
+   p_set_audio_sample_batch(is_managed ? count_sound : audio_batch_cb);
    p_set_input_poll(input_poll_cb);
    p_set_input_state(input_state_cb);
    p_init();

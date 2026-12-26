@@ -223,6 +223,13 @@ reason a reader can see.
   console's memories go through `pointer_wrap_do_memory`, on every core; a
   held state leaves out what is zero and writes only the pages that changed.
   `ahead.sh` covers these too.
+- **A frame that is taken back leaves nothing behind.** `retro_run` asks
+  for the execution phase: only a retained frame has sound, rumble,
+  microphones, settings and the frame clock, and a picture that is not
+  shown is not presented. What such a frame changes outside a state goes
+  back with it: where the sound is in the field, the half-line clock, and
+  the memory cards. `frontend.sh` listens for breaks in the sound and
+  `memcard.sh` reads the cards after such frames.
 - **libretro-common comes from upstream as it is.** A file it lacks is
   copied in unchanged from libretro/libretro-common; its files are not
   edited here.

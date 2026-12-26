@@ -404,6 +404,13 @@ typedef struct video_interface
    * which the savestate leaves on the very next half-line. Not saved. */
   bool half_line_clock_known;
   u64 next_half_line_ticks;
+  /* The event waits in the middle of the half-line that ends a field, for the next retro_run; a
+   * state was loaded meanwhile; the event queue has one for a state, besides the one that waits */
+  bool is_at_gate;
+  bool is_state_loaded;
+  bool has_state_event;
+  /* The loaded state was made there: of the count's half-line only the rest is to be run */
+  bool is_field_ended;
 
   /* below indexes are 0-based */
   u32 even_field_first_hl;  /* index first halfline of the even field */

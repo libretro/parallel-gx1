@@ -128,11 +128,11 @@ void libretro_gpu_thread_ensure(void)
    retro_atomic_store_release_int(&s_quit, 0);
    retro_atomic_store_release_int(&s_park, 0);
    retro_atomic_store_release_int(&s_parked, 0);
-   s_fields_seen           = retro_atomic_load_acquire_int(&s_fields);
-   g_frontend_takes_frames = true;
-   s_thread                = sthread_create(gpu_thread, gpu_fifo());
+   s_fields_seen = retro_atomic_load_acquire_int(&s_fields);
+   presenter_take_frames(true);
+   s_thread = sthread_create(gpu_thread, gpu_fifo());
    if (!s_thread)
-      g_frontend_takes_frames = false;
+      presenter_take_frames(false);
 }
 
 void libretro_gpu_thread_stop(void)
@@ -143,8 +143,8 @@ void libretro_gpu_thread_stop(void)
    retro_eventcount_notify(&s_to_gpu);
    fifo_interrupt_gpu_loop(gpu_fifo());
    sthread_join(s_thread);
-   s_thread                = NULL;
-   g_frontend_takes_frames = false;
+   s_thread = NULL;
+   presenter_take_frames(false);
 }
 
 /* A field has ended since the last wait, or the thread is going */
@@ -212,14 +212,14 @@ void libretro_gpu_thread_park(void)
    }
    /* a field swapped while the frontend's thread has the video state, a savestate's say, is not
     * presented */
-   g_frontend_takes_frames = false;
+   presenter_take_frames(false);
 }
 
 void libretro_gpu_thread_unpark(void)
 {
    if (!s_thread)
       return;
-   g_frontend_takes_frames = true;
+   presenter_take_frames(true);
    retro_atomic_store_release_int(&s_park, 0);
    retro_eventcount_notify(&s_to_gpu);
 }

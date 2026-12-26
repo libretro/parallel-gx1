@@ -79,6 +79,9 @@ void libretro_input_add_sensor_device(unsigned port);
 void libretro_input_poll_devices(void);
 /* retro_run: hands the frontend the rumble the emulation asked for */
 void libretro_input_flush_devices(void);
+/* Around a frame that is taken back: the rumble asked for is what it was before */
+void libretro_input_keep_rumble(void);
+void libretro_input_restore_rumble(void);
 /* The port's rumble off, whatever the emulation asked for before */
 void libretro_input_stop_rumble(unsigned port);
 

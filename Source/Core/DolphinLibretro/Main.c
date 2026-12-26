@@ -570,10 +570,19 @@ static void update_before_launch(void)
             libretro_video_base_height() == 480);
 }
 
+/* What the frontend does with a frame */
+struct frame_use
+{
+   bool is_shown;
+   bool is_heard;      /* and the rest of what it does outside the console */
+   bool is_taken_back; /* a state from before it is loaded after */
+};
+
 /* One field of the console. The field is waited for as long as it takes: the frontend owns the
  * pace, and nothing here decides it by the clock. Only a wedged thread, nothing for
- * LIBRETRO_FIELD_WEDGE_US, leaves this run a repeat and the field to a later one. */
-static void run_field(core_system_t *system)
+ * LIBRETRO_FIELD_WEDGE_US, leaves this run a repeat and the field to a later one. A picture nobody
+ * sees is drawn as far as the game may use it, and not presented. */
+static void run_field(core_system_t *system, const struct frame_use *use)
 {
    fifo_manager_t *const fifo = core_system_fifo(system);
    const bool is_dual_core    = core_system_is_dual_core(system);
@@ -584,15 +593,17 @@ static void run_field(core_system_t *system)
       if (libretro_gpu_thread_running())
       {
          /* the GPU thread runs the field, and libretro_video_end_frame hands it over */
+         presenter_take_frames(use->is_shown);
          fifo_arm_gpu_loop(fifo);
          core_run_field(system);
-         libretro_gpu_thread_wait_field(LIBRETRO_FIELD_WEDGE_US, libretro_audio_push_fields_early);
+         libretro_gpu_thread_wait_field(LIBRETRO_FIELD_WEDGE_US,
+               use->is_heard ? libretro_audio_push_fields_early : NULL);
          return;
       }
    }
 
    libretro_video_lock();
-   g_frontend_takes_frames = true;
+   presenter_take_frames(use->is_shown);
    if (is_dual_core)
    {
       fifo_arm_gpu_loop(fifo);
@@ -602,31 +613,52 @@ static void run_field(core_system_t *system)
    }
    else
       cpu_run_single_frame(core_system_cpu(system));
-   g_frontend_takes_frames = false;
+   presenter_take_frames(false);
    libretro_video_unlock();
+}
+
+/* Only a frame that is kept, the first time it is run, does something for the frontend besides its
+ * picture, and has the frontend's settings: one that is taken back does it all again, and one that
+ * is run again did it. */
+static struct frame_use get_frame_use(void)
+{
+   enum retro_execution_phase phase = RETRO_EXECUTION_PHASE_RETAINED;
+   int enabled                      = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+   struct frame_use use;
+   if (!libretro_environ_cb(RETRO_ENVIRONMENT_GET_EXECUTION_PHASE, &phase))
+      phase = RETRO_EXECUTION_PHASE_RETAINED;
+   if (!libretro_environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &enabled))
+      enabled = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+   use.is_shown      = (enabled & RETRO_AV_ENABLE_VIDEO) != 0;
+   use.is_heard      = phase == RETRO_EXECUTION_PHASE_RETAINED;
+   use.is_taken_back = phase == RETRO_EXECUTION_PHASE_SPECULATIVE;
+   return use;
 }
 
 void retro_run(void)
 {
    core_system_t *const system = core_system_instance();
+   const struct frame_use use  = get_frame_use();
+   bool is_shutdown_kept       = false;
    double hz;
 
    if (gbp_hle_active())
    {
-      gbp_hle_run();
+      gbp_hle_run(!use.is_heard);
       return;
    }
 
-   /* One retro_run is one frame of the core's timebase, as long as the frontend was told */
-   hz = s_told.core_rate > 1.0 ? s_told.core_rate : 60.0;
-   frame_clock_advance((unsigned)(1e6 / hz + 0.5));
-   upscaler_frame_shown(hz);
-
-   if (libretro_take_shutdown_request())
-      libretro_environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, NULL);
-
-   libretro_input_init_sensors();
-   update_before_launch();
+   if (use.is_heard)
+   {
+      /* One of these is one frame of the core's timebase, as long as the frontend was told */
+      hz = s_told.core_rate > 1.0 ? s_told.core_rate : 60.0;
+      frame_clock_advance((unsigned)(1e6 / hz + 0.5));
+      upscaler_frame_shown(hz);
+      if (libretro_take_shutdown_request())
+         libretro_environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, NULL);
+      libretro_input_init_sensors();
+      update_before_launch();
+   }
    libretro_input_update();
 
    if (!libretro_emuthread_launched
@@ -638,24 +670,48 @@ void retro_run(void)
       ogl_set_system_framebuffer((GLuint)libretro_hw_render.get_current_framebuffer());
 #endif
 
-   update_geometry(system);
-   libretro_input_apply_options();
-   libretro_settings_update();
-   if (config_get_bool(&MAIN_BLUETOOTH_PASSTHROUGH_ENABLED))
-      libretro_input_poll_sync_button();
+   if (use.is_heard)
+   {
+      update_geometry(system);
+      libretro_input_apply_options();
+      libretro_settings_update();
+      if (config_get_bool(&MAIN_BLUETOOTH_PASSTHROUGH_ENABLED))
+         libretro_input_poll_sync_button();
+   }
    libretro_vr_update(eye_aspect());
+   if (use.is_taken_back)
+   {
+      is_shutdown_kept = libretro_take_shutdown_request();
+      libretro_input_keep_rumble();
+   }
 
    PERF_START(s_perf_field);
-   run_field(system);
+   run_field(system, &use);
    PERF_STOP(s_perf_field);
 
    /* The field's audio before its picture: handing the picture over can take the frontend a while,
     * and the sound is already late by then. */
-   libretro_audio_push_fields_early();
+   if (use.is_heard)
+      libretro_audio_push_fields_early();
+   else
+      libretro_audio_drop_fields();
 
    PERF_START(s_perf_end_frame);
    libretro_video_end_frame();
    PERF_STOP(s_perf_end_frame);
+
+   if (!use.is_heard)
+   {
+      if (use.is_taken_back)
+      {
+         /* what it asked for goes with it, not what was asked for before */
+         libretro_take_shutdown_request();
+         if (is_shutdown_kept)
+            libretro_request_shutdown();
+         libretro_input_restore_rumble();
+      }
+      return;
+   }
 
    if (libretro_has_microphone_support)
    {
@@ -680,6 +736,27 @@ static int savestate_context(void)
    return context;
 }
 
+#define SOUND_MAGIC 0x444e4f53u
+
+/* Behind the rest, for states of this very core that are gone back to in play. Others have the
+ * same as ever, and the sound goes on from where the game is. */
+static void do_sound_state(core_system_t *system, pointer_wrap_t *p, int context)
+{
+   uint32_t magic = SOUND_MAGIC;
+   if (context == RETRO_SAVESTATE_CONTEXT_NORMAL
+         || context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY)
+   {
+      if (pointer_wrap_is_read(p))
+         core_restart_field_audio(system);
+      return;
+   }
+   POINTER_WRAP_DO(p, magic);
+   if (magic == SOUND_MAGIC)
+      core_field_audio_do_state(p);
+   else
+      core_restart_field_audio(system);
+}
+
 /* The whole state goes through data in mode, on this thread, which is the CPU thread meanwhile and
  * the video thread too: it is written and read in place. False when it did not fit, or something in
  * it refused. With is_held its pictures stay on the GPU: *held is what has them, for one that is
@@ -687,6 +764,7 @@ static int savestate_context(void)
 static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, bool is_held,
       uint32_t *held)
 {
+   const int context           = savestate_context();
    core_system_t *const system = core_system_instance();
    const bool is_dual_core     = core_system_is_dual_core(system);
    const bool was_cpu          = core_is_cpu_thread();
@@ -712,12 +790,14 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
       p.mode = POINTER_WRAP_VERIFY; /* there is none */
    else
       core_do_state(system, &p);
+   if (p.mode == mode)
+      do_sound_state(system, &p, context);
    held_state_select(HELD_STATE_NONE);
    if (mode == POINTER_WRAP_READ)
    {
       /* run-ahead and netplay load what they ran before, a frame at a time: what is shown goes
        * on */
-      if (savestate_context() == RETRO_SAVESTATE_CONTEXT_NORMAL)
+      if (context == RETRO_SAVESTATE_CONTEXT_NORMAL)
          upscaler_reset();
       else
          upscaler_rewound();

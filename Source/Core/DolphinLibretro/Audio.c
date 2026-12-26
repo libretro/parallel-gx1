@@ -75,6 +75,14 @@ void libretro_audio_push_fields(void)
    audio_push_sealed();
 }
 
+void libretro_audio_drop_fields(void)
+{
+   const int16_t *samples;
+   unsigned frames;
+   while (field_audio_take(&samples, &frames))
+      field_audio_release();
+}
+
 void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb)
 {
    s_batch_cb = cb;

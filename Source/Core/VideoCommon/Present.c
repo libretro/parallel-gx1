@@ -34,7 +34,8 @@
 /* No XFB's: the next one is never taken for a repeat */
 #define NO_XFB_ID (~(u64)0)
 
-bool g_frontend_takes_frames = false;
+/* The GPU thread reads it, a field late where the one before took too long */
+static retro_atomic_int_t s_takes_frames = RETRO_ATOMIC_INT_INITIALIZER(0);
 
 static struct
 {
@@ -93,6 +94,11 @@ static const video_interface_t *video_interface(void)
 static float custom_aspect_ratio(void)
 {
    return (float)g_ActiveConfig.custom_aspect_width / g_ActiveConfig.custom_aspect_height;
+}
+
+void presenter_take_frames(bool is_taking)
+{
+   retro_atomic_store_release_int(&s_takes_frames, is_taking);
 }
 
 /* From about 4:3, as the console's picture is, to about 16:9 */
@@ -745,7 +751,7 @@ void presenter_vi_swap(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_height,
       info.reason = PRESENT_REASON_VIDEO_INTERFACE;
    }
 
-   if (!g_frontend_takes_frames)
+   if (!retro_atomic_load_acquire_int(&s_takes_frames))
    {
       s_present.last_xfb_id = NO_XFB_ID;
       return;
@@ -774,6 +780,11 @@ void presenter_immediate_swap(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_
    info.reason = PRESENT_REASON_IMMEDIATE;
    info.frame_buffer_width = fb_width;
    info.frame_buffer_height = fb_height;
+   if (!retro_atomic_load_acquire_int(&s_takes_frames))
+   {
+      s_present.last_xfb_id = NO_XFB_ID;
+      return;
+   }
    present();
    hookable_event_trigger(&video_events_get()->after_present_event, &info);
 }

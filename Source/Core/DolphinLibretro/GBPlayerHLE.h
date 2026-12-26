@@ -34,7 +34,8 @@ void gbp_hle_unload(void);
 int gbp_hle_active(void);
 
 void gbp_hle_get_av_info(struct retro_system_av_info *info);
-void gbp_hle_run(void);
+/* Quiet: no sound and no rumble, for a frame that is taken back or was run before */
+void gbp_hle_run(bool is_quiet);
 void gbp_hle_reset(void);
 
 size_t gbp_hle_serialize_size(void);

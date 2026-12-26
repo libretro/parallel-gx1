@@ -84,6 +84,11 @@ same_pictures() {
    awk '$2 != $3 { n++ } END { exit n > 0 }' "$DIR/$name.both" || fail "other pictures"
 }
 
+# Runs whose pictures are thrown away take none of the others'
+all_shown() {
+   [ "$(wc -l < "$DIR/$name.sums")" -gt $((FRAMES / 2)) ] || fail "too few pictures"
+}
+
 for backend in $BACKENDS; do
    for scale in 1 2; do
       play plain
@@ -102,8 +107,10 @@ for backend in $BACKENDS; do
       for back in 1 4; do
          play "back-$back" --ahead 3 --ahead-back $back
          all_there
+         all_shown
          play "held-back-$back" --ahead 3 --ahead-back $back --ahead-managed
          all_there
+         all_shown
       done
    done
 done

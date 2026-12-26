@@ -18,8 +18,8 @@ CC=${CC:-cc}
 
 mkdir -p "$OUT"
 case "$(uname -s)" in
-   MINGW*|MSYS*) EXE=.exe ;;
-   *) EXE= ;;
+   MINGW*|MSYS*) EXE=.exe; LIBS= ;;
+   *) EXE=; LIBS=-lpthread ;;
 esac
 case "$(uname -m)" in
    arm64|aarch64) ARCH="-D_M_ARM_64 -D_ARCH_64" ;;
@@ -28,7 +28,11 @@ esac
 $CC -std=gnu89 -Wall -O1 -g $ARCH $CFLAGS -I"$ROOT/Source/Core" \
    -isystem "$ROOT/Externals/libretro-common/include" -o "$OUT/mmu$EXE" "$HERE/mmu.c" \
    "$ROOT/Source/Core/Core/PowerPC/MMU.c" "$ROOT/Source/Core/Core/PowerPC/PPCCache.c" \
-   "$ROOT/Source/Core/Common/PointerWrap.c"
+   "$ROOT/Source/Core/Common/PointerWrap.c" "$ROOT/Source/Core/Common/ParallelFor.c" \
+   "$ROOT/Externals/libretro-common/features/features_cpu.c" \
+   "$ROOT/Externals/libretro-common/rthreads/rthreads.c" \
+   "$ROOT/Externals/libretro-common/rthreads/retro_eventcount.c" \
+   "$ROOT/Externals/libretro-common/compat/compat_strl.c" $LIBS
 
 status=0
 seed=1

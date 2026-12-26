@@ -23,8 +23,8 @@ CC=${CC:-cc}
 
 mkdir -p "$OUT"
 case "$(uname -s)" in
-   MINGW*|MSYS*) EXE=.exe ;;
-   *) EXE= ;;
+   MINGW*|MSYS*) EXE=.exe; LIBS= ;;
+   *) EXE=; LIBS=-lpthread ;;
 esac
 MACHINE=$($CC -dumpmachine 2>/dev/null || uname -m)
 case "$MACHINE" in
@@ -38,7 +38,11 @@ $CC -std=gnu89 -O2 -g $ARCH_FLAGS -D_ARCH_64 $CFLAGS -I"$SRC" \
    "$HERE/hleucode.c" "$HLE/DSPHLE.c" "$HLE/MailHandler.c" "$HLE/UCodes/UCodes.c" \
    "$HLE/UCodes/GBA.c" "$HLE/UCodes/AX.c" "$HLE/UCodes/AXWii.c" "$HLE/UCodes/ASnd.c" \
    "$HLE/UCodes/AESnd.c" "$HLE/UCodes/Zelda.c" "$SRC/Core/DSP/DSPAccelerator.c" \
-   "$SRC/Common/PointerWrap.c" "$ROOT/Externals/libretro-common/compat/compat_strl.c"
+   "$SRC/Common/PointerWrap.c" "$SRC/Common/ParallelFor.c" \
+   "$ROOT/Externals/libretro-common/features/features_cpu.c" \
+   "$ROOT/Externals/libretro-common/rthreads/rthreads.c" \
+   "$ROOT/Externals/libretro-common/rthreads/retro_eventcount.c" \
+   "$ROOT/Externals/libretro-common/compat/compat_strl.c" $LIBS
 
 if $RUN "$OUT/hleucode$EXE" "$ROUNDS" "$SEED"; then
    echo "hleucode: PASS"

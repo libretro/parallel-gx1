@@ -455,14 +455,35 @@ static void vi_end_field(video_interface_t *vi, vi_field_t field, u64 ticks)
    hookable_event_trigger(vi->end_field_event, NULL);
 }
 
-/* The count's half-line, at @ticks, and the count on to the next */
-static void vi_run_half_line(video_interface_t *vi, u64 ticks)
+static bool vi_is_field_boundary(const video_interface_t *vi, u32 half_line)
 {
-   const u32 half_line = vi->half_line_count;
-   const bool is_at_field_boundary = half_line == 0
-      || half_line == vi_half_lines_per_odd_field(vi);
-   int i;
+   return half_line == 0 || half_line == vi_half_lines_per_odd_field(vi);
+}
 
+/* The end of a field, where the CPU thread can wait for the frontend, which saves and loads states
+ * meanwhile. False where one was loaded that was not made there: there is nothing left to do of
+ * the half-line then. */
+static bool vi_end_retro_run(video_interface_t *vi)
+{
+   vi->is_at_gate      = true;
+   vi->is_state_loaded = false;
+   core_on_new_field(vi->system);
+   vi->is_at_gate = false;
+   /* the state's event: the one that runs is made again behind this */
+   if (vi->has_state_event)
+      ct_remove_event(vi->timing, vi->timers->event_type_vi);
+   vi->has_state_event = false;
+   if (!vi->is_state_loaded || vi->is_field_ended)
+   {
+      vi->is_field_ended = false;
+      return true;
+   }
+   return false;
+}
+
+/* What the beam's being there does for the picture: the fields' first and last lines */
+static void vi_run_field_lines(video_interface_t *vi, u32 half_line, u64 ticks)
+{
    if (half_line == vi->odd_field_first_hl)
       vi_begin_field(vi, VI_FIELD_ODD, ticks);
    else if (half_line == vi->even_field_first_hl)
@@ -471,11 +492,33 @@ static void vi_run_half_line(video_interface_t *vi, u64 ticks)
       vi_end_field(vi, VI_FIELD_ODD, ticks);
    else if (half_line == vi->even_field_last_hl)
       vi_end_field(vi, VI_FIELD_EVEN, ticks);
+}
 
-   /* before the SI poll, but after the swap was asked for */
-   if (is_at_field_boundary)
-      core_on_new_field(vi->system);
+/* The count's half-line, and the count and the clock on to the next. False where a state was loaded
+ * in the middle of it: what the time is now is another. */
+static bool vi_run_half_line(video_interface_t *vi)
+{
+   const bool is_begun = vi->is_field_ended; /* by the state, which was made where a field ends */
+   bool is_loaded      = false;
+   u32 half_line;
+   u64 ticks;
+   int i;
 
+   vi->is_field_ended = false;
+   if (!is_begun)
+   {
+      vi_run_field_lines(vi, vi->half_line_count, vi->next_half_line_ticks);
+      /* before the SI poll, but after the swap was asked for */
+      if (vi_is_field_boundary(vi, vi->half_line_count))
+      {
+         if (!vi_end_retro_run(vi))
+            return false;
+         is_loaded = vi->is_state_loaded;
+      }
+   }
+
+   half_line = vi->half_line_count;
+   ticks     = vi->next_half_line_ticks;
    if (half_line == vi->half_line_of_next_si_poll)
    {
       core_update_input_gate(!vi->config_background_input, vi->config_lock_cursor);
@@ -483,7 +526,7 @@ static void vi_run_half_line(video_interface_t *vi, u64 ticks)
       vi->half_line_of_next_si_poll += 2 * si_poll_x_lines(vi->si);
    }
    /* the first results come in a while after vsync */
-   if (is_at_field_boundary)
+   if (vi_is_field_boundary(vi, half_line))
       vi->half_line_of_next_si_poll = half_line + VI_HALF_LINES_FOR_SI_POLL;
 
    /* a count that a change of the mode left past the frame's end starts the next frame too */
@@ -498,6 +541,9 @@ static void vi_run_half_line(video_interface_t *vi, u64 ticks)
          vi->interrupt_register[i].IR_INT = 1;
    }
    vi_update_interrupts(vi);
+   /* any of that may have changed the mode */
+   vi->next_half_line_ticks = ticks + vi_ticks_per_half_line(vi);
+   return !is_loaded;
 }
 
 /* A half-line with work, as a distance from @count, if nearer than @best: the nearer */
@@ -557,9 +603,8 @@ static void vi_catch_up(video_interface_t *vi, u64 now, bool with_work)
       {
          if (!with_work)
             return;
-         vi_run_half_line(vi, ticks);
-         /* which may have changed the mode */
-         vi->next_half_line_ticks = ticks + vi_ticks_per_half_line(vi);
+         if (!vi_run_half_line(vi))
+            return;
       }
       else
       {
@@ -578,12 +623,13 @@ static void vi_catch_up(video_interface_t *vi, u64 now, bool with_work)
 
 /* The VI event */
 
-/* From where the event is not the one running: to @ticks, or now */
+/* From where the event is not the one running: to @ticks */
 static void vi_move_event(video_interface_t *vi, u64 ticks)
 {
-   const s64 until = (s64)(ticks - ct_ticks(vi->timing));
    ct_remove_event(vi->timing, vi->timers->event_type_vi);
-   ct_schedule_event(vi->timing, until > 0 ? until : 0, vi->timers->event_type_vi, 0, CT_FROM_CPU);
+   /* less than 0 where it is due already: it runs with the time it was due at */
+   ct_schedule_event(vi->timing, (s64)(ticks - ct_ticks(vi->timing)), vi->timers->event_type_vi, 0,
+         CT_FROM_CPU);
 }
 
 /* When the next half-line with work is due */
@@ -623,12 +669,16 @@ static void vi_reschedule(video_interface_t *vi)
 
 void vi_prepare_for_state(video_interface_t *vi)
 {
+   u64 event_ticks;
    if (!vi->half_line_clock_known || !vi->timers->event_type_vi)
       return;
    vi_sync(vi);
-   vi_move_event(vi, vi->next_half_line_ticks);
-   /* the event is the very next half-line's again: the next one picks the clock up from it */
-   vi->half_line_clock_known = false;
+   /* one state after another, with nothing run in between, is the same */
+   if (!ct_event_ticks(vi->timing, vi->timers->event_type_vi, &event_ticks)
+         || event_ticks != vi->next_half_line_ticks)
+      vi_move_event(vi, vi->next_half_line_ticks);
+   /* at the end of a field the event is the one that runs, and that half-line not counted yet */
+   vi->has_state_event = vi->is_at_gate;
 }
 
 /* The registers. @ctx is the one written, or the VI. */
@@ -1015,6 +1065,9 @@ void vi_preset(video_interface_t *vi, bool is_ntsc)
    vi->half_line_count           = 0;
    vi->half_line_of_next_si_poll = VI_HALF_LINES_FOR_SI_POLL; /* the first is at vsync */
    vi->half_line_clock_known     = false;
+   vi->is_at_gate                = false;
+   vi->has_state_event           = false;
+   vi->is_field_ended            = false;
 
    vi_update_parameters(vi);
 }
@@ -1067,10 +1120,17 @@ void vi_do_state(video_interface_t *vi, pointer_wrap_t *p)
    POINTER_WRAP_DO(p, vi->even_field_last_hl);
    POINTER_WRAP_DO(p, vi->odd_field_last_hl);
    /* A loaded state has the VI event on its very next half-line (vi_prepare_for_state), and the
-    * refresh rate of this run's fields, not of the run it was made in. */
+    * refresh rate of this run's fields, not of the run it was made in. An event at a field's end
+    * that is due already is from where it had ended, all but the count. */
    if (pointer_wrap_is_read(p))
    {
-      vi->half_line_clock_known = false;
+      vi->half_line_clock_known =
+         ct_event_ticks(vi->timing, vi->timers->event_type_vi, &vi->next_half_line_ticks);
+      vi->is_field_ended  = vi->half_line_clock_known
+         && vi_is_field_boundary(vi, vi->half_line_count)
+         && vi->next_half_line_ticks <= ct_ticks(vi->timing);
+      vi->has_state_event = vi->is_at_gate && vi->half_line_clock_known;
+      vi->is_state_loaded = true;
       vi_share_mode(vi);
    }
 }

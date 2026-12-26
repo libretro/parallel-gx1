@@ -385,6 +385,19 @@ void ct_remove_event(core_timing_t* ct, ct_event_type_t* event_type)
   }
 }
 
+bool ct_event_ticks(const core_timing_t* ct, const ct_event_type_t* event_type, u64* ticks)
+{
+  u32 i;
+  for (i = 0; i < ct->num_events; i++)
+  {
+    if (ct->event_queue[i].type != event_type)
+      continue;
+    *ticks = (u64)ct->event_queue[i].time;
+    return true;
+  }
+  return false;
+}
+
 void ct_remove_all_events(core_timing_t* ct, ct_event_type_t* event_type)
 {
   ct_move_events(ct);

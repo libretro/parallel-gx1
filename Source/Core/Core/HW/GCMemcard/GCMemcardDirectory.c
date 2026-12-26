@@ -1089,6 +1089,10 @@ void gci_memcard_do_state(memory_card_t *base, struct pointer_wrap *p)
    if (pointer_wrap_is_read(p))
    {
       card->num_saves = num_saves;
+      /* One on its way to a file can be of a frame that is taken back: written once more */
+      for (i = 0; p->is_held && i < num_saves; i++)
+         if (card->save_jobs[i] && card->save_jobs[i]->state == JOB_POSTED)
+            card->saves[i].dirty = true;
       gci_memcard_forget_jobs(card);
    }
 }

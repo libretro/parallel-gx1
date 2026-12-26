@@ -78,6 +78,13 @@ size_t field_audio_gba_write_begin(unsigned gba, int16_t **frames);
 void field_audio_gba_write_end(unsigned gba, size_t frames);
 void field_audio_gba_set_rate_hz(unsigned gba, unsigned hz);
 
+/* The open field, for a state that is gone back to: what comes after sounds as it would have
+ * without. field_audio_start_over leaves nothing of it, for any other that is loaded. What the
+ * GBAs queued is dropped by both when a state is loaded. */
+struct pointer_wrap;
+void field_audio_do_state(struct pointer_wrap *p);
+void field_audio_start_over(void);
+
 /* Ends the field: frames is its length at the output rate, from
  * emulated time. Samples written past it open the next field. */
 void field_audio_seal(unsigned frames);

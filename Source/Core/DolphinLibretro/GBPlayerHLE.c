@@ -37,6 +37,7 @@
 
 static retro_environment_t        gbp_environ_cb;
 static retro_video_refresh_t      gbp_video_cb;
+static bool                       gbp_is_quiet;
 static retro_audio_sample_batch_t gbp_audio_batch_cb;
 static retro_input_poll_t         gbp_input_poll_cb;
 static retro_input_state_t        gbp_input_state_cb;
@@ -111,7 +112,7 @@ static struct mLogger gbp_logger = { gbp_log, NULL };
 static void gbp_set_rumble(struct mRumbleIntegrator *rumble, float value)
 {
    (void)rumble;
-   if (gbp_rumble_cb.set_rumble_state)
+   if (gbp_rumble_cb.set_rumble_state && !gbp_is_quiet)
       gbp_rumble_cb.set_rumble_state(0, RETRO_RUMBLE_STRONG,
             (uint16_t)(value * 0xffff));
 }
@@ -312,7 +313,7 @@ void gbp_hle_get_av_info(struct retro_system_av_info *info)
    info->geometry.aspect_ratio = (float)width / (float)height;
 }
 
-void gbp_hle_run(void)
+void gbp_hle_run(bool is_quiet)
 {
    struct retro_framebuffer fb;
    struct mAudioBuffer *audio;
@@ -339,7 +340,9 @@ void gbp_hle_run(void)
    }
    gbp_core->setKeys(gbp_core, keys);
 
+   gbp_is_quiet = is_quiet;
    gbp_core->runFrame(gbp_core);
+   gbp_is_quiet = false;
 
    /* mGBA draws red in the low byte, the frontend wants blue there: the
     * one pass that swaps them writes the frontend's own framebuffer when it
@@ -381,7 +384,7 @@ void gbp_hle_run(void)
    /* The frame's samples, where mGBA wrote them: the ring is emptied after
     * each frame, so they start at its beginning, in one run */
    audio = gbp_core->getAudioBuffer(gbp_core);
-   if (audio->data.readPtr == audio->data.data && gbp_audio_batch_cb)
+   if (audio->data.readPtr == audio->data.data && gbp_audio_batch_cb && !is_quiet)
    {
       size_t frames = mAudioBufferAvailable(audio);
       if (frames)

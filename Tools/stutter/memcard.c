@@ -27,6 +27,10 @@
  *    die              end here, as a crash does, a second after the last run:
  *                     frames go by faster here than a file is written
  *    read=ADDR        print the first 16 bytes there
+ *    ahead            from here on every run is a run ahead: a state after
+ *                     it, one more run, and the state loaded
+ *    oops=ADDR,BYTE   write as in a run ahead whose buttons were not those
+ *                     that were pressed: the state from before is loaded
  *    slot             print whether the slot has a card
  *
  * memcard.sh gives the steps and checks what they print and the files.
@@ -89,6 +93,18 @@ static const char *shared;
 static unsigned char *ram;
 static void (*run)(void);
 static u32 list_length;
+
+/* Running ahead: a state is the core's until it is told that it is done with */
+static struct retro_savestate_lifetime lifetime;
+static int state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+static int phase         = RETRO_EXECUTION_PHASE_RETAINED;
+static void (*p_run)(void);
+static size_t (*p_serialize_size)(void);
+static bool (*p_serialize)(void *, size_t);
+static bool (*p_unserialize)(const void *, size_t);
+static void *ahead_state;
+static size_t ahead_size;
+static int is_ahead, ahead_failed;
 
 /* The program */
 
@@ -249,6 +265,15 @@ static bool env_cb(unsigned cmd, void *data)
 {
    switch (cmd)
    {
+      case RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME:
+         lifetime = *(const struct retro_savestate_lifetime *)data;
+         return true;
+      case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+         *(int *)data = state_context;
+         return true;
+      case RETRO_ENVIRONMENT_GET_EXECUTION_PHASE:
+         *(int *)data = phase;
+         return true;
       case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
          *(const char **)data = system_dir;
          return true;
@@ -291,6 +316,43 @@ static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
 {
    (void)p; (void)d; (void)i; (void)id;
    return 0;
+}
+
+/* What is run from here on is taken back by ahead_end */
+static void ahead_begin(void)
+{
+   state_context = RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED;
+   if (!ahead_state)
+   {
+      ahead_size  = p_serialize_size();
+      ahead_state = malloc(ahead_size ? ahead_size : 1);
+   }
+   if (!lifetime.release || !ahead_state || !p_serialize(ahead_state, ahead_size))
+      ahead_failed = 1;
+   state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   phase         = RETRO_EXECUTION_PHASE_SPECULATIVE;
+}
+
+static void ahead_end(void)
+{
+   phase         = RETRO_EXECUTION_PHASE_RETAINED;
+   state_context = RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED;
+   if (ahead_failed || !p_unserialize(ahead_state, ahead_size))
+      ahead_failed = 1;
+   else
+      lifetime.release(ahead_state, ahead_size);
+   state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+}
+
+static void run_once(void)
+{
+   p_run();
+   if (is_ahead && phase == RETRO_EXECUTION_PHASE_RETAINED && !ahead_failed)
+   {
+      ahead_begin();
+      p_run();
+      ahead_end();
+   }
 }
 
 static u32 mail_get(u32 offset)
@@ -497,9 +559,6 @@ int main(int argc, char **argv)
    void (*p_set_input_state)(retro_input_state_t);
    void (*p_init)(void);
    bool (*p_load_game)(const struct retro_game_info *);
-   size_t (*p_serialize_size)(void);
-   bool (*p_serialize)(void *, size_t);
-   bool (*p_unserialize)(const void *, size_t);
    void (*p_unload_game)(void);
    void (*p_deinit)(void);
    void *(*p_memory_data)(unsigned);
@@ -534,7 +593,8 @@ int main(int argc, char **argv)
    SYM(p_set_input_state, void (*)(retro_input_state_t), "retro_set_input_state");
    SYM(p_init, void (*)(void), "retro_init");
    SYM(p_load_game, bool (*)(const struct retro_game_info *), "retro_load_game");
-   SYM(run, void (*)(void), "retro_run");
+   SYM(p_run, void (*)(void), "retro_run");
+   run = run_once;
    SYM(p_serialize_size, size_t (*)(void), "retro_serialize_size");
    SYM(p_serialize, bool (*)(void *, size_t), "retro_serialize");
    SYM(p_unserialize, bool (*)(const void *, size_t), "retro_unserialize");
@@ -628,8 +688,17 @@ int main(int argc, char **argv)
          failed = !card_read(x);
       else if (!strcmp(a, "slot"))
          failed = !card_slot();
+      else if (!strcmp(a, "ahead"))
+         is_ahead = 1;
+      else if (!strncmp(a, "oops=", 5) && sscanf(v, "%x,%x", &x, &y) == 2)
+      {
+         ahead_begin();
+         failed = !card_write(x, y);
+         ahead_end();
+      }
       else
          failed = 1;
+      failed |= ahead_failed;
       if (failed)
          printf("failed at %s\n", a);
    }

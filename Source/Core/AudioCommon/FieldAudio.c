@@ -8,6 +8,8 @@
 #include <retro_atomic.h>
 #include <retro_spsc.h>
 
+#include "Common/PointerWrap.h"
+
 /* Sealed fields wait here for retro_run; normally one does. */
 #define FIELD_RING 4
 /* Room past the field for a source that ran a little ahead of it. */
@@ -88,6 +90,45 @@ static void mix_update_step(field_mix_t *mix)
    mix->phase = PHASE_ONE;
 }
 
+static void drain_gbas(void)
+{
+   unsigned i;
+   for (i = 0; s_gba_rings_ready && i < FIELD_AUDIO_GBAS; i++)
+   {
+      const void *unused;
+      size_t queued;
+      while ((queued = retro_spsc_read_begin(&s_gba_rings[i], &unused)) != 0)
+         retro_spsc_read_end(&s_gba_rings[i], queued);
+   }
+}
+
+void field_audio_start_over(void)
+{
+   unsigned i;
+   drain_gbas();
+   memset(s_sums, 0, sizeof(s_sums));
+   for (i = 0; i < FIELD_AUDIO_MIXES; i++)
+   {
+      s_mixes[i].cursor = 0;
+      s_mixes[i].phase  = PHASE_ONE;
+      s_mixes[i].prev_l = 0;
+      s_mixes[i].prev_r = 0;
+   }
+   s_dma_cursor = 0;
+   s_owed       = 0;
+}
+
+void field_audio_do_state(struct pointer_wrap *p)
+{
+   if (pointer_wrap_is_read(p))
+      drain_gbas();
+   POINTER_WRAP_DO(p, s_sums);
+   POINTER_WRAP_DO(p, s_dma_cursor);
+   POINTER_WRAP_DO(p, s_owed);
+   POINTER_WRAP_DO(p, s_mixes);
+   POINTER_WRAP_DO(p, s_gba_hz_used);
+}
+
 void field_audio_reset(void)
 {
    unsigned i;
@@ -98,14 +139,9 @@ void field_audio_reset(void)
          retro_spsc_init(&s_gba_rings[i], GBA_RING_BYTES);
       s_gba_rings_ready = 1;
    }
+   drain_gbas();
    for (i = 0; i < FIELD_AUDIO_GBAS; i++)
-   {
-      const void *unused;
-      size_t queued;
-      while ((queued = retro_spsc_read_begin(&s_gba_rings[i], &unused)) != 0)
-         retro_spsc_read_end(&s_gba_rings[i], queued);
       s_gba_hz_used[i] = -1;
-   }
 
    memset(s_fields, 0, sizeof(s_fields));
    memset(s_sums, 0, sizeof(s_sums));

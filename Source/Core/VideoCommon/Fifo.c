@@ -588,6 +588,12 @@ int fifo_run_gpu_loop(fifo_manager_t* fifo, s64 wedge_us)
     return FIFO_GPU_LOOP_INTERRUPTED;
   if (gpu_loop_timed_out(&fifo->gpu_loop))
     return FIFO_GPU_LOOP_WEDGED;
+  /* It was asked to end while it was parked, and no step has seen what for: an interruption is no
+   * field's end, and what the CPU thread asked before a field's end is part of that field. */
+  if (retro_atomic_load_acquire_int(&fifo->stop_gpu_loop_requested))
+    fifo_gpu_loop_step(fifo);
+  else if (retro_atomic_exchange_int(&fifo->gpu_loop_interrupt, 0))
+    return FIFO_GPU_LOOP_INTERRUPTED;
   retro_atomic_store_release_int(&fifo->stop_gpu_loop_requested, 0);
   return FIFO_GPU_LOOP_FIELD;
 }

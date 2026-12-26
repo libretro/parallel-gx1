@@ -1,8 +1,9 @@
 #!/bin/sh
 # What a frontend may do around a game besides running it: frontend.c loads
 # nothing, half of what the Game Boy Player takes, a second game, changes
-# the discs, and saves and loads states. Then it gives the options values
-# by chance and changes them while the game runs.
+# the discs, saves and loads states, and runs ahead, which has to sound as
+# if it did not. Then it gives the options values by chance and changes them
+# while the game runs.
 #
 #    Tools/stutter/frontend.sh <core> [<reference core> [<rounds>]]
 #
@@ -60,7 +61,7 @@ frontend() { # core, name, what
       > "$DIR/$2.txt" 2> "$DIR/$2.log" || return 1
 }
 
-for check in no-content short-subsystem no-save-directory disks second-game states; do
+for check in no-content short-subsystem no-save-directory disks second-game states ahead; do
    frontend "$CORE" "$check" "$check" || fail "$check; see $DIR/$check.txt"
 done
 
