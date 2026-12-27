@@ -26,6 +26,9 @@ void sw_efb_blend(u16 x, u16 y, u8 *color);
  * the end */
 const u8 *sw_efb_pixels(int x, int y, bool depth);
 
+/* What the copy filter's weights are for the row above, the pixel's own and the one below */
+void sw_efb_filter_rows(u32 weights[3]);
+
 /* A rectangle as the num_rows rows of an XFB, stride bytes apart, which y_scale makes of it */
 void sw_efb_encode_xfb(u8 *out, u32 stride, u32 num_rows, const struct gfx_rect *rect,
       float y_scale, float gamma);

@@ -3,7 +3,9 @@
 
 #include "VideoBackends/Software/TextureEncoder.h"
 
+#include <math.h>
 #include <retro_inline.h>
+#include <retro_miscellaneous.h>
 #include <string.h>
 
 #include "Common/Inline.h"
@@ -40,10 +42,20 @@ struct encoder
    u32 num_rows;
    const u8 *src;
    bool intensity;
+   /* whether the copy filter or the gamma change anything, and what they take: the EFB's first
+    * pixel, the rows it may read, the weights of the row above, the own one and the one below, and
+    * what the gamma makes of a value */
+   bool filtered;
+   const u8 *efb;
+   int top;
+   int bottom;
+   u32 weights[3];
+   u8 gamma[256];
 };
 
-/* The texel at src; scaled down it is the box of it and the ones after, below and beside */
-static DOLPHIN_FORCE_INLINE struct texel read_texel(const u8 *src, enum source_kind kind, bool half)
+/* The texel at src; scaled down it is the box of it, the one after and the two at below */
+static DOLPHIN_FORCE_INLINE struct texel read_texel(
+      const u8 *src, const u8 *below, enum source_kind kind, bool half)
 {
    struct texel texel;
    u32 pixel[4];
@@ -59,9 +71,9 @@ static DOLPHIN_FORCE_INLINE struct texel read_texel(const u8 *src, enum source_k
          texel.b = src[0];
          return texel;
       }
-      texel.r = (src[2] + src[5] + src[SW_EFB_STRIDE + 2] + src[SW_EFB_STRIDE + 5]) >> 2;
-      texel.g = (src[1] + src[4] + src[SW_EFB_STRIDE + 1] + src[SW_EFB_STRIDE + 4]) >> 2;
-      texel.b = (src[0] + src[3] + src[SW_EFB_STRIDE] + src[SW_EFB_STRIDE + 3]) >> 2;
+      texel.r = (src[2] + src[5] + below[2] + below[5]) >> 2;
+      texel.g = (src[1] + src[4] + below[1] + below[4]) >> 2;
+      texel.b = (src[0] + src[3] + below[0] + below[3]) >> 2;
       return texel;
    }
 
@@ -75,8 +87,8 @@ static DOLPHIN_FORCE_INLINE struct texel read_texel(const u8 *src, enum source_k
       return texel;
    }
    memcpy(&pixel[1], src + SW_EFB_PIXEL, sizeof(u32));
-   memcpy(&pixel[2], src + SW_EFB_STRIDE, sizeof(u32));
-   memcpy(&pixel[3], src + SW_EFB_STRIDE + SW_EFB_PIXEL, sizeof(u32));
+   memcpy(&pixel[2], below, sizeof(u32));
+   memcpy(&pixel[3], below + SW_EFB_PIXEL, sizeof(u32));
    memset(&texel, 0, sizeof(texel));
    for (i = 0; i < 4; i++)
    {
@@ -91,6 +103,39 @@ static DOLPHIN_FORCE_INLINE struct texel read_texel(const u8 *src, enum source_k
    texel.b += texel.b >> 6;
    texel.a += texel.a >> 6;
    return texel;
+}
+
+static INLINE u32 weigh(const struct encoder *encoder, u32 above, u32 own, u32 below)
+{
+   const u32 sum = above * encoder->weights[0] + own * encoder->weights[1]
+         + below * encoder->weights[2];
+   /* 9 bits of it are left, and then it is clamped */
+   return encoder->gamma[MIN(sum >> 6 & 0x1ff, 255u)];
+}
+
+/* The texel at src through the copy filter, of colors and depths alike, and the gamma: not its
+ * alpha */
+static struct texel filter_texel(const struct encoder *encoder, const u8 *src, struct texel own,
+      enum source_kind kind, bool half)
+{
+   const int offset = (int)(src - encoder->efb);
+   const int row = offset / SW_EFB_STRIDE;
+   const u8 *const column = encoder->efb + offset % SW_EFB_STRIDE;
+   struct texel texels[2];
+   int i;
+
+   for (i = 0; i < 2; i++)
+   {
+      const int y = row + (i ? 1 : -1);
+      const int first = MIN(MAX(y, encoder->top), encoder->bottom);
+      const int second = MIN(MAX(y + 1, encoder->top), encoder->bottom);
+      texels[i] = read_texel(
+            column + first * SW_EFB_STRIDE, column + second * SW_EFB_STRIDE, kind, half);
+   }
+   own.r = weigh(encoder, texels[0].r, own.r, texels[1].r);
+   own.g = weigh(encoder, texels[0].g, own.g, texels[1].g);
+   own.b = weigh(encoder, texels[0].b, own.b, texels[1].b);
+   return own;
 }
 
 static INLINE void store_be16(u8 *dst, u32 value)
@@ -188,7 +233,10 @@ static DOLPHIN_FORCE_INLINE void encode_format(
          {
             for (s = 0; s < block_width; s++)
             {
-               struct texel texel = read_texel(src + t * row + s * pixel, kind, half);
+               const u8 *const at = src + t * row + s * pixel;
+               struct texel texel = read_texel(at, at + SW_EFB_STRIDE, kind, half);
+               if (encoder->filtered)
+                  texel = filter_texel(encoder, at, texel, kind, half);
                if (intensity)
                   texel.r = (4096 + 128 + 66 * texel.r + 129 * texel.g + 25 * texel.b) >> 8;
                write_texel(block, t * block_width + s, format, texel);
@@ -255,6 +303,7 @@ void sw_texture_encoder_encode(struct gfx_staging_texture *dst,
 {
    const EFBCopyFormat format = params->copy_format;
    struct encoder encoder;
+   int i;
 
    /* It is as the memory is, which is less than the texture's own rows are apart */
    dst->map_stride = memory_stride;
@@ -270,6 +319,18 @@ void sw_texture_encoder_encode(struct gfx_staging_texture *dst,
    encoder.num_rows = num_rows;
    encoder.src = sw_efb_pixels(src_rect->left, src_rect->top, params->depth);
    encoder.intensity = params->yuv && params->efb_format != PIXEL_FORMAT_Z24;
+
+   sw_efb_filter_rows(encoder.weights);
+   encoder.filtered = encoder.weights[0] || encoder.weights[1] != 64 || encoder.weights[2]
+         || params->apply_gamma;
+   if (encoder.filtered)
+   {
+      encoder.efb = sw_efb_pixels(0, 0, params->depth);
+      encoder.top = bpmem.triggerEFBCopy.clamp_top ? src_rect->top : 0;
+      encoder.bottom = (bpmem.triggerEFBCopy.clamp_bottom ? src_rect->bottom : (int)EFB_HEIGHT) - 1;
+      for (i = 0; i < 256; i++)
+         encoder.gamma[i] = (u8)(powf(i / 255.0f, 1.0f / gamma) * 255.0f + 0.5f);
+   }
    switch (params->efb_format)
    {
       case PIXEL_FORMAT_RGBA6_Z24:

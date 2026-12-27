@@ -348,19 +348,12 @@ static INLINE struct yuv to_yuv(s32 red, s32 green, s32 blue)
 /* What the copy filter's weights are for the row above, the pixel's own and the one below. They
  * should come to 64; games have them brighten or darken a picture with others.
  * TODO: multisampling, where each weight is for a sample. */
-static void filter_rows(u32 weights[3])
+void sw_efb_filter_rows(u32 weights[3])
 {
    const CopyFilterWeights filter = copy_filter_weights(bpmem.copyfilter);
    weights[ROW_ABOVE] = filter.w[0] + filter.w[1];
    weights[ROW_OWN] = filter.w[2] + filter.w[3] + filter.w[4];
    weights[ROW_BELOW] = filter.w[5] + filter.w[6];
-   /* the software renderer has no enhancements, but this one is of use for debugging */
-   if (config_get_bool(&GFX_ENHANCE_DISABLE_COPY_FILTER))
-   {
-      weights[ROW_OWN] += weights[ROW_ABOVE] + weights[ROW_BELOW];
-      weights[ROW_ABOVE] = 0;
-      weights[ROW_BELOW] = 0;
-   }
 }
 
 /* A row of the EFB as YUYV, two bytes a pixel. This assumes an even start and width, which are not
@@ -429,7 +422,14 @@ void sw_efb_encode_xfb(
       common_log(COMMON_LOG_LWARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
             "Trying to copy XFB to from unaligned EFB source");
 
-   filter_rows(weights);
+   sw_efb_filter_rows(weights);
+   /* the software renderer has no enhancements, but this one is of use for debugging */
+   if (config_get_bool(&GFX_ENHANCE_DISABLE_COPY_FILTER))
+   {
+      weights[ROW_OWN] += weights[ROW_ABOVE] + weights[ROW_BELOW];
+      weights[ROW_ABOVE] = 0;
+      weights[ROW_BELOW] = 0;
+   }
    for (i = 0; i < 256; i++)
       gammas[i] = (u8)sw_clamp_f(powf(i / 255.0f, 1.0f / gamma) * 255.0f, 0.0f, 255.0f);
 
