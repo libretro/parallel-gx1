@@ -6,10 +6,15 @@
 #    Tools/stutter/shaders.sh <core>
 #
 # Every shader has to build, and the pictures have to be the same: at the
-# console's resolution, at twice that, with the depth worked out in the shader
-# and with the lighting done for each pixel. FAR (100) pixels of a frame may
-# differ, where the compiler's rounding of the two puts a coordinate or a
-# color on either side of a step.
+# console's resolution, at twice that, with the depth worked out in the
+# shader, with the lighting done for each pixel and with colors of as many
+# bits as the console's. With BACKEND=gl it is on OpenGL, where Mesa's
+# llvmpipe has the ubershaders blend by themselves, as they do on a tile-based
+# GPU: not in whole steps as the driver does it, so values up to NEAR (12)
+# apart are the same there, and colors of fewer bits, of which a step makes
+# more, are left out. FAR (100) pixels of a frame may differ, where the
+# compiler's rounding of the two puts a coordinate or a color on either side
+# of a step.
 #
 # Exits 0 and prints PASS when every check holds, 1 and a FAIL line for each
 # that does not. SEEDS (1) are the runs of chance, a few of them for more. Each
@@ -23,6 +28,12 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CORE=$1
 SEEDS=${SEEDS:-1}
+BACKEND=${BACKEND:-vulkan}
+if [ "$BACKEND" = gl ]; then
+   NEAR=${NEAR:-12}
+else
+   NEAR=${NEAR:-0}
+fi
 FAR=${FAR:-100}
 OUT=${OUT:-$PWD/stutter-out}
 CC=${CC:-cc}
@@ -38,7 +49,12 @@ case "$(uname -s)" in
    MINGW*|MSYS*) EXE=.exe; LIBS= ;;
    *) EXE=; LIBS="-ldl -lpthread" ;;
 esac
-$CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 -DSTUTTER_NO_ALLOCS \
+EGL=
+if [ "$BACKEND" = gl ]; then
+   EGL=-DHAVE_EGL
+   LIBS="$LIBS -lEGL"
+fi
+$CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 -DSTUTTER_NO_ALLOCS $EGL \
    -isystem "$ROOT/Externals/libretro-common/include" \
    -isystem "$ROOT/Externals/Vulkan-Headers/include" \
    -o "$OUT/shaders$EXE" "$HERE/stutter.c" "$HERE/allocs.c" $LIBS
@@ -61,7 +77,7 @@ play() {
    mode=$1
    shift
    mkdir -p "$run"
-   timeout 600 "$OUT/shaders$EXE" "$CORE" "$DIR/$name.dff" --backend vulkan --frames 20 \
+   timeout 600 "$OUT/shaders$EXE" "$CORE" "$DIR/$name.dff" --backend "$BACKEND" --frames 20 \
       --system "$DIR/system" --save "$run" --check "$@" \
       --opt dolphin_main_cpu_thread=disabled --opt dolphin_shader_compilation_mode="$mode" \
       > "$run.txt" 2> "$run.log" || fail "the core stopped"
@@ -105,7 +121,12 @@ same() {
          fail "no ${picture##*/} of the ubershaders"
       else
          # three bytes of a pixel's four
-         bytes=$(cmp -l "$picture" "$other" | wc -l)
+         bytes=$(cmp -l "$picture" "$other" | awk -v near="$NEAR" '
+            function value(octal) {
+               return int(octal / 100) * 64 + int(octal / 10) % 10 * 8 + octal % 10
+            }
+            { d = value($2) - value($3); if (d > near || -d > near) n++ }
+            END { print n + 0 }')
          [ "$bytes" -le $((FAR * 3)) ] || fail "${picture##*/}: $((bytes)) bytes differ"
       fi
    done
@@ -117,6 +138,8 @@ for seed in $SEEDS; do
    same twice --opt dolphin_efb_scale=2
    same depth --opt dolphin_fast_depth_calculation=disabled
    same lighting --opt dolphin_pixel_lighting=enabled
+   [ "$BACKEND" = gl ] || same colors --opt dolphin_force_true_color=disabled \
+      --opt dolphin_efb_emulate_format_changes=enabled
 done
 
 [ $status -eq 0 ] && echo "shaders: PASS"
