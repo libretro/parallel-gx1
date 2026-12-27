@@ -112,6 +112,9 @@ void jit64_safe_write_reg_to_reg(emu_code_block_t *e, x64_oparg_t reg_value, X64
 /* Whether a store leaves the register it stores swapped */
 bool jit64_write_clobbers_reg_value(int access_size, bool swap);
 
+/* reg's lower bits to the gather pipe, which may be swapped in it. Clobbers RSCRATCH2. */
+void jit64_write_gather_pipe(emu_code_block_t *e, int access_size, X64Reg reg, bool swap);
+
 /* returns true if an exception could have been caused
  * update: the instruction binds a register after the store, which a fault handled in a
  * trampoline would jump over, so its store is no fastmem one */

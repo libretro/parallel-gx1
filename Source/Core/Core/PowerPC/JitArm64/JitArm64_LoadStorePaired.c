@@ -3,6 +3,8 @@
 
 #include "Core/PowerPC/JitArm64/Jit.h"
 
+#include "Core/PowerPC/MMU.h"
+
 void jit_arm64_psq_lxx(jit_arm64_t *jit, UGeckoInstruction inst)
 {
    arm64_emitter_t *emit = &jit->code.emit;
@@ -159,6 +161,8 @@ void jit_arm64_psq_stxx(jit_arm64_t *jit, UGeckoInstruction inst)
    const ARM64Reg scale_reg = ARM64_REG_W1;
    const ARM64Reg addr_reg = ARM64_REG_W2;
    bool early_update;
+   bool to_gather_pipe = false;
+   u32 imm_addr        = 0;
 
    JIT_ARM64_DISABLE(bJITLoadStorePairedOff);
 
@@ -219,7 +223,20 @@ void jit_arm64_psq_stxx(jit_arm64_t *jit, UGeckoInstruction inst)
    if (!js->assumeNoPairedQuantize && !jit->base.jo.fastmem)
       arm64_rc_lock(gpr, COMMON_BIT(3));
 
-   if (inst.RA || update)
+   if (       js->assumeNoPairedQuantize && jit->base.jo.optimizeGatherPipe && inst.RA
+         && arm64_gpr_is_imm(gpr, inst.RA) && (!indexed || arm64_gpr_is_imm(gpr, inst.RB)))
+   {
+      imm_addr       = arm64_gpr_imm(gpr, inst.RA)
+         + (indexed ? arm64_gpr_imm(gpr, inst.RB) : (u32)offset);
+      to_gather_pipe = mmu_is_optimizable_gather_pipe_write(jit->base.m_mmu, imm_addr);
+   }
+
+   if (to_gather_pipe)
+   {
+      if (update)
+         common_arm64_movi2r(emit, addr_reg, imm_addr);
+   }
+   else if (inst.RA || update)
    {
       /* Always uses the register on update */
       if (indexed)
@@ -235,14 +252,28 @@ void jit_arm64_psq_stxx(jit_arm64_t *jit, UGeckoInstruction inst)
          common_arm64_movi2r(emit, addr_reg, (u32)offset);
    }
 
-   early_update = !jit->base.jo.memcheck;
+   /* nothing is raised by the gather pipe, whose store overwrites the address */
+   early_update = !jit->base.jo.memcheck || to_gather_pipe;
    if (update && early_update)
    {
       arm64_gpr_bind(gpr, inst.RA, false, true);
       common_arm64_mov(emit, arm64_gpr_r(gpr, inst.RA), addr_reg);
    }
 
-   if (js->assumeNoPairedQuantize)
+   if (to_gather_pipe)
+   {
+      const int access_size = w ? 32 : 64;
+
+      common_arm64_ldr(
+            emit, ARM64_INDEX_UNSIGNED, ARM64_REG_X2, PPC_REG, PPCSTATE_OFF(gather_pipe_ptr));
+      common_arm64_fp_rev32(emit, 8, ARM64_REG_D0, common_arm64_encode_reg_to_double(VS));
+      common_arm64_fp_str(
+            emit, (u8)access_size, ARM64_INDEX_POST, ARM64_REG_D0, ARM64_REG_X2, access_size >> 3);
+      common_arm64_str(
+            emit, ARM64_INDEX_UNSIGNED, ARM64_REG_X2, PPC_REG, PPCSTATE_OFF(gather_pipe_ptr));
+      js->fifoBytesSinceCheck += access_size >> 3;
+   }
+   else if (js->assumeNoPairedQuantize)
    {
       u32 gprs_in_use = arm64_rc_caller_saved_used(gpr);
       u32 fprs_in_use = arm64_rc_caller_saved_used(fpr);

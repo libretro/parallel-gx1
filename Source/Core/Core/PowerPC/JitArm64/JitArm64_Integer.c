@@ -1909,11 +1909,13 @@ void jit_arm64_divwx(jit_arm64_t *jit, UGeckoInstruction inst)
    {
       const u32 dividend = arm64_gpr_imm(gpr, a);
 
-      ARM64Reg RB, RD;
+      ARM64Reg RA, RB, RD;
       arm64_fixup_branch_t overflow1, overflow2, done;
 
       arm64_gpr_bind(gpr, d, d == a || d == b, true);
 
+      /* All of them before the branches, as what loads one is to run whichever way they go */
+      RA = arm64_gpr_r(gpr, a);
       RB = arm64_gpr_r(gpr, b);
       RD = arm64_gpr_r(gpr, d);
 
@@ -1923,7 +1925,7 @@ void jit_arm64_divwx(jit_arm64_t *jit, UGeckoInstruction inst)
          common_arm64_cmn_imm(emit, RB, 1, false);
          overflow2 = common_arm64_b_cc(emit, CC_EQ);
       }
-      common_arm64_sdiv(emit, RD, arm64_gpr_r(gpr, a), RB);
+      common_arm64_sdiv(emit, RD, RA, RB);
       done = common_arm64_b(emit);
 
       common_arm64_set_jump_target(emit, overflow1);

@@ -127,7 +127,9 @@ void jit64_stfxxx(jit64_t *jit, UGeckoInstruction inst)
          rc_reg_t Rs = rc_use(fpr, s, RC_READ);
 
          rc_realize(&Rs);
-         common_x64_cvtsd2ss(emit, XMM0, rc_arg(&Rs));
+         /* not into what XMM0 held, which it would wait for */
+         jit64_avx_op(e, 0xF2, 0x5A /* CVTSD2SS */, XMM0, rc_arg(&Rs), rc_arg(&Rs), false, false,
+               XMM0);
          common_x64_movd_xmm_mr(emit, common_x64_r(RSCRATCH), XMM0);
          rc_unlock(&Rs);
       }

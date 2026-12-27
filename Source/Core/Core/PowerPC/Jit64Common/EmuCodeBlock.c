@@ -638,6 +638,20 @@ static void write_to_const_ram_address(emu_code_block_t *e, int access_size, x64
    common_x64_swap_and_store(emit, access_size, common_x64_mreg_sum(RMEM, RSCRATCH2), reg, NULL);
 }
 
+void jit64_write_gather_pipe(emu_code_block_t *e, int access_size, X64Reg reg, bool swap)
+{
+   x64_emitter_t *emit = &e->m_code.emit;
+   common_x64_mov(emit, 64, common_x64_r(RSCRATCH2), PPCSTATE(gather_pipe_ptr));
+   if (swap)
+      common_x64_swap_and_store(emit, access_size, common_x64_mat_r(RSCRATCH2), reg, NULL);
+   else
+      common_x64_mov(emit, access_size, common_x64_mat_r(RSCRATCH2), common_x64_r(reg));
+   common_x64_add(emit, 64, common_x64_r(RSCRATCH2), common_x64_imm8(access_size >> 3));
+   common_x64_mov(emit, 64, PPCSTATE(gather_pipe_ptr), common_x64_r(RSCRATCH2));
+
+   e->jit->js.fifoBytesSinceCheck += access_size >> 3;
+}
+
 bool jit64_write_to_const_address(emu_code_block_t *e, int access_size, x64_oparg_t arg,
       u32 address, u32 registers_in_use, bool update)
 {
@@ -661,12 +675,7 @@ bool jit64_write_to_const_address(emu_code_block_t *e, int access_size, x64_opar
          common_x64_mov(emit, access_size, common_x64_r(arg_reg), arg);
 
       /* And store it in the gather pipe */
-      common_x64_mov(emit, 64, common_x64_r(RSCRATCH2), PPCSTATE(gather_pipe_ptr));
-      common_x64_swap_and_store(emit, access_size, common_x64_mat_r(RSCRATCH2), arg_reg, NULL);
-      common_x64_add(emit, 64, common_x64_r(RSCRATCH2), common_x64_imm8(access_size >> 3));
-      common_x64_mov(emit, 64, PPCSTATE(gather_pipe_ptr), common_x64_r(RSCRATCH2));
-
-      jit->js.fifoBytesSinceCheck += access_size >> 3;
+      jit64_write_gather_pipe(e, access_size, arg_reg, true);
       return false;
    }
 

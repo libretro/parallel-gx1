@@ -575,20 +575,17 @@ static void gen_quantized_store_float(emu_code_block_t *e, bool single)
    }
 }
 
-void jit64_gen_quantized_store(emu_code_block_t *e, bool single, EQuantizeType type, int quantize)
+bool jit64_is_quantize_type(EQuantizeType type)
+{
+   return type != QUANTIZE_INVALID1 && type != QUANTIZE_INVALID2 && type != QUANTIZE_INVALID3;
+}
+
+/* In: one or two single floats in XMM0, if quantize is -1, a quantization factor in RSCRATCH2
+ * Out: what is stored for them in RSCRATCH, for two in the order of memory
+ * Clobbers XMM0 and XMM1. */
+static void gen_quantized_value(emu_code_block_t *e, bool single, EQuantizeType type, int quantize)
 {
    x64_emitter_t *emit = &e->m_code.emit;
-   /* In: one or two single floats in XMM0, if quantize is -1, a quantization factor in RSCRATCH2 */
-
-   const int size = s_sizes[type] * (single ? 1 : 2);
-   int flags = access_flags(quantize != -1);
-
-   /* illegal */
-   if (type == QUANTIZE_INVALID1 || type == QUANTIZE_INVALID2 || type == QUANTIZE_INVALID3)
-   {
-      common_x64_ud2(emit);
-      return;
-   }
 
    if (type == QUANTIZE_FLOAT)
    {
@@ -708,20 +705,42 @@ void jit64_gen_quantized_store(emu_code_block_t *e, bool single, EQuantizeType t
       }
    }
 
-   if (!single)
-      flags |= SAFE_LOADSTORE_NO_SWAP;
-
-   jit64_safe_write_reg_to_reg(
-         e, common_x64_r(RSCRATCH), RSCRATCH_EXTRA, size, 0, QUANTIZED_REGS_TO_SAVE, flags);
 }
 
-static void gen_quantized_load_float(emu_code_block_t *e, bool single, int flags)
+void jit64_gen_quantized_store(emu_code_block_t *e, bool single, EQuantizeType type, int quantize,
+      u32 registers_in_use)
+{
+   int flags = access_flags(quantize != -1);
+
+   /* illegal */
+   if (!jit64_is_quantize_type(type))
+   {
+      common_x64_ud2(&e->m_code.emit);
+      return;
+   }
+
+   gen_quantized_value(e, single, type, quantize);
+   if (!single)
+      flags |= SAFE_LOADSTORE_NO_SWAP;
+   jit64_safe_write_reg_to_reg(e, common_x64_r(RSCRATCH), RSCRATCH_EXTRA,
+         s_sizes[type] * (single ? 1 : 2), 0, registers_in_use & QUANTIZED_REGS_TO_SAVE, flags);
+}
+
+void jit64_gen_quantized_gather_pipe_store(
+      emu_code_block_t *e, bool single, EQuantizeType type, int quantize)
+{
+   gen_quantized_value(e, single, type, quantize);
+   jit64_write_gather_pipe(e, s_sizes[type] * (single ? 1 : 2), RSCRATCH, single);
+}
+
+static void gen_quantized_load_float(emu_code_block_t *e, bool single, int flags,
+      u32 registers_in_use)
 {
    x64_emitter_t *emit = &e->m_code.emit;
    int size = single ? 32 : 64;
 
    jit64_safe_load_to_reg(e, RSCRATCH_EXTRA, common_x64_r(RSCRATCH_EXTRA), size, 0,
-         QUANTIZED_REGS_TO_SAVE, false, flags);
+         registers_in_use & QUANTIZED_REGS_TO_SAVE, false, flags);
 
    if (single)
    {
@@ -735,7 +754,8 @@ static void gen_quantized_load_float(emu_code_block_t *e, bool single, int flags
    }
 }
 
-void jit64_gen_quantized_load(emu_code_block_t *e, bool single, EQuantizeType type, int quantize)
+void jit64_gen_quantized_load(emu_code_block_t *e, bool single, EQuantizeType type, int quantize,
+      u32 registers_in_use)
 {
    x64_emitter_t *emit = &e->m_code.emit;
    /* Note that this method assumes that inline methods know the value of quantize ahead of
@@ -747,7 +767,7 @@ void jit64_gen_quantized_load(emu_code_block_t *e, bool single, EQuantizeType ty
    const int flags = access_flags(quantize != -1);
 
    /* illegal */
-   if (type == QUANTIZE_INVALID1 || type == QUANTIZE_INVALID2 || type == QUANTIZE_INVALID3)
+   if (!jit64_is_quantize_type(type))
    {
       common_x64_ud2(emit);
       return;
@@ -756,12 +776,12 @@ void jit64_gen_quantized_load(emu_code_block_t *e, bool single, EQuantizeType ty
    /* Floats don't use quantization and can generate more optimal code */
    if (type == QUANTIZE_FLOAT)
    {
-      gen_quantized_load_float(e, single, flags);
+      gen_quantized_load_float(e, single, flags, registers_in_use);
       return;
    }
 
    jit64_safe_load_to_reg(e, RSCRATCH_EXTRA, common_x64_r(RSCRATCH_EXTRA), size, 0,
-         QUANTIZED_REGS_TO_SAVE_LOAD, extend, flags);
+         registers_in_use & QUANTIZED_REGS_TO_SAVE_LOAD, extend, flags);
    if (!single && (type == QUANTIZE_U8 || type == QUANTIZE_S8))
    {
       /* TODO: Support not swapping in safeLoadToReg to avoid bswapping twice */
@@ -770,6 +790,8 @@ void jit64_gen_quantized_load(emu_code_block_t *e, bool single, EQuantizeType ty
 
    if (single)
    {
+      /* not into what XMM0 held, which it would wait for */
+      common_x64_xorps(emit, XMM0, common_x64_r(XMM0));
       common_x64_cvtsi2ss(emit, XMM0, common_x64_r(RSCRATCH_EXTRA));
 
       if (quantize == -1)
@@ -875,9 +897,9 @@ static const u8 **gen_quantized_routines(emu_code_block_t *e, bool single, bool 
       const u8 *start = common_x64_get_code_ptr(emit);
       table[type] = common_x64_align_code4(emit);
       if (store)
-         jit64_gen_quantized_store(e, single, (EQuantizeType)type, -1);
+         jit64_gen_quantized_store(e, single, (EQuantizeType)type, -1, ABI_ALL_CALLER_SAVED);
       else
-         jit64_gen_quantized_load(e, single, (EQuantizeType)type, -1);
+         jit64_gen_quantized_load(e, single, (EQuantizeType)type, -1, ABI_ALL_CALLER_SAVED);
       common_x64_ret(emit);
       common_jit_register(start, common_x64_get_code_ptr(emit),
             store ? "JIT_QuantizedStore_%d_%d" : "JIT_QuantizedLoad_%d_%d", type, single);

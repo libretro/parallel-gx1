@@ -447,6 +447,37 @@ static void estimate(void)
       define_ps1(d, f);
 }
 
+/* psq_st, psq_stu and psq_stx to the gather pipe, by any of GQR0-4, at an address that the block sets
+ * or loads. The pipe's bytes end in the RAM that is compared. */
+static void pipe_store(void)
+{
+   const u32 f   = fpr();
+   const u32 a   = base();
+   const u32 b   = gpr_but(a, 0);
+   const u32 one = rnd(2);
+   const u32 gqr = rnd(5);
+   const u32 x   = rnd(6);
+   const u32 low = x == 1 ? 8u : x == 2 ? 0x20u : 0;
+
+   if (!gqr) /* what a store makes of a value that is no single is not defined */
+   {
+      emit(x_form(63, f, 0, f, 12, 0)); /* frsp */
+      define_ps1(f, f);
+   }
+   if (x < 4)
+      li32(a, GATHER_PIPE - low);
+   else
+      emit(d_form(32, a, 31, ADDRS + 8u));
+   if (x == 2)
+   {
+      emit(d_form(14, b, 0, low));
+      emit((4u << 26) | (f << 21) | (a << 16) | (b << 11) | (one << 10) | (gqr << 7) |
+           (7u << 1));
+   }
+   else
+      emit(d_form(x == 1 ? 61 : 60, f, a, (one << 15) | (gqr << 12) | low));
+}
+
 static void floating_memory(void)
 {
    const u32 kind = rnd(10);
@@ -505,8 +536,10 @@ static void instruction(int in_branch)
       memory();
    else if (kind < 63)
       string();
-   else if (kind < 67)
+   else if (kind < 66)
       hardware();
+   else if (kind < 68)
+      pipe_store();
    else if (kind < 70)
       tie();
    else if (kind < 72)

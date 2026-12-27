@@ -5,6 +5,18 @@
 
 #include "Common/CPUDetect.h"
 #include "Core/PowerPC/Jit64Common/Jit64AsmCommon.h"
+#include "Core/PowerPC/MMU.h"
+
+/* The halves of an FPR as singles in XMM0, or the first alone */
+static void load_singles(jit64_t *jit, const rc_reg_t *Rs, bool one)
+{
+   const x64_oparg_t source = rc_arg(Rs);
+   if (one) /* not into what XMM0 held, which it would wait for */
+      jit64_avx_op(&jit->block, 0xF2, 0x5A /* CVTSD2SS */, XMM0, source, source, false, false,
+            XMM0);
+   else
+      common_x64_cvtpd2ps(&jit->block.m_code.emit, XMM0, source);
+}
 
 /* The big problem is likely instructions that set the quantizers in the same block.
  * We will have to break block after quantizers are written to. */
@@ -25,6 +37,8 @@ void jit64_psq_stxx(jit64_t *jit, UGeckoInstruction inst)
    int w = indexed ? inst.Wx : inst.W;
    rc_reg_t scratch_guard, Ra, Rb, Rs;
    bool gqrIsConstant;
+   EQuantizeType type;
+   int scale;
 
    JIT64_DISABLE(bJITLoadStorePairedOff);
 
@@ -32,6 +46,27 @@ void jit64_psq_stxx(jit64_t *jit, UGeckoInstruction inst)
    JIT64_FALLBACK_IF(!(jit->base.m_ppc_state->feature_flags & FEATURE_FLAG_MSR_DR));
 
    JIT64_FALLBACK_IF(!a);
+
+   gqrIsConstant = (js->constantGqrValid & COMMON_BIT(i)) != 0;
+   type          = (EQuantizeType)(js->constantGqr[i] & 0x7);
+   scale         = js->constantGqr[i] >> 8 & 0x3F;
+
+   if (       gqrIsConstant && jit64_is_quantize_type(type) && jit->base.jo.optimizeGatherPipe
+         && rc_preg_is_imm(gpr, a) && (!indexed || rc_preg_is_imm(gpr, b)))
+   {
+      const u32 address = rc_preg_imm32(gpr, a) + (indexed ? rc_preg_imm32(gpr, b) : (u32)offset);
+      if (mmu_is_optimizable_gather_pipe_write(jit->base.m_mmu, address))
+      {
+         Rs = rc_use(fpr, s, RC_READ);
+         rc_realize(&Rs);
+         load_singles(jit, &Rs, w != 0);
+         jit64_gen_quantized_gather_pipe_store(e, w != 0, type, scale);
+         rc_unlock(&Rs);
+         if (update)
+            rc_set_imm32(gpr, a, address, true);
+         return;
+      }
+   }
 
    scratch_guard = rc_scratch_xreg(gpr, RSCRATCH_EXTRA);
    Ra = update ? rc_bind(gpr, a, RC_READWRITE) : rc_use(gpr, a, RC_READ);
@@ -45,42 +80,12 @@ void jit64_psq_stxx(jit64_t *jit, UGeckoInstruction inst)
    if (update && !jit->base.jo.memcheck)
       common_x64_mov(emit, 32, rc_arg(&Ra), common_x64_r(RSCRATCH_EXTRA));
 
-   if (w)
-      common_x64_cvtsd2ss(emit, XMM0, rc_arg(&Rs));
-   /* one */
-   else
-      common_x64_cvtpd2ps(emit, XMM0, rc_arg(&Rs));
-   /* pair */
+   load_singles(jit, &Rs, w != 0);
 
-   gqrIsConstant = (js->constantGqrValid & COMMON_BIT(i)) != 0;
    if (gqrIsConstant)
    {
-      const u32 gqrValue = js->constantGqr[i] & 0xffff;
-      int type = gqrValue & 0x7;
-
-      /* Paired stores (other than w/type zero) don't yield any real change in
-       * performance right now, but if we can improve fastmem support this might change */
-      if (gqrValue == 0)
-      {
-         if (w)
-            jit64_gen_quantized_store(e, true, (EQuantizeType)(type), (gqrValue & 0x3F00) >> 8);
-         else
-            jit64_gen_quantized_store(e, false, (EQuantizeType)(type), (gqrValue & 0x3F00) >> 8);
-      }
-      else
-      {
-         jit64_flush_pc(e);
-
-         /* We know what GQR is here, so we can load RSCRATCH2 and call into the store method
-          * directly
-          * with just the scale bits. */
-         common_x64_mov(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm32(gqrValue & 0x3F00));
-
-         if (w)
-            common_x64_call(emit, jit->base.routines->single_store_quantized[type]);
-         else
-            common_x64_call(emit, jit->base.routines->paired_store_quantized[type]);
-      }
+      jit64_gen_quantized_store(
+            e, w != 0, type, scale, jit64_caller_saved_registers_in_use(jit, 0));
    }
    else
    {
@@ -153,7 +158,8 @@ void jit64_psq_lxx(jit64_t *jit, UGeckoInstruction inst)
       const u32 gqrValue = js->constantGqr[i] >> 16;
 
       jit64_gen_quantized_load(
-            e, w == 1, (EQuantizeType)(gqrValue & 0x7), (gqrValue & 0x3F00) >> 8);
+            e, w == 1, (EQuantizeType)(gqrValue & 0x7), (gqrValue & 0x3F00) >> 8,
+            jit64_caller_saved_registers_in_use(jit, 0));
    }
    else
    {
