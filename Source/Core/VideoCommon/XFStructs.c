@@ -25,6 +25,9 @@
 static void before_register_write(
       core_system_t *system, xf_state_t *xf_state, u32 address, u32 value)
 {
+   /* games write many again as they are, which needs no new batch */
+   const bool changes = ((const u32 *)&xfmem)[address] != value;
+
    switch (address)
    {
       case XFMEM_ERROR:
@@ -45,7 +48,8 @@ static void before_register_write(
       case XFMEM_SETNUMCHAN:
          if (xfmem.numChan.numColorChans != (value & 3))
             vertex_manager_flush();
-         xf_state->lighting_config_changed = true;
+         if (changes)
+            xf_state->lighting_config_changed = true;
          break;
 
       case XFMEM_SETCHAN0_AMBCOLOR:
@@ -76,15 +80,18 @@ static void before_register_write(
       case XFMEM_SETCHAN1_COLOR:
       case XFMEM_SETCHAN0_ALPHA:
       case XFMEM_SETCHAN1_ALPHA:
-         if (((const u32 *)&xfmem)[address] != (value & 0x7fff))
+         if (changes)
+         {
             vertex_manager_flush();
-         xf_state->lighting_config_changed = true;
+            xf_state->lighting_config_changed = true;
+         }
          break;
 
       case XFMEM_DUALTEX:
          if (xfmem.dualTexTrans.enabled != (value & 1))
             vertex_manager_flush();
-         xf_state->tex_mtx_info_changed = true;
+         if (changes)
+            xf_state->tex_mtx_info_changed = true;
          break;
 
       case XFMEM_SETMATRIXINDA:
@@ -102,7 +109,9 @@ static void before_register_write(
       case XFMEM_SETVIEWPORT + 3:
       case XFMEM_SETVIEWPORT + 4:
       case XFMEM_SETVIEWPORT + 5:
-         vertex_manager_flush();
+         /* and the projection: made again all the same, for the settings they depend on */
+         if (changes)
+            vertex_manager_flush();
          xf_state->viewport_changed = true;
          psm_set_viewport_changed(core_system_pixel_shader_manager(system));
          core_system_geometry_shader_manager(system)->viewport_changed = true;
@@ -115,7 +124,8 @@ static void before_register_write(
       case XFMEM_SETPROJECTION + 4:
       case XFMEM_SETPROJECTION + 5:
       case XFMEM_SETPROJECTION + 6:
-         vertex_manager_flush();
+         if (changes)
+            vertex_manager_flush();
          xf_state->projection_changed = true;
          core_system_geometry_shader_manager(system)->projection_changed = true;
          break;
@@ -141,8 +151,11 @@ static void before_register_write(
       case XFMEM_SETPOSTMTXINFO + 5:
       case XFMEM_SETPOSTMTXINFO + 6:
       case XFMEM_SETPOSTMTXINFO + 7:
-         vertex_manager_flush();
-         xf_state->tex_mtx_info_changed = true;
+         if (changes)
+         {
+            vertex_manager_flush();
+            xf_state->tex_mtx_info_changed = true;
+         }
          break;
 
       case 0x1048:
@@ -200,7 +213,12 @@ void xf_load_registers(u16 base_address, u8 count, const u8 *data)
    if (address < XFMEM_REGISTERS_START)
    {
       const u32 memory_end = end < XFMEM_REGISTERS_START ? end : XFMEM_REGISTERS_START;
-      before_memory_write(xf_state, address, memory_end - address);
+      const u32 first = address;
+      /* what is there already changes nothing */
+      for (; address < memory_end && words[address] == common_read_be32(data); address++)
+         data += 4;
+      if (address < memory_end)
+         before_memory_write(xf_state, first, memory_end - first);
       for (; address < memory_end; address++, data += 4)
          words[address] = common_read_be32(data);
    }
