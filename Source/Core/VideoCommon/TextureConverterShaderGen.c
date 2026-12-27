@@ -21,21 +21,13 @@ typedef char
                   -1];
 
 /* A format's channels, in copy_flags: for each of R, G, B and A, the component of the copied
- * colour it takes (2 bits each from bit 8: R, G, B, A), the bits of it the format keeps (3 bits
- * each from bit 16: COPY_MASK_*) and whether it is 1 instead (a bit each from bit 28). */
-enum
-{
-   COPY_MASK_FF = 0,
-   COPY_MASK_F0,
-   COPY_MASK_F8,
-   COPY_MASK_FC,
-   COPY_MASK_E0
-};
+ * colour it takes (2 bits each from bit 8: R, G, B, A), how many bits of it the format keeps, less
+ * one (3 bits each from bit 16) and whether it is 1 instead (a bit each from bit 28). */
 
-static u32 format_layout(u32 r, u32 g, u32 b, u32 a, u32 mr, u32 mg, u32 mb, u32 ma, u32 one)
+static u32 format_layout(u32 r, u32 g, u32 b, u32 a, u32 nr, u32 ng, u32 nb, u32 na, u32 one)
 {
-   return (r << 8) | (g << 10) | (b << 12) | (a << 14) | (mr << 16) | (mg << 19) | (mb << 22)
-         | (ma << 25) | (one << 28);
+   return (r << 8) | (g << 10) | (b << 12) | (a << 14) | ((nr - 1) << 16) | ((ng - 1) << 19)
+         | ((nb - 1) << 22) | ((na - 1) << 25) | (one << 28);
 }
 
 static u32 format_layout_of(EFBCopyFormat dst_format)
@@ -49,49 +41,35 @@ static u32 format_layout_of(EFBCopyFormat dst_format)
    };
    switch (dst_format)
    {
-      case EFB_COPY_FORMAT_R4: /* R4: float(r & 0xF0) / 240, in all four */
-         return format_layout(
-               R, R, R, R, COPY_MASK_F0, COPY_MASK_F0, COPY_MASK_F0, COPY_MASK_F0, 0);
+      case EFB_COPY_FORMAT_R4: /* R4, in all four */
+         return format_layout(R, R, R, R, 4, 4, 4, 4, 0);
       case EFB_COPY_FORMAT_R8_0X1: /* R8 */
       case EFB_COPY_FORMAT_R8:     /* R8 */
-         return format_layout(
-               R, R, R, R, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, 0);
-      case EFB_COPY_FORMAT_RA4: /* RA4: (r, a) & 0xF0 / 240, as rrra */
-         return format_layout(
-               R, R, R, A, COPY_MASK_F0, COPY_MASK_F0, COPY_MASK_F0, COPY_MASK_F0, 0);
+         return format_layout(R, R, R, R, 8, 8, 8, 8, 0);
+      case EFB_COPY_FORMAT_RA4: /* RA4, as rrra */
+         return format_layout(R, R, R, A, 4, 4, 4, 4, 0);
       case EFB_COPY_FORMAT_RA8:
-         return format_layout(
-               R, R, R, A, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, 0);
+         return format_layout(R, R, R, A, 8, 8, 8, 8, 0);
       case EFB_COPY_FORMAT_A8:
-         return format_layout(
-               A, A, A, A, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, 0);
+         return format_layout(A, A, A, A, 8, 8, 8, 8, 0);
       case EFB_COPY_FORMAT_G8:
-         return format_layout(
-               G, G, G, G, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, 0);
+         return format_layout(G, G, G, G, 8, 8, 8, 8, 0);
       case EFB_COPY_FORMAT_B8:
-         return format_layout(
-               B, B, B, B, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, 0);
+         return format_layout(B, B, B, B, 8, 8, 8, 8, 0);
       case EFB_COPY_FORMAT_RG8:
-         return format_layout(
-               R, R, R, G, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, 0);
+         return format_layout(R, R, R, G, 8, 8, 8, 8, 0);
       case EFB_COPY_FORMAT_GB8:
-         return format_layout(
-               G, G, G, B, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, 0);
-      case EFB_COPY_FORMAT_RGB565: /* r and b & 0xF8 / 248, g & 0xFC / 252, alpha 1 */
-         return format_layout(
-               R, G, B, A, COPY_MASK_F8, COPY_MASK_FC, COPY_MASK_F8, COPY_MASK_FF, 8);
+         return format_layout(G, G, G, B, 8, 8, 8, 8, 0);
+      case EFB_COPY_FORMAT_RGB565: /* alpha 1 */
+         return format_layout(R, G, B, A, 5, 6, 5, 8, 8);
       case EFB_COPY_FORMAT_RGB5A3:
-         /* TODO: The MSB controls whether we have RGB5 or RGB4A3, this selection
-          * will need to be implemented once we move away from floats. */
-         return format_layout(
-               R, G, B, A, COPY_MASK_F8, COPY_MASK_F8, COPY_MASK_F8, COPY_MASK_E0, 0);
-      case EFB_COPY_FORMAT_XFB: /* rgb / 255, alpha 1 */
-         return format_layout(
-               R, G, B, A, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, 8);
+         /* what is not opaque keeps 4 bits of each colour: see where they are read */
+         return format_layout(R, G, B, A, 5, 5, 5, 3, 0);
+      case EFB_COPY_FORMAT_XFB: /* alpha 1 */
+         return format_layout(R, G, B, A, 8, 8, 8, 8, 8);
       case EFB_COPY_FORMAT_RGBA8:
       default:
-         return format_layout(
-               R, G, B, A, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, COPY_MASK_FF, 0);
+         return format_layout(R, G, B, A, 8, 8, 8, 8, 0);
    }
 }
 
@@ -196,14 +174,22 @@ static uint32_t copy_raw(const struct shader_build *sb, struct rslc_var *raw, co
    return sb_swz(sb, sb_ref(sb, raw), c);
 }
 
-/* float<n>(texcol_raw.c & mask) / div */
-static uint32_t copy_masked(
-      const struct shader_build *sb, struct rslc_var *raw, const char *c, uint32_t mask, double div)
+/* The upper bits of texcol_raw.c, 3 to 6 of them, as 8 that repeat them, out of 255 */
+static uint32_t copy_kept(
+      const struct shader_build *sb, struct rslc_var *raw, const char *c, uint32_t bits)
 {
    const unsigned n = (unsigned)strlen(c);
+   /* v | v >> bits, and once more for 3 */
+   const uint32_t repeat = bits == 3 ? 0x49u : (1u << bits) + 1;
    return sb_bin(sb, RSLC_B_DIV,
-         sb_con(sb, sb->f[n], 1, sb_bin(sb, RSLC_B_BAND, copy_raw(sb, raw, c), sb_u(sb, mask))),
-         sb_f(sb, div));
+         sb_con(sb, sb->f[n], 1,
+               sb_bin(sb, RSLC_B_SHR,
+                     sb_bin(sb, RSLC_B_MUL,
+                           sb_bin(sb, RSLC_B_BAND, copy_raw(sb, raw, c),
+                                 sb_u(sb, 0xFFu & ~(0xFFu >> bits))),
+                           sb_u(sb, repeat)),
+                     sb_i(sb, bits == 3 ? 6 : (int32_t)bits))),
+         sb_f(sb, 255.0));
 }
 
 /* The output of one format, as a shader built for it alone writes it. */
@@ -216,7 +202,7 @@ static void copy_format_body(
    switch (format)
    {
       case EFB_COPY_FORMAT_R4:
-         a = rslc_b_local(sb->b, "red", sb->f[1], copy_masked(sb, raw, "r", 0xF0u, 240.0), false);
+         a = rslc_b_local(sb->b, "red", sb->f[1], copy_kept(sb, raw, "r", 4), false);
          sb_set(sb, sb_ref(sb, ocol0),
                sb_con(sb, sb->f[4], 4, sb_ref(sb, a), sb_ref(sb, a), sb_ref(sb, a), sb_ref(sb, a)));
          return;
@@ -226,7 +212,7 @@ static void copy_format_body(
          break;
       case EFB_COPY_FORMAT_RA4:
          a = rslc_b_local(
-               sb->b, "red_alpha", sb->f[2], copy_masked(sb, raw, "ra", 0xF0u, 240.0), false);
+               sb->b, "red_alpha", sb->f[2], copy_kept(sb, raw, "ra", 4), false);
          sb_set(sb, sb_ref(sb, ocol0), sb_swz(sb, sb_ref(sb, a), "rrrg"));
          return;
       case EFB_COPY_FORMAT_RA8:
@@ -249,18 +235,21 @@ static void copy_format_body(
          break;
       case EFB_COPY_FORMAT_RGB565:
          a = rslc_b_local(
-               sb->b, "red_blue", sb->f[2], copy_masked(sb, raw, "rb", 0xF8u, 248.0), false);
-         b = rslc_b_local(sb->b, "green", sb->f[1], copy_masked(sb, raw, "g", 0xFCu, 252.0), false);
+               sb->b, "red_blue", sb->f[2], copy_kept(sb, raw, "rb", 5), false);
+         b = rslc_b_local(sb->b, "green", sb->f[1], copy_kept(sb, raw, "g", 6), false);
          sb_set(sb, sb_ref(sb, ocol0),
                sb_con(sb, sb->f[4], 4, sb_swz(sb, sb_ref(sb, a), "r"), sb_ref(sb, b),
                      sb_swz(sb, sb_ref(sb, a), "g"), sb_f(sb, 1.0)));
          return;
       case EFB_COPY_FORMAT_RGB5A3:
-         /* TODO: The MSB controls whether we have RGB5 or RGB4A3, this selection
-          * will need to be implemented once we move away from floats. */
-         a = rslc_b_local(
-               sb->b, "color", sb->f[3], copy_masked(sb, raw, "rgb", 0xF8u, 248.0), false);
-         b = rslc_b_local(sb->b, "alpha", sb->f[1], copy_masked(sb, raw, "a", 0xE0u, 224.0), false);
+         /* RGB5 where the alpha's 3 bits are all set, RGB4A3 elsewhere */
+         a = rslc_b_local(sb->b, "color", sb->f[3],
+               rslc_b_select(sb->b,
+                     sb_bin(sb, RSLC_B_GE, copy_raw(sb, raw, "a"), sb_u(sb, 0xE0u)),
+                     copy_kept(sb, raw, "rgb", 5),
+                     copy_kept(sb, raw, "rgb", 4)),
+               false);
+         b = rslc_b_local(sb->b, "alpha", sb->f[1], copy_kept(sb, raw, "a", 3), false);
          sb_set(sb, sb_ref(sb, ocol0), sb_con(sb, sb->f[4], 2, sb_ref(sb, a), sb_ref(sb, b)));
          return;
       case EFB_COPY_FORMAT_XFB:
@@ -293,19 +282,6 @@ static uint32_t copy_pick(
       e = rslc_b_select(sb->b,
             sb_bin(sb, RSLC_B_EQ, sb_swz(sb, sb_ref(sb, source), c), sb_u(sb, (uint32_t)k)),
             copy_raw(sb, raw, ch[k]), e);
-   return e;
-}
-
-/* c == 1u ? 0xF0u : c == 2u ? 0xF8u : c == 3u ? 0xFCu : c == 4u ? 0xE0u : 0xFFu */
-static uint32_t copy_mask_of(const struct shader_build *sb, struct rslc_var *mask, const char *c)
-{
-   static const uint32_t masks[4] = {0xF0u, 0xF8u, 0xFCu, 0xE0u};
-   uint32_t e = sb_u(sb, 0xFFu);
-   int k;
-   for (k = 3; k >= 0; k--)
-      e = rslc_b_select(sb->b,
-            sb_bin(sb, RSLC_B_EQ, sb_swz(sb, sb_ref(sb, mask), c), sb_u(sb, (uint32_t)(k + 1))),
-            sb_u(sb, masks[k]), e);
    return e;
 }
 
@@ -537,29 +513,47 @@ bool efb_copy_pixel_shader_build(struct shader_build *sb, const void *arg)
       }
       else
       {
-         /* The format: each channel is a component of texcol_raw, masked to the bits the format
-          * keeps and scaled by the mask, which is the largest value they hold; or 1. */
+         /* The format: each channel is a component of texcol_raw, of which it keeps the upper bits
+          * and repeats them below; or 1. */
          struct rslc_var *source = rslc_b_local(
                sb->b, "source", sb->u[4], copy_fields(sb, &blk, 8u, 10u, 12u, 14u, 3u), false);
-         struct rslc_var *picked, *mask, *one;
+         struct rslc_var *picked, *bits, *one;
          picked = rslc_b_local(sb->b, "picked", sb->u[4],
                sb_con(sb, sb->u[4], 4, copy_pick(sb, source, "x", raw),
                      copy_pick(sb, source, "y", raw), copy_pick(sb, source, "z", raw),
                      copy_pick(sb, source, "w", raw)),
                false);
-         mask = rslc_b_local(
-               sb->b, "mask", sb->u[4], copy_fields(sb, &blk, 16u, 19u, 22u, 25u, 7u), false);
-         sb_set(sb, sb_ref(sb, mask),
-               sb_con(sb, sb->u[4], 4, copy_mask_of(sb, mask, "x"), copy_mask_of(sb, mask, "y"),
-                     copy_mask_of(sb, mask, "z"), copy_mask_of(sb, mask, "w")));
+         bits = rslc_b_local(sb->b, "bits", sb->u[4],
+               sb_bin(sb, RSLC_B_ADD, copy_fields(sb, &blk, 16u, 19u, 22u, 25u, 7u), sb_u(sb, 1u)),
+               false);
+         /* 3 bits of alpha are RGB5A3's: RGB5 where they are all set, RGB4A3 elsewhere */
+         rslc_b_begin_block(sb->b);
+         sb_set(sb, sb_swz(sb, sb_ref(sb, bits), "xyz"), sb_con(sb, sb->u[3], 1, sb_u(sb, 4u)));
+         then_s = rslc_b_end_block(sb->b);
+         rslc_b_stmt(sb->b,
+               rslc_b_if(sb->b,
+                     sb_bin(sb, RSLC_B_AND,
+                           sb_bin(sb, RSLC_B_EQ, sb_swz(sb, sb_ref(sb, bits), "w"), sb_u(sb, 3u)),
+                           sb_bin(sb, RSLC_B_LT, sb_swz(sb, sb_ref(sb, picked), "w"),
+                                 sb_u(sb, 0xE0u))),
+                     then_s, 0));
+         /* 0xFF00 >> bits has them set in its lower byte */
+         sb_set(sb, sb_ref(sb, picked),
+               sb_bin(sb, RSLC_B_BAND, sb_ref(sb, picked),
+                     sb_bin(sb, RSLC_B_SHR, sb_con(sb, sb->u[4], 1, sb_u(sb, 0xFF00u)),
+                           sb_ref(sb, bits))));
+         sb_set(sb, sb_ref(sb, picked),
+               sb_bin(sb, RSLC_B_BOR,
+                     sb_bin(sb, RSLC_B_BOR, sb_ref(sb, picked),
+                           sb_bin(sb, RSLC_B_SHR, sb_ref(sb, picked), sb_ref(sb, bits))),
+                     sb_bin(sb, RSLC_B_SHR, sb_ref(sb, picked),
+                           sb_bin(sb, RSLC_B_MUL, sb_ref(sb, bits), sb_u(sb, 2u)))));
          one = rslc_b_local(sb->b, "one", sb->f[4],
                sb_con(sb, sb->f[4], 1, copy_fields(sb, &blk, 28u, 29u, 30u, 31u, 1u)), false);
          sb_set(sb, sb_ref(sb, ocol0),
                sb_call(sb, "mix", 3,
-                     sb_bin(sb, RSLC_B_DIV,
-                           sb_con(sb, sb->f[4], 1,
-                                 sb_bin(sb, RSLC_B_BAND, sb_ref(sb, picked), sb_ref(sb, mask))),
-                           sb_con(sb, sb->f[4], 1, sb_ref(sb, mask))),
+                     sb_bin(sb, RSLC_B_DIV, sb_con(sb, sb->f[4], 1, sb_ref(sb, picked)),
+                           sb_f(sb, 255.0)),
                      sb_con(sb, sb->f[4], 4, sb_f(sb, 1.0), sb_f(sb, 1.0), sb_f(sb, 1.0),
                            sb_f(sb, 1.0)),
                      sb_ref(sb, one)));
