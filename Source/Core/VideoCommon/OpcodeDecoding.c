@@ -25,6 +25,8 @@
 struct opcode_run
 {
    u32 cycles;
+   /* the bytes that are not there yet of the primitive the data ends in */
+   u32 missing;
    bool in_display_list;
 };
 
@@ -116,6 +118,8 @@ static void call_display_list(u32 address, u32 size, bool preprocess, struct opc
    else if (list)
       run_main(list, size, run);
 
+   /* one a list ends in never comes */
+   run->missing         = 0;
    run->in_display_list = false;
 }
 
@@ -201,7 +205,10 @@ static DOLPHIN_FORCE_INLINE u32 run_commands(
             }
             vertices_size *= cmd.count;
             if (available - size < command_size + vertices_size)
+            {
+               run->missing = command_size + vertices_size - (available - size);
                return size;
+            }
             if (!preprocess)
                vlm_run_vertices(loader, vat, cmd.primitive, cmd.count, cmd.data);
             command_size += vertices_size;
@@ -230,22 +237,26 @@ static u32 run_preprocess(const u8 *data, u32 available, struct opcode_run *run)
    return run_commands(data, available, true, run);
 }
 
-u8 *opcode_decoder_run_fifo(u8 *src, u8 *end, u32 *cycles)
+u8 *opcode_decoder_run_fifo(u8 *src, u8 *end, u32 *cycles, u32 *missing)
 {
    struct opcode_run run;
    u32 size;
-   run.cycles = 0;
+   run.cycles  = 0;
+   run.missing = 0;
    run.in_display_list = false;
    size = run_main(src, (u32)(end - src), &run);
    if (cycles)
       *cycles = run.cycles;
+   if (missing)
+      *missing = run.missing;
    return src + size;
 }
 
 u8 *opcode_decoder_preprocess_fifo(u8 *src, u8 *end)
 {
    struct opcode_run run;
-   run.cycles = 0;
+   run.cycles  = 0;
+   run.missing = 0;
    run.in_display_list = false;
    return src + run_preprocess(src, (u32)(end - src), &run);
 }

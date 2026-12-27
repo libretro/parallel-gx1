@@ -496,7 +496,7 @@ static void fifo_take_what_is_there(fifo_manager_t* fifo)
     if (write_ptr > seen_ptr)
     {
       fifo->video_buffer_read_ptr =
-          opcode_decoder_run_fifo(fifo->video_buffer_read_ptr, write_ptr, NULL);
+          opcode_decoder_run_fifo(fifo->video_buffer_read_ptr, write_ptr, NULL, NULL);
       fifo_set_seen_ptr(fifo, write_ptr);
     }
     return;
@@ -526,7 +526,7 @@ static void fifo_take_what_is_there(fifo_manager_t* fifo)
 
       write_ptr = fifo_write_ptr(fifo);
       fifo->video_buffer_read_ptr =
-          opcode_decoder_run_fifo(fifo->video_buffer_read_ptr, write_ptr, &cycles_executed);
+          opcode_decoder_run_fifo(fifo->video_buffer_read_ptr, write_ptr, &cycles_executed, NULL);
 
       cp_store_reg(&cp_fifo->CPReadPointer, read_ptr);
       retro_atomic_fetch_add_seq_cst_int(&cp_fifo->CPReadWriteDistance,
@@ -700,6 +700,8 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
   command_processor_t* const command_processor = fifo->cp;
   cp_fifo_t* const cp_fifo = &command_processor->fifo;
   bool reset_simd_state = false;
+  /* what the primitive at the end of the video buffer still needs, once the decoder has said */
+  u32 missing = 0;
   int available_ticks = (int)(ticks * fifo_gpu_overclock(fifo)) +
                         retro_atomic_load_seq_cst_int(&fifo->sync_ticks);
   while (cp_load_reg(&cp_fifo->bFF_GPReadEnable) && cp_load_reg(&cp_fifo->CPReadWriteDistance) &&
@@ -709,6 +711,21 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
     {
       fifo_read_data_on_cpu(fifo, cp_load_reg(&cp_fifo->CPReadPointer));
       gpu_loop_signal(&fifo->gpu_loop);
+    }
+    else if (missing > GATHER_PIPE_SIZE)
+    {
+      /* All but the primitive's last block in one go: the decoder could run nothing before that
+       * one, so no time goes by, and nothing else looks at the FIFO meanwhile. */
+      const u32 read_ptr = cp_load_reg(&cp_fifo->CPReadPointer);
+      const u32 most = (missing - 1) / GATHER_PIPE_SIZE;
+      u32 blocks = fifo_blocks_to_take(fifo, read_ptr);
+      if (blocks > most)
+        blocks = most;
+      missing -= blocks * GATHER_PIPE_SIZE;
+      cp_store_reg(&cp_fifo->CPReadPointer, fifo_read_data(fifo, read_ptr, blocks));
+      cp_store_reg(&cp_fifo->CPReadWriteDistance,
+                   cp_load_reg(&cp_fifo->CPReadWriteDistance) - blocks * GATHER_PIPE_SIZE);
+      continue;
     }
     else
     {
@@ -721,7 +738,14 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
       }
       fifo_read_data(fifo, cp_load_reg(&cp_fifo->CPReadPointer), 1);
       fifo->video_buffer_read_ptr =
-          opcode_decoder_run_fifo(fifo->video_buffer_read_ptr, fifo_write_ptr(fifo), &cycles);
+          opcode_decoder_run_fifo(fifo->video_buffer_read_ptr, fifo_write_ptr(fifo), &cycles,
+                                  &missing);
+      /* more than the video buffer takes: a block at a time, for fifo_read_data to report */
+      if ((size_t)(fifo_write_ptr(fifo) - fifo->video_buffer_read_ptr) + missing >
+          FIFO_VIDEO_BUFFER_SIZE - GATHER_PIPE_SIZE)
+      {
+        missing = 0;
+      }
       available_ticks -= cycles;
     }
 

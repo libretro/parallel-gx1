@@ -72,8 +72,10 @@ typedef struct opcode_command
 } opcode_command_t;
 
 /* Runs the commands from @src up to @end, as far as whole ones go; @cycles, where given, the
- * GPU's time they took. Returns where the first one not run starts. */
-u8 *opcode_decoder_run_fifo(u8 *src, u8 *end, u32 *cycles);
+ * GPU's time they took; @missing, where given, how many bytes the primitive they end in still
+ * needs, before which there is nothing to run, 0 where they end otherwise. Returns where the
+ * first one not run starts. */
+u8 *opcode_decoder_run_fifo(u8 *src, u8 *end, u32 *cycles, u32 *missing);
 /* The deterministic GPU thread's preprocessing pass over them */
 u8 *opcode_decoder_preprocess_fifo(u8 *src, u8 *end);
 /* The preprocessing pass starts from the state the GPU is in */
