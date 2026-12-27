@@ -236,6 +236,10 @@ reason a reader can see.
   `frontend.sh` listens for breaks in the sound, `memcard.sh` reads the
   cards after such frames, and `nand.sh`, which needs no core, goes back
   and forth over chance changes of the NAND and the SD card.
+- **A state that is loaded every frame costs what changed.** What is as it
+  was stays: the views of the memory while the BATs are the same, blocks of
+  memory that are zero, and the fake VMEM (32 MB), which is not mapped or
+  looked at until the game writes there. `vmem.sh` has a program use it.
 - **A field is over when both threads are done with it.** What the CPU
   thread asked of the GPU's before a field's end is done before a state is
   saved or loaded, which has none of it. `Tools/stutter/states.sh <core>`

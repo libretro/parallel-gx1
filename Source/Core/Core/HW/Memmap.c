@@ -13,6 +13,7 @@
 #include "Common/Swap.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/HW/MMIO.h"
+#include "Core/PowerPC/MMU.h"
 
 #define MEM_ALERT false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__
 #define MEM_LOG(level) level, COMMON_LOG_MEMMAP, __FILE__, __LINE__
@@ -140,6 +141,20 @@ static void mem_set_region(mem_physical_region_t *region, u8 **out_pointer, u32 
       *position += size;
 }
 
+static bool mem_is_region_used(const memory_manager_t *mem, const mem_physical_region_t *region)
+{
+   return region->active && (region->out_pointer != &mem->fake_vmem || mem->is_fake_vmem_used);
+}
+
+/* Into the table for where there is no arena */
+static void mem_map_physical_pages(memory_manager_t *mem, const mem_physical_region_t *region)
+{
+   const u32 first = region->physical_address >> PPC_BAT_INDEX_SHIFT;
+   u32 k;
+   for (k = 0; k < region->size / PPC_BAT_PAGE_SIZE; k++)
+      mem->physical_page_mappings[first + k] = *region->out_pointer + (size_t)k * PPC_BAT_PAGE_SIZE;
+}
+
 bool mem_init(memory_manager_t *mem)
 {
    const bool is_wii = core_system_is_wii();
@@ -153,6 +168,7 @@ bool mem_init(memory_manager_t *mem)
    mem->ram_mask        = mem->ram_size - 1;
    mem->fakevmem_size   = 0x02000000;
    mem->fakevmem_mask   = mem->fakevmem_size - 1;
+   mem->is_fake_vmem_used = false;
    mem->l1_cache_size   = 0x00040000;
    mem->l1_cache_mask   = mem->l1_cache_size - 1;
    mem->exram_size_real = mem_mem2_size();
@@ -179,9 +195,7 @@ bool mem_init(memory_manager_t *mem)
    for (i = 0; i < MEM_NUM_REGIONS; i++)
    {
       const mem_physical_region_t *const region = &mem->physical_regions[i];
-      const u32 first                           = region->physical_address >> PPC_BAT_INDEX_SHIFT;
       u8 *view;
-      u32 k;
       if (!region->active)
          continue;
 
@@ -197,8 +211,8 @@ bool mem_init(memory_manager_t *mem)
          mem->mmio_mapping = NULL;
          return false;
       }
-      for (k = 0; k < region->size / PPC_BAT_PAGE_SIZE; k++)
-         mem->physical_page_mappings[first + k] = view + (size_t)k * PPC_BAT_PAGE_SIZE;
+      if (mem_is_region_used(mem, region))
+         mem_map_physical_pages(mem, region);
    }
 
    mem->physical_page_mappings_base = (u8*)mem->physical_page_mappings;
@@ -230,15 +244,39 @@ bool mem_is_address_in_fastmem_area(const memory_manager_t *mem, const u8 *addre
    return address >= mem->fastmem_arena && address < mem->fastmem_arena + mem->fastmem_arena_size;
 }
 
-/* The first @count regions out of the physical view, and the arena given back */
-static void mem_release_arena(memory_manager_t *mem, int count)
+/* The region into the physical view. Without an arena, or where the host cannot, it is not. */
+static bool mem_map_in_arena(memory_manager_t *mem, mem_physical_region_t *region)
 {
-   while (count-- > 0)
+   u8 *const base = mem->physical_base + region->physical_address;
+   region->is_in_arena = mem_arena_map_in_memory_region(&mem->arena, region->shm_position,
+         region->size, base, true) == base;
+   if (!region->is_in_arena)
+      common_msg_alert(MEM_ALERT, "Fastmem: failed to map the memory region at 0x%08X "
+            "(size 0x%08X) into the physical region.", (unsigned)region->physical_address,
+            (unsigned)region->size);
+   return region->is_in_arena;
+}
+
+void mem_use_fake_vmem(memory_manager_t *mem)
+{
+   mem_physical_region_t *const region = &mem->physical_regions[2];
+   mem->is_fake_vmem_used = true;
+   mem_map_physical_pages(mem, region);
+   if (mem->is_fastmem_arena_initialized)
+      mem_map_in_arena(mem, region);
+}
+
+/* The regions out of the physical view, and the arena given back */
+static void mem_release_arena(memory_manager_t *mem)
+{
+   int i;
+   for (i = 0; i < MEM_NUM_REGIONS; i++)
    {
-      const mem_physical_region_t *const region = &mem->physical_regions[count];
-      if (region->active)
+      mem_physical_region_t *const region = &mem->physical_regions[i];
+      if (region->is_in_arena)
          mem_arena_unmap_from_memory_region(&mem->arena,
                mem->physical_base + region->physical_address, region->size);
+      region->is_in_arena = false;
    }
    mem_arena_release_memory_region(&mem->arena);
    mem->fastmem_arena      = NULL;
@@ -292,16 +330,10 @@ bool mem_init_fastmem_arena(memory_manager_t *mem)
 
    for (i = 0; i < MEM_NUM_REGIONS; i++)
    {
-      const mem_physical_region_t *const region = &mem->physical_regions[i];
-      u8 *const base                            = mem->physical_base + region->physical_address;
-      if (!region->active
-            || mem_arena_map_in_memory_region(&mem->arena, region->shm_position, region->size,
-                  base, true) == base)
+      mem_physical_region_t *const region = &mem->physical_regions[i];
+      if (!mem_is_region_used(mem, region) || mem_map_in_arena(mem, region))
          continue;
-      common_msg_alert(MEM_ALERT, "Fastmem: failed to map the memory region at 0x%08X "
-            "(size 0x%08X) into the physical region.", (unsigned)region->physical_address,
-            (unsigned)region->size);
-      mem_release_arena(mem, i);
+      mem_release_arena(mem);
       return false;
    }
 
@@ -334,7 +366,7 @@ void mem_shutdown_fastmem_arena(memory_manager_t *mem)
       return;
    mem_unmap_dbat_views(mem);
    mem_remove_all_page_table_mappings(mem);
-   mem_release_arena(mem, MEM_NUM_REGIONS);
+   mem_release_arena(mem);
    mem_free_page_tables(mem);
    mem->is_fastmem_arena_initialized = false;
 }
@@ -633,7 +665,10 @@ void mem_do_state(memory_manager_t *mem, pointer_wrap_t *p)
    pointer_wrap_do_memory(p, mem->ram, ram_size);
    pointer_wrap_do(p, mem->l1_cache, l1_cache_size);
    pointer_wrap_do_marker(p, "Memory RAM");
-   if (has_fake_vmem)
+   if (has_fake_vmem && !mem->is_fake_vmem_used
+         && pointer_wrap_do_unused_memory(p, fake_vmem_size))
+      mmu_use_fake_vmem(core_system_mmu(mem->system));
+   if (has_fake_vmem && mem->is_fake_vmem_used)
       pointer_wrap_do_memory(p, mem->fake_vmem, fake_vmem_size);
    pointer_wrap_do_marker(p, "Memory FakeVMEM");
    if (has_exram)

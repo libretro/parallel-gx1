@@ -130,6 +130,55 @@ void pointer_wrap_do_memory(pointer_wrap_t *p, void *data, uint32_t size)
    parallel_for(count, copy_chunk, &job);
 }
 
+struct unused_memory_job
+{
+   uint8_t *saved;
+   uint32_t size;
+   bool is_read;
+   retro_atomic_int_t is_used;
+};
+
+static void do_unused_chunk(void *ctx, size_t index)
+{
+   struct unused_memory_job *const job = (struct unused_memory_job*)ctx;
+   const uint32_t at                   = (uint32_t)index * MEMORY_CHUNK;
+   const uint32_t left                 = job->size - at;
+   const uint32_t size                 = left < MEMORY_CHUNK ? left : MEMORY_CHUNK;
+   if (!job->is_read)
+      memset(job->saved + at, 0, size);
+   else if (!retro_atomic_load_acquire_int(&job->is_used) && !is_all_zero(job->saved + at, size))
+      retro_atomic_store_release_int(&job->is_used, 1);
+}
+
+bool pointer_wrap_do_unused_memory(pointer_wrap_t *p, uint32_t size)
+{
+   const uint32_t count = (size + MEMORY_CHUNK - 1) / MEMORY_CHUNK;
+   uint8_t *const start = *p->ptr_current;
+   bool is_used         = false;
+   struct unused_memory_job job;
+   uint8_t *is_zero;
+
+   is_zero   = p->is_held ? pointer_wrap_skip(p, count) : NULL;
+   job.saved = pointer_wrap_skip(p, size);
+   if (p->mode != POINTER_WRAP_READ && p->mode != POINTER_WRAP_WRITE)
+      return false;
+   job.size    = size;
+   job.is_read = p->mode == POINTER_WRAP_READ;
+   retro_atomic_int_init(&job.is_used, 0);
+   if (!is_zero)
+   {
+      parallel_for(count, do_unused_chunk, &job);
+      is_used = retro_atomic_load_acquire_int(&job.is_used) != 0;
+   }
+   else if (job.is_read)
+      is_used = memchr(is_zero, 0, count) != NULL;
+   else
+      memset(is_zero, 1, count);
+   if (is_used)
+      *p->ptr_current = start;
+   return is_used;
+}
+
 void pointer_wrap_do_bool(pointer_wrap_t *p, bool *x)
 {
    uint8_t stable = (uint8_t)*x;

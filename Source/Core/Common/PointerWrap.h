@@ -62,6 +62,10 @@ void pointer_wrap_do(pointer_wrap_t *p, void *data, uint32_t size);
  * leaves out what is zero, and what is there already is not written again. */
 void pointer_wrap_do_memory(pointer_wrap_t *p, void *data, uint32_t size);
 
+/* One of them that nothing wrote to yet, all of it zero and not looked at. True where a state that
+ * is read has something there: nothing is passed over then, and it is one like the others. */
+bool pointer_wrap_do_unused_memory(pointer_wrap_t *p, uint32_t size);
+
 /* A variable of plain data, whole: anything without pointers but a bool or an atomic word, which
  * have their own. An array is all of its elements. */
 #define POINTER_WRAP_DO(p, x) pointer_wrap_do(p, &(x), sizeof(x))

@@ -75,7 +75,14 @@ bool common_msg_alert(bool yes_no, int style, int log_type, const char *file, in
    return true;
 }
 bool core_system_is_wii(void) { return is_wii; }
-bool core_system_is_mmu_enabled(const core_system_t *system) { (void)system; return true; }
+static bool is_mmu_enabled = true;
+bool core_system_is_mmu_enabled(const core_system_t *system)
+{
+   (void)system;
+   return is_mmu_enabled;
+}
+struct mmu *core_system_mmu(core_system_t *system) { (void)system; return NULL; }
+void mmu_use_fake_vmem(struct mmu *mmu) { (void)mmu; }
 u32 core_system_simulated_memory_size(const core_system_t *system) { (void)system; return 0; }
 struct power_pc *core_system_ppc(core_system_t *system) { (void)system; return NULL; }
 void core_display_message(const char *format, ...) { (void)format; }
@@ -308,6 +315,38 @@ static bool start(u32 page_size)
    return true;
 }
 
+/* The fake VMEM of a GameCube without the MMU, which is not there until it is used, and gone with
+ * the rest */
+static void check_fake_vmem(void)
+{
+   const u32 address = 0x7e000000u;
+   int is_used;
+   is_wii         = false;
+   is_mmu_enabled = false;
+   if (start(0))
+   {
+      for (is_used = 0; is_used < 2; is_used++)
+      {
+         if (is_used)
+            mem_use_fake_vmem(&mem);
+         if ((host_access(mem.physical_base + address) == 2) != (is_used != 0)
+               || (host_access(mem.physical_base + address + mem.fakevmem_size - 1) == 2)
+                  != (is_used != 0)
+               || (mem.physical_page_mappings[address >> PPC_BAT_INDEX_SHIFT] != NULL)
+                  != (is_used != 0))
+            fail(is_used ? "no fake VMEM" : "a fake VMEM nobody used", address);
+      }
+      mem.physical_base[address] = 0x5a;
+      if (*mem.fake_vmem != 0x5a)
+         fail("another fake VMEM", address);
+      mem_shutdown(&mem);
+      mem_destroy(&mem);
+      if (num_mapped)
+         fail("views left", (u32)num_mapped);
+   }
+   is_mmu_enabled = true;
+}
+
 int main(int argc, char **argv)
 {
    const u32 page_size = argc > 1 ? (u32)strtoul(argv[1], NULL, 0) : 0u;
@@ -344,6 +383,7 @@ int main(int argc, char **argv)
       if (alerts)
          fail("alerts", (u32)alerts);
    }
+   check_fake_vmem();
    if (!failures)
       printf("memmap: %u pages of %#x bytes as they should be\n", (unsigned)rounds,
             (unsigned)mem.page_size);

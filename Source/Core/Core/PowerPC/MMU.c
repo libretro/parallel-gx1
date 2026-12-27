@@ -827,6 +827,8 @@ static DOLPHIN_FORCE_INLINE void write_physical(mmu_t *mmu, u32 address, u32 dat
       to = memory->exram + (address & 0x0fffffff);
    else if (memory->fake_vmem && (address & 0xfe000000) == 0x7e000000)
    {
+      if (!memory->is_fake_vmem_used)
+         mmu_use_fake_vmem(mmu);
       memcpy(memory->fake_vmem + (address & memory->fakevmem_mask), &swapped, size);
       return;
    }
@@ -1596,7 +1598,7 @@ static u32 get_bat_bits(const memory_manager_t *memory, u32 physical_address, bo
 {
    if (wi)
       return PPC_BAT_MAPPED_BIT | PPC_BAT_WI_BIT;
-   if (       (memory->fake_vmem && (physical_address & 0xfe000000) == 0x7e000000)
+   if (       (memory->is_fake_vmem_used && (physical_address & 0xfe000000) == 0x7e000000)
          || physical_address < memory->ram_size_real
          || (memory->exram && physical_address >> 28 == 1
                && (physical_address & 0x0fffffff) < memory->exram_size_real)
@@ -1650,14 +1652,16 @@ static void add_bats(const mmu_t *mmu, u32 *bat_table, const u32 *spr)
 }
 
 /* In Fake-MMU mode, some extra entries: 0x4XXXXXXX or 0x7XXXXXXX to the range
- * [0x7E000000,0x80000000) */
+ * [0x7E000000,0x80000000). Not for direct accesses until it is used. */
 static void add_fake_mmu_bats(const mmu_t *mmu, u32 *bat_table, u32 start_address)
 {
    u32 *const entries = bat_table + (start_address >> PPC_BAT_INDEX_SHIFT);
+   const u32 bits     = PPC_BAT_MAPPED_BIT
+      | (mmu->memory->is_fake_vmem_used ? PPC_BAT_PHYSICAL_BIT : 0);
    u32 i;
    for (i = 0; i < 0x10000000u >> PPC_BAT_INDEX_SHIFT; i++)
       entries[i] = 0x7e000000 | (i << PPC_BAT_INDEX_SHIFT & mmu->memory->fakevmem_mask)
-         | PPC_BAT_MAPPED_BIT | PPC_BAT_PHYSICAL_BIT;
+         | bits;
 }
 
 /* The table made from the first four pairs of BATs and, where the Wii has them on, the others */
@@ -1691,6 +1695,14 @@ void mmu_dbat_updated(mmu_t *mmu, bool flush)
    /* What can be optimized and dcbz depend on the BAT mapping, so we need a flush here. */
    if (flush)
       jiti_clear_safe(core_system_jit_interface(mmu->system));
+}
+
+void mmu_use_fake_vmem(mmu_t *mmu)
+{
+   mem_use_fake_vmem(mmu->memory);
+   /* What was compiled so far goes through here: compiled again, it does not */
+   mmu_ibat_updated(mmu, false);
+   mmu_dbat_updated(mmu, true);
 }
 
 void mmu_ibat_updated(mmu_t *mmu, bool flush)

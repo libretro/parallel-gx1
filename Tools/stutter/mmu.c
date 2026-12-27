@@ -234,6 +234,7 @@ u8 *mem_get_pointer_for_range(const memory_manager_t *mem, u32 address, size_t s
    (void)mem; (void)size;
    return physical_memory(address);
 }
+void mem_use_fake_vmem(memory_manager_t *mem) { mem->is_fake_vmem_used = true; }
 void mem_remove_all_page_table_mappings(memory_manager_t *mem)
 {
    u32 i;

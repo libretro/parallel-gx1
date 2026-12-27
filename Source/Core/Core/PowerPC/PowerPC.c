@@ -202,7 +202,6 @@ void ppc_do_state(power_pc_t *ppc, pointer_wrap_t *p)
    if (pointer_wrap_is_read(p))
    {
       u32 bats[2 * 16 + 1];
-      bool bats_changed;
 
       mmu_do_state(mmu, p, memcmp(old_sr, state->sr, sizeof(old_sr)) != 0);
 
@@ -217,11 +216,15 @@ void ppc_do_state(power_pc_t *ppc, pointer_wrap_t *p)
       ppc_mmcr_updated(state);
 
       /* the JIT's blocks were compiled with the BAT mapping: they go where a loaded state has
-       * another, and are only suspended (jiti_do_state) where it has the same */
+       * another, and are only suspended (jiti_do_state) where it has the same. The views of the
+       * memory are as they are then too, those of pages by mmu_do_state: made again, the host would
+       * have to find each page the game uses once more. */
       get_bats(state, bats);
-      bats_changed = memcmp(old_bats, bats, sizeof(old_bats)) != 0;
-      mmu_ibat_updated(mmu, bats_changed);
-      mmu_dbat_updated(mmu, bats_changed);
+      if (memcmp(old_bats, bats, sizeof(old_bats)))
+      {
+         mmu_ibat_updated(mmu, true);
+         mmu_dbat_updated(mmu, true);
+      }
    }
    else
       mmu_do_state(mmu, p, false);

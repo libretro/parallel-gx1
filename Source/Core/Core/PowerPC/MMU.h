@@ -152,6 +152,8 @@ bool mmu_map_page_for_fastmem_fault(mmu_t *mmu, u32 address, bool *missing);
 /* flush: the blocks compiled with the mapping before go; without, the caller knows the BAT
  * registers are what they were */
 void mmu_dbat_updated(mmu_t *mmu, bool flush);
+/* Before the fake VMEM is written to for the first time */
+void mmu_use_fake_vmem(mmu_t *mmu);
 void mmu_ibat_updated(mmu_t *mmu, bool flush);
 
 /* Result changes based on the BAT registers and MSR.DR. Returns whether it's safe to optimize a

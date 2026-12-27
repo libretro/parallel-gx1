@@ -27,6 +27,7 @@ typedef struct mem_physical_region
   u32 flags; /* MEM_REGION_* */
   u32 shm_position;
   bool active;
+  bool is_in_arena; /* in the physical view of fastmem */
 } mem_physical_region_t;
 
 #define MEM_REGION_ALWAYS 0
@@ -100,6 +101,9 @@ struct memory_manager
   u32 ram_mask;
   u32 fakevmem_size;
   u32 fakevmem_mask;
+  /* Whether something was written there. Few games do: until then it is all zero, and not mapped
+   * for what would not go through the MMU. */
+  bool is_fake_vmem_used;
   u32 l1_cache_size;
   u32 l1_cache_mask;
   /* exram_size is the amount allocated by the emulator, whereas exram_size_real is what gets
@@ -196,6 +200,8 @@ void mem_shutdown(memory_manager_t* mem);
 /* False, with nothing left mapped, where the host cannot */
 bool mem_init_fastmem_arena(memory_manager_t* mem);
 void mem_shutdown_fastmem_arena(memory_manager_t* mem);
+/* The MMU's, before the first write there: maps it, but for the DBATs */
+void mem_use_fake_vmem(memory_manager_t* mem);
 void mem_do_state(memory_manager_t* mem, struct pointer_wrap* p);
 
 /* @dbat_table: PPC_BAT_PAGE_COUNT entries */
