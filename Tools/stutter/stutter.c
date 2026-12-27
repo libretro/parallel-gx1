@@ -559,6 +559,20 @@ static int d3d11_bring_up(void)
    return 1;
 }
 
+/* The device goes once the core is done with it: what is left of it then is what the core holds on
+ * to. It ends the work under way in the driver too, which may not take the process ending. */
+static void d3d11_take_down(void)
+{
+   ID3D11DeviceContext *context = d3d11_iface.context;
+   unsigned long left;
+   context->lpVtbl->ClearState(context);
+   context->lpVtbl->Flush(context);
+   context->lpVtbl->Release(context);
+   left = d3d11_iface.device->lpVtbl->Release(d3d11_iface.device);
+   printf("d3d11 references left=%lu\n", left);
+   failed |= left != 0;
+}
+
 /* The picture: the texture handed over, or on version 1 the one whose view is bound at pixel
  * shader slot 0 */
 static void d3d11_check_image(unsigned w, unsigned h)
@@ -751,6 +765,22 @@ static int d3d12_bring_up(void)
       d3d12_iface.set_texture_fenced  = d3d12_set_texture_fenced;
    }
    return 1;
+}
+
+/* As d3d11_take_down */
+static void d3d12_take_down(void)
+{
+   unsigned long left;
+   d3d12_iface.queue->lpVtbl->Signal(d3d12_iface.queue, d3d12_fence, ++d3d12_fence_value);
+   d3d12_wait(d3d12_fence, d3d12_fence_value);
+   d3d12_list->lpVtbl->Release(d3d12_list);
+   d3d12_allocator->lpVtbl->Release(d3d12_allocator);
+   d3d12_fence->lpVtbl->Release(d3d12_fence);
+   left = d3d12_iface.queue->lpVtbl->Release(d3d12_iface.queue);
+   left += d3d12_iface.device->lpVtbl->Release(d3d12_iface.device);
+   CloseHandle(d3d12_event);
+   printf("d3d12 references left=%lu\n", left);
+   failed |= left != 0;
 }
 
 static void d3d12_transition(ID3D12Resource *resource, D3D12_RESOURCE_STATES before,
@@ -2095,6 +2125,14 @@ int main(int argc, char **argv)
 #endif
    p_unload_game();
    p_deinit();
+#ifdef HAVE_D3D11
+   if (!strcmp(backend, "d3d11"))
+      d3d11_take_down();
+#endif
+#ifdef HAVE_D3D12
+   if (!strcmp(backend, "d3d12"))
+      d3d12_take_down();
+#endif
    free(run_ms);
    return failed || bad_runs;
 }
