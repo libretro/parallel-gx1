@@ -529,6 +529,7 @@ static void update_pipeline_uids(struct gfx_vertex_manager *vm)
    {
       const BlendingState state = blending_state_from_bp(&bpmem);
       vm->blending_state_changed = false;
+      psm_set_blending_state(core_system_pixel_shader_manager(core_system_instance()), state);
       if (state.hex != uid->blending_state.hex)
       {
          uid->blending_state = state;

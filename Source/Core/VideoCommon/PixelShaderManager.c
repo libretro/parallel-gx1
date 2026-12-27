@@ -390,9 +390,8 @@ void psm_set_zmode_control(pixel_shader_manager_t *psm)
    psm->dest_alpha_dirty = true;
 }
 
-void psm_set_blend_mode_changed(pixel_shader_manager_t *psm)
+void psm_set_blending_state(pixel_shader_manager_t *psm, BlendingState state)
 {
-   const BlendingState state = blending_state_from_bp(&bpmem);
    PixelShaderConstants *c = &psm->constants;
    psm_update(psm, &c->dither, c->rgba6_format && bpmem.blendmode.dither);
    psm_update(psm, &c->blend_enable, state.blend_enable);

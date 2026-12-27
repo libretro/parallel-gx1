@@ -12,6 +12,7 @@
 
 #include "Common/CommonTypes.h"
 #include "VideoCommon/ConstantManager.h"
+#include "VideoCommon/RenderState.h"
 
 RETRO_BEGIN_DECLS
 
@@ -61,7 +62,8 @@ void psm_set_fog_param_changed(pixel_shader_manager_t *psm);
 void psm_set_fog_range_adjust_changed(pixel_shader_manager_t *psm);
 void psm_set_gen_mode_changed(pixel_shader_manager_t *psm);
 void psm_set_zmode_control(pixel_shader_manager_t *psm);
-void psm_set_blend_mode_changed(pixel_shader_manager_t *psm);
+/* The blending of the draw to come, for the shaders that do it themselves */
+void psm_set_blending_state(pixel_shader_manager_t *psm, BlendingState state);
 void psm_set_bounding_box_active(pixel_shader_manager_t *psm, bool active);
 
 RETRO_END_DECLS

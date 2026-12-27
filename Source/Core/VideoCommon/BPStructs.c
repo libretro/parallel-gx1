@@ -447,10 +447,7 @@ static void register_written(u8 reg, u32 value, u32 changes, int cycles_into_fut
          return;
       case BPMEM_BLENDMODE:
          if (changes & 0xFFFF)
-         {
             vertex_manager_blending_changed();
-            psm_set_blend_mode_changed(pixel_shader_manager());
-         }
          return;
       case BPMEM_CONSTANTALPHA:
          if (changes)
