@@ -225,7 +225,9 @@ uint32_t dx11_state_unset_texture(ID3D11ShaderResourceView *srv)
    {
       if (g_dx11_state.current.textures[i] == srv)
       {
-         dx11_state_set_texture(i, NULL);
+         /* what was set there since stays, and takes its place */
+         if (g_dx11_state.pending.textures[i] == srv)
+            dx11_state_set_texture(i, NULL);
          mask |= 1u << i;
       }
    }
