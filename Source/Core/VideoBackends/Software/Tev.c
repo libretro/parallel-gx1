@@ -174,19 +174,17 @@ static const s16 s_biases[4] = {0, 128, -128, 0};
 static const u8 s_left_shifts[4] = {0, 1, 2, 0};
 
 /* d + lerp(a, b, c), or less it, biased and scaled */
-static INLINE s16 combine(
-      const struct tev_input *in, s32 bias, u32 scale, bool subtract, bool rounds_first)
+static INLINE s16 combine(const struct tev_input *in, s32 bias, u32 scale, bool subtract)
 {
    const u32 shift = s_left_shifts[scale];
    const s32 c = in->c + (in->c >> 7);
    s32 value = (in->a * (256 - c) + in->b * c) * (1 << shift);
    s32 result;
    value += scale == TEV_SCALE_DIVIDE2 ? 0 : subtract ? 127 : 128;
-   /* a color is rounded down before it is negated, and alpha after */
-   if (rounds_first)
-      value = subtract ? -(value >> 8) : value >> 8;
-   else
-      value = (subtract ? -value : value) >> 8;
+   /* rounded down before it is negated: less nothing is as it was */
+   value >>= 8;
+   if (subtract)
+      value = -value;
    result = (in->d + bias) * (1 << shift) + value;
    return (s16)(scale == TEV_SCALE_DIVIDE2 ? result >> 1 : result);
 }
@@ -231,7 +229,7 @@ static INLINE void combine_color(u32 cc, const struct tev_input inputs[4])
       const u32 scale = common_bits(cc, ColorCombiner_scale_BITS);
       const bool subtract = common_bits(cc, ColorCombiner_op_BITS) == TEV_OP_SUB;
       for (i = SW_BLUE; i <= SW_RED; i++)
-         dest->c[i] = clamp_output(combine(&inputs[i], bias, scale, subtract, true), to_byte);
+         dest->c[i] = clamp_output(combine(&inputs[i], bias, scale, subtract), to_byte);
    }
    else
    {
@@ -253,7 +251,7 @@ static INLINE void combine_alpha(u32 ac, const struct tev_input inputs[4])
    if (common_bits(ac, AlphaCombiner_bias_BITS) != TEV_BIAS_COMPARE)
       value = combine(in, s_biases[common_bits(ac, AlphaCombiner_bias_BITS)],
             common_bits(ac, AlphaCombiner_scale_BITS),
-            common_bits(ac, AlphaCombiner_op_BITS) == TEV_OP_SUB, false);
+            common_bits(ac, AlphaCombiner_op_BITS) == TEV_OP_SUB);
    else
       value = (s16)(in->d
             + (compare(inputs, in, common_bits(ac, AlphaCombiner_scale_BITS),
