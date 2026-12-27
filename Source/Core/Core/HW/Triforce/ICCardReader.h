@@ -9,6 +9,7 @@
 #include <retro_miscellaneous.h>
 
 #include "Core/HW/Triforce/SerialDevice.h"
+#include "Core/HeldFile.h"
 
 RETRO_BEGIN_DECLS
 
@@ -39,6 +40,7 @@ typedef struct ic_card_reader
    /* Avalon spams InsertCheck when it's waiting for a card to be removed.
     * We listen for that to automatically remove the card. */
    u8 insert_check_count;
+   held_file_t files[IC_MAX_CARDS];
    char path[PATH_MAX_LENGTH]; /* scratch, for a file's name */
 } ic_card_reader_t;
 
@@ -46,6 +48,7 @@ typedef struct ic_card_reader
 ic_card_reader_t *ic_card_reader_new(u8 slot);
 /* One that is all zero, part of another device, which replies go to the stream of */
 void ic_card_reader_init(ic_card_reader_t *reader, u8 slot, tri_queue_t *tx);
+void ic_card_reader_deinit(ic_card_reader_t *reader);
 void ic_card_reader_update(ic_card_reader_t *reader);
 void ic_card_reader_do_state(ic_card_reader_t *reader, struct pointer_wrap *p);
 

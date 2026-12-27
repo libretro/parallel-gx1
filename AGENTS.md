@@ -227,9 +227,12 @@ reason a reader can see.
   for the execution phase: only a retained frame has sound, rumble,
   microphones, settings and the frame clock, and a picture that is not
   shown is not presented. What such a frame changes outside a state goes
-  back with it: where the sound is in the field, the half-line clock, and
-  the memory cards, the Wii's NAND and its SD card, which stay where they
-  are and keep how to undo each change in a `held_log` (`Core/HeldLog.h`).
+  back with it: where the sound is in the field, the half-line clock, what
+  the microphone gave, and the memory cards, the Wii's NAND and any file
+  that is written in play, which stay where they are and keep how to undo
+  each change in a `held_log` (`Core/HeldLog.h`), a single file with
+  `Core/HeldFile.h`. `exidev.sh` compares each device with and without
+  rounds that are taken back, and `gbadev.sh` a GBA's save.
   `frontend.sh` listens for breaks in the sound, `memcard.sh` reads the
   cards after such frames, and `nand.sh`, which needs no core, goes back
   and forth over chance changes of the NAND and the SD card.

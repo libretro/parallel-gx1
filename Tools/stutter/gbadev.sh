@@ -45,7 +45,8 @@ DIR=$OUT/gbadev-run
 rm -rf "$DIR"
 mkdir -p "$DIR/system/parallel-gx1"
 cp -r "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
-"$OUT/gbadev$EXE" "$DIR/gbadev.dol" "$DIR/gbadev.gba"
+"$OUT/gbadev$EXE" "$DIR/gbadev.dol" "$DIR/gbadev.gba" "$DIR/saves.gba"
+rom=gbadev
 
 status=0
 
@@ -62,7 +63,7 @@ play() {
 EnableCustomRTC = True
 CustomRTCValue = 1000000000
 [GBA]
-Rom2 = $DIR/gbadev.gba
+Rom2 = $DIR/$rom.gba
 Rom3 = $DIR/gbadev.gba
 END
    if ! (cd "$DIR" && "$OUT/gbadev$EXE" "$core" gbadev.dol "$DIR/gbadev.gba" "$DIR/system" \
@@ -91,6 +92,23 @@ while [ "$seed" -le "$SEEDS" ]; do
    play "resume-$seed" "$CORE" resume "$seed" 1 "player-$seed.state"
    seed=$((seed + 1))
 done
+
+# What a game saved last is in the file however soon after that it ends, and
+# what it saved in frames that are taken back is not
+rom=saves
+for run in "save 40" "save 44" "save-ahead 40"; do
+   what=$(echo "$run" | tr ' ' '-')
+   play "$what" "$CORE" ${run% *} 1 "${run#* }"
+   find "$DIR/save" -name saves.srm -exec cp {} "$DIR/$what.srm" \;
+done
+if [ ! -s "$DIR/save-40.srm" ] || cmp -s "$DIR/save-40.srm" "$DIR/save-44.srm"; then
+   echo "gbadev: FAIL: the file does not have what was saved last"
+   status=1
+fi
+if ! cmp -s "$DIR/save-40.srm" "$DIR/save-ahead-40.srm"; then
+   echo "gbadev: FAIL: the file has what was taken back"
+   status=1
+fi
 
 [ $status -eq 0 ] && echo "gbadev: PASS"
 exit $status

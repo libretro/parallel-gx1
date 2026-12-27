@@ -14,6 +14,7 @@
 #include <retro_miscellaneous.h>
 
 #include "Core/HW/Triforce/SerialDevice.h"
+#include "Core/HeldFile.h"
 
 RETRO_BEGIN_DECLS
 
@@ -64,6 +65,7 @@ typedef struct mag_card_reader
 
    bool is_shutter_open; /* the BR's */
 
+   held_file_t held;
    char path[PATH_MAX_LENGTH]; /* the card's file */
 } mag_card_reader_t;
 

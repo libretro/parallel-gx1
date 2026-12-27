@@ -22,7 +22,7 @@
 #include "Core/Config/MainSettings.h"
 #include "Core/Config/SessionSettings.h"
 #include "Core/ConfigManager.h"
-#include "Core/HeldLog.h"
+#include "Core/HW/GCMemcard/MemcardUndo.h"
 
 #define CARD_LOG(level) level, COMMON_LOG_EXPANSIONINTERFACE, __FILE__, __LINE__
 #define CARD_ALERT false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__
@@ -52,23 +52,8 @@ typedef struct raw_memcard
    common_flag_t dirty;
    /* Not written to, which makes no file */
    bool blank;
-   /* CPU thread: what blocks had before they changed, once in each era of the log */
-   held_log_t log;
-   u64 kept_era;
-   u32 kept_blocks[MEMCARD_MAX_BLOCKS / 32];
+   memcard_undo_t undo; /* CPU thread */
 } raw_memcard_t;
-
-typedef struct raw_memcard_block
-{
-   u32 block;
-   u8 data[MEMCARD_BLOCK_SIZE];
-} raw_memcard_block_t;
-
-static u32 raw_memcard_block_size(const raw_memcard_t *card, u32 block)
-{
-   const u32 left = card->size - block * MEMCARD_BLOCK_SIZE;
-   return left < MEMCARD_BLOCK_SIZE ? left : MEMCARD_BLOCK_SIZE;
-}
 
 /* The marked blocks to the file, a run of them at a time, or the whole card */
 static bool raw_memcard_write_changes(raw_memcard_t *card, RFILE *file, bool whole)
@@ -164,11 +149,23 @@ static void raw_memcard_flush_thread(void *data)
    }
 }
 
-static void raw_memcard_undo(void *user, void *change);
+/* The blocks these bytes are in are to be written, once the bytes are in place */
+static void raw_memcard_mark(void *user, u32 address, u32 length)
+{
+   raw_memcard_t *const card = (raw_memcard_t*)user;
+   if (length)
+   {
+      const u32 last = (address + length - 1) / MEMCARD_BLOCK_SIZE;
+      u32 block      = address / MEMCARD_BLOCK_SIZE;
+      for (; block <= last && block < MEMCARD_MAX_BLOCKS; block++)
+         retro_atomic_fetch_or_int(&card->changed[block >> 5], (int)(1u << (block & 31)));
+   }
+   card->blank = false;
+   common_flag_set(&card->dirty, true);
+}
 
 memory_card_t *raw_memcard_new(exi_slot_t slot, const memcard_header_data_t *header_data)
 {
-   static const held_log_ops_t log_ops = { raw_memcard_undo, NULL };
    raw_memcard_t *const card = (raw_memcard_t*)calloc(1, sizeof(*card));
    const u16 size_mbits      = common_be16_get(header_data->size_mbits);
    RFILE *file;
@@ -176,8 +173,6 @@ memory_card_t *raw_memcard_new(exi_slot_t slot, const memcard_header_data_t *hea
 
    if (!card)
       abort();
-   card->log.ops         = &log_ops;
-   card->log.user        = card;
    card->base.slot       = slot;
    card->base.size_mbits = size_mbits;
    card->filename        = main_memcard_path(slot, g_core_config.region,
@@ -222,42 +217,15 @@ memory_card_t *raw_memcard_new(exi_slot_t slot, const memcard_header_data_t *hea
       retro_atomic_int_init(&card->changed[i], 0);
    common_flag_init(&card->dirty, false);
    common_flag_init(&card->flush_running, true);
+   memcard_undo_init(&card->undo, card->data, card->size, raw_memcard_mark, card);
    card->flush_thread = sthread_create(raw_memcard_flush_thread, card);
    return &card->base;
-}
-
-/* Before these bytes change */
-static void raw_memcard_keep(raw_memcard_t *card, u32 address, u32 length)
-{
-   const u32 last = length ? (address + length - 1) / MEMCARD_BLOCK_SIZE : 0;
-   u32 block      = address / MEMCARD_BLOCK_SIZE;
-   if (!length || !held_log_is_on(&card->log))
-      return;
-   if (card->kept_era != card->log.era)
-   {
-      memset(card->kept_blocks, 0, sizeof(card->kept_blocks));
-      card->kept_era = card->log.era;
-   }
-   for (; block <= last && block < card->num_blocks; block++)
-   {
-      const u32 bit = 1u << (block & 31);
-      raw_memcard_block_t *kept;
-      if (card->kept_blocks[block >> 5] & bit)
-         continue;
-      kept = (raw_memcard_block_t*)held_log_add(&card->log, sizeof(*kept));
-      if (!kept)
-         return;
-      card->kept_blocks[block >> 5] |= bit;
-      kept->block                    = block;
-      memcpy(kept->data, &card->data[block * MEMCARD_BLOCK_SIZE],
-            raw_memcard_block_size(card, block));
-   }
 }
 
 void raw_memcard_free(memory_card_t *base)
 {
    raw_memcard_t *const card = (raw_memcard_t*)base;
-   held_log_free(&card->log);
+   held_log_free(&card->undo.log);
    if (card->flush_thread)
    {
       common_flag_set(&card->flush_running, false);
@@ -267,20 +235,6 @@ void raw_memcard_free(memory_card_t *base)
    free(card->data);
    free(card->filename);
    free(card);
-}
-
-/* The blocks these bytes are in are to be written, once the bytes are in place */
-static void raw_memcard_mark(raw_memcard_t *card, u32 address, u32 length)
-{
-   if (length)
-   {
-      const u32 last = (address + length - 1) / MEMCARD_BLOCK_SIZE;
-      u32 block      = address / MEMCARD_BLOCK_SIZE;
-      for (; block <= last && block < MEMCARD_MAX_BLOCKS; block++)
-         retro_atomic_fetch_or_int(&card->changed[block >> 5], (int)(1u << (block & 31)));
-   }
-   card->blank = false;
-   common_flag_set(&card->dirty, true);
 }
 
 static bool raw_memcard_has(const raw_memcard_t *card, u32 address, u32 length)
@@ -304,7 +258,7 @@ void raw_memcard_write(memory_card_t *base, u32 address, u32 length, const u8 *s
    raw_memcard_t *const card = (raw_memcard_t*)base;
    if (!raw_memcard_has(card, address, length))
       return;
-   raw_memcard_keep(card, address, length);
+   memcard_undo_keep(&card->undo, address, length);
    memcpy(&card->data[address], src, length);
    raw_memcard_mark(card, address, length);
 }
@@ -314,7 +268,7 @@ void raw_memcard_clear_block(memory_card_t *base, u32 address)
    raw_memcard_t *const card = (raw_memcard_t*)base;
    if (address % MEMCARD_BLOCK_SIZE || !raw_memcard_has(card, address, MEMCARD_BLOCK_SIZE))
       return;
-   raw_memcard_keep(card, address, MEMCARD_BLOCK_SIZE);
+   memcard_undo_keep(&card->undo, address, MEMCARD_BLOCK_SIZE);
    memset(&card->data[address], 0xff, MEMCARD_BLOCK_SIZE);
    raw_memcard_mark(card, address, MEMCARD_BLOCK_SIZE);
 }
@@ -324,7 +278,7 @@ void raw_memcard_clear_all(memory_card_t *base)
    raw_memcard_t *const card = (raw_memcard_t*)base;
    if (!card->size)
       return;
-   raw_memcard_keep(card, 0, card->size);
+   memcard_undo_keep(&card->undo, 0, card->size);
    memset(card->data, 0xff, card->size);
    raw_memcard_mark(card, 0, card->size);
 }
@@ -334,25 +288,6 @@ void raw_memcard_take_header(memory_card_t *base, const memcard_header_data_t *h
    raw_memcard_t *const card = (raw_memcard_t*)base;
    if (card->blank && card->size)
       memcard_format(card->data, header_data);
-}
-
-static void raw_memcard_undo(void *user, void *change)
-{
-   raw_memcard_t *const card             = (raw_memcard_t*)user;
-   const raw_memcard_block_t *const kept = (const raw_memcard_block_t*)change;
-   const u32 offset                      = kept->block * MEMCARD_BLOCK_SIZE;
-   const u32 size                        = raw_memcard_block_size(card, kept->block);
-   raw_memcard_block_t *now;
-   if (!memcmp(&card->data[offset], kept->data, size))
-      return;
-   now = (raw_memcard_block_t*)held_log_add(&card->log, sizeof(*now));
-   if (now)
-   {
-      now->block = kept->block;
-      memcpy(now->data, &card->data[offset], size);
-   }
-   memcpy(&card->data[offset], kept->data, size);
-   raw_memcard_mark(card, offset, size);
 }
 
 void raw_memcard_do_state(memory_card_t *base, struct pointer_wrap *p)
@@ -370,7 +305,7 @@ void raw_memcard_do_state(memory_card_t *base, struct pointer_wrap *p)
    if (p->is_held)
    {
       /* the card stays where it is */
-      held_log_do_state(&card->log, p);
+      held_log_do_state(&card->undo.log, p);
       return;
    }
    pointer_wrap_do(p, card->data, card->size);

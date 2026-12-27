@@ -1,0 +1,41 @@
+/* Copyright 2026 Dolphin Emulator Project
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+#ifndef CORE_HELD_FILE_H
+#define CORE_HELD_FILE_H
+
+/* One of the host's files that is written while the game runs: with a held_log of what it had, a
+ * state that is gone back to has it as it was, not there at all if so. */
+
+#include <boolean.h>
+#include <retro_common_api.h>
+
+#include "Common/CommonTypes.h"
+#include "Common/RFile.h"
+#include "Core/HeldLog.h"
+
+RETRO_BEGIN_DECLS
+
+struct pointer_wrap;
+
+/* Zeroed, it can do states already */
+typedef struct held_file
+{
+   held_log_t log;
+   RFILE *file; /* the user's, who sets it, while it is open for both; NULL while it is not */
+   char *path;  /* owned */
+} held_file_t;
+
+/* Before the first write; more than once does nothing. It stays where it is from then on. */
+void held_file_init(held_file_t *held, const char *path);
+/* Before size bytes at offset are written, or it is made. UINT64_MAX is all there are from there,
+ * for one that is cut off. The position is anywhere after. */
+void held_file_keep(held_file_t *held, u64 offset, u64 size);
+/* A held state's part, which has where an open file is as well */
+void held_file_do_state(held_file_t *held, struct pointer_wrap *p);
+/* The file itself is the user's to close */
+void held_file_deinit(held_file_t *held);
+
+RETRO_END_DECLS
+
+#endif

@@ -183,9 +183,11 @@ static void read_card_file(mag_card_reader_t *reader)
  * writes, so this won't happen. */
 static void write_card_file(mag_card_reader_t *reader)
 {
-   RFILE *const file = rfile_open(reader->path, "wb");
+   RFILE *file;
    u32 i;
 
+   held_file_keep(&reader->held, 0, UINT64_MAX);
+   file = rfile_open(reader->path, "wb");
    common_log(TRI_LOG_CARD(COMMON_LOG_LNOTICE), "Writing card data to: %s", reader->path);
    for (i = 0; i < MAG_CARD_TRACKS; i++)
    {
@@ -709,6 +711,8 @@ void mag_card_reader_do_state(mag_card_reader_t *reader, struct pointer_wrap *p)
    }
    if (reader->base.kind == TRI_SERIAL_MAG_CARD_READER_BR)
       pointer_wrap_do_bool(p, &reader->is_shutter_open);
+   if (p->is_held)
+      held_file_do_state(&reader->held, p);
 }
 
 mag_card_reader_t *mag_card_reader_new(tri_serial_kind_t kind)
@@ -723,6 +727,7 @@ mag_card_reader_t *mag_card_reader_new(tri_serial_kind_t kind)
    snprintf(reader->path, sizeof(reader->path), "%stricard_%s.bin",
          common_file_user_path(D_TRIUSER_IDX), core_game_enter()->id);
    core_game_exit();
+   held_file_init(&reader->held, reader->path);
    return reader;
 }
 
@@ -733,4 +738,5 @@ void mag_card_reader_deinit(mag_card_reader_t *reader)
     * I suppose there's potential for data loss here. */
    if (has_loaded_card(reader))
       common_log(TRI_LOG_CARD(COMMON_LOG_LWARNING), "Shutdown before ejecting card!");
+   held_file_deinit(&reader->held);
 }

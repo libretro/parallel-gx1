@@ -423,7 +423,9 @@ void exi_agp_do_state(exi_device_t *device, struct pointer_wrap *p)
    POINTER_WRAP_DO(p, agp->hash);
    POINTER_WRAP_DO(p, agp->position);
    POINTER_WRAP_DO(p, agp->return_pos);
-   agp_do_buffer(p, &agp->rom, &agp->rom_buffer_size);
+   /* it does not change, and this device has it where a held state is loaded */
+   if (!p->is_held)
+      agp_do_buffer(p, &agp->rom, &agp->rom_buffer_size);
    POINTER_WRAP_DO(p, agp->rom_mask);
    POINTER_WRAP_DO(p, agp->rom_size);
    POINTER_WRAP_DO(p, agp->rw_offset);

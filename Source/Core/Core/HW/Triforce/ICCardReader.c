@@ -99,6 +99,8 @@ static void flush_card(ic_card_reader_t *reader, u32 index, u32 offset, u32 size
 {
    RFILE *file;
    card_path(reader, index);
+   held_file_init(&reader->files[index], reader->path);
+   held_file_keep(&reader->files[index], offset, size);
    /* made where it is not there, and otherwise kept: only the range is written */
    file = rfile_open(reader->path, "r+b");
    if (!file)
@@ -562,7 +564,8 @@ void ic_card_reader_do_state(ic_card_reader_t *reader, struct pointer_wrap *p)
 
    tri_serial_do_queues(&reader->base, p);
 
-   /* TODO: Think about what to do with the card data on the filesystem. */
+   /* TODO: Think about what to do with the card data on the filesystem, for other than held
+    * states. */
    POINTER_WRAP_DO(p, num_cards);
    if (num_cards > IC_MAX_CARDS)
    {
@@ -581,6 +584,9 @@ void ic_card_reader_do_state(ic_card_reader_t *reader, struct pointer_wrap *p)
    pointer_wrap_do_bool(p, &reader->is_field_on);
    POINTER_WRAP_DO(p, reader->eject_timer);
    POINTER_WRAP_DO(p, reader->insert_check_count);
+   if (p->is_held)
+      for (i = 0; i < IC_MAX_CARDS; i++)
+         held_file_do_state(&reader->files[i], p);
 }
 
 void ic_card_reader_init(ic_card_reader_t *reader, u8 slot, tri_queue_t *tx)
@@ -588,6 +594,13 @@ void ic_card_reader_init(ic_card_reader_t *reader, u8 slot, tri_queue_t *tx)
    reader->base.kind = TRI_SERIAL_IC_CARD_READER;
    reader->tx        = tx;
    reader->slot      = slot;
+}
+
+void ic_card_reader_deinit(ic_card_reader_t *reader)
+{
+   u32 i;
+   for (i = 0; i < IC_MAX_CARDS; i++)
+      held_file_deinit(&reader->files[i]);
 }
 
 ic_card_reader_t *ic_card_reader_new(u8 slot)

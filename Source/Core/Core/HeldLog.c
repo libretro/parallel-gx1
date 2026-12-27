@@ -144,8 +144,8 @@ static bool is_for_good(const held_log_t *log, u64 era)
 
 static bool go_back(held_log_t *log, u64 era)
 {
-   held_change_t *change = log->newest;
-   bool is_undone        = false;
+   held_change_t *change;
+   bool is_undone = false;
 
    if (is_for_good(log, era))
    {
@@ -165,8 +165,8 @@ static bool go_back(held_log_t *log, u64 era)
    }
 
    new_era(log);
-   /* those that are added are past the newest there was */
-   for (; change && change->era >= era; change = change->older)
+   /* those that are added are past the newest there is */
+   for (change = log->newest; change && change->era >= era; change = change->older)
    {
       if (is_to_undo(change, era))
       {

@@ -115,7 +115,28 @@ for set in "1 1 3 0" "8 4 6 0" "9 255 0 512" "9 8 255 8192" "9 4 3 32768" "7 0 6
    done
 done
 
+# What is run ahead and taken back leaves nothing in the files or the devices
+for set in "1 1 3 0" "8 4 6 0" "9 255 0 512" "9 4 3 32768" "7 0 6 0"; do
+   name=$(echo $set | tr ' ' '-')
+   play "$name-plain" "$CORE" $set fuzz 1 "$ROUNDS"
+   play "$name-ahead" "$CORE" $set ahead 1 "$ROUNDS"
+   # the numbers events have in a state go on, so its hash is another one
+   for run in "$name-plain" "$name-ahead"; do
+      sed 's/ state .*//' "$DIR/$run.txt" > "$DIR/$run.same"
+   done
+   if ! cmp -s "$DIR/$name-plain.same" "$DIR/$name-ahead.same"; then
+      echo "exidev: FAIL (devices $name): not the same after rounds that were taken back"
+      status=1
+   fi
+   if ! diff -r -x Cache -x Logs -x '*.deleted' "$DIR/$name-plain.save" \
+         "$DIR/$name-ahead.save" > "$DIR/$name-ahead.diff"; then
+      echo "exidev: FAIL (devices $name): other files after rounds that were taken back"
+      status=1
+   fi
+done
+
 play mic "$CORE" 255 4 255 0 mic
+play mic-ahead "$CORE" 255 4 255 0 mic-ahead
 
 # Two instances on this machine's segment: the second gets back all that it
 # sends the first, its two addresses swapped

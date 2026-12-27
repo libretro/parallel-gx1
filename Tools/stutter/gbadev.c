@@ -1,7 +1,7 @@
 /* gbadev: a GameCube program and a GBA one that talk to each other, over the
  * link cable or through the GB Player, and the frontend they run on.
  *
- *    gbadev <out.dol> <out.gba>
+ *    gbadev <out.dol> <out.gba> <out-save.gba>
  *    gbadev <core> <dol> <gba> <system dir> <save dir> <mode> [seed] [rounds] [state]
  *
  * mode is
@@ -17,6 +17,10 @@
  *            written to the file.
  *    resume  loads that state with the GB Player off: it has to go on, with
  *            picture and sound.
+ *
+ *    save    the second GBA program, which writes to its save all the time,
+ *            on port 2 for the rounds, and quits after a held state
+ *    save-ahead  the same, but runs on for 30 frames first, taken back
  *
  * gbadev.sh runs it. The GameCube's program and most of the frontend are
  * exidev.c's.
@@ -94,6 +98,17 @@ static const u32 gba_code[] = {
    0x0000f080u
 };
 
+/* The other one: the count's low byte is where in the save, and the next one what */
+static const u32 gba_save_code[] = {
+   0xe3a0040eu, /*       mov  r0, #0x0e000000 */
+   0xe3a04000u, /*       mov  r4, #0 */
+   0xe2844001u, /* loop: add  r4, r4, #1 */
+   0xe20410ffu, /*       and  r1, r4, #0xff */
+   0xe1a07424u, /*       mov  r7, r4, lsr #8 */
+   0xe7c07001u, /*       strb r7, [r0, r1] */
+   0xeafffffau  /*       b    loop */
+};
+
 static u32 sound_hash = 0x811c9dc5u;
 static size_t gba_audio_cb(const int16_t *samples, size_t count)
 {
@@ -101,7 +116,7 @@ static size_t gba_audio_cb(const int16_t *samples, size_t count)
    return count;
 }
 
-static int write_gba(const char *path)
+static int write_gba(const char *path, const u32 *code, size_t size)
 {
    unsigned char rom[0x400];
    size_t i;
@@ -111,8 +126,8 @@ static int write_gba(const char *path)
    rom[3]    = 0xea;
    memcpy(rom + 0xa0, "GBADEV", 6);
    rom[0xb2] = 0x96;
-   for (i = 0; i < sizeof(gba_code) / sizeof(gba_code[0]) * 4u; i++)
-      rom[0xc0 + i] = (unsigned char)(gba_code[i / 4] >> (i % 4 * 8));
+   for (i = 0; i < size; i++)
+      rom[0xc0 + i] = (unsigned char)(code[i / 4] >> (i % 4 * 8));
    f = fopen(path, "wb");
    if (!f)
    {
@@ -200,6 +215,18 @@ static int link_cable(u32 rounds)
    if (!answers)
       printf("no GBA answered\n");
    return !answers;
+}
+
+static int save(u32 rounds)
+{
+   u32 round;
+   for (round = 0; round < rounds; round++)
+      run();
+   if (!ahead_begin())
+      return 1;
+   for (round = 0; is_ahead && round < 30; round++)
+      run();
+   return !ahead_end();
 }
 
 /* The GB Player */
@@ -375,11 +402,12 @@ int main(int argc, char **argv)
    u32 rounds;
    int k, failed, is_player, loaded;
 
-   if (argc == 3)
-      return write_program(argv[1]) || write_gba(argv[2]);
+   if (argc == 4)
+      return write_program(argv[1]) || write_gba(argv[2], gba_code, sizeof(gba_code))
+         || write_gba(argv[3], gba_save_code, sizeof(gba_save_code));
    if (argc < 7)
    {
-      fprintf(stderr, "usage: gbadev <out.dol> <out.gba>\n"
+      fprintf(stderr, "usage: gbadev <out.dol> <out.gba> <out-save.gba>\n"
             "       gbadev <core> <dol> <gba> <system dir> <save dir> <mode>"
             " [seed] [rounds] [state]\n");
       return 2;
@@ -437,10 +465,12 @@ int main(int argc, char **argv)
       return 1;
    }
    p_set_port(0, RETRO_DEVICE_JOYPAD);
-   if (!strcmp(mode, "link"))
+   is_ahead = !strcmp(mode, "save-ahead");
+   if (!strcmp(mode, "link") || !strncmp(mode, "save", 4))
    {
       p_set_port(1, DEVICE_GBA);
-      p_set_port(2, DEVICE_GBA);
+      if (!strcmp(mode, "link"))
+         p_set_port(2, DEVICE_GBA);
    }
    for (k = 0; k < 40; k++)
       run();
@@ -455,6 +485,8 @@ int main(int argc, char **argv)
       failed = pad();
    else if (!strcmp(mode, "link"))
       failed = link_cable(rounds);
+   else if (!strncmp(mode, "save", 4))
+      failed = save(rounds);
    else if (!strcmp(mode, "player"))
       failed = player(rounds, path);
    else

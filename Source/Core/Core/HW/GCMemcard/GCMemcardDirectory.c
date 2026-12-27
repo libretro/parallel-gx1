@@ -31,6 +31,7 @@
 #include "Core/Config/MainSettings.h"
 #include "Core/Config/SessionSettings.h"
 #include "Core/ConfigManager.h"
+#include "Core/HW/GCMemcard/MemcardUndo.h"
 #include "Core/WiiNand.h"
 
 #define CARD_LOG(level) level, COMMON_LOG_EXPANSIONINTERFACE, __FILE__, __LINE__
@@ -97,6 +98,7 @@ typedef struct gci_memcard
    memory_card_t base; /* first: the card is cast to it and back */
    /* The card's data, a block for each of its blocks: the system's at the start are not used */
    u8 *blocks;
+   memcard_undo_t undo;
    /* The block last read or written, at last_data */
    u8 *last_data;
    sthread_t *flush_thread;
@@ -167,6 +169,12 @@ static u8 *gci_save_block(const gci_memcard_t *card, const gci_save_t *save, u32
       ? &card->blocks[save->used_blocks[index] * MEMCARD_BLOCK_SIZE] : NULL;
 }
 
+/* Before one of those is written, at block */
+static void gci_keep_block(gci_memcard_t *card, const u8 *block)
+{
+   memcard_undo_keep(&card->undo, (u32)(block - card->blocks), MEMCARD_BLOCK_SIZE);
+}
+
 /* The save's data from its file, to its blocks but for the loose ones, which have it */
 static bool gci_save_load(gci_memcard_t *card, gci_save_t *save)
 {
@@ -187,7 +195,10 @@ static bool gci_save_load(gci_memcard_t *card, gci_save_t *save)
    {
       u8 *const block = gci_save_block(card, save, i);
       if (block && !BLOCK_BIT(card->loose_blocks, save->used_blocks[i]))
+      {
+         gci_keep_block(card, block);
          ok = rfile_read(file, block, MEMCARD_BLOCK_SIZE);
+      }
       else
          ok = rfile_seek(file, MEMCARD_BLOCK_SIZE, RETRO_VFS_SEEK_POSITION_CURRENT);
    }
@@ -214,8 +225,11 @@ static bool gci_save_ready(gci_memcard_t *card, gci_save_t *save, bool file_only
          return false;
       for (i = 0; i < num_blocks && i < save->num_used_blocks; i++)
       {
-         if (!BLOCK_BIT(card->loose_blocks, save->used_blocks[i]))
-            memset(gci_save_block(card, save, i), 0xff, MEMCARD_BLOCK_SIZE);
+         u8 *const block = gci_save_block(card, save, i);
+         if (BLOCK_BIT(card->loose_blocks, save->used_blocks[i]))
+            continue;
+         gci_keep_block(card, block);
+         memset(block, 0xff, MEMCARD_BLOCK_SIZE);
       }
       save->num_save_blocks = (u16)num_blocks;
    }
@@ -309,6 +323,7 @@ static u8 *gci_memcard_block(gci_memcard_t *card, u32 block, bool writing)
       /* No save has it. What is written there stays for the one that gets it, as on a card. */
       if (!writing)
          return NULL;
+      gci_keep_block(card, data);
       memset(data, 0xff, MEMCARD_BLOCK_SIZE);
       BLOCK_BIT_SET(card->loose_blocks, block);
    }
@@ -902,6 +917,8 @@ memory_card_t *gci_memcard_new(exi_slot_t slot, const memcard_header_data_t *hea
       common_msg_alert(CARD_ALERT, "Out of memory for the GCI folder's memory card");
    else
    {
+      memcard_undo_init(&card->undo, card->blocks, MEMCARD_MAX_BLOCKS * MEMCARD_BLOCK_SIZE, NULL,
+            NULL);
       strcpy(header_name, card->folder);
       strcat(header_name, HEADER_FILE);
       rfile_read_first(header_name, &card->header, sizeof(card->header));
@@ -932,6 +949,7 @@ void gci_memcard_free(memory_card_t *base)
    gci_memcard_collect_jobs(card);
    gci_memcard_forget_jobs(card);
    common_event_free(&card->flush_trigger);
+   held_log_free(&card->undo.log);
    free(card->blocks);
    free(card);
 }
@@ -974,6 +992,8 @@ void gci_memcard_write(memory_card_t *base, u32 address, u32 length, const u8 *s
       u8 *const block  = gci_memcard_block(card, index, true);
       if (block)
       {
+         if (index >= MEMCARD_SYSTEM_BLOCKS)
+            gci_keep_block(card, block);
          memcpy(&block[offset], src, part);
          if (index >= MEMCARD_SYSTEM_BLOCKS)
             BLOCK_BIT_SET(card->changed_blocks, index);
@@ -1006,13 +1026,16 @@ void gci_memcard_clear_block(memory_card_t *base, u32 address)
       address % MEMCARD_BLOCK_SIZE ? NULL : gci_memcard_block(card, index, true);
    if (!block)
       return;
+   if (index >= MEMCARD_SYSTEM_BLOCKS)
+      gci_keep_block(card, block);
    memset(block, 0xff, MEMCARD_BLOCK_SIZE);
    if (index >= MEMCARD_SYSTEM_BLOCKS)
       BLOCK_BIT_SET(card->changed_blocks, index);
 }
 
 /* The data blocks come before the numbers of the blocks they are kept at, so they are read where
- * they lie in the state and put in place once those are */
+ * they lie in the state and put in place once those are. A held state has none: they are taken back
+ * where they are. */
 static void gci_save_do_state(gci_memcard_t *card, gci_save_t *save, struct pointer_wrap *p)
 {
    u32 num_save_blocks = save->num_save_blocks;
@@ -1030,7 +1053,7 @@ static void gci_save_do_state(gci_memcard_t *card, gci_save_t *save, struct poin
       p->mode = POINTER_WRAP_MEASURE;
       return;
    }
-   data = pointer_wrap_skip(p, num_save_blocks * MEMCARD_BLOCK_SIZE);
+   data = p->is_held ? NULL : pointer_wrap_skip(p, num_save_blocks * MEMCARD_BLOCK_SIZE);
    if (data && p->mode == POINTER_WRAP_WRITE)
    {
       for (i = 0; i < num_save_blocks; i++)
@@ -1083,6 +1106,13 @@ void gci_memcard_do_state(memory_card_t *base, struct pointer_wrap *p)
    {
       p->mode = POINTER_WRAP_MEASURE;
       return;
+   }
+   /* TODO: the loose blocks are in no other state */
+   if (p->is_held)
+   {
+      held_log_do_state(&card->undo.log, p);
+      POINTER_WRAP_DO(p, card->loose_blocks);
+      POINTER_WRAP_DO(p, card->changed_blocks);
    }
    for (i = 0; i < num_saves; i++)
       gci_save_do_state(card, &card->saves[i], p);

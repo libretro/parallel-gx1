@@ -26,6 +26,7 @@
 #include "Core/HW/EXI/EXI_DeviceBaseboard.h"
 #include "Core/HW/MemmapC.h"
 #include "Core/HW/SystemTimers.h"
+#include "Core/HeldFile.h"
 
 #define AM_LOG(level) level, COMMON_LOG_AMMEDIABOARD, __FILE__, __LINE__
 #define AM_NET_LOG(level) level, COMMON_LOG_AMMEDIABOARD_NET, __FILE__, __LINE__
@@ -214,11 +215,12 @@ typedef struct am_redirection
 
 static core_system_t *s_system;
 
-static RFILE *s_netcfg;
-static RFILE *s_netctrl;
-static RFILE *s_extra;
-static RFILE *s_backup;
-static RFILE *s_dimm;
+static held_file_t s_netcfg;
+static held_file_t s_netctrl;
+static held_file_t s_extra;
+static held_file_t s_backup;
+static held_file_t s_dimm;
+static held_file_t *const s_files[] = { &s_netcfg, &s_netctrl, &s_extra, &s_backup, &s_dimm };
 static disc_blob_t *s_dimm_disc; /* owned */
 static ct_event_type_t *s_et_test_hardware;
 
@@ -357,23 +359,24 @@ static bool am_copy_from_emu(u8 *dest, u32 dest_size, u32 offset, u32 address, u
 }
 
 /* Right between a file and emulated memory */
-static void am_write_file(RFILE *file, u32 offset, u32 address, u32 length)
+static void am_write_file(held_file_t *file, u32 offset, u32 address, u32 length)
 {
    const u8 *const data = am_memory(address, length);
    if (!data)
       return;
-   rfile_seek(file, offset, RETRO_VFS_SEEK_POSITION_START);
-   rfile_write(file, data, length);
-   rfile_flush(file);
+   held_file_keep(file, offset, length);
+   rfile_seek(file->file, offset, RETRO_VFS_SEEK_POSITION_START);
+   rfile_write(file->file, data, length);
+   rfile_flush(file->file);
 }
 
-static void am_read_file(RFILE *file, u32 offset, u32 address, u32 length)
+static void am_read_file(const held_file_t *file, u32 offset, u32 address, u32 length)
 {
    u8 *const data = am_memory(address, length);
    if (!data)
       return;
-   rfile_seek(file, offset, RETRO_VFS_SEEK_POSITION_START);
-   rfile_read(file, data, length);
+   rfile_seek(file->file, offset, RETRO_VFS_SEEK_POSITION_START);
+   rfile_read(file->file, data, length);
 }
 
 static void am_print_memory(u32 address, u32 length)
@@ -1506,8 +1509,8 @@ static void am_read_network_config(u32 address)
    if (!config)
       return;
    memset(config, 0, AM_NETWORK_CONFIG_SIZE);
-   rfile_seek(s_netcfg, 0, RETRO_VFS_SEEK_POSITION_START);
-   rfile_read(s_netcfg, config, AM_NETWORK_CONFIG_SIZE);
+   rfile_seek(s_netcfg.file, 0, RETRO_VFS_SEEK_POSITION_START);
+   rfile_read(s_netcfg.file, config, AM_NETWORK_CONFIG_SIZE);
    /* The first is an index of a menu's table, whose entry 0 is NULL and would be followed: 2 is a
     * valid one */
    if (config[0] == 0)
@@ -1538,23 +1541,23 @@ static bool am_read(u32 offset, u32 address, u32 length)
    }
    if (offset == 0 && length == AM_NETWORK_CONFIG_SIZE)
    {
-      am_read_file(s_netcfg, 0, address, length);
+      am_read_file(&s_netcfg, 0, address, length);
       return true;
    }
    if (offset == AM_ADDRESS_DIMM_EXTRA_SETTINGS && length == 0x20)
    {
       /* whether the media's CRC is checked */
-      am_read_file(s_extra, 0, address, length);
+      am_read_file(&s_extra, 0, address, length);
       return true;
    }
    if (am_is_dimm_memory(offset, &dimm_offset))
    {
-      am_read_file(s_dimm, dimm_offset, address, length);
+      am_read_file(&s_dimm, dimm_offset, address, length);
       return true;
    }
    if (offset == AM_ADDRESS_NETWORK_CONTROL && length == 0x20)
    {
-      am_read_file(s_netctrl, 0, address, length);
+      am_read_file(&s_netctrl, 0, address, length);
       return true;
    }
 
@@ -1632,28 +1635,28 @@ static void am_write(u32 offset, u32 address, u32 length)
       am_copy_from_emu(s_firmware, sizeof(s_firmware), offset - AM_ADDRESS_FIRMWARE_MAPPED,
             address, length);
    else if (offset == 0 && length == AM_NETWORK_CONFIG_SIZE)
-      am_write_file(s_netcfg, 0, address, length);
+      am_write_file(&s_netcfg, 0, address, length);
    else if (offset == AM_ADDRESS_DIMM_EXTRA_SETTINGS && length == 0x20)
-      am_write_file(s_extra, 0, address, length);
+      am_write_file(&s_extra, 0, address, length);
    else if (offset >= AM_ADDRESS_BACKUP_MEMORY && offset < 0x00800000)
-      am_write_file(s_backup, 0, address, length);
+      am_write_file(&s_backup, 0, address, length);
    else if (am_is_dimm_memory(offset, &dimm_offset))
-      am_write_file(s_dimm, dimm_offset, address, length);
+      am_write_file(&s_dimm, dimm_offset, address, length);
    else if (offset >= AM_ADDRESS_FIRMWARE && offset < AM_ADDRESS_FIRMWARE_END)
    {
       common_log(AM_LOG(COMMON_LOG_LINFO), "GC-AM: Write Firmware (%08x)", offset);
       am_print_memory(address, length);
    }
    else if (offset == AM_ADDRESS_NETWORK_CONTROL && length == 0x20)
-      am_write_file(s_netctrl, 0, address, length);
+      am_write_file(&s_netctrl, 0, address, length);
    else if (offset == AM_ADDRESS_EXECUTE_1 && length == 0x20 && mem_read_u8(memory, address) == 1)
       am_run_command_1();
    else if ((board = am_pointer(offset, &size)) != NULL)
    {
       /* A new network configuration, for SET IP ADDRESS, is told by its size and a status that is
        * not zero: the command it is for (0x204) comes only after it */
-      if (length == AM_NETWORK_CONFIG_SIZE && s_netcfg && mem_read_u8(memory, address) != 0)
-         am_write_file(s_netcfg, 0, address, length);
+      if (length == AM_NETWORK_CONFIG_SIZE && s_netcfg.file && mem_read_u8(memory, address) != 0)
+         am_write_file(&s_netcfg, 0, address, length);
       am_copy_from_emu(board, size, 0, address, length);
       am_print_memory(address, length);
    }
@@ -1745,14 +1748,21 @@ bool am_mediaboard_execute(u32 *command_buffer, u32 *immediate_buffer, u32 addre
    }
 }
 
-/* The file of that name in the Triforce's folder is *file from here on, for both reading and
- * writing, made where it is not there. path has room for PATH_MAX_LENGTH. */
-static void am_open_file(RFILE **file, char *path, const char *name)
+static void am_close_file(held_file_t *file)
 {
-   rfile_close(*file);
+   rfile_close(file->file);
+   held_file_deinit(file);
+}
+
+/* The file of that name in the Triforce's folder is file's from here on, for both reading and
+ * writing, made where it is not there. path has room for PATH_MAX_LENGTH. */
+static void am_open_file(held_file_t *file, char *path, const char *name)
+{
+   am_close_file(file);
    snprintf(path, PATH_MAX_LENGTH, "%s%s", common_file_user_path(D_TRIUSER_IDX), name);
-   *file = rfile_open(path, common_file_exists(path) ? "rb+" : "wb+");
-   if (!*file)
+   file->file = rfile_open(path, common_file_exists(path) ? "rb+" : "wb+");
+   held_file_init(file, path);
+   if (!file->file)
       common_msg_alert(AM_ALERT, "Failed to open/create: %s", path);
 }
 
@@ -1833,13 +1843,9 @@ void am_mediaboard_init(core_system_t *system)
 
 void am_mediaboard_shutdown(void)
 {
-   RFILE **const files[] = { &s_netcfg, &s_netctrl, &s_extra, &s_backup, &s_dimm };
    u32 i;
-   for (i = 0; i < sizeof(files) / sizeof(files[0]); i++)
-   {
-      rfile_close(*files[i]);
-      *files[i] = NULL;
-   }
+   for (i = 0; i < sizeof(s_files) / sizeof(s_files[0]); i++)
+      am_close_file(s_files[i]);
    am_mediaboard_insert_dimm(NULL);
    am_close_sockets();
 }
@@ -1868,11 +1874,15 @@ void am_mediaboard_do_state(struct pointer_wrap *p)
    POINTER_WRAP_DO(p, s_board_status);
    POINTER_WRAP_DO(p, s_load_progress);
 
-   /* TODO: Handle the files better: they are not in the state, and data corruption is probably
-    * currently possible.
+   /* The files are taken back for a held state.
+    * TODO: Handle them better for others: they are not in the state, and data corruption is
+    * probably currently possible.
     *
     * TODO: Handle sockets better. For now, there is a new TCP socket for any that existed. We
     * should probably re-bind sockets and handle UDP sockets. */
+   if (p->is_held)
+      for (i = 0; i < sizeof(s_files) / sizeof(s_files[0]); i++)
+         held_file_do_state(s_files[i], p);
    memset(sockets, 0, sizeof(sockets));
    for (i = 0; i < AM_MAX_SOCKETS; i++)
       if (s_sockets[i] >= 0)
@@ -1882,9 +1892,15 @@ void am_mediaboard_do_state(struct pointer_wrap *p)
    if (pointer_wrap_is_read(p))
    {
       s_next_socket %= AM_MAX_SOCKETS;
-      am_close_sockets();
+      /* for a held state what is connected stays so */
+      for (i = 0; i < AM_MAX_SOCKETS; i++)
+         if (s_sockets[i] >= 0 && !(p->is_held && (sockets[i / 8] & (1u << (i % 8)))))
+         {
+            host_socket_close(s_sockets[i]);
+            s_sockets[i] = -1;
+         }
       for (i = AM_FIRST_SOCKET; i < AM_MAX_SOCKETS; i++)
-         if (sockets[i / 8] & (1u << (i % 8)))
+         if (s_sockets[i] < 0 && (sockets[i / 8] & (1u << (i % 8))))
             s_sockets[i] = (int)socket(AF_INET, SOCK_STREAM, 0);
    }
 }

@@ -429,5 +429,6 @@ deck_reader_t *deck_reader_new(void)
 
 void deck_reader_deinit(deck_reader_t *reader)
 {
+   ic_card_reader_deinit(&reader->ic_card_reader);
    close_firmware_dump(reader);
 }

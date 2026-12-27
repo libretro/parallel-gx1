@@ -62,12 +62,9 @@ static void *(*p_memory_data)(unsigned);
 
 static const char *dol;
 
-/* Running ahead */
-static struct retro_savestate_lifetime lifetime;
+/* Running ahead, besides what exidev.c has of it */
 static bool is_managed;
-static int state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
-static int phase         = RETRO_EXECUTION_PHASE_RETAINED;
-static bool is_shown     = true;
+static bool is_shown = true;
 static unsigned told_ahead; /* what it was told in a run that is taken back */
 
 static int write_dol(const char *path)

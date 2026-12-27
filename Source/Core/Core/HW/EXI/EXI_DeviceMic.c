@@ -48,6 +48,9 @@
 
 /* The most that waits for the console: 64 samples a read, 500 reads deep */
 #define MIC_STREAM_SIZE (64 * 500 * sizeof(s16))
+/* What was taken of it last, for a held state to be gone back to: a power of two, and more than a
+ * few fields' worth */
+#define MIC_TAKEN_SIZE 0x4000u
 
 typedef struct exi_mic
 {
@@ -56,6 +59,11 @@ typedef struct exi_mic
    u64 next_int_ticks;
    /* The samples of the frontend's microphone, from its thread to the CPU thread */
    retro_spsc_t stream;
+   /* The CPU thread's: how many bytes it took from there, the last of them, and how many the
+    * console has had. It has less where it went back, and gets those first. */
+   u32 num_taken;
+   u32 num_read;
+   u8 taken[MIC_TAKEN_SIZE];
    /* The open frontend microphone, or NULL. The CPU thread opens and closes it; the frontend's
     * thread reads it inside gate, so that a close waits for a read in progress. */
    retro_atomic_ptr_t source;
@@ -88,6 +96,7 @@ static void exi_mic_stream_stop(exi_mic_t *mic)
    }
 
    retro_spsc_skip(&mic->stream, retro_spsc_read_avail(&mic->stream));
+   mic->num_read = mic->num_taken;
 }
 
 static void exi_mic_stream_start(exi_mic_t *mic)
@@ -150,9 +159,40 @@ static void exi_mic_schedule_interrupt(exi_mic_t *mic)
    exi_schedule_update_interrupts(core_system_exi(system), CT_FROM_CPU, ticks);
 }
 
+/* TODO: none of it is in other states */
+static void exi_mic_do_held_state(exi_mic_t *mic, struct pointer_wrap *p)
+{
+   const u32 rate = mic->sample_rate;
+   bool is_active;
+   POINTER_WRAP_DO(p, mic->next_int_ticks);
+   POINTER_WRAP_DO(p, mic->num_read);
+   POINTER_WRAP_DO(p, mic->position);
+   POINTER_WRAP_DO(p, mic->command);
+   POINTER_WRAP_DO(p, mic->sample_rate);
+   POINTER_WRAP_DO(p, mic->buffer_size);
+   POINTER_WRAP_DO(p, mic->ring_position);
+   POINTER_WRAP_DO(p, mic->status);
+   POINTER_WRAP_DO(p, mic->ring);
+   if (!pointer_wrap_is_read(p))
+      return;
+   if (mic->num_taken - mic->num_read > MIC_TAKEN_SIZE)
+      mic->num_read = mic->num_taken;
+   /* recording goes on, but where it was started or stopped since */
+   is_active = (mic->status & MIC_STATUS_ACTIVE) != 0;
+   if (!is_active)
+      exi_mic_stream_stop(mic);
+   else if (rate != mic->sample_rate || !retro_atomic_load_acquire_ptr(&mic->source))
+      exi_mic_stream_start(mic);
+}
+
 void exi_mic_do_state(exi_device_t *device, struct pointer_wrap *p)
 {
    exi_mic_t *const mic = (exi_mic_t*)device;
+   if (p->is_held)
+   {
+      exi_mic_do_held_state(mic, p);
+      return;
+   }
    /* The time of the next one is from before the state was loaded, and can be far off now */
    if (pointer_wrap_is_read(p) && (mic->status & MIC_STATUS_ACTIVE))
       exi_mic_schedule_interrupt(mic);
@@ -199,9 +239,35 @@ static void exi_mic_set_status(exi_mic_t *mic, u32 shift, u8 byte)
       exi_mic_stream_stop(mic);
 }
 
+/* The next of the samples, or past them for NULL. No more than there are, or MIC_TAKEN_SIZE. */
+static void exi_mic_take(exi_mic_t *mic, u8 *out, u32 size)
+{
+   while (size)
+   {
+      const u32 at = mic->num_read % MIC_TAKEN_SIZE;
+      u32 count    = MIC_TAKEN_SIZE - at;
+      if (count > size)
+         count = size;
+      if (mic->num_taken == mic->num_read)
+      {
+         retro_spsc_read(&mic->stream, &mic->taken[at], count);
+         mic->num_taken += count;
+      }
+      else if (count > mic->num_taken - mic->num_read)
+         count = mic->num_taken - mic->num_read;
+      if (out)
+      {
+         memcpy(out, &mic->taken[at], count);
+         out += count;
+      }
+      mic->num_read += count;
+      size          -= count;
+   }
+}
+
 static void exi_mic_fill_ring(exi_mic_t *mic)
 {
-   size_t waiting = retro_spsc_read_avail(&mic->stream);
+   size_t waiting = retro_spsc_read_avail(&mic->stream) + (mic->num_taken - mic->num_read);
 
    if (retro_atomic_exchange_int(&mic->overflowed, 0))
       mic->status |= MIC_STATUS_OVERFLOW;
@@ -211,13 +277,13 @@ static void exi_mic_fill_ring(exi_mic_t *mic)
    if (waiting > mic->sample_rate / 10 * sizeof(s16))
    {
       const size_t kept = mic->sample_rate / 40 * sizeof(s16);
-      retro_spsc_skip(&mic->stream, waiting - kept);
+      exi_mic_take(mic, NULL, (u32)(waiting - kept));
       waiting      = kept;
       mic->status |= MIC_STATUS_OVERFLOW;
    }
 
    if (waiting >= mic->buffer_size)
-      retro_spsc_read(&mic->stream, mic->ring, mic->buffer_size);
+      exi_mic_take(mic, mic->ring, mic->buffer_size);
    else /* not the last buffer again */
       memset(mic->ring, 0, mic->buffer_size);
 }

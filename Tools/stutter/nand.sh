@@ -1,11 +1,12 @@
 #!/bin/sh
-# The Wii's NAND and its SD card while a frontend runs ahead: nand.c changes
-# files by chance and goes back to held states, where all has to be as it was.
+# The Wii's NAND, its SD card and a file of the host's while a frontend runs
+# ahead: nand.c changes files by chance and goes back to held states, where all has to be as it was.
 #
 #    Tools/stutter/nand.sh [rounds] [seed]
 #
 # Exits 0 and prints PASS when it is. By hand, for any change to
-# Core/IOS/FS/NandFs.c, Core/IOS/SDIO or Core/HeldLog.c, and also with
+# Core/IOS/FS/NandFs.c, Core/IOS/SDIO, Core/HeldLog.c or Core/HeldFile.c, and
+# also with
 #
 #    CFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
 #
@@ -37,7 +38,8 @@ RETRO="$ROOT/Externals/libretro-common"
 $CC -std=gnu89 -Wall -O2 -g $ARCH_FLAGS -D_ARCH_64 -DHAVE_THREADS -D_FILE_OFFSET_BITS=64 \
    -D_DEFAULT_SOURCE -ffunction-sections -fdata-sections -Wl,--gc-sections $CFLAGS -I"$SRC" \
    -isystem "$RETRO/include" -o "$OUT/nand$EXE" "$HERE/nand.c" \
-   "$SRC/Core/HeldLog.c" "$SRC/Core/IOS/FS/NandFs.c" "$SRC/Core/IOS/SDIO/SdioDevice.c" \
+   "$SRC/Core/HeldLog.c" "$SRC/Core/HeldFile.c" \
+   "$SRC/Core/IOS/FS/NandFs.c" "$SRC/Core/IOS/SDIO/SdioDevice.c" \
    "$SRC/Common/CommonFuncs.c" "$SRC/Common/FileUtil.c" "$SRC/Common/NandPaths.c" \
    "$SRC/Common/PointerWrap.c" "$SRC/Common/RFile.c" "$SRC/Common/ValueText.c" \
    "$RETRO/compat/compat_strl.c" "$RETRO/compat/compat_strcasestr.c" \

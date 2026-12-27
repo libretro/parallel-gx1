@@ -1,6 +1,7 @@
-/* The Wii's NAND and its SD card while a frontend runs ahead: nand.sh builds this with them and
- * runs it. Files are made, written, moved and deleted by chance, held states are made in between,
- * released and gone back to, forwards as well, and all that is there then has to be what there was.
+/* The Wii's NAND, its SD card and a file that is opened for each write, while a frontend runs
+ * ahead: nand.sh builds this with them and runs it. Files are made, written, moved and deleted by
+ * chance, held states are made in between, released and gone back to, forwards as well, and all
+ * that is there then has to be what there was.
  *
  *    nand <directory> [rounds] [seed] */
 
@@ -22,6 +23,7 @@
 #include "Core/Config/MainSettings.h"
 #include "Core/CPUThreadConfigCallback.h"
 #include "Core/HW/MemmapC.h"
+#include "Core/HeldFile.h"
 #include "Core/IOS/FS/NandFs.h"
 #include "Core/IOS/IosKernel.h"
 #include "Core/IOS/SDIO/SdioDevice.h"
@@ -42,6 +44,8 @@ static char s_card_path[1024];
 static char s_root[1024];
 static nand_fs_t *s_nand;
 static ios_device_t *s_sd;
+static held_file_t s_file_undo;
+static char s_file_path[1024];
 static bool s_is_there[HELD_STATES];
 static u32 s_current = HELD_STATE_NONE;
 static int s_failures;
@@ -309,6 +313,19 @@ static void look(struct snapshot *to)
    /* not the clusters, as the host is told late how long a file that is open is */
    sprintf(line, "%lx used\n", (unsigned long)stats.used_inodes);
    say(to, line);
+   {
+      void *bytes  = NULL;
+      int64_t file_size = 0;
+      u32 sum      = 0;
+      if (path_is_valid(s_file_path) && filestream_read_file(s_file_path, &bytes, &file_size))
+      {
+         for (i = 0; i < file_size; i++)
+            sum = sum * 0x01000193u + ((u8*)bytes)[i];
+         free(bytes);
+         sprintf(line, "file %lx %lx\n", (unsigned long)file_size, (unsigned long)sum);
+         say(to, line);
+      }
+   }
    do_card(0x12, 0, CARD_SIZE / 512); /* read blocks */
    memcpy(to->card, &s_ram[AT_DATA], CARD_SIZE);
 }
@@ -398,6 +415,24 @@ static void write_card(void)
    do_card(0x19, below(CARD_SIZE / 512 - blocks + 1) * 512, blocks); /* write blocks */
 }
 
+/* Some of it, or all of it anew */
+static void write_file(void)
+{
+   u8 bytes[700];
+   const u32 size    = below(sizeof(bytes));
+   const bool is_new = !below(3) || !path_is_valid(s_file_path);
+   const u32 offset  = is_new ? 0 : below(500);
+   RFILE *file;
+   u32 i;
+   for (i = 0; i < size; i++)
+      bytes[i] = (u8)below(256);
+   held_file_keep(&s_file_undo, offset, is_new ? UINT64_MAX : size);
+   file = rfile_open(s_file_path, is_new ? "wb" : "r+b");
+   rfile_seek(file, offset, RETRO_VFS_SEEK_POSITION_START);
+   rfile_write(file, bytes, size);
+   rfile_close(file);
+}
+
 static void do_state(u32 index, enum pointer_wrap_mode mode)
 {
    u8 *at = s_snapshots[index].state;
@@ -407,6 +442,7 @@ static void do_state(u32 index, enum pointer_wrap_mode mode)
    s_current = index;
    nand_fs_do_state(s_nand, &p);
    s_sd->ops->do_state(s_sd, &p);
+   held_file_do_state(&s_file_undo, &p);
    s_current = HELD_STATE_NONE;
    if (p.mode != mode)
       fail("a state failed", index);
@@ -423,6 +459,8 @@ static void play(unsigned round)
          change_nand();
       if (below(2))
          write_card();
+      if (below(2))
+         write_file();
       switch (below(4))
       {
          case 0:
@@ -486,6 +524,9 @@ int main(int argc, char **argv)
       return 2;
    common_file_set_user_path(F_WIISDCARDIMAGE_IDX, s_card_path);
 
+   sprintf(s_file_path, "%s/file.bin", argv[1]);
+   common_file_delete(s_file_path);
+   held_file_init(&s_file_undo, s_file_path);
    s_kernel.memory = (memory_manager_t*)s_ram;
    s_nand          = nand_fs_new(s_root);
    s_sd            = ios_sdio_device_new(&s_kernel);
@@ -495,6 +536,7 @@ int main(int argc, char **argv)
       play(round);
    s_sd->ops->destroy(s_sd);
    nand_fs_free(s_nand);
+   held_file_deinit(&s_file_undo);
    printf("%u rounds, %d failures\n", rounds, s_failures);
    return s_failures != 0;
 }

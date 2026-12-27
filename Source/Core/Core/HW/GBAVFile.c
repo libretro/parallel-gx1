@@ -11,11 +11,12 @@
 
 #include "Core/HW/GBAVFile.h"
 
-/* A writable map: its own buffer, until it is unmapped. */
+/* A map that is not lent: its own buffer, until it is unmapped. */
 struct gba_vfile_map
 {
    struct gba_vfile_map *next;
    size_t                size;
+   bool                  is_writable;
    /* the octets follow */
 };
 
@@ -115,10 +116,33 @@ static void *gba_vfile_map(struct VFile *vf, size_t size, int flags)
    /* what lies past the end of the file reads as zeroes, as a mapping
     * of a file grown to the size would */
    memset(data + have, 0, size - (size_t)have);
-   m->size = size;
-   m->next = f->maps;
-   f->maps = m;
+   m->size        = size;
+   m->is_writable = (flags & MAP_WRITE) != 0;
+   m->next        = f->maps;
+   f->maps        = m;
    return data;
+}
+
+/* What was written to a mapping is in the file, synced or not. One that has it already is left as
+ * it is. */
+static void gba_vfile_write_back(struct gba_vfile *f, const struct gba_vfile_map *m)
+{
+   const void *data = m + 1;
+   void *there      = malloc(m->size);
+   if (       there
+         && filestream_seek(f->file, 0, RETRO_VFS_SEEK_POSITION_START) >= 0
+         && filestream_read(f->file, there, (int64_t)m->size) == (int64_t)m->size
+         && !memcmp(there, data, m->size))
+   {
+      free(there);
+      return;
+   }
+   free(there);
+   if (filestream_seek(f->file, 0, RETRO_VFS_SEEK_POSITION_START) >= 0)
+   {
+      filestream_write(f->file, data, (int64_t)m->size);
+      filestream_flush(f->file);
+   }
 }
 
 static void gba_vfile_unmap(struct VFile *vf, void *memory, size_t size)
@@ -133,6 +157,8 @@ static void gba_vfile_unmap(struct VFile *vf, void *memory, size_t size)
       {
          struct gba_vfile_map *m = *link;
          *link = m->next;
+         if (m->is_writable)
+            gba_vfile_write_back(f, m);
          free(m);
          return;
       }

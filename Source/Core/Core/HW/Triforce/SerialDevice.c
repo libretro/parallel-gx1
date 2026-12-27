@@ -144,6 +144,8 @@ void tri_serial_free(tri_serial_t *device)
       return;
    if (device->kind == TRI_SERIAL_DECK_READER)
       deck_reader_deinit((deck_reader_t*)device);
+   else if (device->kind == TRI_SERIAL_IC_CARD_READER)
+      ic_card_reader_deinit((ic_card_reader_t*)device);
    else if (device->kind == TRI_SERIAL_MAG_CARD_READER_BR
          || device->kind == TRI_SERIAL_MAG_CARD_READER_LR)
       mag_card_reader_deinit((mag_card_reader_t*)device);

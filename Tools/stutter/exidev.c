@@ -15,8 +15,11 @@
  *           all that was read, and of the state: the same for two cores.
  *    wild   the same with nothing kept to what a program would send. For a
  *           core built with sanitizers.
+ *    ahead  as fuzz, but before each round another is run ahead and taken
+ *           back: the lines and the files are to be those of fuzz
  *    mic    records from a microphone here whose samples count up, and says
  *           whether they came whole and at the rate asked for. B is 4.
+ *    mic-ahead  the same with each read run ahead first, and taken back
  *    echo   sends back what a USB Gecko in A gets, for the rounds
  *    net    puts the broadband adapter in SP1 on its network, and takes
  *           commands: "send <hex>" for a frame of the program's, "run <n>"
@@ -292,10 +295,23 @@ static void mic_frame(void)
    mic_time  %= 60u;
 }
 
+static struct retro_savestate_lifetime lifetime;
+static int state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+static int phase         = RETRO_EXECUTION_PHASE_RETAINED;
+
 static bool env_cb(unsigned cmd, void *data)
 {
    switch (cmd)
    {
+      case RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME:
+         lifetime = *(const struct retro_savestate_lifetime *)data;
+         return true;
+      case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+         *(int *)data = state_context;
+         return true;
+      case RETRO_ENVIRONMENT_GET_EXECUTION_PHASE:
+         *(int *)data = phase;
+         return true;
       case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
          *(const char **)data = system_dir;
          return true;
@@ -406,7 +422,7 @@ static int list_run(void)
    mail_put(MAIL_GO, 1);
    for (i = 0; i < 60; i++)
    {
-      if (has_mic)
+      if (has_mic && phase == RETRO_EXECUTION_PHASE_RETAINED)
          mic_frame();
       run();
       if (mail_get(MAIL_DONE) != done)
@@ -757,6 +773,54 @@ static size_t (*p_serialize_size)(void);
 static bool (*p_serialize)(void *, size_t);
 static bool (*p_unserialize)(const void *, size_t);
 
+static void *ahead_state;
+static size_t ahead_size;
+static int is_ahead;
+
+/* What is run from here on is taken back by ahead_end */
+static int ahead_begin(void)
+{
+   int is_done;
+   state_context = RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED;
+   if (!ahead_state)
+   {
+      ahead_size  = p_serialize_size();
+      ahead_state = malloc(ahead_size ? ahead_size : 1);
+   }
+   is_done       = lifetime.release && ahead_state && p_serialize(ahead_state, ahead_size);
+   state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   phase         = RETRO_EXECUTION_PHASE_SPECULATIVE;
+   return is_done;
+}
+
+static int ahead_end(void)
+{
+   int is_done;
+   phase         = RETRO_EXECUTION_PHASE_RETAINED;
+   state_context = RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED;
+   is_done       = p_unserialize(ahead_state, ahead_size);
+   lifetime.release(ahead_state, ahead_size);
+   state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   return is_done;
+}
+
+/* Another round than the one to come */
+static int round_ahead(void)
+{
+   const u32 seed = random_state;
+   u32 i;
+   if (!ahead_begin())
+      return 0;
+   random_state = (seed ^ 0x5a5a5a5au) | 1u;
+   list_length  = 0;
+   for (i = rnd(8) + 1u; i; i--)
+      random_round();
+   if (!list_run())
+      return 0;
+   random_state = seed;
+   return ahead_end();
+}
+
 static int fuzz(u32 rounds)
 {
    const size_t size    = p_serialize_size();
@@ -772,6 +836,11 @@ static int fuzz(u32 rounds)
    for (round = 0; round < rounds; round++)
    {
       u32 h = 0x811c9dc5u;
+      if (is_ahead && !round_ahead())
+      {
+         printf("not run ahead\n");
+         break;
+      }
       list_length = 0;
       for (i = rnd(8) + 1u; i; i--)
          random_round();
@@ -832,6 +901,9 @@ static int record(void)
                      imm_read(4);
                   deselect();
                }
+               /* what is read ahead is there again */
+               if (is_ahead && !(ahead_begin() && list_run() && ahead_end()))
+                  return 1;
                if (!list_run())
                   return 1;
                for (i = 0; i < now; i++)
@@ -1179,8 +1251,9 @@ int main(int argc, char **argv)
    mode         = argv[8];
    random_state = (argc > 9 ? (u32)atoi(argv[9]) : 1u) * 2654435761u | 1u;
    rounds       = argc > 10 ? (u32)atoi(argv[10]) : 200u;
-   has_mic      = !strcmp(mode, "mic");
+   has_mic      = !strncmp(mode, "mic", 3);
    wild         = !strcmp(mode, "wild");
+   is_ahead     = !strcmp(mode, "ahead") || !strcmp(mode, "mic-ahead");
 
    core = lib_open(argv[1]);
    if (!core)

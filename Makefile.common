@@ -465,6 +465,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Core/CoreTiming.c \
 	$(CORE_DIR)/Source/Core/Core/State.c \
 	$(CORE_DIR)/Source/Core/Core/HeldLog.c \
+	$(CORE_DIR)/Source/Core/Core/HeldFile.c \
 	$(CORE_DIR)/Source/Core/Core/Core.c \
 	$(CORE_DIR)/Source/Core/Core/System.c \
 	$(CORE_DIR)/Source/Core/Core/MemTools.c \
@@ -515,6 +516,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/Core/HW/GCMemcard/GCMemcard.c \
 	$(CORE_DIR)/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.c \
 	$(CORE_DIR)/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.c \
+	$(CORE_DIR)/Source/Core/Core/HW/GCMemcard/MemcardUndo.c \
 	$(CORE_DIR)/Source/Core/Core/HW/Sram.c \
 	$(CORE_DIR)/Source/Core/Core/HW/StreamADPCM.c \
 	$(CORE_DIR)/Source/Core/Core/DSP/DSPAccelerator.c \

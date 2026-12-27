@@ -12,6 +12,7 @@
 #include <mgba-util/audio-buffer.h>
 #include <mgba-util/vfs.h>
 #include <mgba/core/log.h>
+#include <mgba/internal/defines.h>
 #include <mgba/internal/gb/gb.h>
 #include <mgba/internal/gba/gba.h>
 
@@ -34,6 +35,8 @@
 
 #define AUDIO_BUFFER_SIZE 512
 #define ARCHIVE_PATH_SIZE 4096
+/* The most a cartridge has: a GBA's of 1 Mbit, and a Game Boy's of 16 banks */
+#define MAX_SAVE_SIZE 0x20000u
 /* Where a Game Boy's picture starts in the GB Player's, of a GBA's size */
 #define GB_VIDEO_OFFSET 1960
 
@@ -734,6 +737,50 @@ static void do_mgba_state(gba_core_t *core, pointer_wrap_t *p)
    }
 }
 
+/* What the game saved, for held states: mGBA leaves it out of its own. It goes to its file later
+ * and from here, so that has what is taken back only until then. */
+static void do_held_save(gba_core_t *core, pointer_wrap_t *p)
+{
+   struct mCore *const mgba = core->core;
+   u8 *data                 = NULL;
+   int *dirty               = NULL;
+   u32 size                 = 0;
+   u32 stored_size;
+   u8 *stored;
+
+   if (mgba->platform(mgba) == mPLATFORM_GBA)
+   {
+      struct GBASavedata *const save = &((struct GBA*)mgba->board)->memory.savedata;
+      if (save->data)
+         size = (u32)GBASavedataSize(save);
+      data  = save->data;
+      dirty = &save->dirty;
+   }
+   else
+   {
+      struct GB *const gb = (struct GB*)mgba->board;
+      data  = gb->memory.sram;
+      size  = data ? gb->sramSize : 0;
+      dirty = &gb->sramDirty;
+   }
+   if (size > MAX_SAVE_SIZE)
+      size = MAX_SAVE_SIZE;
+
+   stored_size = size;
+   POINTER_WRAP_DO(p, stored_size);
+   /* as much for any, as the size of a state is to stay the same */
+   stored = pointer_wrap_skip(p, MAX_SAVE_SIZE);
+   if (!stored || !size)
+      return;
+   if (p->mode == POINTER_WRAP_WRITE)
+      memcpy(stored, data, size);
+   else if (p->mode == POINTER_WRAP_READ && stored_size == size && memcmp(data, stored, size))
+   {
+      memcpy(data, stored, size);
+      *dirty |= mSAVEDATA_DIRT_NEW;
+   }
+}
+
 void gba_core_do_state(gba_core_t *core, pointer_wrap_t *p)
 {
    const bool was_started = core->started;
@@ -786,6 +833,8 @@ void gba_core_do_state(gba_core_t *core, pointer_wrap_t *p)
    POINTER_WRAP_DO(p, core->response_size);
    POINTER_WRAP_DO(p, core->joybus);
    do_mgba_state(core, p);
+   if (p->is_held)
+      do_held_save(core, p);
 }
 
 #endif /* HAS_LIBMGBA */

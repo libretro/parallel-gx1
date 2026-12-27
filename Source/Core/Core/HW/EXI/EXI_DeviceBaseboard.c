@@ -20,6 +20,7 @@
 #include "Core/HW/DVD/AMMediaboard.h"
 #include "Core/HW/EXI/EXI.h"
 #include "Core/HW/MemmapC.h"
+#include "Core/HeldFile.h"
 
 #define BB_LOG(level) level, COMMON_LOG_SP1, __FILE__, __LINE__
 #define BB_ALERT false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__
@@ -48,7 +49,7 @@
 typedef struct exi_baseboard
 {
    exi_device_t base;
-   RFILE *backup;
+   held_file_t backup;
    u32 position;
    u16 backup_offset;
    u8 command[4];
@@ -107,31 +108,33 @@ exi_device_t *exi_baseboard_new(void)
 
    core_config_game_id(game_id, sizeof(game_id));
    snprintf(path, path_size, "%stribackup_%s.bin", folder, game_id);
-   bb->backup = rfile_open(path, "rb+");
-   if (!bb->backup)
-      bb->backup = rfile_open(path, "wb+");
+   bb->backup.file = rfile_open(path, "rb+");
+   if (!bb->backup.file)
+      bb->backup.file = rfile_open(path, "wb+");
 
    /* Some games share the same ID Client/Server */
-   if (!bb->backup)
+   if (!bb->backup.file)
    {
       common_msg_alert(BB_ALERT, "Failed to open %s\nFile might be in use.", path);
       srand((unsigned)frame_clock_time_us());
       snprintf(path, path_size, "%stribackup_tmp_%d%s.bin", folder, rand(), game_id);
-      bb->backup = rfile_open(path, "wb+");
+      bb->backup.file = rfile_open(path, "wb+");
    }
+   held_file_init(&bb->backup, path);
    free(path);
 
    /* These want a higher version of the firmware than the backup memory starts with */
    game_type = am_mediaboard_game_type();
    if (game_type == AM_GAME_VIRTUA_STRIKER_4 || game_type == AM_GAME_GEKITOU_PRO_YAKYUU)
-      baseboard_update_firmware(bb->backup);
+      baseboard_update_firmware(bb->backup.file);
    return &bb->base;
 }
 
 void exi_baseboard_free(exi_device_t *device)
 {
    exi_baseboard_t *const bb = (exi_baseboard_t*)device;
-   rfile_close(bb->backup);
+   rfile_close(bb->backup.file);
+   held_file_deinit(&bb->backup);
    free(bb);
 }
 
@@ -178,9 +181,10 @@ void exi_baseboard_dma_write(exi_device_t *device, u32 address, u32 size)
    const u8 *const data      = baseboard_dma_memory(device, "Write", address, size);
    if (!data)
       return;
-   rfile_seek(bb->backup, bb->backup_offset, RETRO_VFS_SEEK_POSITION_START);
-   rfile_write(bb->backup, data, size);
-   rfile_flush(bb->backup);
+   held_file_keep(&bb->backup, bb->backup_offset, size);
+   rfile_seek(bb->backup.file, bb->backup_offset, RETRO_VFS_SEEK_POSITION_START);
+   rfile_write(bb->backup.file, data, size);
+   rfile_flush(bb->backup.file);
 }
 
 void exi_baseboard_dma_read(exi_device_t *device, u32 address, u32 size)
@@ -189,8 +193,8 @@ void exi_baseboard_dma_read(exi_device_t *device, u32 address, u32 size)
    u8 *const data            = baseboard_dma_memory(device, "Read", address, size);
    if (!data)
       return;
-   rfile_seek(bb->backup, bb->backup_offset, RETRO_VFS_SEEK_POSITION_START);
-   rfile_read(bb->backup, data, size);
+   rfile_seek(bb->backup.file, bb->backup_offset, RETRO_VFS_SEEK_POSITION_START);
+   rfile_read(bb->backup.file, data, size);
 }
 
 static void baseboard_check_command(const u8 *command)
@@ -212,6 +216,18 @@ static void baseboard_check_command(const u8 *command)
             checksum & 0xff);
 }
 
+/* Where the last one, or a DMA, ended */
+static void baseboard_write_byte(exi_baseboard_t *bb, u8 value)
+{
+   if (held_log_is_on(&bb->backup.log))
+   {
+      const u64 position = rfile_tell(bb->backup.file);
+      held_file_keep(&bb->backup, position, 1);
+      rfile_seek(bb->backup.file, (int64_t)position, RETRO_VFS_SEEK_POSITION_START);
+   }
+   rfile_write(bb->backup.file, &value, 1);
+}
+
 /* The command is whole: what it does, and the byte that answers it */
 static u8 baseboard_run_command(exi_baseboard_t *bb)
 {
@@ -223,11 +239,11 @@ static u8 baseboard_run_command(exi_baseboard_t *bb)
    {
       case BB_BACKUP_OFFSET_SET:
          bb->backup_offset = (u16)((arg_1 << 8) | arg_2);
-         rfile_seek(bb->backup, bb->backup_offset, RETRO_VFS_SEEK_POSITION_START);
+         rfile_seek(bb->backup.file, bb->backup_offset, RETRO_VFS_SEEK_POSITION_START);
          return 0x01;
       case BB_BACKUP_WRITE:
-         rfile_write(bb->backup, &command[1], 1);
-         rfile_flush(bb->backup);
+         baseboard_write_byte(bb, command[1]);
+         rfile_flush(bb->backup.file);
          return 0x01;
       case BB_BACKUP_READ:
          return 0x01;
@@ -278,7 +294,7 @@ static void baseboard_answer(exi_baseboard_t *bb, u8 *byte)
    {
       /* 1 byte out */
       case BB_BACKUP_READ:
-         rfile_read(bb->backup, byte, 1);
+         rfile_read(bb->backup.file, byte, 1);
          break;
       case BB_DMA_OFFSET_LENGTH_SET:
          *byte = 0x01;
@@ -343,4 +359,12 @@ void exi_baseboard_do_state(exi_device_t *device, struct pointer_wrap *p)
    POINTER_WRAP_DO(p, bb->position);
    pointer_wrap_do_bool(p, &s_interrupt_set);
    POINTER_WRAP_DO(p, bb->command);
+   /* TODO: these are in no other state */
+   if (p->is_held)
+   {
+      POINTER_WRAP_DO(p, bb->backup_offset);
+      POINTER_WRAP_DO(p, s_irq_timer);
+      POINTER_WRAP_DO(p, s_irq_status);
+      held_file_do_state(&bb->backup, p);
+   }
 }
