@@ -116,9 +116,9 @@ static void before_register_write(
       case XFMEM_SETVIEWPORT + 3:
       case XFMEM_SETVIEWPORT + 4:
       case XFMEM_SETVIEWPORT + 5:
-         /* and the projection: made again all the same, for the settings they depend on */
-         if (changes)
-            vertex_manager_flush();
+         if (!changes)
+            break;
+         vertex_manager_flush();
          xf_state->viewport_changed = true;
          psm_set_viewport_changed(core_system_pixel_shader_manager(system));
          core_system_geometry_shader_manager(system)->viewport_changed = true;
@@ -131,8 +131,9 @@ static void before_register_write(
       case XFMEM_SETPROJECTION + 4:
       case XFMEM_SETPROJECTION + 5:
       case XFMEM_SETPROJECTION + 6:
-         if (changes)
-            vertex_manager_flush();
+         if (!changes)
+            break;
+         vertex_manager_flush();
          xf_state->projection_changed = true;
          core_system_geometry_shader_manager(system)->projection_changed = true;
          break;

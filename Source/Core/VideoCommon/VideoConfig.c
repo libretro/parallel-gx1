@@ -17,6 +17,7 @@
 #include "VideoCommon/BPFunctions.h"
 #include "VideoCommon/DriverDetails.h"
 #include "VideoCommon/FramebufferManager.h"
+#include "VideoCommon/GeometryShaderManager.h"
 #include "VideoCommon/Gfx.h"
 #include "VideoCommon/GraphicsMods.h"
 #include "VideoCommon/PixelShaderManager.h"
@@ -25,6 +26,7 @@
 #include "VideoCommon/TextureCache.h"
 #include "VideoCommon/VertexManager.h"
 #include "VideoCommon/VideoEvents.h"
+#include "VideoCommon/XFStateManager.h"
 
 /* The scale of what is drawn wide and high counts for the first frame */
 video_config_t g_Config = {1.0f, 1.0f, 1, 1, TRI_STATE_AUTO, TRI_STATE_AUTO, true};
@@ -308,6 +310,19 @@ static u32 changed_bits_since(const video_config_t *old, u32 old_host_bits, u32 
          | changed_bit(old->bHDR != now->bHDR, CONFIG_CHANGE_BIT_HDR);
 }
 
+/* The constants made from the viewport and the projection depend on settings as well */
+static void constants_redo(void)
+{
+   core_system_t *const system = core_system_instance();
+   xf_state_t *const xf_state = core_system_xf_state(system);
+   geometry_shader_manager_t *const gsm = core_system_geometry_shader_manager(system);
+   xf_state->projection_changed = true;
+   xf_state->viewport_changed = true;
+   gsm->projection_changed = true;
+   gsm->viewport_changed = true;
+   psm_set_viewport_changed(core_system_pixel_shader_manager(system));
+}
+
 /* After every frame */
 static void check_changes(void *user, void *data)
 {
@@ -326,6 +341,7 @@ static void check_changes(void *user, void *data)
    old = g_ActiveConfig;
    video_config_activate();
    vertex_manager_on_config_change();
+   constants_redo();
 
    if (g_ActiveConfig.bGraphicMods && !old.bGraphicMods)
       graphics_mods_load();

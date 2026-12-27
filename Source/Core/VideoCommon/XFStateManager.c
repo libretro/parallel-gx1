@@ -51,7 +51,10 @@ void xf_state_do_state(xf_state_t *xf, pointer_wrap_t *p)
 
    /* after a load: what depends on settings is made again */
    if (pointer_wrap_is_read(p))
+   {
       xf->projection_changed = true;
+      xf->viewport_changed = true;
+   }
 }
 
 /* Whether a register is in the count from first */
