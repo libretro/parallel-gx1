@@ -567,7 +567,7 @@ void jit64_mfcr(jit64_t *jit, UGeckoInstruction inst)
 
    JIT64_DISABLE(bJITSystemRegistersOff);
 
-   scratch_guard = rc_scratch_xreg(gpr, RSCRATCH_EXTRA);
+   scratch_guard = rc_scratch_xreg(&jit->fpr, XMM2);
    common_x64_call(emit, jit->base.routines->mfcr);
 
    Rd = rc_bind(gpr, d, RC_WRITE);

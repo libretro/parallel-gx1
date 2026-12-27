@@ -10,7 +10,8 @@
  *  - no register is left locked when a block is done;
  *  - a block fills no more than the code it says it does;
  *  - the same block, compiled again from nothing, is the same code;
- *  - a fault in a fastmem access, on ARM64, patches that access and no other code.
+ *  - a fault in a fastmem access, on ARM64, patches that access and no other code;
+ *  - Jit64's routine for mfcr, which is run, gives the CR for any value of its fields.
  *
  * Exits 0 and prints PASS when every check holds. Builds on Linux and
  * Windows, for x86-64, and on Linux for ARM64. */
@@ -18,6 +19,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
 
 #include "Common/CPUDetect.h"
 #include "Common/Config/Config.h"
@@ -305,6 +312,10 @@ void *common_allocate_memory_pages(size_t size)
 {
    return calloc(1, size);
 }
+
+#ifdef _WIN32
+UNUSED(lazy_region_make_block_writable, (lazy_region_t *region, size_t index))
+#endif
 
 /* ---- The rest of the core, called by the blocks if they ran, or of no use to these */
 
@@ -669,6 +680,68 @@ static u32 check_faults(jit_base_t *jit, const jit_block_t *block)
 }
 #endif
 
+#ifdef _M_X86_64
+/* A routine of the recompiler's, whose result is in RAX and that may write any register its caller
+ * is to save. RBP is the state's, and what is below the stack pointer may be in use. */
+static u32 call_with_state(const u8 *routine, const u8 *state)
+{
+   u64 result = (u64)(uintptr_t)routine;
+   __asm__ volatile("lea -128(%%rsp), %%rsp\n\tpush %%rbp\n\tmov %1, %%rbp\n\tcall *%0\n\t"
+                    "pop %%rbp\n\tlea 128(%%rsp), %%rsp"
+         : "+a"(result), "+d"(state)
+         : : "rcx", "rsi", "rdi", "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "cc",
+         "memory");
+   return (u32)result;
+}
+
+/* The memory of the code is not executable here: the pages that this routine is in are now */
+static bool make_executable(const u8 *routine)
+{
+   u8 *const page = (u8 *)((uintptr_t)routine & ~(uintptr_t)0xfff);
+#ifdef _WIN32
+   DWORD before;
+   return VirtualProtect(page, 0x2000, PAGE_EXECUTE_READWRITE, &before) != 0;
+#else
+   return !mprotect(page, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC);
+#endif
+}
+
+/* The fields hold more than what their four flags are made of: what an instruction gave */
+static void check_mfcr(const jit_base_t *jit)
+{
+   static const u32 halves[] = {0, 1, 0x7fffffff, 0x80000000, 0x80000001, 0xffffffff, 0x08000000,
+      0x40000000, 0x48000000};
+   ppc_state_t *const state = &s_ppc.ppc_state;
+   u32 n, i;
+
+   if (!make_executable(jit->routines->mfcr))
+   {
+      printf("jit64: mfcr cannot be run\n");
+      s_failures++;
+      return;
+   }
+   for (n = 0; n < 20000; n++)
+   {
+      u32 expected = 0;
+      u32 cr;
+
+      for (i = 0; i < 8; i++)
+      {
+         const u32 low  = chance(2) ? halves[rnd() % 9] : rnd();
+         const u32 high = chance(2) ? halves[rnd() % 9] : rnd();
+         state->cr[i]   = (u64)high << 32 | low;
+         expected       = expected << 4 | ppc_cr_field(state, i);
+      }
+      cr = call_with_state(jit->routines->mfcr, (const u8 *)state + 0x80);
+      if (cr == expected)
+         continue;
+      printf("jit64: mfcr gives %08x and not %08x\n", (unsigned)cr, (unsigned)expected);
+      s_failures++;
+      return;
+   }
+}
+#endif
+
 int main(int argc, char **argv)
 {
    u32 blocks      = argc > 2 ? (u32)strtoul(argv[2], NULL, 0) : 6000;
@@ -724,6 +797,10 @@ int main(int argc, char **argv)
 #endif
    }
 
+#ifdef _M_X86_64
+   if (jit)
+      check_mfcr(jit);
+#endif
    if (jit)
    {
       JIT(shutdown)(jit);

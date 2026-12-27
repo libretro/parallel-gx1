@@ -297,6 +297,52 @@ static void gen_fres(emu_code_block_t *e)
    common_jit_register(start, common_x64_get_code_ptr(emit), "JIT_Fres");
 }
 
+/* The flags of a field as the signs of four bytes, LT the highest; SO is shifted there */
+#define DWORDS(value) PPC_ALIGNED(16) u32 value[4]
+static const DWORDS(cr_ones) = {0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff};
+static const DWORDS(cr_eq) = {0x00008000, 0x00008000, 0x00008000, 0x00008000};
+static const DWORDS(cr_gt) = {0x00800000, 0x00800000, 0x00800000, 0x00800000};
+static const DWORDS(cr_lt) = {0x80000000, 0x80000000, 0x80000000, 0x80000000};
+#undef DWORDS
+
+/* Four fields from first on, as the lower 16 bits of dst. Clobbers XMM0-XMM2. */
+static void gen_cr_fields(emu_code_block_t *e, X64Reg dst, int first)
+{
+   x64_emitter_t *emit = &e->m_code.emit;
+   const X64Reg low    = XMM0;
+   const X64Reg tmp    = XMM1;
+   const X64Reg high   = XMM2;
+
+   /* The last field is the lowest. Each is loaded by itself, as it is stored. */
+   common_x64_movq_xmm_rm(emit, low, PPCSTATE_CR(first + 3));
+   common_x64_movhps_rm(emit, low, PPCSTATE_CR(first + 2));
+   common_x64_movq_xmm_rm(emit, tmp, PPCSTATE_CR(first + 1));
+   common_x64_movhps_rm(emit, tmp, PPCSTATE_CR(first));
+   common_x64_movaps_rm(emit, high, common_x64_r(low));
+   common_x64_shufps(emit, low, common_x64_r(tmp), 0x88);
+   common_x64_shufps(emit, high, common_x64_r(tmp), 0xdd);
+
+   /* EQ: bits 31-0 == 0. GT: value > 0, which is high > 0 where they are, or else high > -1. */
+   common_x64_pxor(emit, tmp, common_x64_r(tmp));
+   common_x64_pcmpeqd(emit, low, common_x64_r(tmp));
+   common_x64_pxor(emit, low, JIT64_MCONST(e, cr_ones));
+   common_x64_movaps_rm(emit, tmp, common_x64_r(high));
+   common_x64_pcmpgtd(emit, tmp, common_x64_r(low));
+   common_x64_pand(emit, tmp, JIT64_MCONST(e, cr_gt));
+   common_x64_pandn(emit, low, JIT64_MCONST(e, cr_eq));
+   common_x64_por(emit, low, common_x64_r(tmp));
+
+   /* LT: bit 62 set. SO: bit 59 set. */
+   common_x64_movaps_rm(emit, tmp, common_x64_r(high));
+   common_x64_paddd(emit, tmp, common_x64_r(tmp));
+   common_x64_pand(emit, tmp, JIT64_MCONST(e, cr_lt));
+   common_x64_por(emit, low, common_x64_r(tmp));
+   common_x64_psrld(emit, high, PPC_CR_EMU_SO_BIT - 32 - 7);
+   common_x64_por(emit, low, common_x64_r(high));
+
+   common_x64_pmovmskb(emit, dst, common_x64_r(low));
+}
+
 static void gen_mfcr(emu_code_block_t *e)
 {
    x64_emitter_t *emit = &e->m_code.emit;
@@ -304,38 +350,11 @@ static void gen_mfcr(emu_code_block_t *e)
 
    /* Input: none
     * Output: RSCRATCH
-    * This function clobbers all three RSCRATCH. */
-   X64Reg dst = RSCRATCH;
-   X64Reg tmp = RSCRATCH2;
-   X64Reg cr_val = RSCRATCH_EXTRA;
-   int i;
-
-   common_x64_xor(emit, 32, common_x64_r(dst), common_x64_r(dst));
-   /* Upper bits of tmp need to be zeroed. */
-   common_x64_xor(emit, 32, common_x64_r(tmp), common_x64_r(tmp));
-   for (i = 0; i < 8; i++)
-   {
-      if (i != 0)
-         common_x64_shl(emit, 32, common_x64_r(dst), common_x64_imm8(4));
-
-      common_x64_mov(emit, 64, common_x64_r(cr_val), PPCSTATE_CR(i));
-
-      /* EQ: Bits 31-0 == 0; set flag bit 1 */
-      common_x64_test(emit, 32, common_x64_r(cr_val), common_x64_r(cr_val));
-      common_x64_setcc(emit, CC_Z, common_x64_r(tmp));
-      common_x64_lea(emit, 32, dst, common_x64_mcomplex(dst, tmp, SCALE_2, 0));
-
-      /* GT: Value > 0; set flag bit 2 */
-      common_x64_test(emit, 64, common_x64_r(cr_val), common_x64_r(cr_val));
-      common_x64_setcc(emit, CC_G, common_x64_r(tmp));
-      common_x64_lea(emit, 32, dst, common_x64_mcomplex(dst, tmp, SCALE_4, 0));
-
-      /* SO: Bit 59 set; set flag bit 0
-       * LT: Bit 62 set; set flag bit 3 */
-      common_x64_shr(emit, 64, common_x64_r(cr_val), common_x64_imm8(PPC_CR_EMU_SO_BIT));
-      common_x64_and(emit, 32, common_x64_r(cr_val), common_x64_imm8(PPC_CR_LT | PPC_CR_SO));
-      common_x64_or(emit, 32, common_x64_r(dst), common_x64_r(cr_val));
-   }
+    * This function clobbers RSCRATCH, RSCRATCH2 and XMM0-XMM2. */
+   gen_cr_fields(e, RSCRATCH, 0);
+   gen_cr_fields(e, RSCRATCH2, 4);
+   common_x64_shl(emit, 32, common_x64_r(RSCRATCH), common_x64_imm8(16));
+   common_x64_or(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
    common_x64_ret(emit);
 
    common_jit_register(start, common_x64_get_code_ptr(emit), "JIT_Mfcr");

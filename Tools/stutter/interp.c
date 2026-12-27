@@ -14,7 +14,10 @@
  *  - the recompilers' constant propagation, where it works an instruction out
  *    from the registers it knows, leaves what the interpreter does whatever
  *    the others hold;
- *  - the constants the recompilers divide by a constant with give the quotient.
+ *  - the constants the recompilers divide by a constant with give the quotient;
+ *  - every instruction reads and writes no more registers, fields of the CR,
+ *    carry and FPRF than the recompilers' analyst says, and leaves an FPR as
+ *    single or as duplicated as it says.
  *
  * Exits 0 and prints PASS when every check holds. Builds on Linux and
  * Windows. */
@@ -26,6 +29,7 @@
 
 #include "Common/CPUDetect.h"
 #include "Common/Config/Config.h"
+#include "Common/FloatUtils.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MsgHandler.h"
 #include "Core/Config/MainSettings.h"
@@ -40,6 +44,7 @@
 #include "Core/PowerPC/JitCommon/DivUtils.h"
 #include "Core/PowerPC/JitInterface.h"
 #include "Core/PowerPC/MMU.h"
+#include "Core/PowerPC/PPCAnalyst.h"
 #include "Core/PowerPC/PPCTables.h"
 #include "Core/PowerPC/PowerPC.h"
 
@@ -95,25 +100,30 @@ WRITER(mmu_write_u64, u64, 8)
 WRITER(mmu_write_u16_swap, u32, 2)
 WRITER(mmu_write_u32_swap, u32, 4)
 
+#define TAKER(type, name) \
+   void name(type *unused, u32 address) \
+   { \
+      (void)unused; \
+      s_address = address; \
+   }
+
+TAKER(mmu_t, mmu_clear_dcache_line)
+TAKER(mmu_t, mmu_store_dcache_line)
+TAKER(mmu_t, mmu_flush_dcache_line)
+TAKER(mmu_t, mmu_invalidate_dcache_line)
+TAKER(mmu_t, mmu_invalidate_tlb_entry)
+TAKER(jit_interface_t, jiti_invalidate_icache_line)
+TAKER(power_pc_t, ppc_invalidate_instruction)
+
 /* ---- The rest of the core, which these instructions do not reach or not for a result */
 
 #define UNUSED(name, args) void name args {}
 
-UNUSED(mmu_clear_dcache_line, (mmu_t *mmu, u32 address))
-UNUSED(mmu_store_dcache_line, (mmu_t *mmu, u32 address))
-UNUSED(mmu_flush_dcache_line, (mmu_t *mmu, u32 address))
-UNUSED(mmu_invalidate_dcache_line, (mmu_t *mmu, u32 address))
-UNUSED(mmu_invalidate_tlb_entry, (mmu_t *mmu, u32 address))
-UNUSED(jiti_invalidate_icache_line, (jit_interface_t *jiti, u32 address))
-UNUSED(ppc_invalidate_instruction, (power_pc_t *ppc, u32 address))
 UNUSED(ppc_invalidate_instructions, (power_pc_t *ppc))
 UNUSED(ppc_check_exceptions, (power_pc_t *ppc))
 UNUSED(ppc_msr_updated, (power_pc_t *ppc))
 UNUSED(ppc_mmcr_updated, (ppc_state_t *state))
 UNUSED(ppc_rounding_mode_updated, (const ppc_state_t *state))
-UNUSED(ppc_set_cr, (ppc_state_t *state, u32 cr))
-UNUSED(ppc_update_fprf_double, (ppc_state_t *state, double value))
-UNUSED(ppc_update_fprf_single, (ppc_state_t *state, float value))
 UNUSED(ppc_update_performance_monitor, (u32 cycles, u32 num_load_stores, u32 num_fp_inst,
       ppc_state_t *state))
 UNUSED(ppc_write_full_time_base_value, (power_pc_t *ppc, u64 value))
@@ -129,13 +139,14 @@ UNUSED(gp_fifo_reset_gather_pipe, (gp_fifo_t *gp))
 UNUSED(cpu_break, (cpu_manager_t *cpu))
 UNUSED(ct_advance, (core_timing_t *ct))
 UNUSED(hle_execute, (u32 hook_index))
+UNUSED(symbol_rename, (symbol_t *symbol, const char *name))
 UNUSED(debugger_print_callstack, (core_system_t *system, int type, int level))
 UNUSED(common_log, (int level, int type, const char *file, int line, const char *format, ...))
 
 #define NOTHING(type, name, args) type name args { return 0; }
 
-NOTHING(u32, ppc_cr, (const ppc_state_t *state))
 NOTHING(u32, mmu_host_read_u32, (u32 address))
+NOTHING(bool, mmu_host_is_instruction_ram_address, (u32 address))
 NOTHING(u32, mmu_read_opcode, (mmu_t *mmu, u32 address))
 NOTHING(u32, st_fake_decrementer, (const system_timers_t *st))
 NOTHING(u64, st_fake_time_base, (const system_timers_t *st))
@@ -144,14 +155,72 @@ NOTHING(bool, core_system_is_pause_on_panic, (const core_system_t *system))
 NOTHING(struct cpu_manager *, core_system_cpu, (core_system_t *system))
 NOTHING(struct gp_fifo *, core_system_gp_fifo, (core_system_t *system))
 NOTHING(struct jit_interface *, core_system_jit_interface, (core_system_t *system))
-NOTHING(struct power_pc *, core_system_ppc, (core_system_t *system))
+NOTHING(struct mmu *, core_system_mmu, (core_system_t *system))
+NOTHING(core_system_t *, core_system_instance, (void))
 NOTHING(struct system_timers *, core_system_timers, (core_system_t *system))
 NOTHING(struct core_timing *, core_system_timing, (core_system_t *system))
 
 CPUInfo cpu_info;
 retro_atomic_64_t common_config_version;
 config_bool_t MAIN_LOW_DCBZ_HACK;
-const u64 ppc_cr_table[16] = {0};
+
+/* As PowerPC.c has them */
+#define CR_VALUE(so, eq, gt, lt) \
+   (UINT64_C(0x100000000) | (u64)(so) << PPC_CR_EMU_SO_BIT | (u64)!(eq) | (u64)!(gt) << 63 \
+      | (u64)(lt) << PPC_CR_EMU_LT_BIT)
+#define CR_VALUES(gt, lt) \
+   CR_VALUE(0, 0, gt, lt), CR_VALUE(1, 0, gt, lt), CR_VALUE(0, 1, gt, lt), CR_VALUE(1, 1, gt, lt)
+const u64 ppc_cr_table[16] = {CR_VALUES(0, 0), CR_VALUES(1, 0), CR_VALUES(0, 1), CR_VALUES(1, 1)};
+
+u32 ppc_cr(const ppc_state_t *state)
+{
+   u32 cr = 0;
+   u32 i;
+   for (i = 0; i < 8; i++)
+      cr = cr << 4 | ppc_cr_field(state, i);
+   return cr;
+}
+
+void ppc_set_cr(ppc_state_t *state, u32 cr)
+{
+   u32 i;
+   for (i = 0; i < 8; i++)
+      ppc_set_cr_field(state, i, cr >> (28 - i * 4) & 0xf);
+}
+
+void ppc_update_fprf_double(ppc_state_t *state, double value)
+{
+   state->fpscr.FPRF = common_classify_double(value);
+}
+
+void ppc_update_fprf_single(ppc_state_t *state, float value)
+{
+   state->fpscr.FPRF = common_classify_float(value);
+}
+
+/* What the analyst reads: the instruction at 0, and what does nothing after it */
+static power_pc_t s_ppc;
+static UGeckoInstruction s_analyzed;
+
+struct power_pc *core_system_ppc(core_system_t *system)
+{
+   return &s_ppc;
+}
+
+enum ppc_core_mode ppc_mode(const power_pc_t *ppc)
+{
+   return PPC_CORE_MODE_JIT;
+}
+
+mmu_read_instruction_t mmu_try_read_instruction(mmu_t *mmu, u32 address)
+{
+   mmu_read_instruction_t read;
+   memset(&read, 0, sizeof(read));
+   read.valid            = true;
+   read.physical_address = address;
+   read.hex              = address ? 0x60000000 : s_analyzed.hex;
+   return read;
+}
 
 bool common_msg_alert(bool yes_no, int style, int log_type, const char *file, int line,
       const char *format, ...)
@@ -529,9 +598,189 @@ static void check_divisors(void)
    }
 }
 
+/* An FPR that is a number, half of the time one a single holds */
+static u64 rnd_double(void)
+{
+   const int exponent = (int)(rnd() % 40) - 20;
+   const double value = ldexp((double)(s32)rnd() * 4294967296.0 + rnd(), exponent - 60);
+   if (!(rnd() & 7))
+      return (u64)rnd() << 32 | rnd();
+   return ppc_double_bits(rnd() & 1 ? (float)value : value);
+}
+
+static bool is_single(u64 bits)
+{
+   const double value = ppc_bits_double(bits);
+   return value != value || (float)value == value;
+}
+
+/* What an instruction leaves in its registers has to be the same whatever is in those that it is
+ * not said to read, and those that it is not said to write have to stay as they are. */
+static u32 check_analyst(void)
+{
+   static const ppc_analyzer_t analyzer = {0, false, false, false};
+   static ppc_state_t before, first, other;
+   static const ppc_op_info_t *seen[256];
+   u32 kinds = 0;
+   u32 n, i;
+
+   for (n = 0; n < 300000; n++)
+   {
+      ppc_code_block_t block;
+      ppc_code_op_t ops[2];
+      UGeckoInstruction inst;
+      u64 flags, value, stored, first_stored;
+      u32 fregs_out, address;
+      bool reads_ca, writes_ca;
+
+      inst.hex = rnd();
+      if (n & 1)
+      {
+         static const u8 tables[] = {4, 19, 31, 31, 59, 63, 63, 63};
+         inst.OPCD = tables[rnd() & 7];
+      }
+      if (!ppc_is_valid_instruction(inst))
+         continue;
+
+      s_analyzed = inst;
+      ppc_analyze_block(&analyzer, 0, &block, ops, 2);
+      flags     = ops[0].opinfo->flags;
+      fregs_out = ppc_code_op_fregs_out(&ops[0]);
+      reads_ca  = (flags & FL_READ_CA) != 0;
+      writes_ca = (flags & FL_SET_CA) != 0;
+      if (inst.OPCD == 31 && (inst.SPRU << 5 | inst.SPRL) == SPR_XER)
+      {
+         reads_ca  = reads_ca || inst.SUBOP10 == 339;
+         writes_ca = writes_ca || inst.SUBOP10 == 467;
+      }
+
+      set_registers();
+      for (i = 0; i < 32; i++)
+      {
+         s_state.gpr[i]    = rnd() & 1 ? rnd_operand() : rnd() & ~3u;
+         s_state.ps[i].ps0 = rnd_double();
+         s_state.ps[i].ps1 = rnd_double();
+      }
+      for (i = 0; i < 8; i++)
+      {
+         s_state.cr[i]              = ppc_cr_table[rnd() & 15];
+         s_state.spr[SPR_GQR0 + i]  = (rnd() & 0x3f) << 8 | (rnd() & 0x3f) << 24;
+         s_state.spr[SPR_GQR0 + i] |= ((rnd() & 3) + 4) * 0x10001 * (rnd() & 1);
+      }
+      for (i = 0; i < 16; i++)
+         s_state.sr[i] = rnd();
+      s_state.reserve         = rnd() & 1;
+      s_state.reserve_address = (inst.RA ? s_state.gpr[inst.RA] : 0) + s_state.gpr[inst.RB];
+      s_state.xer_so_ov       = rnd() & 3;
+      s_state.xer_stringctrl  = rnd() & 0x7f;
+      s_state.fpscr.Hex       = rnd() & 0xfffff000; /* no exception enabled, round to nearest */
+      value                   = (u64)rnd() << 32 | rnd();
+      before                  = s_state;
+
+      s_value   = value;
+      s_address = 0;
+      run(inst);
+      first        = s_state;
+      first_stored = s_value;
+      address      = s_address;
+      if (first.Exceptions)
+      {
+         if (!ops[0].canCauseException && !(flags & FL_ENDBLOCK))
+            fail("raises an exception unknown to the analyst", inst);
+         continue;
+      }
+
+      /* What it is not said to write */
+      for (i = 0; i < 32; i++)
+      {
+         if (!(ops[0].regsOut & COMMON_BIT(i)) && first.gpr[i] != before.gpr[i])
+            fail("writes a GPR the analyst does not know of", inst);
+         if (!(fregs_out & COMMON_BIT(i)) && memcmp(&first.ps[i], &before.ps[i], 16))
+            fail("writes a FPR the analyst does not know of", inst);
+      }
+      for (i = 0; i < 8; i++)
+      {
+         if (!(ops[0].crOut & COMMON_BIT(i)) && first.cr[i] != before.cr[i])
+            fail("writes a CR the analyst does not know of", inst);
+      }
+      if (!writes_ca && first.xer_ca != before.xer_ca)
+         fail("writes the carry unknown to the analyst", inst);
+      if (!(flags & FL_SET_FPRF) && first.fpscr.FPRF != before.fpscr.FPRF)
+         fail("writes FPRF unknown to the analyst", inst);
+      /* what sets a CR0 or compares copies the SO, so none of them may be moved past this */
+      if (!(flags & (FL_SET_OE | FL_NO_REORDER)) && first.xer_so_ov != before.xer_so_ov
+            && !ops[0].canCauseException)
+         fail("writes the overflow unknown to the analyst", inst);
+
+      /* What it is said to leave in an FPR */
+      if (ops[0].fregOut >= 0)
+      {
+         const ppc_ps_t *const ps = &first.ps[ops[0].fregOut];
+         if (       ops[1].fprIsSingle & fregs_out
+               && !(is_single(ps->ps0) && is_single(ps->ps1)))
+            fail("leaves a double the analyst takes for a single", inst);
+         if ((ops[1].fprIsDuplicated & fregs_out) && ps->ps0 != ps->ps1)
+            fail("leaves two values the analyst takes for one", inst);
+      }
+
+      /* Anything else in what it is not said to read */
+      other = before;
+      for (i = 0; i < 32; i++)
+      {
+         if (!(ops[0].regsIn & COMMON_BIT(i)))
+            other.gpr[i] = rnd() & 1 ? rnd_operand() : rnd() & ~3u;
+         if (!(ops[0].fregsIn & COMMON_BIT(i)))
+         {
+            other.ps[i].ps0 = rnd_double();
+            other.ps[i].ps1 = rnd_double();
+         }
+      }
+      for (i = 0; i < 8; i++)
+      {
+         if (!(ops[0].crIn & COMMON_BIT(i)))
+            other.cr[i] = ppc_cr_table[rnd() & 15];
+      }
+      if (!reads_ca)
+         other.xer_ca ^= 1;
+      if (!(flags & FL_READ_FPRF))
+         other.fpscr.FPRF = rnd() & 0x1f;
+
+      s_state   = other;
+      s_value   = value;
+      s_address = 0;
+      run(inst);
+      stored = s_value;
+
+      /* The rest is as it was, which is checked above */
+      for (i = 0; i < 32; i++)
+      {
+         if (!(ops[0].regsOut & COMMON_BIT(i)))
+            s_state.gpr[i] = first.gpr[i];
+         if (!(fregs_out & COMMON_BIT(i)))
+            s_state.ps[i] = first.ps[i];
+      }
+      for (i = 0; i < 8; i++)
+      {
+         if (!(ops[0].crOut & COMMON_BIT(i)))
+            s_state.cr[i] = first.cr[i];
+      }
+      if (!writes_ca)
+         s_state.xer_ca = first.xer_ca;
+      if (!(flags & FL_SET_FPRF))
+         s_state.fpscr.FPRF = first.fpscr.FPRF;
+      if (memcmp(&s_state, &first, sizeof(first)) || stored != first_stored || s_address != address)
+         fail("reads what the analyst does not know of", inst);
+
+      for (i = 0; i < kinds && seen[i] != ops[0].opinfo; i++) {}
+      if (i == kinds && kinds < 256)
+         seen[kinds++] = ops[0].opinfo;
+   }
+   return kinds;
+}
+
 int main(int argc, char **argv)
 {
-   u32 kinds;
+   u32 kinds, analyzed;
 
    if (argc > 1)
       s_random = (u32)strtoul(argv[1], NULL, 0) * 2654435761u | 1;
@@ -548,12 +797,19 @@ int main(int argc, char **argv)
    check_sums();
    check_constant_propagation();
    check_divisors();
+   analyzed = check_analyst();
+   if (analyzed < 220)
+   {
+      printf("interp: only %u instructions against the analyst\n", (unsigned)analyzed);
+      s_failures++;
+   }
 
    if (s_failures)
    {
       printf("interp: FAIL (%d)\n", s_failures);
       return 1;
    }
-   printf("interp: PASS (%u instructions that access the memory)\n", (unsigned)kinds);
+   printf("interp: PASS (%u instructions that access the memory, %u against the analyst)\n",
+         (unsigned)kinds, (unsigned)analyzed);
    return 0;
 }

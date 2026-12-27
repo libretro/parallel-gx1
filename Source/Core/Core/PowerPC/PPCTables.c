@@ -333,7 +333,7 @@ static const op_t s_ops[] = {
    {TABLE_31, 150, {"stwcxd", interp_stwcxd, PPC_OP_STORE, 1,
       FL_IN_S | FL_IN_A0B | FL_SET_CR0 | FL_LOADSTORE}},
    {TABLE_31, 20, {"lwarx", interp_lwarx, PPC_OP_LOAD, 1,
-      FL_OUT_D | FL_IN_A0B | FL_SET_CR0 | FL_LOADSTORE}},
+      FL_OUT_D | FL_IN_A0B | FL_LOADSTORE}},
    /* load string (Inst these) */
    {TABLE_31, 533, {"lswx", interp_lswx, PPC_OP_LOAD, 1, FL_IN_A0B | FL_OUT_D | FL_LOADSTORE}},
    {TABLE_31, 597, {"lswi", interp_lswi, PPC_OP_LOAD, 1, FL_IN_A0 | FL_OUT_D | FL_LOADSTORE}},
@@ -386,7 +386,9 @@ static const op_t s_ops[] = {
       FL_IN_S | FL_ENDBLOCK | FL_PROGRAMEXCEPTION}},
    {TABLE_31, 371, {"mftb", interp_mftb, PPC_OP_SYSTEM, 1,
       FL_OUT_D | FL_TIMER | FL_PROGRAMEXCEPTION}},
-   {TABLE_31, 512, {"mcrxr", interp_mcrxr, PPC_OP_SYSTEM, 1, FL_SET_CRn | FL_READ_CA | FL_SET_CA}},
+   /* It clears the SO, which the compares after it copy */
+   {TABLE_31, 512, {"mcrxr", interp_mcrxr, PPC_OP_SYSTEM, 1,
+      FL_SET_CRn | FL_READ_CA | FL_SET_CA | FL_NO_REORDER}},
    {TABLE_31, 595, {"mfsr", interp_mfsr, PPC_OP_SYSTEM, 3, FL_OUT_D | FL_PROGRAMEXCEPTION}},
    {TABLE_31, 659, {"mfsrin", interp_mfsrin, PPC_OP_SYSTEM, 3,
       FL_OUT_D | FL_IN_B | FL_PROGRAMEXCEPTION}},

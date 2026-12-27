@@ -562,7 +562,8 @@ delivery summary, not in the commit message.
   Jit64, or with JitArm64 for ARM64, for CPUs with and without each feature and
   with each setting, and checks that nothing complains, that no register is left
   locked, that a block compiled again is the same code, and on ARM64 that a
-  fault patches the access it is at; it must print PASS. Run it for any change
+  fault patches the access it is at; Jit64's routine for `mfcr` runs too. It
+  must print PASS. Run it for any change
   to `Core/PowerPC/Jit64`, `Jit64Common` or `JitArm64`: Jit64 on x86-64,
   JitArm64 on ARM64 or with qemu, `CC` and `RUN` set as the script says.
   `Tools/stutter/dspjit.sh` runs made-up programs on the DSP by its recompiler
@@ -612,9 +613,11 @@ delivery summary, not in the commit message.
   `Tools/stutter/interp.sh` runs the interpreter's instructions on made-up
   registers, and checks that a DSI leaves them as they were, the quantized
   loads and stores, the sums with their flags, and that the recompilers'
-  constant propagation and division constants give the same; it must print
-  PASS. Run it for any change to `Core/PowerPC/Interpreter` or to
-  `ConstantPropagation.c` and `DivUtils.c` in `Core/PowerPC/JitCommon`.
+  constant propagation and division constants give the same, and that each
+  reads and writes no more than `PPCAnalyst.c` says; it must print PASS. Run
+  it for any change to `Core/PowerPC/Interpreter`, to `PPCAnalyst.c` or
+  `PPCTables.c`, or to `ConstantPropagation.c` and `DivUtils.c` in
+  `Core/PowerPC/JitCommon`.
   `Tools/stutter/realwm.sh` runs `Core/HW/WiimoteReal` with HID devices
   that are made up: what goes through a real Wii Remote, the slots and the
   pool, and the core going while remotes are found, do not answer or do

@@ -604,6 +604,9 @@ void common_x64_lock(x64_emitter_t *e);
 #define common_x64_movlps_rm(e, regOp, arg) \
    common_x64_write_sse_op((e), 0x00, sseMOVLPfromRM, (regOp), (arg), 0)
 
+#define common_x64_movhps_rm(e, regOp, arg) \
+   common_x64_write_sse_op((e), 0x00, sseMOVHPfromRM, (regOp), (arg), 0)
+
 #define common_x64_movlpd_rm(e, regOp, arg) \
    common_x64_write_sse_op((e), 0x66, sseMOVLPfromRM, (regOp), (arg), 0)
 
@@ -713,6 +716,12 @@ void common_x64_lock(x64_emitter_t *e);
 #define common_x64_por(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0xEB, (dest), (arg), 0)
 
 #define common_x64_paddq(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0xD4, (dest), (arg), 0)
+
+#define common_x64_paddd(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0xFE, (dest), (arg), 0)
+
+#define common_x64_pcmpeqd(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0x76, (dest), (arg), 0)
+
+#define common_x64_pcmpgtd(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0x66, (dest), (arg), 0)
 
 #define common_x64_pcmpeqw(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0x75, (dest), (arg), 0)
 

@@ -2,12 +2,14 @@
 # The interpreter's instructions on their own: interp.c runs them on made-up
 # registers and checks what a DSI leaves, the quantized loads and stores, the
 # sums with their carry, overflow and CR0, and the recompilers' constant
-# propagation and division constants against it.
+# propagation, division constants and table of what each instruction reads and
+# writes against it.
 #
 #    Tools/stutter/interp.sh [seeds]
 #
 # Exits 0 and prints PASS when every check holds. By hand, for any change to
-# Core/PowerPC/Interpreter, ConstantPropagation or DivUtils. No core is needed.
+# Core/PowerPC/Interpreter, ConstantPropagation, DivUtils, PPCAnalyst or
+# PPCTables. No core is needed.
 
 set -e
 
@@ -31,6 +33,7 @@ $CC -std=gnu89 -Wall -O1 -g $ARCH $CFLAGS -I"$ROOT/Source/Core" \
    "$ROOT"/Source/Core/Core/PowerPC/Interpreter/*.c \
    "$ROOT/Source/Core/Core/PowerPC/JitCommon/ConstantPropagation.c" \
    "$ROOT/Source/Core/Core/PowerPC/JitCommon/DivUtils.c" \
+   "$ROOT/Source/Core/Core/PowerPC/PPCAnalyst.c" \
    "$ROOT/Source/Core/Core/PowerPC/PPCTables.c" "$ROOT/Source/Core/Common/FloatUtils.c" -lm
 
 status=0
