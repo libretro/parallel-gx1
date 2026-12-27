@@ -109,7 +109,7 @@ void jit64_ps_muls(jit64_t *jit, UGeckoInstruction inst)
    }
 
    if (round_input)
-      jit64_force_25_bit_precision(e, XMM1, common_x64_r(rc_reg(&Rc_duplicated)), XMM0);
+      jit64_force_25_bit_precision(e, XMM1, common_x64_r(rc_reg(&Rc_duplicated)));
    else if (XMM1 != rc_reg(&Rc_duplicated))
       common_x64_movapd_rm(emit, XMM1, rc_arg(&Rc_duplicated));
    common_x64_mulpd(emit, XMM1, rc_arg(&Ra));

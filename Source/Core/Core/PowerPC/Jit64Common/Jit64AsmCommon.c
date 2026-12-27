@@ -223,16 +223,12 @@ static void gen_frsqrte(emu_code_block_t *e)
 static void gen_fres(emu_code_block_t *e)
 {
    x64_emitter_t *emit = &e->m_code.emit;
-   x64_fixup_branch_t zero, complex, skip_set_fx1;
+   x64_fixup_branch_t complex, nonzero, skip_set_fx1;
    const void *start = common_x64_get_code_ptr(emit);
 
    /* Assume input in XMM0.
     * This function clobbers all three RSCRATCH. */
    common_x64_movq_xmm_mr(emit, common_x64_r(RSCRATCH), XMM0);
-
-   /* Zero inputs set an exception and take the complex path. */
-   common_x64_test(emit, 64, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH));
-   zero = common_x64_j_cc(emit, CC_Z, X64_JUMP_SHORT);
 
    common_x64_mov(emit, 64, common_x64_r(RSCRATCH_EXTRA), common_x64_r(RSCRATCH));
    common_x64_shr(emit, 64, common_x64_r(RSCRATCH_EXTRA), common_x64_imm8(52));
@@ -281,14 +277,16 @@ static void gen_fres(emu_code_block_t *e)
    common_x64_movq_xmm_rm(emit, XMM0, common_x64_r(RSCRATCH2));
    common_x64_ret(emit);
 
-   /* Exception flags for zero input. */
-   common_x64_set_jump_target(emit, zero);
+   /* Exception flags for zero input, of either sign. */
+   common_x64_set_jump_target(emit, complex);
+   common_x64_shl(emit, 64, common_x64_r(RSCRATCH), common_x64_imm8(1));
+   nonzero = common_x64_j_cc(emit, CC_NZ, X64_JUMP_SHORT);
    common_x64_test(emit, 32, PPCSTATE(fpscr), common_x64_imm32(FPSCR_ZX));
    skip_set_fx1 = common_x64_j_cc(emit, CC_NZ, X64_JUMP_SHORT);
    common_x64_or(emit, 32, PPCSTATE(fpscr), common_x64_imm32(FPSCR_FX | FPSCR_ZX));
    common_x64_set_jump_target(emit, skip_set_fx1);
+   common_x64_set_jump_target(emit, nonzero);
 
-   common_x64_set_jump_target(emit, complex);
    common_x64_abi_push_registers_and_adjust_stack(emit, QUANTIZED_REGS_TO_SAVE, 8, 0);
    common_x64_abi_call_function(emit, (const void *)common_approximate_reciprocal);
    common_x64_abi_pop_registers_and_adjust_stack(emit, QUANTIZED_REGS_TO_SAVE, 8, 0);

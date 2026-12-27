@@ -141,8 +141,7 @@ void jit64_avx_op_imm(emu_code_block_t *e, jit64_avx_imm_fn_t avx_op, jit64_sse_
 void jit64_avx_shift(emu_code_block_t *e, jit64_avx_shift_fn_t avx_op,
       jit64_sse_shift_fn_t sse_op, X64Reg dest, X64Reg src, u8 shift);
 
-void jit64_force_25_bit_precision(emu_code_block_t *e, X64Reg output, x64_oparg_t input,
-      X64Reg tmp);
+void jit64_force_25_bit_precision(emu_code_block_t *e, X64Reg output, x64_oparg_t input);
 void jit64_even_ties(emu_code_block_t *e, X64Reg output);
 
 /* RSCRATCH might get trashed */

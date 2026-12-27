@@ -843,37 +843,21 @@ void jit64_avx_shift(emu_code_block_t *e, jit64_avx_shift_fn_t avx_op, jit64_sse
 }
 
 static const PPC_ALIGNED(16) u64 psMantissaTruncate[2] = {
-      UINT64_C(0xFFFFFFFFF8000000), UINT64_C(0xFFFFFFFFF8000000)};
+      UINT64_C(0xFFFFFFFFF0000000), UINT64_C(0xFFFFFFFFF0000000)};
 static const PPC_ALIGNED(16) u64 psRoundBit[2] = {0x8000000, 0x8000000};
 
 /* Emulate the odd truncation/rounding that the PowerPC does on the RHS operand before
  * a single precision multiply. To be precise, it drops the low 28 bits of the mantissa,
- * rounding to nearest as it does.
- * It needs a temp, so let the caller pass that in. */
-void jit64_force_25_bit_precision(emu_code_block_t *e, X64Reg output, x64_oparg_t input, X64Reg tmp)
+ * rounding to nearest as it does. */
+void jit64_force_25_bit_precision(emu_code_block_t *e, X64Reg output, x64_oparg_t input)
 {
    x64_emitter_t *emit = &e->m_code.emit;
    if (e->jit->jo.accurateSinglePrecision)
    {
-      /* mantissa = (mantissa & ~0xFFFFFFF) + ((mantissa & (1ULL << 27)) << 1); */
-      if (common_x64_oparg_is_simple_reg(input) && !common_x64_oparg_is_simple_reg_eq(input, tmp)
-            && cpu_info.bAVX)
-      {
-         common_x64_vpand(
-               emit, tmp, common_x64_oparg_get_simple_reg(input), JIT64_MCONST(e, psRoundBit));
-         common_x64_vpand(emit, output, common_x64_oparg_get_simple_reg(input),
-               JIT64_MCONST(e, psMantissaTruncate));
-         common_x64_paddq(emit, output, common_x64_r(tmp));
-      }
-      else
-      {
-         if (!common_x64_oparg_is_simple_reg_eq(input, output))
-            common_x64_movapd_rm(emit, output, input);
-         jit64_avx_op(e, 0x66, 0xDB /* PAND */, tmp, common_x64_r(output),
-               JIT64_MCONST(e, psRoundBit), true, true, XMM0);
-         common_x64_pand(emit, output, JIT64_MCONST(e, psMantissaTruncate));
-         common_x64_paddq(emit, output, common_x64_r(tmp));
-      }
+      /* mantissa = (mantissa + (1ULL << 27)) & ~0xFFFFFFF; */
+      jit64_avx_op(e, 0x66, 0xD4 /* PADDQ */, output, input, JIT64_MCONST(e, psRoundBit), true,
+            false, output);
+      common_x64_pand(emit, output, JIT64_MCONST(e, psMantissaTruncate));
    }
    else if (!common_x64_oparg_is_simple_reg_eq(input, output))
    {

@@ -329,12 +329,12 @@ void jit64_fp_arith(jit64_t *jit, UGeckoInstruction inst)
    {
       if (a == d && !preserve_inputs)
       {
-         jit64_force_25_bit_precision(e, XMM0, rc_arg(&Rarg2), XMM1);
+         jit64_force_25_bit_precision(e, XMM0, rc_arg(&Rarg2));
          common_x64_write_sse_op(emit, op_prefix, op, rc_reg(&Rd), common_x64_r(XMM0), 0);
       }
       else
       {
-         jit64_force_25_bit_precision(e, dest, rc_arg(&Rarg2), XMM0);
+         jit64_force_25_bit_precision(e, dest, rc_arg(&Rarg2));
          common_x64_write_sse_op(emit, op_prefix, op, dest, rc_arg(&Ra), 0);
       }
    }
@@ -446,7 +446,6 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
    bool round_input, error_free_transformation, packed, want_rc_rounded,
          error_free_transformation_wants_rc_duplicated, accurate_nans_wants_rc_duplicated,
          want_rc_duplicated, preserve_d_due_to_a_or_b, preserve_d_due_to_c, preserve_d;
-   X64Reg scratch_xmm = XMM0;
    X64Reg result_xmm = XMM1;
    X64Reg Rc_duplicated = XMM2;
    X64Reg Rc_rounded = XMM3;
@@ -577,17 +576,17 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
          if (error_free_transformation && madds0)
          {
             common_x64_movddup(emit, Rc_rounded, rc_arg(&Rc));
-            jit64_force_25_bit_precision(e, Rc_rounded, common_x64_r(Rc_rounded), XMM2);
+            jit64_force_25_bit_precision(e, Rc_rounded, common_x64_r(Rc_rounded));
          }
          else if (error_free_transformation && madds1)
          {
             jit64_avx_op_imm(e, common_x64_vshufpd, common_x64_shufpd, Rc_rounded, rc_arg(&Rc),
                   rc_arg(&Rc), 3, XMM0);
-            jit64_force_25_bit_precision(e, Rc_rounded, common_x64_r(Rc_rounded), XMM2);
+            jit64_force_25_bit_precision(e, Rc_rounded, common_x64_r(Rc_rounded));
          }
          else
          {
-            jit64_force_25_bit_precision(e, Rc_rounded, rc_arg(&Rc), XMM2);
+            jit64_force_25_bit_precision(e, Rc_rounded, rc_arg(&Rc));
          }
       }
 
@@ -602,7 +601,7 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
             if (want_rc_rounded)
                common_x64_movapd_rm(emit, XMM1, common_x64_r(Rc_rounded));
             else if (round_input)
-               jit64_force_25_bit_precision(e, XMM1, rc_arg(&Rc), XMM2);
+               jit64_force_25_bit_precision(e, XMM1, rc_arg(&Rc));
             else if (rc_is_simple_reg(&Rc))
                common_x64_movapd_rm(emit, XMM1, rc_arg(&Rc));
             else
@@ -612,7 +611,7 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
          {
             common_x64_movhlps(emit, XMM1, want_rc_rounded ? Rc_rounded : rc_reg(&Rc));
             if (round_input && !want_rc_rounded)
-               jit64_force_25_bit_precision(e, XMM1, common_x64_r(XMM1), XMM2);
+               jit64_force_25_bit_precision(e, XMM1, common_x64_r(XMM1));
          }
 
          /* Write the result from the previous loop iteration into result_xmm so we don't lose it.
@@ -683,7 +682,7 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
          if (want_rc_duplicated)
             common_x64_movapd_mr(emit, common_x64_r(Rc_duplicated), result_xmm);
          if (round_input)
-            jit64_force_25_bit_precision(e, result_xmm, common_x64_r(result_xmm), scratch_xmm);
+            jit64_force_25_bit_precision(e, result_xmm, common_x64_r(result_xmm));
       }
       else if (madds1)
       {
@@ -692,13 +691,13 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
          if (want_rc_duplicated)
             common_x64_movapd_mr(emit, common_x64_r(Rc_duplicated), result_xmm);
          if (round_input)
-            jit64_force_25_bit_precision(e, result_xmm, common_x64_r(result_xmm), scratch_xmm);
+            jit64_force_25_bit_precision(e, result_xmm, common_x64_r(result_xmm));
       }
       else
       {
          JIT64_DEBUG_ASSERT(!want_rc_duplicated);
          if (round_input)
-            jit64_force_25_bit_precision(e, result_xmm, rc_arg(&Rc), scratch_xmm);
+            jit64_force_25_bit_precision(e, result_xmm, rc_arg(&Rc));
          else
             common_x64_movapd_rm(emit, result_xmm, rc_arg(&Rc));
       }

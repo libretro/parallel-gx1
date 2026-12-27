@@ -11,7 +11,8 @@
  *  - a block fills no more than the code it says it does;
  *  - the same block, compiled again from nothing, is the same code;
  *  - a fault in a fastmem access, on ARM64, patches that access and no other code;
- *  - Jit64's routine for mfcr, which is run, gives the CR for any value of its fields.
+ *  - Jit64's routine for mfcr, which is run, gives the CR for any value of its fields, and those
+ *    for the estimates give what the interpreter's do, with the same exceptions in the FPSCR.
  *
  * Exits 0 and prints PASS when every check holds. Builds on Linux and
  * Windows, for x86-64, and on Linux for ARM64. */
@@ -28,6 +29,7 @@
 
 #include "Common/CPUDetect.h"
 #include "Common/Config/Config.h"
+#include "Common/FloatUtils.h"
 #include "Common/JitRegister.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MemArena.h"
@@ -681,16 +683,20 @@ static u32 check_faults(jit_base_t *jit, const jit_block_t *block)
 #endif
 
 #ifdef _M_X86_64
-/* A routine of the recompiler's, whose result is in RAX and that may write any register its caller
- * is to save. RBP is the state's, and what is below the stack pointer may be in use. */
-static u32 call_with_state(const u8 *routine, const u8 *state)
+/* A routine of the recompiler's, whose result is in RAX, or else in XMM0 as its argument is, and
+ * that may write any register its caller is to save. RBP is the state's, and what is below the
+ * stack pointer may be in use. The stack is as in a block. */
+static u32 call_with_state(const u8 *routine, const u8 *state, double *value)
 {
+   register double xmm0 __asm__("xmm0") = *value;
    u64 result = (u64)(uintptr_t)routine;
-   __asm__ volatile("lea -128(%%rsp), %%rsp\n\tpush %%rbp\n\tmov %1, %%rbp\n\tcall *%0\n\t"
-                    "pop %%rbp\n\tlea 128(%%rsp), %%rsp"
-         : "+a"(result), "+d"(state)
-         : : "rcx", "rsi", "rdi", "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "cc",
-         "memory");
+   __asm__ volatile("push %%rbx\n\tpush %%rbp\n\tmov %%rsp, %%rbx\n\tsub $192, %%rsp\n\t"
+                    "and $-16, %%rsp\n\tmov %1, %%rbp\n\tcall *%0\n\t"
+                    "mov %%rbx, %%rsp\n\tpop %%rbp\n\tpop %%rbx"
+         : "+a"(result), "+d"(state), "+x"(xmm0)
+         : : "rcx", "rsi", "rdi", "r8", "r9", "r10", "r11", "xmm1", "xmm2", "xmm3", "xmm4",
+         "xmm5", "cc", "memory");
+   *value = xmm0;
    return (u32)result;
 }
 
@@ -722,7 +728,8 @@ static void check_mfcr(const jit_base_t *jit)
    }
    for (n = 0; n < 20000; n++)
    {
-      u32 expected = 0;
+      double unused = 0;
+      u32 expected  = 0;
       u32 cr;
 
       for (i = 0; i < 8; i++)
@@ -732,10 +739,56 @@ static void check_mfcr(const jit_base_t *jit)
          state->cr[i]   = (u64)high << 32 | low;
          expected       = expected << 4 | ppc_cr_field(state, i);
       }
-      cr = call_with_state(jit->routines->mfcr, (const u8 *)state + 0x80);
+      cr = call_with_state(jit->routines->mfcr, (const u8 *)state + 0x80, &unused);
       if (cr == expected)
          continue;
       printf("jit64: mfcr gives %08x and not %08x\n", (unsigned)cr, (unsigned)expected);
+      s_failures++;
+      return;
+   }
+}
+
+/* fres and frsqrte: the value, and the exceptions the interpreter raises, but for the NaNs' */
+static void check_estimates(const jit_base_t *jit)
+{
+   static const u32 exponents[] = {0, 1, 894, 895, 896, 1022, 1023, 1148, 1149, 2046, 2047};
+   ppc_state_t *const state     = &s_ppc.ppc_state;
+   u32 n;
+
+   if (!make_executable(jit->routines->fres) || !make_executable(jit->routines->frsqrte))
+   {
+      printf("jit64: the estimates cannot be run\n");
+      s_failures++;
+      return;
+   }
+   for (n = 0; n < 40000; n++)
+   {
+      const bool root    = (n & 1) != 0;
+      const u32 exponent = chance(2) ? exponents[rnd() % 11] : rnd() & 0x7ff;
+      const u32 sign     = rnd() & 0x80000000;
+      const bool whole   = chance(4);
+      const u64 bits     = (u64)(sign | exponent << 20 | (whole ? 0 : rnd() & 0xfffff)) << 32
+         | (whole ? 0 : rnd());
+      const double input = ppc_bits_double(bits);
+      double value       = input;
+      u32 flags          = 0;
+      double expected;
+
+      if (!(bits << 1))
+         flags = FPSCR_FX | FPSCR_ZX;
+      else if (root && input < 0)
+         flags = FPSCR_FX | FPSCR_VXSQRT;
+      expected = root ? common_approximate_reciprocal_square_root(input)
+         : common_approximate_reciprocal(input);
+
+      state->fpscr.Hex = 0;
+      call_with_state(root ? jit->routines->frsqrte : jit->routines->fres,
+            (const u8 *)state + 0x80, &value);
+      if (ppc_double_bits(value) == ppc_double_bits(expected) && state->fpscr.Hex == flags)
+         continue;
+      printf("jit64: %s of %g gives %g and not %g, FPSCR %08x and not %08x\n",
+            root ? "frsqrte" : "fres", input, value, expected, (unsigned)state->fpscr.Hex,
+            (unsigned)flags);
       s_failures++;
       return;
    }
@@ -799,7 +852,10 @@ int main(int argc, char **argv)
 
 #ifdef _M_X86_64
    if (jit)
+   {
       check_mfcr(jit);
+      check_estimates(jit);
+   }
 #endif
    if (jit)
    {
