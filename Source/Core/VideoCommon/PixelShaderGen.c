@@ -371,14 +371,15 @@ static void pc_bounding_box(const struct shader_build *sb, struct ps_common *c)
    struct rslc_func *update;
    uint32_t then_s, e;
 
-   types[0] = rslc_b_array(sb->b, sb->i[1], 4);
+   /* None of it is negative: unsigned, which WineD3D has atomics for */
+   types[0] = rslc_b_array(sb->b, sb->u[1], 4);
    names[0] = "bbox_data";
    rslc_b_quals_init(&q);
    sb_ssbo(sb, &q, 0);
    q.access = RSLC_B_COHERENT;
    rslc_b_block_q(sb->b, &q, "BBox", NULL, types, names, 1, &bbox_data);
 
-   types[0] = types[1] = sb->i[2];
+   types[0] = types[1] = sb->u[2];
    update = rslc_b_func(sb->b, "UpdateBoundingBoxBuffer", sb->v, 2, types, dirs, buf_names);
    rslc_b_func_begin(sb->b, update);
    pc_bbox_update(sb, bbox_data, 0, RSLC_B_GT, "atomicMin", rslc_b_param(update, 0), "x");
@@ -431,11 +432,13 @@ static void pc_bounding_box(const struct shader_build *sb, struct ps_common *c)
 
    /* The GC/Wii GPU rasterizes in 2x2 pixel groups, so bounding box values will be rounded to the
     * extents of these groups, rather than the exact pixel. */
-   pos_tl = rslc_b_local(sb->b, "pos_tl", sb->i[2],
-         sb_bin(sb, RSLC_B_BAND, sb_ref(sb, pos), sb_un(sb, RSLC_B_BITNOT, sb_i(sb, 1))),
+   pos_tl = rslc_b_local(sb->b, "pos_tl", sb->u[2],
+         sb_con(sb, sb->u[2], 1,
+               sb_bin(sb, RSLC_B_BAND, sb_ref(sb, pos), sb_un(sb, RSLC_B_BITNOT, sb_i(sb, 1)))),
          false); /* round down to even */
-   pos_br = rslc_b_local(sb->b, "pos_br", sb->i[2],
-         sb_bin(sb, RSLC_B_BOR, sb_ref(sb, pos), sb_i(sb, 1)), false); /* round up to odd */
+   pos_br = rslc_b_local(sb->b, "pos_br", sb->u[2],
+         sb_con(sb, sb->u[2], 1, sb_bin(sb, RSLC_B_BOR, sb_ref(sb, pos), sb_i(sb, 1))),
+         false); /* round up to odd */
 
    if ((sb->flags & SHADER_BUILD_SUBGROUP) && !(sb->flags & SHADER_BUILD_SUBGROUP_BROKEN_DISCARD))
    {
