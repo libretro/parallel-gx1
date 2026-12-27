@@ -1724,6 +1724,9 @@ static void dump_texture(const struct tcache_entry *entry, const char *name)
    }
 }
 
+/* Odd, to put hashes together with */
+#define HASH_MULTIPLIER 0x9e3779b97f4a7c15ull
+
 /* Whether all of a texture and its palette is hashed: then it is known by its hash */
 static INLINE bool is_fully_hashed(const struct texture_info *info)
 {
@@ -1821,8 +1824,10 @@ static struct tcache_entry *get_texture(const struct texture_info *info)
     * from the low tmem bank than it should) */
    base_hash = common_hash64(info->data.data, info->size, samples);
    hash = base_hash;
+   /* not the two alike: a texture of the same bytes as its palette would come to 0, and be taken
+    * for any other such */
    if (info->palette_size)
-      hash ^= common_hash64(info->tlut.data, info->palette_size, samples);
+      hash ^= common_hash64(info->tlut.data, info->palette_size, samples) * HASH_MULTIPLIER;
 
    /* First among the entries of its address, to use one of them or to make another.
     *
