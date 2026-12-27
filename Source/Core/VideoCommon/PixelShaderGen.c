@@ -1544,11 +1544,10 @@ static bool pb_stage(struct ps_build *p, int n)
                         sb_bin(sb, RSLC_B_SHR, pb_r(p, p->alphabump), sb_i(sb, 5))));
             break;
          case RAS_COLOR_CHAN_ZERO:
+         default:
+            /* there are no others: zero, as for the ubershaders */
             e = pb_ivec(sb, 4, 0);
             break;
-         default:
-            /* the text names no such channel */
-            return false;
       }
       sb_set(sb, pb_r(p, p->rastemp), sb_swz(sb, e, swz));
    }
