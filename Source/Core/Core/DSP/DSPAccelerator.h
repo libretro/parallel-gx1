@@ -92,6 +92,9 @@ void dsp_accel_init(dsp_accelerator_t* acc, dsp_interface_t* aram, uint8_t kind,
                     struct sdsp* dsp);
 
 uint16_t dsp_accel_read_sample(dsp_accelerator_t* acc, const int16_t* coefs);
+/* count of them, one after the other */
+void dsp_accel_read_samples(dsp_accelerator_t* acc, const int16_t* coefs, int16_t* samples,
+                            uint32_t count);
 /* Zelda ucode reads ARAM through 0xffd3. */
 uint16_t dsp_accel_read_raw(dsp_accelerator_t* acc);
 void dsp_accel_write_raw(dsp_accelerator_t* acc, uint16_t value);

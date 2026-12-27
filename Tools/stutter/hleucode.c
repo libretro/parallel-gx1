@@ -12,7 +12,9 @@
  *  - programs with wrong addresses, counts and mails end, and touch nothing but
  *    emulated memory (build it with CFLAGS=-fsanitize=address,undefined for the
  *    latter);
- *  - some programs that did not, each by itself.
+ *  - some programs that did not, each by itself;
+ *  - samples the accelerator reads many at a time are those it reads one by one,
+ *    around its end address and the loops there too, and leave it the same.
  *
  * Exits 0 and prints PASS when every check holds. Builds on Linux and
  * Windows. */
@@ -32,6 +34,7 @@
 #include "Core/DSP/DSPAccelerator.h"
 #include "Core/HW/DSP.h"
 #include "Core/HW/DSPHLE/DSPHLE.h"
+#include "Core/HW/DSPHLE/UCodes/AXStructs.h"
 #include "Core/HW/DSPInterface.h"
 
 #define RAM_SIZE  0x100000
@@ -197,6 +200,13 @@ u8 dspi_read_aram(const dsp_interface_t *dspi, u32 address)
 {
    (void)dspi;
    return s_aram[address & (ARAM_SIZE - 1)];
+}
+
+const u8 *dspi_lend_aram(const dsp_interface_t *dspi, u32 address, u32 size)
+{
+   (void)dspi;
+   address &= ARAM_SIZE - 1;
+   return size > ARAM_SIZE - address ? NULL : s_aram + address;
 }
 
 void dspi_write_aram(dsp_interface_t *dspi, u8 value, u32 address)
@@ -1470,6 +1480,69 @@ static void boundary_cases(void)
          dsp_ucode_crc(s_hle->ucode) == 0xDD7E72D5);
 }
 
+/* ---- The accelerator */
+
+static void accelerator_case(void)
+{
+   static const u16 formats[] = { 0x00, 0x00, 0x00, 0x19, 0x0A, 0x09, 0x2A, 0x1A };
+   dsp_accelerator_t many, one;
+   ax_pb_t many_pb, one_pb;
+   s16 many_samples[700], one_samples[700];
+   s16 coefs[16];
+   const u32 count = below(4) ? 1 + below(200) : 1 + below(700);
+   const u32 end   = below(4) ? below(0x1000)
+      : below(4) ? any() : ARAM_SIZE - 0x800 + below(0x1000);
+   u32 i;
+
+   for (i = 0; i < 16; i++)
+      coefs[i] = below(3) ? (s16)around_zero(2048) : 0;
+   if (!below(3))
+      memset(coefs, 0, sizeof(coefs));
+   memset(&many_pb, 0, sizeof(many_pb));
+   many_pb.running                    = 1;
+   many_pb.is_stream                  = (u16)below(2);
+   many_pb.audio_addr.looping         = (u16)below(2);
+   many_pb.adpcm_loop_info.pred_scale = (u16)any();
+   many_pb.adpcm_loop_info.yn1        = (s16)any();
+   many_pb.adpcm_loop_info.yn2        = (s16)any();
+   one_pb = many_pb;
+
+   dsp_accel_init(&many, &s_dsp, below(3) ? DSP_ACCEL_AXGC : DSP_ACCEL_AESND, NULL);
+   many.sample_format = below(6) ? formats[below(COUNT(formats))] : (u16)below(0x80);
+   many.gain          = (s16)(below(2) ? 0x800 : any());
+   many.input         = (u16)any();
+   many.yn1           = (s16)any();
+   dsp_accel_set_yn2(&many, (s16)any());
+   dsp_accel_set_pred_scale(&many, (u16)any());
+   dsp_accel_set_end_address(&many, end);
+   dsp_accel_set_start_address(&many, below(8) ? end - below(100) : any());
+   dsp_accel_set_current_address(&many, below(8) ? end - below(800) + below(20) : any());
+   one     = many;
+   many.pb = &many_pb;
+   one.pb  = &one_pb;
+
+   dsp_accel_read_samples(&many, coefs, many_samples, count);
+   for (i = 0; i < count; i++)
+      one_samples[i] = (s16)dsp_accel_read_sample(&one, coefs);
+   if (     memcmp(many_samples, one_samples, count * sizeof(s16))
+         || memcmp(&many_pb, &one_pb, sizeof(one_pb))
+         || many.current_address != one.current_address || many.yn1 != one.yn1
+         || many.yn2 != one.yn2 || many.pred_scale != one.pred_scale
+         || many.reads_stopped != one.reads_stopped)
+      fail("many samples are not those read one by one", many.sample_format);
+}
+
+static void accelerator_cases(u32 seed)
+{
+   u32 i;
+   s_seed    = seed * 2654435761u | 1;
+   s_hostile = false;
+   for (i = 0; i < ARAM_SIZE; i += 4)
+      common_write_be32(s_aram + i, any());
+   for (i = 0; i < 50000; i++)
+      accelerator_case();
+}
+
 int main(int argc, char **argv)
 {
    const u32 rounds = argc > 1 ? (u32)strtoul(argv[1], NULL, 0) : 10;
@@ -1516,6 +1589,7 @@ int main(int argc, char **argv)
       }
    }
    boundary_cases();
+   accelerator_cases(seed);
 
    dsp_hle_delete(s_hle);
    free(s_ram);

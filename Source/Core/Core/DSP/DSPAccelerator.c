@@ -4,8 +4,10 @@
 #include "Core/DSP/DSPAccelerator.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #include "Common/Logging/LogC.h"
+#include "Common/Swap.h"
 #include "Core/DSP/DSPCore.h"
 
 void dsp_accel_init(dsp_accelerator_t *acc, dsp_interface_t *aram, uint8_t kind,
@@ -282,4 +284,165 @@ uint16_t dsp_accel_read_sample(dsp_accelerator_t *acc, const int16_t *coefs)
 
    dsp_accel_set_current_address(acc, acc->current_address);
    return val;
+}
+
+/* ---- Runs of samples away from the end address, where only the address moves on. Each reads some
+ * of count samples, and returns how many: 0 where dsp_accel_read_sample has to read the next. */
+
+/* How far a run goes that ends at no address of its own */
+#define DSP_ACCEL_RUN 0x10000u
+
+/* The current address a run has to stop at or before. The end is told by the address after a
+ * sample, which for ADPCM is looked at from the one before the end to the third after it. */
+static uint32_t dsp_accel_run_end(const dsp_accelerator_t *acc, uint32_t before, uint32_t after)
+{
+   const uint32_t ca  = acc->current_address;
+   const uint32_t end = acc->end_address;
+   /* the bit next to the highest is never set */
+   if ((ca & 0x3fffffffu) >= 0x3fffffffu - 2 * DSP_ACCEL_RUN)
+      return ca;
+   if (ca >= end + after)
+      return ca + DSP_ACCEL_RUN;
+   return end >= before && ca < end - before ? end - before : ca;
+}
+
+/* A frame is 16 nibbles, of which the first two are the scale and the predictor of the rest */
+static uint32_t dsp_accel_read_adpcm(dsp_accelerator_t *acc, const int16_t *coefs,
+      int16_t *samples, uint32_t count)
+{
+   const uint32_t start = acc->current_address;
+   uint32_t end         = dsp_accel_run_end(acc, 2, 3);
+   uint32_t ca          = start;
+   uint32_t done        = 0;
+   int32_t yn1          = acc->yn1;
+   int32_t yn2          = acc->yn2;
+   const uint8_t *from;
+
+   if (end - start > count + count / 7 + 4)
+      end = start + count + count / 7 + 4;
+   if (end == start)
+      return 0;
+   from = dspi_lend_aram(acc->aram, start >> 1, (end >> 1) - (start >> 1) + 1);
+   if (!from)
+      return 0;
+
+   while (done < count)
+   {
+      const int32_t coef1 = coefs[(acc->pred_scale >> 4 & 7) * 2];
+      const int32_t coef2 = coefs[(acc->pred_scale >> 4 & 7) * 2 + 1];
+      const int32_t scale = 1 << (acc->pred_scale & 0xf);
+      /* the next frame's first two are read with this one's last */
+      const bool is_whole = ca + (16 - (ca & 15)) + 2 <= end;
+      const uint32_t left = is_whole ? 16 - (ca & 15) : 15 - (ca & 15);
+      uint32_t run        = left;
+      if (run > count - done)
+         run = count - done;
+      if (run > end - ca)
+         run = end - ca;
+      if (!run)
+         break;
+      for (; run; run--, ca++)
+      {
+         const uint32_t byte = from[(ca >> 1) - (start >> 1)];
+         int32_t nibble      = (int32_t)(ca & 1 ? byte & 0xf : byte >> 4);
+         int32_t sample;
+         nibble          = nibble >= 8 ? nibble - 16 : nibble;
+         sample          = scale * nibble + ((0x400 + coef1 * yn1 + coef2 * yn2) >> 11);
+         sample          = sample > 32767 ? 32767 : sample < -32768 ? -32768 : sample;
+         yn2             = yn1;
+         yn1             = sample;
+         samples[done++] = (int16_t)sample;
+      }
+      if (!(ca & 15))
+      {
+         acc->pred_scale = from[(ca >> 1) - (start >> 1)];
+         ca             += 2;
+      }
+   }
+   acc->yn1 = (int16_t)yn1;
+   acc->yn2 = (int16_t)yn2;
+   dsp_accel_set_current_address(acc, ca);
+   return done;
+}
+
+static uint32_t dsp_accel_read_pcm(dsp_accelerator_t *acc, const int16_t *coefs,
+      int16_t *samples, uint32_t count)
+{
+   static const uint8_t shifts[3] = { 11, 0, 16 };
+   const uint32_t ca    = acc->current_address;
+   const uint32_t gain  = DSP_ACCEL_FORMAT_GAIN_SCALE(acc->sample_format);
+   const uint32_t left  = dsp_accel_run_end(acc, 0, 1) - ca;
+   const uint32_t run   = count < left ? count : left;
+   const int32_t coef1  = coefs[(acc->pred_scale >> 4 & 7) * 2];
+   const int32_t coef2  = coefs[(acc->pred_scale >> 4 & 7) * 2 + 1];
+   const bool is_16_bit = DSP_ACCEL_FORMAT_SIZE(acc->sample_format) == DSP_ACCEL_SIZE_16BIT;
+   const uint8_t *from;
+   uint32_t i;
+   int shift;
+
+   if (!run || gain == DSP_ACCEL_GAIN_SCALE_INVALID)
+      return 0;
+   from = dspi_lend_aram(acc->aram, is_16_bit ? ca * 2 : ca, is_16_bit ? run * 2 : run);
+   if (!from)
+      return 0;
+   shift = shifts[gain];
+   if (is_16_bit)
+   {
+      for (i = 0; i < run; i++)
+         samples[i] = (int16_t)((acc->gain * (int16_t)common_read_be16(from + i * 2)) >> shift);
+   }
+   else
+   {
+      for (i = 0; i < run; i++)
+         samples[i] = (int16_t)((acc->gain * from[i]) >> shift);
+   }
+   if (coef1 | coef2)
+   {
+      int32_t yn1 = acc->yn1;
+      int32_t yn2 = acc->yn2;
+      for (i = 0; i < run; i++)
+      {
+         const int32_t sample =
+            samples[i] + ((coef1 * yn1) >> shift) + ((coef2 * yn2) >> shift);
+         samples[i] = (int16_t)sample;
+         yn2        = yn1;
+         yn1        = samples[i];
+      }
+   }
+   acc->yn2 = run > 1 ? samples[run - 2] : acc->yn1;
+   acc->yn1 = samples[run - 1];
+   dsp_accel_set_current_address(acc, ca + run);
+   return run;
+}
+
+void dsp_accel_read_samples(dsp_accelerator_t *acc, const int16_t *coefs, int16_t *samples,
+      uint32_t count)
+{
+   while (count)
+   {
+      uint32_t done = 0;
+      if (acc->reads_stopped)
+      {
+         memset(samples, 0, count * sizeof(*samples));
+         return;
+      }
+      /* without the gain's scale, as ADPCM has none */
+      switch (acc->sample_format & ~0x30u)
+      {
+         case DSP_ACCEL_DECODE_ADPCM << 2 | DSP_ACCEL_SIZE_4BIT:
+            done = dsp_accel_read_adpcm(acc, coefs, samples, count);
+            break;
+         case DSP_ACCEL_DECODE_PCM << 2 | DSP_ACCEL_SIZE_8BIT:
+         case DSP_ACCEL_DECODE_PCM << 2 | DSP_ACCEL_SIZE_16BIT:
+            done = dsp_accel_read_pcm(acc, coefs, samples, count);
+            break;
+      }
+      if (!done)
+      {
+         *samples = (int16_t)dsp_accel_read_sample(acc, coefs);
+         done     = 1;
+      }
+      samples += done;
+      count   -= done;
+   }
 }

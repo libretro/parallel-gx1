@@ -408,6 +408,18 @@ u8 dspi_read_aram(const dsp_interface_t *dspi, u32 address)
    return dspi->aram.ptr[address & dspi->aram.mask];
 }
 
+const u8 *dspi_lend_aram(const dsp_interface_t *dspi, u32 address, u32 size)
+{
+   const memory_manager_t *const memory = dspi->memory;
+   const bool is_ram                    = dspi->aram.wii_mode && !(address & 0x10000000);
+   const u8 *const from                 = is_ram ? memory->ram : dspi->aram.ptr;
+   const u32 from_size                  = is_ram ? memory->ram_size_real : dspi->aram.size;
+   const u32 offset                     = address & (is_ram ? memory->ram_mask : dspi->aram.mask);
+   if (!from || offset >= from_size || size > from_size - offset)
+      return NULL;
+   return from + offset;
+}
+
 void dspi_write_aram(dsp_interface_t *dspi, u8 value, u32 address)
 {
    /* TODO: verify this on Wii */

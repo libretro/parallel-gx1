@@ -22,6 +22,8 @@ typedef struct dsp_interface dsp_interface_t;
 void dspi_generate_interrupt_from_emu(dsp_interface_t *dspi, int type, int cycles_into_future);
 
 uint8_t dspi_read_aram(const dsp_interface_t *dspi, uint32_t address);
+/* The size bytes from there on, lent; NULL where dspi_read_aram would not find them in one piece */
+const uint8_t *dspi_lend_aram(const dsp_interface_t *dspi, uint32_t address, uint32_t size);
 void dspi_write_aram(dsp_interface_t *dspi, uint8_t value, uint32_t address);
 
 RETRO_END_DECLS

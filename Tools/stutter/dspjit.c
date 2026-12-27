@@ -158,6 +158,14 @@ uint8_t dspi_read_aram(const dsp_interface_t *dspi, uint32_t address)
    return s_now->aram[address % ARAM_SIZE];
 }
 
+const uint8_t *dspi_lend_aram(const dsp_interface_t *dspi, uint32_t address, uint32_t size)
+{
+   (void)dspi;
+   (void)address;
+   (void)size;
+   return NULL;
+}
+
 void dspi_write_aram(dsp_interface_t *dspi, uint8_t value, uint32_t address)
 {
    (void)dspi;
