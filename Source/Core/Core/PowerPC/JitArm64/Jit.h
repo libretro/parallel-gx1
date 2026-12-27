@@ -302,6 +302,8 @@ arm64_fixup_branch_t jit_arm64_check_if_safe_address(
 void jit_arm64_lxx(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_stx(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_lmw(jit_arm64_t *jit, UGeckoInstruction inst);
+void jit_arm64_lswi(jit_arm64_t *jit, UGeckoInstruction inst);
+void jit_arm64_stswi(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_stmw(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_dcbt(jit_arm64_t *jit, UGeckoInstruction inst);

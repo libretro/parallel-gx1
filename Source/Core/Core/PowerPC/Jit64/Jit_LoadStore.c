@@ -775,6 +775,85 @@ void jit64_stmw(jit64_t *jit, UGeckoInstruction inst)
    }
 }
 
+/* lswi and stswi: words, and for the bytes left the top ones of one more register. The address can
+ * be any. Without fastmem an access can be the slow one, where what a store that is not aligned
+ * does to uncached memory is emulated, which these do not do: the interpreter has them then. */
+void jit64_lswi(jit64_t *jit, UGeckoInstruction inst)
+{
+   emu_code_block_t *e = &jit->block;
+   x64_emitter_t *emit = &jit->block.m_code.emit;
+   reg_cache_t *gpr    = &jit->gpr;
+   const int a         = inst.RA;
+   const int count     = inst.NB ? inst.NB : 32;
+   int at;
+
+   JIT64_DISABLE(bJITLoadStoreOff);
+   JIT64_FALLBACK_IF(jit->base.jo.memcheck || !jit->base.jo.fastmem);
+
+   {
+      rc_reg_t Ra = a ? rc_use(gpr, a, RC_READ) : rc_imm(0);
+      rc_realize(&Ra);
+      common_x64_mov(emit, 32, common_x64_r(RSCRATCH2), rc_arg(&Ra));
+      rc_unlock(&Ra);
+   }
+   for (at = 0; at < count; at += 4)
+   {
+      const int left = count - at;
+      const int size = left >= 4 ? 32 : left >= 2 ? 16 : 8;
+      const int r    = (inst.RD + at / 4) & 31;
+      rc_reg_t Rd;
+
+      jit64_safe_load_to_reg(e, RSCRATCH, common_x64_r(RSCRATCH2), size, at,
+            jit64_caller_saved_registers_in_use(jit, 0) | COMMON_BIT(RSCRATCH2), false, 0);
+      if (size != 32)
+         common_x64_shl(emit, 32, common_x64_r(RSCRATCH), common_x64_imm8((u8)(32 - size)));
+      Rd = rc_bind(gpr, r, RC_WRITE);
+      rc_realize(&Rd);
+      common_x64_mov(emit, 32, rc_arg(&Rd), common_x64_r(RSCRATCH));
+      if (left == 3)
+      {
+         jit64_safe_load_to_reg(e, RSCRATCH, common_x64_r(RSCRATCH2), 8, at + 2,
+               jit64_caller_saved_registers_in_use(jit, 0) | COMMON_BIT(RSCRATCH2), false, 0);
+         common_x64_shl(emit, 32, common_x64_r(RSCRATCH), common_x64_imm8(8));
+         common_x64_or(emit, 32, rc_arg(&Rd), common_x64_r(RSCRATCH));
+      }
+      rc_unlock(&Rd);
+   }
+}
+
+void jit64_stswi(jit64_t *jit, UGeckoInstruction inst)
+{
+   emu_code_block_t *e = &jit->block;
+   x64_emitter_t *emit = &jit->block.m_code.emit;
+   reg_cache_t *gpr    = &jit->gpr;
+   const int a         = inst.RA;
+   const int count     = inst.NB ? inst.NB : 32;
+   int at, size;
+
+   JIT64_DISABLE(bJITLoadStoreOff);
+   JIT64_FALLBACK_IF(jit->base.jo.memcheck || !jit->base.jo.fastmem);
+
+   for (at = 0; at < count; at += size)
+   {
+      const int left = count - at;
+      /* what of the register went before */
+      const int bits = at % 4 * 8;
+      rc_reg_t Ra    = a ? rc_use(gpr, a, RC_READ) : rc_imm(0);
+      rc_reg_t Rs    = rc_use(gpr, (inst.RS + at / 4) & 31, RC_READ);
+
+      size = left >= 4 ? 4 : left >= 2 ? 2 : 1;
+      rc_realize2(&Ra, &Rs);
+      common_x64_mov(emit, 32, common_x64_r(RSCRATCH), rc_arg(&Ra));
+      common_x64_mov(emit, 32, common_x64_r(RSCRATCH2), rc_arg(&Rs));
+      if (32 - bits - size * 8)
+         common_x64_shr(
+               emit, 32, common_x64_r(RSCRATCH2), common_x64_imm8((u8)(32 - bits - size * 8)));
+      jit64_safe_write_reg_to_reg(e, common_x64_r(RSCRATCH2), RSCRATCH, size * 8, at,
+            jit64_caller_saved_registers_in_use(jit, 0), 0);
+      rc_unlock2(&Ra, &Rs);
+   }
+}
+
 void jit64_eieio(jit64_t *jit, UGeckoInstruction inst)
 {
    jit_state_t *js = &jit->base.js;

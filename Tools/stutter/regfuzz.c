@@ -2,7 +2,7 @@
  * to check which registers the recompiler keeps, flushes, discards and
  * saves around calls. Each case loads every register, runs a few dozen
  * random instructions over them (integer, carry, condition register,
- * floating point, paired single, quantized and multiple loads and stores,
+ * floating point, paired single, quantized, multiple and string loads and stores,
  * hardware registers at known and at unknown addresses, the gather pipe,
  * short forward branches, system calls), and saves every register to a log
  * in RAM.
@@ -282,6 +282,38 @@ static void memory(void)
    }
 }
 
+/* The string instructions, over registers that often hold what the recompiler knows. r30 and r31
+ * stay as they are, so none goes on at r0. */
+static void string(void)
+{
+   const u32 kind  = rnd(4);
+   const u32 count = 1u + rnd(32);
+   const u32 regs  = (count + 3u) / 4u;
+   const u32 first = rnd(31u - regs);
+   const u32 a     = base();
+   const u32 known = rnd(3) ? regs : rnd(regs + 1u);
+   const u32 at    = rnd(0x100);
+   u32 i;
+
+   for (i = 0; i < known; i++)
+      emit(d_form(14, first + i, 0, rnd(0x10000)));
+   emit(d_form(14, a, 31, SPILL + at));
+   if (kind < 2) /* lswi, stswi */
+      emit(x_form(31, first, a, count % 32u, kind ? 725 : 597, 0));
+   else /* lswx, stswx: none too */
+   {
+      const u32 b = gpr_but(a, a);
+      const u32 n = rnd(4) ? count : 0;
+      emit(d_form(14, b, 0, n));
+      mtspr(XER, b);
+      emit(d_form(14, b, 0, 4));
+      emit(x_form(31, first, a, b, kind == 2 ? 533 : 661, 0));
+   }
+   /* and they get another value, which leaves the one before to the string alone */
+   if (rnd(2))
+      emit(d_form(14, first + rnd(regs), 0, rnd(0x10000)));
+}
+
 /* hardware registers: at an address the block sets, so known when it is
  * compiled, or one it loads, so not */
 static void hardware(void)
@@ -418,8 +450,10 @@ static void instruction(int in_branch)
       integer();
    else if (kind < 47)
       condition();
-   else if (kind < 63)
+   else if (kind < 60)
       memory();
+   else if (kind < 63)
+      string();
    else if (kind < 67)
       hardware();
    else if (kind < 82)

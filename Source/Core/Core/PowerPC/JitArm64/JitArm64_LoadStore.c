@@ -741,6 +741,107 @@ void jit_arm64_stmw(jit_arm64_t *jit, UGeckoInstruction inst)
    arm64_rc_unlock_reg(gpr, addr_base_reg);
 }
 
+/* lswi and stswi, as in Jit64: words, and for the bytes left the top ones of one more register;
+ * the interpreter has them without fastmem. */
+
+/* One of their accesses, of the register reg and size bytes at the address in base and at */
+static void string_access(
+      jit_arm64_t *jit, u32 flags, ARM64Reg reg, ARM64Reg base, ARM64Reg addr, u32 at, u32 size)
+{
+   u32 regs_in_use, fprs_in_use;
+
+   flags |= size == 4 ? BACKPATCH_FLAG_SIZE_32
+      : size == 2 ? BACKPATCH_FLAG_SIZE_16 : BACKPATCH_FLAG_SIZE_8;
+   common_arm64_addi2r(&jit->code.emit, addr, base, at, ARM64_REG_INVALID_REG);
+   regs_in_use  = arm64_rc_caller_saved_used(&jit->gpr);
+   fprs_in_use  = arm64_rc_caller_saved_used(&jit->fpr);
+   regs_in_use &= ~COMMON_BIT(common_arm64_decode_reg(ARM64_REG_W1));
+   regs_in_use &= ~COMMON_BIT(common_arm64_decode_reg(addr));
+   if (flags & BACKPATCH_FLAG_LOAD)
+      regs_in_use &= ~COMMON_BIT(common_arm64_decode_reg(reg));
+   jit_arm64_emit_backpatch_routine(jit, flags, ARM64_ACCESS_AUTO, reg,
+         common_arm64_encode_reg_to_64(addr), regs_in_use, fprs_in_use, false);
+}
+
+/* The address of one of them in a register that holds it until it is unlocked */
+static ARM64Reg string_address(jit_arm64_t *jit, u32 a)
+{
+   const ARM64Reg base = arm64_rc_get_reg(&jit->gpr);
+   if (!a)
+      common_arm64_movi2r(&jit->code.emit, base, 0);
+   else
+      common_arm64_mov(&jit->code.emit, base, arm64_gpr_r(&jit->gpr, a));
+   return base;
+}
+
+void jit_arm64_lswi(jit_arm64_t *jit, UGeckoInstruction inst)
+{
+   arm64_emitter_t *emit  = &jit->code.emit;
+   arm64_reg_cache_t *gpr = &jit->gpr;
+   const u32 count        = inst.NB ? inst.NB : 32;
+   ARM64Reg base, rest_reg;
+   u32 at;
+
+   JIT_ARM64_DISABLE(bJITLoadStoreOff);
+   JIT_ARM64_FALLBACK_IF(jit->base.jo.memcheck || !jit->base.jo.fastmem);
+
+   arm64_rc_lock(gpr, COMMON_BIT(1) | COMMON_BIT(30));
+   base     = string_address(jit, inst.RA);
+   rest_reg = arm64_rc_get_reg(gpr);
+   for (at = 0; at < count; at += 4)
+   {
+      const u32 left = count - at;
+      const u32 size = left >= 4 ? 4 : left >= 2 ? 2 : 1;
+      const u32 r    = (inst.RD + at / 4) & 31;
+      ARM64Reg reg;
+
+      arm64_gpr_bind(gpr, r, false, true);
+      reg = arm64_gpr_r(gpr, r);
+      string_access(jit, BACKPATCH_FLAG_LOAD, reg, base, ARM64_REG_W1, at, size);
+      if (size != 4)
+         common_arm64_lsl(emit, reg, reg, 32 - size * 8);
+      if (left == 3)
+      {
+         string_access(jit, BACKPATCH_FLAG_LOAD, rest_reg, base, ARM64_REG_W1, at + 2, 1);
+         common_arm64_orr_opt(emit, reg, reg, rest_reg,
+               common_arm64_arith_option_shift(rest_reg, ARM64_SHIFT_LSL, 8));
+      }
+   }
+   arm64_rc_unlock_reg(gpr, base);
+   arm64_rc_unlock_reg(gpr, rest_reg);
+   arm64_rc_unlock(gpr, COMMON_BIT(1) | COMMON_BIT(30));
+}
+
+void jit_arm64_stswi(jit_arm64_t *jit, UGeckoInstruction inst)
+{
+   arm64_emitter_t *emit  = &jit->code.emit;
+   arm64_reg_cache_t *gpr = &jit->gpr;
+   const u32 count        = inst.NB ? inst.NB : 32;
+   ARM64Reg base, rest_reg;
+   u32 at, size;
+
+   JIT_ARM64_DISABLE(bJITLoadStoreOff);
+   JIT_ARM64_FALLBACK_IF(jit->base.jo.memcheck || !jit->base.jo.fastmem);
+
+   arm64_rc_lock(gpr, COMMON_BIT(1) | COMMON_BIT(2) | COMMON_BIT(30));
+   base     = string_address(jit, inst.RA);
+   rest_reg = arm64_rc_get_reg(gpr);
+   for (at = 0; at < count; at += size)
+   {
+      const u32 left     = count - at;
+      const ARM64Reg reg = arm64_gpr_r(gpr, (inst.RS + at / 4) & 31);
+
+      size = left >= 4 ? 4 : left >= 2 ? 2 : 1;
+      if (size != 4)
+         common_arm64_lsr(emit, rest_reg, reg, 32 - at % 4 * 8 - size * 8);
+      string_access(jit, BACKPATCH_FLAG_STORE, size == 4 ? reg : rest_reg, base, ARM64_REG_W2, at,
+            size);
+   }
+   arm64_rc_unlock_reg(gpr, base);
+   arm64_rc_unlock_reg(gpr, rest_reg);
+   arm64_rc_unlock(gpr, COMMON_BIT(1) | COMMON_BIT(2) | COMMON_BIT(30));
+}
+
 void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst)
 {
    arm64_emitter_t *emit = &jit->code.emit;

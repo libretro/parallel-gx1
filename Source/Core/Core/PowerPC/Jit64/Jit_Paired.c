@@ -175,9 +175,27 @@ void jit64_ps_mergexx(jit64_t *jit, UGeckoInstruction inst)
    rc_unlock3(&Ra, &Rb, &Rd);
 }
 
-void jit64_ps_rsqrte(jit64_t *jit, UGeckoInstruction inst)
+/* routine for both halves, from and to XMM0. No register keeps a half of what it had before, or
+ * each of these would wait for the one before it. */
+static void ps_estimate(jit64_t *jit, const void *routine, X64Reg d, X64Reg b)
 {
    x64_emitter_t *emit = &jit->block.m_code.emit;
+
+   common_x64_movapd_rm(emit, XMM0, common_x64_r(b));
+   common_x64_call(emit, routine);
+   if (d == b)
+      common_x64_movsd_rm(emit, d, common_x64_r(XMM0));
+   else
+      common_x64_movapd_rm(emit, d, common_x64_r(XMM0));
+
+   common_x64_movapd_rm(emit, XMM0, common_x64_r(b));
+   common_x64_unpckhpd(emit, XMM0, common_x64_r(XMM0));
+   common_x64_call(emit, routine);
+   common_x64_movlhps(emit, d, XMM0);
+}
+
+void jit64_ps_rsqrte(jit64_t *jit, UGeckoInstruction inst)
+{
    reg_cache_t *gpr = &jit->gpr;
    reg_cache_t *fpr = &jit->fpr;
    int b = inst.FB;
@@ -193,21 +211,13 @@ void jit64_ps_rsqrte(jit64_t *jit, UGeckoInstruction inst)
    Rd = rc_bind(fpr, d, RC_WRITE);
    rc_realize3(&scratch_guard, &Rb, &Rd);
 
-   common_x64_movsd_rm(emit, XMM0, rc_arg(&Rb));
-   common_x64_call(emit, jit->base.routines->frsqrte);
-   common_x64_movsd_mr(emit, rc_arg(&Rd), XMM0);
-
-   common_x64_movhlps(emit, XMM0, rc_reg(&Rb));
-   common_x64_call(emit, jit->base.routines->frsqrte);
-   common_x64_movlhps(emit, rc_reg(&Rd), XMM0);
-
+   ps_estimate(jit, jit->base.routines->frsqrte, rc_reg(&Rd), rc_reg(&Rb));
    jit64_finalize_single_result(jit, rc_reg(&Rd), rc_arg(&Rd), true, false);
    rc_unlock3(&scratch_guard, &Rb, &Rd);
 }
 
 void jit64_ps_res(jit64_t *jit, UGeckoInstruction inst)
 {
-   x64_emitter_t *emit = &jit->block.m_code.emit;
    reg_cache_t *gpr = &jit->gpr;
    reg_cache_t *fpr = &jit->fpr;
    int b = inst.FB;
@@ -223,14 +233,7 @@ void jit64_ps_res(jit64_t *jit, UGeckoInstruction inst)
    Rd = rc_bind(fpr, d, RC_WRITE);
    rc_realize3(&scratch_guard, &Rb, &Rd);
 
-   common_x64_movsd_rm(emit, XMM0, rc_arg(&Rb));
-   common_x64_call(emit, jit->base.routines->fres);
-   common_x64_movsd_mr(emit, rc_arg(&Rd), XMM0);
-
-   common_x64_movhlps(emit, XMM0, rc_reg(&Rb));
-   common_x64_call(emit, jit->base.routines->fres);
-   common_x64_movlhps(emit, rc_reg(&Rd), XMM0);
-
+   ps_estimate(jit, jit->base.routines->fres, rc_reg(&Rd), rc_reg(&Rb));
    jit64_finalize_single_result(jit, rc_reg(&Rd), rc_arg(&Rd), true, false);
    rc_unlock3(&scratch_guard, &Rb, &Rd);
 }

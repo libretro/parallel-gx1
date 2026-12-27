@@ -305,6 +305,40 @@ static void set_op_cr(ppc_code_op_t *op)
       op->crOut = (u8)COMMON_BIT(inst.CRBD >> 2);
 }
 
+/* The registers of count bytes from reg on, four to each; r0 is after r31 */
+static u32 string_registers(u32 reg, u32 count)
+{
+   const u32 regs = (1u << ((count + 3) / 4)) - 1;
+   return regs << reg | (reg ? regs >> (32 - reg) : 0);
+}
+
+/* The string instructions, which are in op31's table: lswi and stswi have their count in them.
+ * XER has the others', so any register can be written, or stay as it is. */
+static void set_string_registers(ppc_code_op_t *op)
+{
+   const UGeckoInstruction inst = op->inst;
+   if (inst.OPCD != 31)
+      return;
+   switch (inst.SUBOP10)
+   {
+      case 597: /* lswi */
+         op->regsOut |= string_registers(inst.RD, inst.NB ? inst.NB : 32);
+         break;
+      case 725: /* stswi */
+         op->regsIn |= string_registers(inst.RS, inst.NB ? inst.NB : 32);
+         break;
+      case 533: /* lswx */
+         op->regsOut = 0xffffffffu;
+         op->regsIn  = 0xffffffffu;
+         break;
+      case 661: /* stswx */
+         op->regsIn = 0xffffffffu;
+         break;
+      default:
+         break;
+   }
+}
+
 static void set_op_registers(ppc_code_op_t *op)
 {
    const UGeckoInstruction inst = op->inst;
@@ -326,6 +360,7 @@ static void set_op_registers(ppc_code_op_t *op)
       op->regsOut |= 0xffffffffu << inst.RD;
    else if (inst.OPCD == 47) /* stmw */
       op->regsIn |= 0xffffffffu << inst.RS;
+   set_string_registers(op);
 
    op->fregOut = -1;
    if (flags & FL_OUT_FLOAT_D)

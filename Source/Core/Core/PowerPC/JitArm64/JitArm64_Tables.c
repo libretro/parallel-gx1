@@ -261,7 +261,7 @@ static const jit_arm64_op_t s_table31[] = {
 
       /* load string (interpret these) */
       {533, jit_arm64_fallback_to_interpreter}, /* lswx */
-      {597, jit_arm64_fallback_to_interpreter}, /* lswi */
+      {597, jit_arm64_lswi},                    /* lswi */
 
       /* store word */
       {151, jit_arm64_stx}, /* stwx */
@@ -280,7 +280,7 @@ static const jit_arm64_op_t s_table31[] = {
       {918, jit_arm64_stx}, /* sthbrx */
 
       {661, jit_arm64_fallback_to_interpreter}, /* stswx */
-      {725, jit_arm64_fallback_to_interpreter}, /* stswi */
+      {725, jit_arm64_stswi},                   /* stswi */
 
       /* fp load/store */
       {535, jit_arm64_lfxx}, /* lfsx */

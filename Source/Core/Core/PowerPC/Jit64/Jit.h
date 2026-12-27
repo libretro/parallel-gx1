@@ -181,6 +181,8 @@ void jit64_dcbz(jit64_t *jit, UGeckoInstruction inst);
 void jit64_stx(jit64_t *jit, UGeckoInstruction inst);
 void jit64_stxx(jit64_t *jit, UGeckoInstruction inst);
 void jit64_lmw(jit64_t *jit, UGeckoInstruction inst);
+void jit64_lswi(jit64_t *jit, UGeckoInstruction inst);
+void jit64_stswi(jit64_t *jit, UGeckoInstruction inst);
 void jit64_stmw(jit64_t *jit, UGeckoInstruction inst);
 void jit64_eieio(jit64_t *jit, UGeckoInstruction inst);
 
