@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <file/file_path.h>
 #include <retro_dirent.h>
 #include <streams/file_stream.h>
 
@@ -19,6 +20,7 @@
 #include "Common/RFile.h"
 #include "Common/StringUtil.h"
 #include "Common/Swap.h"
+#include "Core/HeldLog.h"
 
 #define NAND_FS_NUM_HANDLES 16
 /* Longer than any path the file system takes: a longer one does not open */
@@ -27,6 +29,9 @@
 #define NAND_FS_HOST_PATH_SIZE 2048
 /* Files in savestates go through a buffer of this size */
 #define NAND_FS_STATE_CHUNK_SIZE 65536
+/* Where what is deleted goes while a held state has it, in the root: a longer name than the
+ * emulated system can see */
+#define NAND_FS_KEPT_DIRECTORY "deleted-since-a-savestate"
 
 /* An entry in the FST's file: its name, not terminated when it is 12 characters, its uid, its
  * gid, whether it is a file, its modes, its attribute, 4 bytes unknown and how many children it
@@ -71,8 +76,36 @@ typedef struct nand_fs_host_file
    unsigned refs;
 } nand_fs_host_file_t;
 
+/* What it takes to undo a change of the NAND, for held_log_add. Each is undone by one of the
+ * others, or by one like it. */
+typedef enum nand_fs_change_kind
+{
+   NAND_FS_WROTE, /* over data_size bytes at offset, in a file that was size long */
+   NAND_FS_MADE,  /* the file or directory at path */
+   NAND_FS_TOOK,  /* that, now in the kept directory, and its entry, which was at index */
+   NAND_FS_MOVED, /* what was at path, its entry at index, to new_path */
+   NAND_FS_SET    /* the metadata there, entry.data before */
+} nand_fs_change_kind_t;
+
+typedef struct nand_fs_change
+{
+   nand_fs_change_kind_t kind;
+   char path[NAND_FS_HANDLE_PATH_SIZE];
+   char new_path[NAND_FS_MAX_PATH_LENGTH + 1];
+   uint32_t kept; /* the name in the kept directory, 0 for none */
+   uint32_t index;
+   bool has_entry;
+   nand_fs_entry_t entry; /* its children owned */
+   uint32_t offset;
+   uint32_t data_size;
+   uint32_t size;
+   /* a write's bytes come after it */
+} nand_fs_change_t;
+
 struct nand_fs
 {
+   held_log_t log;
+   bool has_kept; /* the kept directory was made */
    nand_fs_entry_t root;
    char *root_path; /* owned, without a trailing separator */
    nand_fs_host_file_t host_files[NAND_FS_NUM_HANDLES];
@@ -456,17 +489,21 @@ static nand_fs_handle_t *nand_fs_get_file(nand_fs_t *fs, uint32_t fd, RFILE **fi
    return handle;
 }
 
+static void nand_fs_close_host_file(nand_fs_t *fs, nand_fs_handle_t *handle)
+{
+   nand_fs_host_file_t *const host_file = &fs->host_files[handle->host_file];
+   if (!--host_file->refs)
+   {
+      rfile_close(host_file->file);
+      host_file->file = NULL;
+   }
+   handle->host_file = -1;
+}
+
 static void nand_fs_close_handle(nand_fs_t *fs, nand_fs_handle_t *handle)
 {
    if (handle->host_file >= 0)
-   {
-      nand_fs_host_file_t *const host_file = &fs->host_files[handle->host_file];
-      if (!--host_file->refs)
-      {
-         rfile_close(host_file->file);
-         host_file->file = NULL;
-      }
-   }
+      nand_fs_close_host_file(fs, handle);
    memset(handle, 0, sizeof(*handle));
    handle->host_file = -1;
 }
@@ -477,6 +514,22 @@ static void nand_fs_close_all(nand_fs_t *fs)
    for (i = 0; i < NAND_FS_NUM_HANDLES; i++)
       nand_fs_close_handle(fs, &fs->handles[i]);
 }
+
+/* The host's path of a kept one, or of their directory for 0 */
+static bool nand_fs_kept_path(const nand_fs_t *fs, uint32_t number, char *out)
+{
+   int length;
+   if (number)
+      length = snprintf(out, NAND_FS_HOST_PATH_SIZE, "%s/" NAND_FS_KEPT_DIRECTORY "/%u",
+            fs->root_path, (unsigned)number);
+   else
+      length = snprintf(out, NAND_FS_HOST_PATH_SIZE, "%s/" NAND_FS_KEPT_DIRECTORY, fs->root_path);
+   return length >= 0 && length < NAND_FS_HOST_PATH_SIZE;
+}
+
+static void nand_fs_undo(void *user, void *data);
+static void nand_fs_forget(void *user, void *data);
+static const held_log_ops_t nand_fs_log_ops = { nand_fs_undo, nand_fs_forget };
 
 nand_fs_t *nand_fs_new(const char *root_path)
 {
@@ -498,6 +551,8 @@ nand_fs_t *nand_fs_new(const char *root_path)
    common_file_create_full_path(fs->root_path);
    fs->root_path[length]     = '\0';
 
+   fs->log.ops  = &nand_fs_log_ops;
+   fs->log.user = fs;
    for (i = 0; i < NAND_FS_NUM_HANDLES; i++)
       fs->handles[i].host_file = -1;
    nand_fs_reset_fst(fs);
@@ -510,6 +565,13 @@ void nand_fs_free(nand_fs_t *fs)
    if (!fs)
       return;
    nand_fs_close_all(fs);
+   held_log_free(&fs->log);
+   if (fs->has_kept)
+   {
+      char host_path[NAND_FS_HOST_PATH_SIZE];
+      if (nand_fs_kept_path(fs, 0, host_path))
+         path_rmdir(host_path);
+   }
    nand_fs_free_children(&fs->root);
    free(fs->root_path);
    free(fs);
@@ -520,6 +582,7 @@ nand_fs_result_t nand_fs_format(nand_fs_t *fs, uint32_t uid)
    char host_path[NAND_FS_HOST_PATH_SIZE];
    if (uid != 0 || !*fs->root_path)
       return NAND_FS_ACCESS_DENIED;
+   held_log_free(&fs->log);
    if (!nand_fs_host_path(fs, "/", host_path) || !common_file_delete_dir_recursively(host_path)
          || !common_file_create_dir(host_path))
       return NAND_FS_UNKNOWN_ERROR;
@@ -527,6 +590,276 @@ nand_fs_result_t nand_fs_format(nand_fs_t *fs, uint32_t uid)
    nand_fs_save_fst(fs);
    nand_fs_close_all(fs);
    return NAND_FS_SUCCESS;
+}
+
+/* What a held state can go back over */
+
+static nand_fs_change_t *nand_fs_add_change(nand_fs_t *fs, nand_fs_change_kind_t kind,
+      const char *path, uint32_t data_size)
+{
+   nand_fs_change_t *const change = (nand_fs_change_t*)held_log_add(&fs->log,
+         sizeof(*change) + data_size);
+   if (!change)
+      return NULL;
+   memset(change, 0, sizeof(*change));
+   change->kind = kind;
+   strcpy(change->path, path);
+   return change;
+}
+
+static bool nand_fs_delete_host(const char *host_path, bool is_directory)
+{
+   return is_directory ? common_file_delete_dir_recursively(host_path)
+      : common_file_delete(host_path);
+}
+
+/* The entry at a path and the one it is in, without making any; NULL where there is none */
+static nand_fs_entry_t *nand_fs_find_entry(nand_fs_t *fs, const char *path,
+      nand_fs_entry_t **parent)
+{
+   nand_fs_entry_t *entry = &fs->root;
+   const char *component  = path + 1;
+   *parent                = NULL;
+   while (entry && *component)
+   {
+      const char *const separator = strchr(component, '/');
+      const size_t length = separator ? (size_t)(separator - component) : strlen(component);
+      char name[NAND_FS_MAX_PATH_LENGTH + 1];
+      if (length > NAND_FS_MAX_PATH_LENGTH)
+         return NULL;
+      memcpy(name, component, length);
+      name[length] = '\0';
+      *parent      = entry;
+      entry        = nand_fs_find_child(entry, name);
+      component   += length;
+      if (*component)
+         component++;
+   }
+   return entry;
+}
+
+/* Puts it where it is told among parent's, or last, with what is under it. It is freed where there
+ * is no memory: those it is for get defaults then. */
+static void nand_fs_insert_child(nand_fs_entry_t *parent, uint32_t index, nand_fs_entry_t *entry)
+{
+   nand_fs_entry_t *const last = parent ? nand_fs_add_child(parent) : NULL;
+   if (!last)
+      nand_fs_free_children(entry);
+   else
+   {
+      nand_fs_entry_t *const at = index < parent->child_count ? &parent->children[index] : last;
+      memmove(at + 1, at, (size_t)(last - at) * sizeof(*at));
+      *at = *entry;
+   }
+}
+
+/* Out of the host's directory and the FST, to be kept where a held state has it. index is where
+ * its entry was, or UINT32_MAX. */
+static bool nand_fs_take(nand_fs_t *fs, const char *path, uint32_t *index)
+{
+   static uint32_t last_kept; /* no two have the same, whichever NAND they are of */
+   char host_path[NAND_FS_HOST_PATH_SIZE];
+   common_file_info_t info;
+   nand_fs_change_t *change;
+   nand_fs_entry_t *parent;
+   nand_fs_entry_t *const entry = nand_fs_find_entry(fs, path, &parent);
+
+   *index = entry && parent ? (uint32_t)(entry - parent->children) : UINT32_MAX;
+   if (!nand_fs_host_path(fs, path, host_path))
+      return false;
+   common_file_stat(host_path, &info);
+
+   change = nand_fs_add_change(fs, NAND_FS_TOOK, path, 0);
+   if (change)
+   {
+      char *const kept_path = (char*)malloc(NAND_FS_HOST_PATH_SIZE);
+      if (!last_kept && kept_path && nand_fs_kept_path(fs, 0, kept_path))
+         /* one that a session which did not end left */
+         common_file_delete_dir_recursively(kept_path);
+      if (kept_path && nand_fs_kept_path(fs, 0, kept_path)
+            && (common_file_is_directory(kept_path) || common_file_create_dir(kept_path))
+            && nand_fs_kept_path(fs, last_kept + 1, kept_path)
+            && common_file_rename(host_path, kept_path))
+      {
+         change->kept = ++last_kept;
+         fs->has_kept = true;
+      }
+      free(kept_path);
+      if (!change->kept)
+      {
+         held_log_drop_newest(&fs->log);
+         change = NULL;
+      }
+   }
+   if (!change && !nand_fs_delete_host(host_path, info.is_directory))
+      nand_fs_log_error("Failed to delete", host_path);
+   if (*index == UINT32_MAX)
+      return true;
+   if (change)
+   {
+      change->index     = *index;
+      change->has_entry = true;
+      change->entry     = *entry;
+   }
+   else
+      nand_fs_free_children(entry);
+   nand_fs_drop_child(parent, entry);
+   return true;
+}
+
+/* Moves it on the host, where nothing is in the way, and its entry to index among those of the new
+ * parent once it is out of the old one's */
+static bool nand_fs_move(nand_fs_t *fs, const char *old_path, const char *new_path,
+      uint32_t index)
+{
+   nand_fs_change_t *change;
+   nand_fs_entry_t *parent;
+   nand_fs_entry_t *entry;
+   nand_fs_entry_t moved;
+   uint32_t old_index = UINT32_MAX;
+   /* too large for the stack together */
+   char *const host_paths = (char*)malloc(2 * NAND_FS_HOST_PATH_SIZE);
+   bool is_moved = host_paths && nand_fs_host_path(fs, old_path, host_paths)
+      && nand_fs_host_path(fs, new_path, host_paths + NAND_FS_HOST_PATH_SIZE)
+      && common_file_rename(host_paths, host_paths + NAND_FS_HOST_PATH_SIZE);
+   free(host_paths);
+   if (!is_moved)
+      return false;
+
+   entry = nand_fs_find_entry(fs, old_path, &parent);
+   if (entry && parent)
+   {
+      old_index = (uint32_t)(entry - parent->children);
+      moved     = *entry;
+      nand_fs_drop_child(parent, entry);
+      nand_fs_find_entry(fs, new_path, &parent);
+      strcpy(moved.name, strrchr(new_path, '/') + 1);
+      nand_fs_insert_child(parent, index, &moved);
+   }
+   change = nand_fs_add_change(fs, NAND_FS_MOVED, old_path, 0);
+   if (change)
+   {
+      strcpy(change->new_path, new_path);
+      change->index = old_index;
+   }
+   return true;
+}
+
+/* Undoes a take: back from where it is kept */
+static void nand_fs_put_back(nand_fs_t *fs, nand_fs_change_t *change)
+{
+   char *const host_paths = (char*)malloc(2 * NAND_FS_HOST_PATH_SIZE);
+   if (host_paths && nand_fs_kept_path(fs, change->kept, host_paths)
+         && nand_fs_host_path(fs, change->path, host_paths + NAND_FS_HOST_PATH_SIZE)
+         && common_file_rename(host_paths, host_paths + NAND_FS_HOST_PATH_SIZE))
+   {
+      change->kept = 0;
+      if (change->has_entry)
+      {
+         nand_fs_entry_t *parent;
+         nand_fs_find_entry(fs, change->path, &parent);
+         nand_fs_insert_child(parent, change->index, &change->entry);
+         change->has_entry = false;
+      }
+      nand_fs_add_change(fs, NAND_FS_MADE, change->path, 0);
+   }
+   free(host_paths);
+}
+
+/* Before size bytes at offset are written, or the file is cut off within them */
+static void nand_fs_keep_bytes(nand_fs_t *fs, const char *path, RFILE *file, uint32_t offset,
+      uint32_t size)
+{
+   nand_fs_change_t *change;
+   uint32_t file_size;
+   uint32_t kept_size;
+
+   if (!held_log_is_on(&fs->log))
+      return;
+   file_size = (uint32_t)rfile_size(file);
+   kept_size = offset < file_size ? file_size - offset : 0;
+   if (kept_size > size)
+      kept_size = size;
+   change = nand_fs_add_change(fs, NAND_FS_WROTE, path, kept_size);
+   if (!change)
+      return;
+   change->offset    = offset;
+   change->size      = file_size;
+   change->data_size = kept_size;
+   if (!rfile_seek(file, offset, RETRO_VFS_SEEK_POSITION_START)
+         || !rfile_read(file, change + 1, kept_size))
+      held_log_drop_newest(&fs->log);
+}
+
+/* Undoes a write, with what is there now kept as before one */
+static void nand_fs_write_back(nand_fs_t *fs, const nand_fs_change_t *change)
+{
+   char host_path[NAND_FS_HOST_PATH_SIZE];
+   RFILE *const file = nand_fs_host_path(fs, change->path, host_path)
+      ? rfile_open(host_path, "r+b") : NULL;
+   if (!file)
+      return;
+   nand_fs_keep_bytes(fs, change->path, file, change->offset,
+         rfile_size(file) > change->size ? UINT32_MAX : change->data_size);
+   if (!rfile_seek(file, change->offset, RETRO_VFS_SEEK_POSITION_START)
+         || !rfile_write(file, change + 1, change->data_size)
+         || (rfile_size(file) > change->size && !rfile_truncate(file, change->size)))
+      nand_fs_log_error("Failed to take back a write", host_path);
+   rfile_close(file);
+}
+
+static void nand_fs_keep_metadata(nand_fs_t *fs, const char *path,
+      const nand_fs_metadata_t *metadata)
+{
+   nand_fs_change_t *const change = nand_fs_add_change(fs, NAND_FS_SET, path, 0);
+   if (change)
+      change->entry.data = *metadata;
+}
+
+/* With all files closed */
+static void nand_fs_undo(void *user, void *data)
+{
+   nand_fs_t *const fs            = (nand_fs_t*)user;
+   nand_fs_change_t *const change = (nand_fs_change_t*)data;
+   nand_fs_entry_t *parent;
+   nand_fs_entry_t *entry;
+   uint32_t index;
+
+   switch (change->kind)
+   {
+      case NAND_FS_WROTE:
+         nand_fs_write_back(fs, change);
+         break;
+      case NAND_FS_MADE:
+         nand_fs_take(fs, change->path, &index);
+         break;
+      case NAND_FS_TOOK:
+         nand_fs_put_back(fs, change);
+         break;
+      case NAND_FS_MOVED:
+         nand_fs_move(fs, change->new_path, change->path, change->index);
+         break;
+      case NAND_FS_SET:
+         entry = nand_fs_find_entry(fs, change->path, &parent);
+         if (!entry)
+            break;
+         nand_fs_keep_metadata(fs, change->path, &entry->data);
+         entry->data = change->entry.data;
+         break;
+   }
+}
+
+static void nand_fs_forget(void *user, void *data)
+{
+   nand_fs_t *const fs            = (nand_fs_t*)user;
+   nand_fs_change_t *const change = (nand_fs_change_t*)data;
+   char host_path[NAND_FS_HOST_PATH_SIZE];
+
+   if (change->has_entry)
+      nand_fs_free_children(&change->entry);
+   if (!change->kept || !nand_fs_kept_path(fs, change->kept, host_path))
+      return;
+   nand_fs_delete_host(host_path, common_file_is_directory(host_path));
 }
 
 /* Open files */
@@ -626,6 +959,7 @@ nand_fs_result_t nand_fs_write(nand_fs_t *fs, uint32_t fd, const void *data, uin
    if (!(handle->mode & NAND_FS_WRITE))
       return NAND_FS_ACCESS_DENIED;
 
+   nand_fs_keep_bytes(fs, handle->path, file, handle->offset, size);
    rfile_seek(file, handle->offset, RETRO_VFS_SEEK_POSITION_START);
    if (!rfile_write(file, data, size))
       return NAND_FS_ACCESS_DENIED;
@@ -768,6 +1102,7 @@ static nand_fs_result_t nand_fs_create(nand_fs_t *fs, uint32_t uid, uint16_t gid
    entry = nand_fs_get_entry(fs, path, &info);
    if (!entry)
       return NAND_FS_UNKNOWN_ERROR;
+   nand_fs_add_change(fs, NAND_FS_MADE, path, 0);
    nand_fs_free_children(entry);
    memset(entry, 0, sizeof(*entry));
    strcpy(entry->name, name);
@@ -825,14 +1160,13 @@ nand_fs_result_t nand_fs_delete(nand_fs_t *fs, uint32_t uid, uint16_t gid, const
    char host_path[NAND_FS_HOST_PATH_SIZE];
    char parent_path[NAND_FS_MAX_PATH_LENGTH + 1];
    common_file_info_t info;
-   nand_fs_entry_t *parent;
-   nand_fs_entry_t *entry;
-   const char *name;
+   const nand_fs_entry_t *parent;
+   uint32_t index;
 
    if (!nand_fs_is_valid_non_root_path(path) || !nand_fs_host_path(fs, path, host_path))
       return NAND_FS_INVALID;
 
-   name   = nand_fs_split_path(path, parent_path);
+   nand_fs_split_path(path, parent_path);
    parent = nand_fs_get_entry(fs, parent_path, &info);
    if (!parent)
       return NAND_FS_NOT_FOUND;
@@ -844,43 +1178,9 @@ nand_fs_result_t nand_fs_delete(nand_fs_t *fs, uint32_t uid, uint16_t gid, const
       return NAND_FS_NOT_FOUND;
    if (info.is_directory ? nand_fs_is_directory_in_use(fs, path) : nand_fs_is_file_open(fs, path))
       return NAND_FS_IN_USE;
-   if (info.is_directory)
-      common_file_delete_dir_recursively(host_path);
-   else
-      common_file_delete(host_path);
-
-   entry = nand_fs_find_child(parent, name);
-   if (entry)
-   {
-      nand_fs_free_children(entry);
-      nand_fs_drop_child(parent, entry);
-   }
+   nand_fs_take(fs, path, &index);
    nand_fs_save_fst(fs);
    return NAND_FS_SUCCESS;
-}
-
-/* Moves the host's file or directory, in place of one of the same kind */
-static nand_fs_result_t nand_fs_rename_host(const char *old_path, const char *new_path)
-{
-   common_file_info_t new_info;
-
-   common_file_stat(new_path, &new_info);
-   if (new_info.exists)
-   {
-      common_file_info_t old_info;
-      common_file_stat(old_path, &old_info);
-      if (old_info.is_directory != new_info.is_directory)
-         return NAND_FS_INVALID;
-      if (new_info.is_directory)
-         common_file_delete_dir_recursively(new_path);
-      else
-         common_file_delete(new_path);
-   }
-   if (common_file_rename(old_path, new_path))
-      return NAND_FS_SUCCESS;
-   common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_FS, __FILE__, __LINE__,
-         "Rename %s to %s - failed", old_path, new_path);
-   return NAND_FS_NOT_FOUND;
 }
 
 nand_fs_result_t nand_fs_rename(nand_fs_t *fs, uint32_t uid, uint16_t gid, const char *old_path,
@@ -892,11 +1192,11 @@ nand_fs_result_t nand_fs_rename(nand_fs_t *fs, uint32_t uid, uint16_t gid, const
    nand_fs_entry_t *old_parent;
    nand_fs_entry_t *new_parent;
    nand_fs_entry_t *entry;
-   nand_fs_entry_t *new_entry;
    const char *old_name;
    const char *new_name;
-   char *host_paths;
-   nand_fs_result_t result = NAND_FS_INVALID;
+   char host_path[NAND_FS_HOST_PATH_SIZE];
+   uint32_t old_index;
+   uint32_t index = UINT32_MAX;
 
    if (!nand_fs_is_valid_non_root_path(old_path) || !nand_fs_is_valid_non_root_path(new_path))
       return NAND_FS_INVALID;
@@ -923,29 +1223,30 @@ nand_fs_result_t nand_fs_rename(nand_fs_t *fs, uint32_t uid, uint16_t gid, const
          : nand_fs_is_directory_in_use(fs, old_path))
       return NAND_FS_IN_USE;
 
-   /* Too large for the stack together */
-   host_paths = (char*)malloc(2 * NAND_FS_HOST_PATH_SIZE);
-   if (!host_paths)
-      return NAND_FS_UNKNOWN_ERROR;
-   if (nand_fs_host_path(fs, old_path, host_paths)
-         && nand_fs_host_path(fs, new_path, host_paths + NAND_FS_HOST_PATH_SIZE))
-      result = nand_fs_rename_host(host_paths, host_paths + NAND_FS_HOST_PATH_SIZE);
-   free(host_paths);
-   if (result != NAND_FS_SUCCESS)
-      return result;
-
-   /* The entry moves to the new one's place with what is under it */
-   new_entry  = nand_fs_get_entry(fs, new_path, &info);
-   old_parent = new_entry ? nand_fs_get_entry(fs, old_parent_path, &info) : NULL;
-   entry      = old_parent ? nand_fs_find_child(old_parent, old_name) : NULL;
-   if (entry && entry != new_entry)
+   if (!nand_fs_host_path(fs, new_path, host_path))
+      return NAND_FS_INVALID;
+   old_index = (uint32_t)(entry - old_parent->children);
+   if (strcmp(old_path, new_path))
    {
-      nand_fs_free_children(new_entry);
-      new_entry->data           = entry->data;
-      new_entry->children       = entry->children;
-      new_entry->child_count    = entry->child_count;
-      new_entry->child_capacity = entry->child_capacity;
-      nand_fs_drop_child(old_parent, entry);
+      const bool is_same_parent = !strcmp(old_parent_path, new_parent_path);
+      const bool is_file        = entry->data.is_file;
+
+      common_file_stat(host_path, &info);
+      if (info.exists)
+      {
+         if (info.is_directory == is_file)
+            return NAND_FS_INVALID;
+         /* The one it replaces has its place among the others */
+         nand_fs_take(fs, new_path, &index);
+         if (is_same_parent && index != UINT32_MAX && old_index < index)
+            index--;
+      }
+      if (!nand_fs_move(fs, old_path, new_path, index))
+      {
+         common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_FS, __FILE__, __LINE__,
+               "Rename %s to %s - failed", old_path, new_path);
+         return NAND_FS_NOT_FOUND;
+      }
    }
    nand_fs_save_fst(fs);
    return NAND_FS_SUCCESS;
@@ -1116,6 +1417,7 @@ nand_fs_result_t nand_fs_set_metadata(nand_fs_t *fs, uint32_t caller_uid, const 
    if (data->uid != uid || data->gid != gid || data->attribute != attribute
          || memcmp(&data->modes, &modes, sizeof(modes)))
    {
+      nand_fs_keep_metadata(fs, path, data);
       data->uid       = uid;
       data->gid       = gid;
       data->attribute = attribute;
@@ -1404,6 +1706,57 @@ static void nand_fs_save_directory(nand_fs_t *fs, pointer_wrap_t *p, char *path,
    nand_fs_list_free(&children);
 }
 
+/* The handles, whose files stay open where they are open already */
+static void nand_fs_do_handles(nand_fs_t *fs, pointer_wrap_t *p)
+{
+   int i;
+   for (i = 0; i < NAND_FS_NUM_HANDLES; i++)
+   {
+      nand_fs_handle_t *const handle = &fs->handles[i];
+      uint32_t path_length           = (uint32_t)strlen(handle->path);
+      char path[NAND_FS_HANDLE_PATH_SIZE];
+
+      memcpy(path, handle->path, path_length);
+      pointer_wrap_do_bool(p, &handle->opened);
+      POINTER_WRAP_DO(p, handle->mode);
+      POINTER_WRAP_DO(p, path_length);
+      if (path_length >= sizeof(path))
+      {
+         p->mode = POINTER_WRAP_MEASURE;
+         return;
+      }
+      pointer_wrap_do(p, path, path_length);
+      path[path_length] = '\0';
+      POINTER_WRAP_DO(p, handle->offset);
+      if (handle->host_file >= 0 && (!handle->opened || strcmp(path, handle->path)))
+         nand_fs_close_host_file(fs, handle);
+      strcpy(handle->path, path);
+      if (handle->opened && handle->host_file < 0)
+      {
+         char host_path[NAND_FS_HOST_PATH_SIZE];
+         if (nand_fs_host_path(fs, handle->path, host_path))
+            handle->host_file = nand_fs_open_host_file(fs, host_path);
+      }
+   }
+}
+
+/* The NAND stays where it is, open files and all: only what changed since is taken back */
+static void nand_fs_do_held_state(nand_fs_t *fs, pointer_wrap_t *p)
+{
+   int i;
+   if (pointer_wrap_is_read(p) && fs->log.newest)
+   {
+      for (i = 0; i < NAND_FS_NUM_HANDLES; i++)
+      {
+         if (fs->handles[i].host_file >= 0)
+            nand_fs_close_host_file(fs, &fs->handles[i]);
+      }
+   }
+   if (held_log_do_state(&fs->log, p))
+      nand_fs_save_fst(fs);
+   nand_fs_do_handles(fs, p);
+}
+
 void nand_fs_do_state(nand_fs_t *fs, pointer_wrap_t *p)
 {
    char path[NAND_FS_MAX_PATH_LENGTH + 1] = "/tmp";
@@ -1413,6 +1766,12 @@ void nand_fs_do_state(nand_fs_t *fs, pointer_wrap_t *p)
    nand_fs_handle_t *handles;
    uint8_t *buffer;
    int i;
+
+   if (p->is_held)
+   {
+      nand_fs_do_held_state(fs, p);
+      return;
+   }
 
    /* All files are closed: loading can replace them, and all the handles can be in use, while going
     * through /tmp takes one. Saving puts them back. Both are too large for the stack. */
@@ -1442,27 +1801,5 @@ void nand_fs_do_state(nand_fs_t *fs, pointer_wrap_t *p)
    }
    free(handles);
 
-   for (i = 0; i < NAND_FS_NUM_HANDLES; i++)
-   {
-      nand_fs_handle_t *const handle = &fs->handles[i];
-      uint32_t path_length           = (uint32_t)strlen(handle->path);
-
-      pointer_wrap_do_bool(p, &handle->opened);
-      POINTER_WRAP_DO(p, handle->mode);
-      POINTER_WRAP_DO(p, path_length);
-      if (path_length >= sizeof(handle->path))
-      {
-         p->mode = POINTER_WRAP_MEASURE;
-         return;
-      }
-      pointer_wrap_do(p, handle->path, path_length);
-      handle->path[path_length] = '\0';
-      POINTER_WRAP_DO(p, handle->offset);
-      if (handle->opened)
-      {
-         char host_path[NAND_FS_HOST_PATH_SIZE];
-         if (nand_fs_host_path(fs, handle->path, host_path))
-            handle->host_file = nand_fs_open_host_file(fs, host_path);
-      }
-   }
+   nand_fs_do_handles(fs, p);
 }

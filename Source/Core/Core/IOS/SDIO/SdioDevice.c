@@ -13,6 +13,7 @@
 #include "Common/SDCardUtil.h"
 #include "Core/CPUThreadConfigCallback.h"
 #include "Core/Config/MainSettings.h"
+#include "Core/HeldLog.h"
 #include "Core/IOS/VersionInfo.h"
 
 /* The host controller's registers that do something */
@@ -104,9 +105,17 @@ typedef struct sdio_device
    uint32_t registers[NUM_HCRS];
 
    RFILE *card; /* NULL when it is closed or there is no image */
+   held_log_t log; /* sdio_change_t, the bytes after it */
    size_t config_callback;
    bool inserted;
 } sdio_device_t;
+
+/* What the card had before a write */
+typedef struct sdio_change
+{
+   uint64_t offset;
+   uint32_t size;
+} sdio_change_t;
 
 /* Replies to the request that waits for the card to be inserted or removed when it is */
 static void notify_event(sdio_device_t *sd)
@@ -239,11 +248,14 @@ static void write_long_response(memory_manager_t *memory, uint32_t address, cons
       mem_write_u32(memory, words[i], address + 12 - (uint32_t)i * 4);
 }
 
-static bool seek_card(sdio_device_t *sd, uint32_t position)
+/* In bytes, or in blocks for an SDHC card */
+static uint64_t card_offset(const sdio_device_t *sd, uint32_t position)
 {
-   /* In bytes, or in blocks for an SDHC card */
-   const uint64_t offset =
-         (sd->status & CARD_SDHC) ? (uint64_t)position * SD_BLOCK_SIZE : position;
+   return (sd->status & CARD_SDHC) ? (uint64_t)position * SD_BLOCK_SIZE : position;
+}
+
+static bool seek_card(sdio_device_t *sd, uint64_t offset)
+{
    if (rfile_seek(sd->card, (int64_t)offset, RETRO_VFS_SEEK_POSITION_START))
       return true;
    common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_SD, __FILE__, __LINE__, "Seek failed");
@@ -254,10 +266,54 @@ static bool seek_card(sdio_device_t *sd, uint32_t position)
 static int32_t read_card(sdio_device_t *sd, uint32_t position, uint32_t address, uint32_t size)
 {
    uint8_t *const data = mem_get_pointer_for_range(sd->base.kernel->memory, address, size);
-   if (seek_card(sd, position) && data && rfile_read(sd->card, data, size))
+   if (seek_card(sd, card_offset(sd, position)) && data && rfile_read(sd->card, data, size))
       return SD_OK;
    common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_SD, __FILE__, __LINE__, "Read Failed");
    return SD_FAIL;
+}
+
+/* The image keeps its size: a write goes past its end only where it is not a whole card's, and what
+ * is added then stays */
+static void keep_blocks(sdio_device_t *sd, uint64_t offset, uint32_t size)
+{
+   uint64_t card_size;
+   sdio_change_t *change;
+
+   if (!held_log_is_on(&sd->log))
+      return;
+   card_size = rfile_size(sd->card);
+   if (offset >= card_size)
+      return;
+   if (size > card_size - offset)
+      size = (uint32_t)(card_size - offset);
+   change = (sdio_change_t*)held_log_add(&sd->log, sizeof(*change) + size);
+   if (!change)
+      return;
+   change->offset = offset;
+   change->size   = size;
+   if (!seek_card(sd, offset) || !rfile_read(sd->card, change + 1, size))
+      held_log_drop_newest(&sd->log);
+}
+
+static void undo_write(void *user, void *data)
+{
+   sdio_device_t *const sd     = (sdio_device_t*)user;
+   sdio_change_t *const change = (sdio_change_t*)data;
+   const bool is_open          = sd->card != NULL;
+
+   if (!is_open)
+      sd->card = rfile_open(common_file_user_path(F_WIISDCARDIMAGE_IDX), "r+b");
+   if (!sd->card)
+      return;
+   keep_blocks(sd, change->offset, change->size);
+   if (!seek_card(sd, change->offset) || !rfile_write(sd->card, change + 1, change->size))
+      common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_SD, __FILE__, __LINE__,
+            "Failed to take back a write");
+   if (!is_open)
+   {
+      rfile_close(sd->card);
+      sd->card = NULL;
+   }
 }
 
 static int32_t write_card(sdio_device_t *sd, uint32_t position, uint32_t address, uint32_t size)
@@ -269,7 +325,9 @@ static int32_t write_card(sdio_device_t *sd, uint32_t position, uint32_t address
             "Write attempted while locked.");
       return SD_LOCKED;
    }
-   if (seek_card(sd, position) && data && rfile_write(sd->card, data, size))
+   if (data)
+      keep_blocks(sd, card_offset(sd, position), size);
+   if (seek_card(sd, card_offset(sd, position)) && data && rfile_write(sd->card, data, size))
       return SD_OK;
    common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_SD, __FILE__, __LINE__, "Write Failed");
    return SD_FAIL;
@@ -511,7 +569,10 @@ static void sdio_device_do_state(ios_device_t *device, pointer_wrap_t *p)
    uint32_t width_and_event = sd->bus_width | event_to_state(sd);
 
    ios_device_do_state(device, p);
-   if (pointer_wrap_is_read(p))
+   if (p->is_held)
+      held_log_do_state(&sd->log, p);
+   /* for a held state it stays open */
+   if (pointer_wrap_is_read(p) && !(p->is_held && sd->card))
       open_card(sd);
    POINTER_WRAP_DO(p, sd->status);
    POINTER_WRAP_DO(p, sd->block_length);
@@ -530,13 +591,15 @@ static void sdio_device_destroy(ios_device_t *device)
 {
    sdio_device_t *const sd = (sdio_device_t*)device;
    cpu_config_remove_callback(sd->config_callback);
+   held_log_free(&sd->log);
    rfile_close(sd->card);
    free(sd);
 }
 
 ios_device_t *ios_sdio_device_new(ios_kernel_t *kernel)
 {
-   static const ios_device_ops_t ops = {
+   static const held_log_ops_t log_ops = { undo_write, NULL };
+   static const ios_device_ops_t ops   = {
       sdio_device_destroy, sdio_device_do_state, sdio_device_open, sdio_device_close, NULL, NULL,
       NULL, sdio_device_ioctl, sdio_device_ioctlv, NULL, false
    };
@@ -545,6 +608,8 @@ ios_device_t *ios_sdio_device_new(ios_kernel_t *kernel)
    if (!sd)
       return NULL;
    ios_device_init(&sd->base, &ops, kernel, "/dev/sdio/slot0", IOS_DEVICE_STATIC);
+   sd->log.ops         = &log_ops;
+   sd->log.user        = sd;
    sd->event_type      = SD_EVENT_INVALID;
    sd->sdhc_supported  = (ios_version_features(ios_kernel_version(kernel)) & IOS_FEATURE_SDV2) != 0;
    sd->config_callback = cpu_config_add_callback(config_changed, sd);

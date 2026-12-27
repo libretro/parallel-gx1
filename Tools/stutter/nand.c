@@ -1,0 +1,500 @@
+/* The Wii's NAND and its SD card while a frontend runs ahead: nand.sh builds this with them and
+ * runs it. Files are made, written, moved and deleted by chance, held states are made in between,
+ * released and gone back to, forwards as well, and all that is there then has to be what there was.
+ *
+ *    nand <directory> [rounds] [seed] */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <boolean.h>
+#include <file/file_path.h>
+#include <retro_atomic.h>
+#include <streams/file_stream.h>
+
+#include "Common/FileUtil.h"
+#include "Common/Logging/LogC.h"
+#include "Common/MsgHandler.h"
+#include "Common/ParallelFor.h"
+#include "Common/PointerWrap.h"
+#include "Common/Swap.h"
+#include "Core/Config/MainSettings.h"
+#include "Core/CPUThreadConfigCallback.h"
+#include "Core/HW/MemmapC.h"
+#include "Core/IOS/FS/NandFs.h"
+#include "Core/IOS/IosKernel.h"
+#include "Core/IOS/SDIO/SdioDevice.h"
+#include "VideoCommon/HeldStates.h"
+
+#define RAM_SIZE 0x40000u
+#define AT_IN 0x100u
+#define AT_OUT 0x200u
+#define AT_DATA 0x1000u
+#define CARD_SIZE 0x20000u
+#define STATES 5
+#define STATE_SIZE 0x4000u
+#define TEXT_SIZE 0x80000u
+
+static u8 s_ram[RAM_SIZE];
+static struct ios_kernel s_kernel;
+static char s_card_path[1024];
+static char s_root[1024];
+static nand_fs_t *s_nand;
+static ios_device_t *s_sd;
+static bool s_is_there[HELD_STATES];
+static u32 s_current = HELD_STATE_NONE;
+static int s_failures;
+
+/* What there was: the NAND as text, a line for each file, and the card */
+struct snapshot
+{
+   u8 state[STATE_SIZE];
+   u32 fds[16];
+   u32 num_fds;
+   u32 text_size;
+   char text[TEXT_SIZE];
+   u8 card[CARD_SIZE];
+};
+static struct snapshot s_snapshots[STATES];
+static struct snapshot s_now;
+static u8 s_file[0x4000];
+
+/* ---- What the core has */
+
+bool held_state_is_there(u32 index) { return index < HELD_STATES && s_is_there[index]; }
+u32 held_state_current_index(void) { return s_current; }
+
+void parallel_for(size_t count, parallel_for_fn fn, void *ctx)
+{
+   size_t i;
+   for (i = 0; i < count; i++)
+      fn(ctx, i);
+}
+
+retro_atomic_64_t common_config_version = { 1 };
+config_bool_t MAIN_ALLOW_SD_WRITES;
+config_bool_t MAIN_WII_SD_CARD;
+
+bool config_reread_bool(config_bool_t *setting)
+{
+   (void)setting;
+   return true;
+}
+
+size_t cpu_config_add_callback(void (*func)(void *user), void *user)
+{
+   (void)func;
+   (void)user;
+   return 0;
+}
+
+void cpu_config_remove_callback(size_t id) { (void)id; }
+
+bool common_msg_alert(bool yes_no, int style, int log_type, const char *file, int line,
+      const char *format, ...)
+{
+   (void)yes_no;
+   (void)style;
+   (void)log_type;
+   (void)file;
+   (void)line;
+   (void)format;
+   return false;
+}
+
+void common_log(int level, int type, const char *file, int line, const char *format, ...)
+{
+   (void)level;
+   (void)type;
+   (void)file;
+   (void)line;
+   (void)format;
+}
+
+u32 mem_read_u32(const memory_manager_t *memory, u32 address)
+{
+   (void)memory;
+   return common_read_be32(&s_ram[address]);
+}
+
+void mem_write_u32(memory_manager_t *memory, u32 value, u32 address)
+{
+   (void)memory;
+   common_write_be32(&s_ram[address], value);
+}
+
+void mem_memset(memory_manager_t *memory, u32 address, u8 value, size_t size)
+{
+   (void)memory;
+   memset(&s_ram[address], value, size);
+}
+
+u8 *mem_get_pointer_for_range(const memory_manager_t *memory, u32 address, size_t size)
+{
+   (void)memory;
+   return address + size <= RAM_SIZE ? &s_ram[address] : NULL;
+}
+
+void ios_device_init(ios_device_t *device, const ios_device_ops_t *ops, ios_kernel_t *kernel,
+      const char *name, uint32_t type)
+{
+   (void)name;
+   device->ops    = ops;
+   device->kernel = kernel;
+   device->type   = type;
+}
+
+ios_reply_t ios_device_open(ios_device_t *device)
+{
+   ios_reply_t reply;
+   memset(&reply, 0, sizeof(reply));
+   device->is_active = true;
+   return reply;
+}
+
+ios_reply_t ios_device_close(ios_device_t *device)
+{
+   ios_reply_t reply;
+   memset(&reply, 0, sizeof(reply));
+   device->is_active = false;
+   return reply;
+}
+
+void ios_device_do_state(ios_device_t *device, pointer_wrap_t *p)
+{
+   pointer_wrap_do_bool(p, &device->is_active);
+}
+
+void ios_kernel_reply_at(ios_kernel_t *ios, uint32_t request, int32_t result, ct_from_t from)
+{
+   (void)ios;
+   (void)request;
+   (void)result;
+   (void)from;
+}
+
+uint32_t ios_kernel_version(const ios_kernel_t *ios)
+{
+   (void)ios;
+   return 58;
+}
+
+uint32_t ios_version_features(uint32_t version)
+{
+   (void)version;
+   return 0;
+}
+
+bool common_sd_card_create(uint64_t disk_size_mb, const char *filename)
+{
+   (void)disk_size_mb;
+   (void)filename;
+   return false;
+}
+
+/* ---- Made-up numbers. No expression takes more than one: their order would be the compiler's. */
+
+static u32 s_seed;
+
+static u32 below(u32 limit)
+{
+   s_seed ^= s_seed << 13;
+   s_seed ^= s_seed >> 17;
+   s_seed ^= s_seed << 5;
+   return (u32)(((u64)s_seed * limit) >> 32);
+}
+
+/* ---- What there is */
+
+static void fail(const char *what, unsigned round)
+{
+   if (s_failures++ < 20)
+      printf("round %u: %s\n", round, what);
+}
+
+static void say(struct snapshot *to, const char *text)
+{
+   const size_t length = strlen(text);
+   if (to->text_size + length >= TEXT_SIZE)
+      abort();
+   memcpy(&to->text[to->text_size], text, length + 1);
+   to->text_size += (u32)length;
+}
+
+static void look_at(nand_fs_t *nand, struct snapshot *to, const char *path)
+{
+   nand_fs_metadata_t data;
+   nand_fs_list_t list;
+   char line[256];
+   u32 i;
+   if (nand_fs_get_metadata(nand, 0, 0, path, &data) != NAND_FS_SUCCESS)
+   {
+      say(to, "nothing at ");
+      say(to, path);
+      return;
+   }
+   sprintf(line, "%s %lx %x %x %x%x%x %d", path, (unsigned long)data.uid, data.gid,
+         data.attribute, data.modes.owner, data.modes.group, data.modes.other, data.is_file);
+   say(to, line);
+   if (data.is_file)
+   {
+      /* through what has it open already, where something does */
+      nand_fs_file_status_t status;
+      u32 sum = 0;
+      u32 got = 0;
+      u32 fd;
+      u32 i;
+      if (nand_fs_open(nand, path, NAND_FS_READ, &fd) == NAND_FS_SUCCESS)
+      {
+         nand_fs_get_file_status(nand, fd, &status);
+         if (status.size > sizeof(s_file)
+               || nand_fs_read(nand, fd, s_file, status.size, &got) != NAND_FS_SUCCESS)
+            say(to, " unreadable");
+         nand_fs_close(nand, fd);
+         for (i = 0; i < got; i++)
+            sum = sum * 0x01000193u + s_file[i];
+         sprintf(line, " %lx %lx", (unsigned long)got, (unsigned long)sum);
+         say(to, line);
+      }
+      else
+         say(to, " does not open");
+   }
+   say(to, "\n");
+   if (data.is_file)
+      return;
+   nand_fs_read_directory(nand, 0, 0, path, &list);
+   for (i = 0; i < list.count; i++)
+   {
+      sprintf(line, "%s/%s", path[1] ? path : "", list.names[i]);
+      look_at(nand, to, line);
+   }
+   nand_fs_list_free(&list);
+}
+
+static void do_card(u32 command, u32 offset, u32 blocks)
+{
+   ios_ioctl_request_t request;
+   memset(&request, 0, sizeof(request));
+   request.request         = 7;
+   request.buffer_in       = AT_IN;
+   request.buffer_in_size  = 36;
+   request.buffer_out      = AT_OUT;
+   request.buffer_out_size = 16;
+   mem_write_u32(s_kernel.memory, command, AT_IN);
+   mem_write_u32(s_kernel.memory, offset, AT_IN + 12);
+   mem_write_u32(s_kernel.memory, blocks, AT_IN + 16);
+   mem_write_u32(s_kernel.memory, 512, AT_IN + 20);
+   mem_write_u32(s_kernel.memory, AT_DATA, AT_IN + 24);
+   s_sd->ops->ioctl(s_sd, &request);
+}
+
+static void look(struct snapshot *to)
+{
+   nand_fs_stats_t stats;
+   char line[80];
+   u32 i;
+   to->text_size = 0;
+   look_at(s_nand, to, "/");
+   for (i = 0; i < 16; i++)
+   {
+      nand_fs_file_status_t status;
+      if (nand_fs_get_file_status(s_nand, i, &status) != NAND_FS_SUCCESS)
+         continue;
+      sprintf(line, "open %u at %lx of %lx\n", (unsigned)i, (unsigned long)status.offset,
+            (unsigned long)status.size);
+      say(to, line);
+   }
+   nand_fs_get_stats(s_nand, &stats);
+   /* not the clusters, as the host is told late how long a file that is open is */
+   sprintf(line, "%lx used\n", (unsigned long)stats.used_inodes);
+   say(to, line);
+   do_card(0x12, 0, CARD_SIZE / 512); /* read blocks */
+   memcpy(to->card, &s_ram[AT_DATA], CARD_SIZE);
+}
+
+/* ---- What happens to it */
+
+static void any_path(char *path)
+{
+   static const char *const names[] = { "a", "b", "c", "d:e", "f*", "g" };
+   u32 depth = 1 + below(3);
+   *path     = '\0';
+   if (!below(3))
+      strcpy(path, "/tmp");
+   while (depth--)
+   {
+      strcat(path, "/");
+      strcat(path, names[below(6)]);
+   }
+}
+
+static void change_nand(void)
+{
+   nand_fs_file_status_t status;
+   nand_fs_modes_t modes;
+   char path[80];
+   char to[80];
+   u8 bytes[600];
+   u32 moved;
+   u32 fd = below(16);
+   u32 size;
+   u32 i;
+   any_path(path);
+   any_path(to);
+   modes.owner = (u8)below(4);
+   modes.group = (u8)below(4);
+   modes.other = (u8)below(4);
+   switch (below(9))
+   {
+      case 0:
+         nand_fs_create_file(s_nand, 0, (u16)below(9), path, (u8)below(9), modes);
+         break;
+      case 1:
+         nand_fs_create_directory(s_nand, 0, (u16)below(9), path, (u8)below(9), modes);
+         break;
+      case 2:
+         if (!below(3))
+            nand_fs_delete(s_nand, 0, 0, path);
+         break;
+      case 3:
+         /* a file keeps its name */
+         if (below(2))
+            strcpy(strrchr(to, '/'), strrchr(path, '/'));
+         /* one that is replaced while it is open is not in any state */
+         for (i = 0; i < 16; i++)
+            nand_fs_close(s_nand, i);
+         nand_fs_rename(s_nand, 0, 0, path, to);
+         break;
+      case 4:
+         nand_fs_set_metadata(s_nand, 0, path, below(3), (u16)below(9), (u8)below(9), modes);
+         break;
+      case 5:
+         /* one is left to look with */
+         if (nand_fs_get_file_status(s_nand, 12, &status) != NAND_FS_SUCCESS)
+            nand_fs_open(s_nand, path, NAND_FS_READ_WRITE, &fd);
+         break;
+      case 6:
+         nand_fs_close(s_nand, fd);
+         break;
+      case 7:
+         nand_fs_seek(s_nand, fd, below(500), NAND_FS_SEEK_SET, &moved);
+         break;
+      default:
+         size = below(sizeof(bytes));
+         for (i = 0; i < size; i++)
+            bytes[i] = (u8)below(256);
+         nand_fs_write(s_nand, fd, bytes, size, &moved);
+         break;
+   }
+}
+
+static void write_card(void)
+{
+   const u32 blocks = 1 + below(8);
+   u32 i;
+   for (i = 0; i < blocks * 512; i++)
+      s_ram[AT_DATA + i] = (u8)below(256);
+   do_card(0x19, below(CARD_SIZE / 512 - blocks + 1) * 512, blocks); /* write blocks */
+}
+
+static void do_state(u32 index, enum pointer_wrap_mode mode)
+{
+   u8 *at = s_snapshots[index].state;
+   pointer_wrap_t p;
+   pointer_wrap_init(&p, &at, STATE_SIZE, mode);
+   p.is_held = true;
+   s_current = index;
+   nand_fs_do_state(s_nand, &p);
+   s_sd->ops->do_state(s_sd, &p);
+   s_current = HELD_STATE_NONE;
+   if (p.mode != mode)
+      fail("a state failed", index);
+}
+
+static void play(unsigned round)
+{
+   u32 steps = 60 + below(60);
+   u32 i;
+   while (steps--)
+   {
+      const u32 index = below(STATES);
+      for (i = below(12); i > 0; i--)
+         change_nand();
+      if (below(2))
+         write_card();
+      switch (below(4))
+      {
+         case 0:
+            s_is_there[index] = true;
+            do_state(index, POINTER_WRAP_WRITE);
+            /* closes nothing and goes nowhere */
+            look(&s_snapshots[index]);
+            break;
+         case 1:
+            s_is_there[index] = false;
+            break;
+         default:
+            if (!s_is_there[index])
+               break;
+            do_state(index, POINTER_WRAP_READ);
+            look(&s_now);
+            if (strcmp(s_now.text, s_snapshots[index].text))
+            {
+               fail("the NAND is not as it was", round);
+               if (getenv("SHOW") && s_failures == 1)
+                  printf("%s---- was\n%s", s_now.text, s_snapshots[index].text);
+            }
+            if (memcmp(s_now.card, s_snapshots[index].card, CARD_SIZE))
+               fail("the card is not as it was", round);
+            break;
+      }
+   }
+   /* the next session finds it so */
+   for (i = 0; i < 16; i++)
+      nand_fs_close(s_nand, i);
+   look(&s_now);
+   if (round & 1)
+      memset(s_is_there, 0, sizeof(s_is_there));
+   nand_fs_free(s_nand);
+   s_nand = nand_fs_new(s_root);
+   look(&s_snapshots[0]);
+   if (strcmp(s_now.text, s_snapshots[0].text))
+      fail("the next session has another NAND", round);
+   memset(s_is_there, 0, sizeof(s_is_there));
+   strcpy(s_now.text, s_root);
+   strcat(s_now.text, "/deleted-since-a-savestate");
+   if (path_is_valid(s_now.text))
+      fail("what was deleted is still there", round);
+}
+
+int main(int argc, char **argv)
+{
+   static const nand_fs_modes_t modes = { 3, 3, 3 };
+   const unsigned rounds              = argc > 2 ? (unsigned)atoi(argv[2]) : 20;
+   unsigned round;
+
+   if (argc < 2)
+      return 2;
+   s_seed = argc > 3 ? (u32)atoi(argv[3]) : 1;
+   sprintf(s_root, "%s/nand", argv[1]);
+   sprintf(s_card_path, "%s/card.raw", argv[1]);
+   common_file_delete_dir_recursively(s_root);
+   path_mkdir(argv[1]);
+   memset(s_now.card, 0, CARD_SIZE);
+   if (!filestream_write_file(s_card_path, s_now.card, CARD_SIZE))
+      return 2;
+   common_file_set_user_path(F_WIISDCARDIMAGE_IDX, s_card_path);
+
+   s_kernel.memory = (memory_manager_t*)s_ram;
+   s_nand          = nand_fs_new(s_root);
+   s_sd            = ios_sdio_device_new(&s_kernel);
+   nand_fs_create_directory(s_nand, 0, 0, "/tmp", 0, modes);
+   s_sd->ops->open(s_sd, NULL);
+   for (round = 0; round < rounds; round++)
+      play(round);
+   s_sd->ops->destroy(s_sd);
+   nand_fs_free(s_nand);
+   printf("%u rounds, %d failures\n", rounds, s_failures);
+   return s_failures != 0;
+}

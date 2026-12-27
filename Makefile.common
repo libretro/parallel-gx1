@@ -464,6 +464,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/VideoCommon/GeometryShaderGen.c \
 	$(CORE_DIR)/Source/Core/Core/CoreTiming.c \
 	$(CORE_DIR)/Source/Core/Core/State.c \
+	$(CORE_DIR)/Source/Core/Core/HeldLog.c \
 	$(CORE_DIR)/Source/Core/Core/Core.c \
 	$(CORE_DIR)/Source/Core/Core/System.c \
 	$(CORE_DIR)/Source/Core/Core/MemTools.c \

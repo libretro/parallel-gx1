@@ -228,8 +228,11 @@ reason a reader can see.
   microphones, settings and the frame clock, and a picture that is not
   shown is not presented. What such a frame changes outside a state goes
   back with it: where the sound is in the field, the half-line clock, and
-  the memory cards. `frontend.sh` listens for breaks in the sound and
-  `memcard.sh` reads the cards after such frames.
+  the memory cards, the Wii's NAND and its SD card, which stay where they
+  are and keep how to undo each change in a `held_log` (`Core/HeldLog.h`).
+  `frontend.sh` listens for breaks in the sound, `memcard.sh` reads the
+  cards after such frames, and `nand.sh`, which needs no core, goes back
+  and forth over chance changes of the NAND and the SD card.
 - **A field is over when both threads are done with it.** What the CPU
   thread asked of the GPU's before a field's end is done before a state is
   saved or loaded, which has none of it. `Tools/stutter/states.sh <core>`
