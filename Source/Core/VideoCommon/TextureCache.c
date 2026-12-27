@@ -1800,6 +1800,24 @@ static INLINE bool is_texture(const struct tcache_entry *entry, const struct tex
          && entry->native_height == info->height;
 }
 
+/* The hash of its first level with those of the others: they can differ where the first does not */
+static u64 hash_other_levels(const struct texture_info *info, u64 hash)
+{
+   struct texture_mip mip;
+   u32 i;
+
+   texture_mip_first(&mip, info);
+   for (i = 0; i < info->mip_count; i++)
+   {
+      if (i)
+         texture_mip_next(&mip, info);
+      if (!mip.valid)
+         break;
+      hash = hash * HASH_MULTIPLIER + common_hash64(mip.data, mip.size, 0);
+   }
+   return hash;
+}
+
 /* The entry of a texture, from the cache where it can be */
 static struct tcache_entry *get_texture(const struct texture_info *info)
 {
@@ -1824,6 +1842,8 @@ static struct tcache_entry *get_texture(const struct texture_info *info)
     * from the low tmem bank than it should) */
    base_hash = common_hash64(info->data.data, info->size, samples);
    hash = base_hash;
+   if (info->mip_count && is_fully_hashed(info))
+      hash = hash_other_levels(info, hash);
    /* not the two alike: a texture of the same bytes as its palette would come to 0, and be taken
     * for any other such */
    if (info->palette_size)
