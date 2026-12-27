@@ -44,9 +44,18 @@ void jiti_do_state(jit_interface_t *jiti, pointer_wrap_t *p)
     * taken back where a fetch of its code gives what it was made from, the fetches made as a
     * compile would make them. What runs after a load is then what a cleared cache would have
     * compiled from the state, and nothing of what was compiled before it shows. A frontend that
-    * runs ahead or rolls back loads a state a frame old every frame, and nearly all of the
-    * code is the same. */
-   if (jiti->jit && pointer_wrap_is_read(p))
+    * rolls back loads a state a few frames old, and nearly all of the code is the same.
+    *
+    * A held state is gone back to by the game it was made in, whose blocks are those that ran
+    * then but for the few that came or went since. */
+   if (p->is_held)
+   {
+      u64 era = p->mode == POINTER_WRAP_WRITE ? jit_blocks_end_era() : 0;
+      POINTER_WRAP_DO(p, era);
+      if (jiti->jit && pointer_wrap_is_read(p))
+         jit_blocks_go_back(&jiti->jit->blocks, era);
+   }
+   else if (jiti->jit && pointer_wrap_is_read(p))
       jit_blocks_suspend_all(&jiti->jit->blocks, true);
 }
 
@@ -226,6 +235,7 @@ void jiti_compile_exception_check(jit_interface_t *jiti, enum jiti_exception_typ
          return;
    }
    address_set_insert(addresses, pc);
+   jit_blocks_note_learned(&jit->blocks);
 
    /* Invalidate the JIT block so that it gets recompiled with the external exception check
     * included. */

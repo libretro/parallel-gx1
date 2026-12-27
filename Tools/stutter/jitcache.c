@@ -4,12 +4,15 @@
  *
  * It compiles, runs, invalidates, suspends and gives up blocks at random, in a
  * small RAM whose code it changes and changes back, with exits from block to
- * block. After each step it checks, against what it knows of its own:
+ * block, and goes back to states of it. After each step it checks, against
+ * what it knows of its own:
  *  - that a lookup gives a block made from the code that is in RAM now, and
  *    never one whose compile was given up;
  *  - that every exit goes to the block that runs at its address, or to the
  *    dispatcher where there is none;
- *  - that the code space of a destroyed block is given back once.
+ *  - that the code space of a destroyed block is given back once;
+ *  - that going back to a state leaves the blocks as they are that ran when it
+ *    was made and ever since, without a fetch, and no others.
  * Both lookups are tried: with the entry points' map, and with the small table.
  *
  * Exits 0 and prints PASS when every check holds. Builds on Linux and
@@ -32,6 +35,7 @@
 /* A block's code: a mark, and the exits' targets as they were last written */
 #define EXITS 3
 #define MAX_CODE 40000
+#define STATES 3
 
 typedef struct code
 {
@@ -46,7 +50,16 @@ typedef struct code
    bool destroyed;
    bool closed;
    bool given_up;
+   u32 runs_since;    /* s_steps when it was made or last opened */
 } code_t;
+
+typedef struct state
+{
+   u32 ram[WORDS];
+   u64 era;
+   u32 step;
+   bool learned; /* what is learned at address 4 */
+} state_t;
 
 static jit_base_t s_jit;
 static ppc_state_t s_state;
@@ -54,6 +67,9 @@ static memory_manager_t s_memory;
 static u32 s_ram[WORDS];
 static code_t s_code[MAX_CODE];
 static u32 s_num_code;
+static state_t s_states[STATES];
+static u32 s_steps;
+static u32 s_fetches;
 static u32 s_random;
 static bool s_large_map;
 static int s_failures;
@@ -102,7 +118,9 @@ void jit64_write_close_entry(const jit_base_t *jit, jit_block_t *block)
 
 void jit64_write_open_entry(const jit_block_t *block)
 {
-   get_code(block->normal_entry)->closed = false;
+   code_t *code     = get_code(block->normal_entry);
+   code->closed     = false;
+   code->runs_since = s_steps;
 }
 
 void cached_interp_write_destroyed(const jit_block_t *block)
@@ -134,6 +152,7 @@ mmu_read_instruction_t mmu_try_read_instruction(mmu_t *mmu, u32 address)
 {
    mmu_read_instruction_t result;
    (void)mmu;
+   s_fetches++;
    memset(&result, 0, sizeof(result));
    result.hex = s_ram[address / 4];
    return result;
@@ -285,9 +304,10 @@ static void compile(u32 address, bool give_up)
 
    if (s_num_code == MAX_CODE || jit_blocks_resume(&s_jit.blocks, address, 0))
       return;
-   code          = &s_code[s_num_code++];
-   code->address = address;
-   code->count   = 1 + rnd(16);
+   code             = &s_code[s_num_code++];
+   code->address    = address;
+   code->runs_since = s_steps;
+   code->count      = 1 + rnd(16);
    if (code->count > WORDS - address / 4)
       code->count = WORDS - address / 4;
    memcpy(code->made_of, &s_ram[address / 4], code->count * sizeof(u32));
@@ -350,6 +370,41 @@ static void check_ranges(u32 *freed)
       fail("code space not given back", *freed);
 }
 
+static void make_state(state_t *state)
+{
+   state->era     = jit_blocks_end_era();
+   state->step    = s_steps++;
+   state->learned = address_set_contains(&s_jit.js.fifoWriteAddresses, 4);
+   memcpy(state->ram, s_ram, sizeof(s_ram));
+}
+
+static void go_back(const state_t *state)
+{
+   static bool ran[MAX_CODE];
+   const u32 fetches = s_fetches;
+   u32 i;
+   for (i = 0; i < s_num_code; i++)
+      ran[i] = !s_code[i].destroyed && !s_code[i].given_up && !s_code[i].closed;
+   memcpy(s_ram, state->ram, sizeof(s_ram));
+   jit_blocks_go_back(&s_jit.blocks, state->era);
+   s_steps++;
+
+   for (i = 0; i < s_num_code; i++)
+   {
+      const code_t *code = &s_code[i];
+      const bool runs    = !code->destroyed && !code->given_up && !code->closed;
+      if (runs != (ran[i] && code->runs_since <= state->step))
+         fail(runs ? "a block from after the state" : "a block of the state's gone",
+               code->address);
+      else if (runs && !is_current(code))
+         fail("a block of other code than the state's", code->address);
+   }
+   if (s_fetches != fetches)
+      fail("a fetch on the way back", 0);
+   if (!state->learned && address_set_contains(&s_jit.js.fifoWriteAddresses, 4))
+      fail("something learned after the state", 4);
+}
+
 static void run(u32 seed, bool large_map)
 {
    static const u32 versions[2] = {0x60000000, 0x38000000};
@@ -359,6 +414,7 @@ static void run(u32 seed, bool large_map)
    s_random    = seed * 2654435761u | 1;
    s_large_map = large_map;
    s_num_code  = 0;
+   s_steps     = 1;
    memset(s_code, 0, sizeof(s_code));
    memset(&s_state, 0, sizeof(s_state));
    memset(&s_jit, 0, sizeof(s_jit));
@@ -379,11 +435,14 @@ static void run(u32 seed, bool large_map)
    jit_blocks_init(&s_jit.blocks);
    if ((s_jit.blocks.entry_points != NULL) != large_map)
       fail("not the lookup asked for", 0);
+   for (i = 0; i < STATES; i++)
+      make_state(&s_states[i]);
 
    for (step = 0; step < 6000; step++)
    {
       const u32 address = 4 * rnd(WORDS / 8);
-      const u32 what    = rnd(100);
+      const u32 what    = rnd(110);
+      s_steps++;
       if (what < 70)
       {
          if (!check_lookup(address))
@@ -405,6 +464,15 @@ static void run(u32 seed, bool large_map)
          jit_blocks_invalidate_icache(&s_jit.blocks, address, 4 + 4 * rnd(64), true);
       else if (what < 98)
          jit_blocks_suspend_all(&s_jit.blocks, rnd(2) != 0);
+      else if (what < 104)
+         make_state(&s_states[rnd(STATES)]);
+      else if (what < 108)
+         go_back(&s_states[rnd(STATES)]);
+      else if (what == 108)
+      {
+         address_set_insert(&s_jit.js.fifoWriteAddresses, 4);
+         jit_blocks_note_learned(&s_jit.blocks);
+      }
       else if (rnd(8) == 0)
          jit_blocks_clear(&s_jit.blocks);
 

@@ -613,6 +613,42 @@ static void leave_exit_lists(jit_block_cache_t *cache, jit_block_t *block)
    }
 }
 
+/* ---- The lists of blocks in the order they came */
+
+/* Now's: jit_blocks_end_era */
+static u64 s_era = 1;
+
+static void add_newest(jit_block_order_t *order, jit_block_t *block)
+{
+   block->newer = NULL;
+   block->older = order->newest;
+   if (order->newest)
+      order->newest->newer = block;
+   else
+      order->oldest = block;
+   order->newest = block;
+}
+
+static void take_out(jit_block_order_t *order, jit_block_t *block)
+{
+   if (block->newer)
+      block->newer->older = block->older;
+   else
+      order->newest = block->older;
+   if (block->older)
+      block->older->newer = block->newer;
+   else
+      order->oldest = block->newer;
+   block->newer = NULL;
+   block->older = NULL;
+}
+
+static void enter_running(jit_block_cache_t *cache, jit_block_t *block)
+{
+   block->running_since = s_era;
+   add_newest(&cache->running, block);
+}
+
 /* ---- The lists of suspended blocks */
 
 static void add_suspended(jit_block_t **head, jit_block_t *block)
@@ -631,7 +667,7 @@ static void relist_suspended(jit_block_cache_t *cache)
 {
    jit_block_t *b;
    jit_block_lists_clear(&cache->suspended);
-   for (b = cache->oldest_suspended; b; b = b->newer_suspended)
+   for (b = cache->all_suspended.oldest; b; b = b->newer)
    {
       jit_block_t **head =
          jit_block_lists_get(&cache->suspended, address_key(b->effective_address));
@@ -674,21 +710,14 @@ static bool suspend_block(jit_block_cache_t *cache, jit_block_t *block)
    block->suspended = true;
    add_suspended(head, block);
 
-   block->newer_suspended = NULL;
-   block->older_suspended = cache->newest_suspended;
-   if (cache->newest_suspended)
-      cache->newest_suspended->newer_suspended = block;
-   else
-      cache->oldest_suspended = block;
-   cache->newest_suspended = block;
+   take_out(&cache->running, block);
+   add_newest(&cache->all_suspended, block);
    cache->num_suspended++;
    return true;
 }
 
 static void leave_suspended(jit_block_cache_t *cache, jit_block_t *block)
 {
-   if (!block->suspended)
-      return;
    if (block->prev_suspended)
       block->prev_suspended->next_suspended = block->next_suspended;
    else
@@ -703,16 +732,7 @@ static void leave_suspended(jit_block_cache_t *cache, jit_block_t *block)
    block->next_suspended = NULL;
    block->prev_suspended = NULL;
 
-   if (block->newer_suspended)
-      block->newer_suspended->older_suspended = block->older_suspended;
-   else
-      cache->newest_suspended = block->older_suspended;
-   if (block->older_suspended)
-      block->older_suspended->newer_suspended = block->newer_suspended;
-   else
-      cache->oldest_suspended = block->newer_suspended;
-   block->newer_suspended = NULL;
-   block->older_suspended = NULL;
+   take_out(&cache->all_suspended, block);
    cache->num_suspended--;
    block->suspended = false;
 }
@@ -724,7 +744,10 @@ static void destroy_block(jit_block_cache_t *cache, jit_block_t *block)
    /* JitArm64 has two regions of each, next to each other, whose ranges are to stay apart */
    const bool join = cache->jit->core.kind != CPU_CORE_JITARM64;
 
-   leave_suspended(cache, block);
+   if (block->suspended)
+      leave_suspended(cache, block);
+   else
+      take_out(&cache->running, block);
    leave_lookup(cache, block);
 
    /* some were linked to another block there, which links them again when it is taken back; a
@@ -1145,6 +1168,7 @@ static jit_block_t *resume_suspended_block(jit_block_cache_t *cache, u32 address
       {
          fetch_again(cache, b);
          leave_suspended(cache, b);
+         enter_running(cache, b);
          if (b->entry_closed)
             write_open_entry(cache, b);
          place_block(cache, b, first_page, second_page);
@@ -1201,7 +1225,7 @@ bool jit_blocks_resume(jit_block_cache_t *cache, u32 em_address, u32 feature_fla
    /* here, before a compile, nothing is walking the cache's lists: the oldest suspended past the
     * limit go */
    while (cache->num_suspended > SUSPENDED_BLOCKS)
-      erase_block(cache, cache->oldest_suspended);
+      erase_block(cache, cache->all_suspended.oldest);
    return move_block_into_lookup(cache, em_address, feature_flags) != NULL;
 }
 
@@ -1335,9 +1359,7 @@ void jit_blocks_clear(jit_block_cache_t *cache)
    cache->exits.used    = 0;
    jit_block_lists_clear(&cache->by_address);
    jit_block_lists_clear(&cache->suspended);
-   cache->oldest_suspended = NULL;
-   cache->newest_suspended = NULL;
-   cache->num_suspended    = 0;
+   cache->num_suspended = 0;
    jit_exit_lists_clear(&cache->links_to);
    jit_range_lists_clear(&cache->by_range);
 
@@ -1347,24 +1369,49 @@ void jit_blocks_clear(jit_block_cache_t *cache)
       lazy_region_clear(&cache->entry_points_arena);
 }
 
-void jit_blocks_suspend_all(jit_block_cache_t *cache, bool forget_learned)
+/* The block and those that came after it */
+static void suspend_from(jit_block_cache_t *cache, jit_block_t *block, bool forget_learned)
 {
-   size_t i;
    /* what was learned of the code at an address is not known of what is there now */
    if (forget_learned)
       forget_learned_addresses(cache->jit);
-   for (i = 0; i < cache->blocks_made; i++)
+   while (block)
    {
-      jit_block_t *block = block_at(cache, i);
-      if (!block->in_use || block->suspended)
-         continue;
+      jit_block_t *newer = block->newer;
       /* one compiled with what profiling found is not what a compile makes with that forgotten */
       if (     !block->code_hash || (forget_learned && block->learned_fifo)
             || !suspend_block(cache, block))
          erase_listed_block(cache, block);
+      block = newer;
    }
+}
+
+void jit_blocks_suspend_all(jit_block_cache_t *cache, bool forget_learned)
+{
+   suspend_from(cache, cache->running.oldest, forget_learned);
    /* a block taken back sets its own again */
    valid_lines_clear(&cache->valid_lines);
+}
+
+u64 jit_blocks_end_era(void)
+{
+   return s_era++;
+}
+
+void jit_blocks_go_back(jit_block_cache_t *cache, u64 era)
+{
+   jit_block_t *first = NULL;
+   jit_block_t *block = cache->running.newest;
+   for (; block && block->running_since > era; block = block->older)
+      first = block;
+   /* the lines of those suspended stay valid until they are next invalidated: others can be in
+    * them */
+   suspend_from(cache, first, cache->learned_in > era);
+}
+
+void jit_blocks_note_learned(jit_block_cache_t *cache)
+{
+   cache->learned_in = s_era;
 }
 
 /* ---- Compiles and the dispatcher */
@@ -1398,8 +1445,8 @@ jit_block_t *jit_blocks_allocate(jit_block_cache_t *cache, u32 em_address)
    block->incoming_unlinked = false;
    block->next_suspended    = NULL;
    block->prev_suspended    = NULL;
-   block->newer_suspended   = NULL;
-   block->older_suspended   = NULL;
+   block->newer             = NULL;
+   block->older             = NULL;
    add_at_address(cache, block);
    return block;
 }
@@ -1407,6 +1454,7 @@ jit_block_t *jit_blocks_allocate(jit_block_cache_t *cache, u32 em_address)
 void jit_blocks_finalize(jit_block_cache_t *cache, jit_block_t *block, bool block_link,
       const ppc_code_block_t *code_block, const ppc_code_op_t *code_buffer)
 {
+   enter_running(cache, block);
    enter_lookup(cache, block);
 
    block->physical_addresses = code_block->physical_addresses;
@@ -1502,10 +1550,10 @@ static void erase_physical_range(jit_block_cache_t *cache, u32 address, u32 leng
    /* what is forced goes, the suspended blocks whose code was there included */
    if (!suspend)
    {
-      jit_block_t *b = cache->oldest_suspended;
+      jit_block_t *b = cache->all_suspended.oldest;
       while (b)
       {
-         jit_block_t *newer = b->newer_suspended;
+         jit_block_t *newer = b->newer;
          if (small_range_set_overlaps(&b->physical_addresses, address, address + length))
             erase_block(cache, b);
          b = newer;

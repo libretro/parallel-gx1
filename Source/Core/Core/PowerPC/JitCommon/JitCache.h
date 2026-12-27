@@ -159,9 +159,12 @@ typedef struct jit_block
    bool learned_fifo;
    struct jit_block *next_suspended;
    struct jit_block *prev_suspended;
-   /* In the cache's list of all suspended blocks, oldest first */
-   struct jit_block *newer_suspended;
-   struct jit_block *older_suspended;
+   /* In the cache's list of all blocks that run, or of all suspended ones, in the order they
+    * came to that */
+   struct jit_block *newer;
+   struct jit_block *older;
+   /* The era in which it was compiled or last taken back */
+   u64 running_since;
 
    /* The next block at the same physical address, in the cache's list of them; the next free one
     * while this one is free. A block goes back to the cache's pool when it is destroyed, keeping
@@ -208,6 +211,12 @@ typedef struct jit_valid_lines
 #define JIT_FALLBACK_ELEMENTS 0x10000u
 #define JIT_FALLBACK_MASK (JIT_FALLBACK_ELEMENTS - 1)
 
+typedef struct jit_block_order
+{
+   jit_block_t *oldest;
+   jit_block_t *newest;
+} jit_block_order_t;
+
 typedef struct jit_block_cache
 {
    struct jit_base *jit;
@@ -219,9 +228,11 @@ typedef struct jit_block_cache
    jit_block_lists_t by_address;
    /* By effective address, the list of the blocks suspended there, newest first */
    jit_block_lists_t suspended;
-   jit_block_t *oldest_suspended;
-   jit_block_t *newest_suspended;
+   jit_block_order_t running;
+   jit_block_order_t all_suspended;
    u32 num_suspended;
+   /* The era in which profiling last found something of the code */
+   u64 learned_in;
    bool clearing;
    /* place_block's: where the block being placed has its code now */
    small_range_set_t placed_ranges;
@@ -280,6 +291,17 @@ void jit_blocks_clear(jit_block_cache_t *cache);
  * With what profiling found of the code forgotten, the blocks made with it go: a loaded state
  * runs as it does from a cleared cache. Kept, a compile makes what it made before. */
 void jit_blocks_suspend_all(jit_block_cache_t *cache, bool forget_learned);
+
+/* For a state that this cache goes back to: ends an era, and gives its number, which is the
+ * state's. All caches count together, so that a state from before one was made has none of its
+ * blocks. */
+u64 jit_blocks_end_era(void);
+/* Back to such a state. A block that has run since before it was made ran when it was made, and is
+ * what runs on from there: it stays as it is, its code not fetched again. Only those that came
+ * since are suspended, or go where profiling found something since, which is forgotten. */
+void jit_blocks_go_back(jit_block_cache_t *cache, u64 era);
+/* Profiling found something of the code */
+void jit_blocks_note_learned(jit_block_cache_t *cache);
 
 /* A compile: a block, its exits, and the lookups once its code is written, or the block given up
  * where there was no room for that */
