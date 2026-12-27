@@ -41,6 +41,12 @@
  * one colour each, for which level is drawn to show, and one with a single
  * level is drawn larger than it is. What is drawn is to be the same with
  * each renderer (textures.sh).
+ * With "copies" the rectangles' textures are copies of the EFB instead, of
+ * parts of a picture of cells with a colour, an alpha and a depth each,
+ * set by chance too: the format copied to and the one read back, which can
+ * be that of indices into a palette, the size, the filter, the gamma, half
+ * the size, the clear, and whether it is alone or a part of a texture in
+ * RAM.
  *
  * C89, no dependencies: builds with any C compiler on Linux and Windows. */
 #include <stdio.h>
@@ -161,6 +167,8 @@ static const u32 copy_gamma[COPY_CHOICES] = {0, 0, 0, 1, 2};
 /* the copy to a texture: its EFB copy format, intensity, depth, and the
  * texture format that reads it back */
 #define TEX_COPY_CHOICES 32
+/* those at the end that are read back in another format */
+#define TEX_COPY_REINTERPRETED 8
 static const u32 tex_copy[TEX_COPY_CHOICES][4] = {
    /* EFB copy format, intensity, depth, texture format */
    {0x0, 0, 0, 0}, {0x8, 0, 0, 1}, {0x2, 0, 0, 2}, {0x3, 0, 0, 3},  /* R4 R8 RA4 RA8 */
@@ -866,6 +874,8 @@ static void random_frame(u32 k)
 
 #define TEXTURE_FRAMES 64
 static int textures;
+/* the textures are copies */
+static int copies;
 
 /* apart from what ram_texture_draw writes; four frames' beside each other */
 #define DRAW_TEX_ADDR(k, d) (0x00a00000u + ((k) % 4 * TEXTURE_DRAWS + (d)) * 0x10000u)
@@ -901,13 +911,57 @@ static void one_color(const u32 *t, u8 *p, u32 bytes)
    }
 }
 
+/* A texture unit's registers, and one TEV stage of its texture's colour, or of its alpha */
+static void texture_state(u32 map, u32 mode0, u32 mode1, u32 format, u32 width, u32 height,
+      u32 address, u32 alpha_shown)
+{
+   const u32 regs = map < 4 ? 0x80 + map : 0xa0 + map - 4;
+   bpw(regs, mode0);
+   bpw(regs + 4, mode1);
+   bpw(regs + 8, (width - 1) | ((height - 1) << 10) | (format << 20));
+   bpw(regs + 0x14, address >> 5);
+   bpw(0x30, width - 1);
+   bpw(0x31, height - 1);
+   bpw(0x28, map | (1 << 6) | (0x3f << 12) | (7 << 19));
+   bpw(0xc0, 0xfff8);
+   bpw(0xc1, 0xffc0);
+   bpw(0xf6, alpha_shown ? 3 | (3 << 2) : 1 << 2);
+   bpw(0xf7, alpha_shown ? 3 | (3 << 2) : 2 | (3 << 2));
+}
+
+/* The d-th of the sixteen, in rows of four */
+static void texture_quad(u32 d, float s0, float t0, float s1, float t1)
+{
+   const u32 x = d % 4, y = d / 4;
+   u32 i;
+   put8(0x81);
+   be16(4);
+   for (i = 0; i < 4; i++)
+   {
+      const u32 right = i == 1 || i == 2, bottom = i >= 2;
+      be32(f32((float)(x + right) * 0.5f - 1.0f));
+      be32(f32(1.0f - (float)(y + bottom) * 0.5f));
+      be32(f32(0.0f));
+      be32(0xffffffffu);
+      be32(f32(right ? s1 : s0));
+      be32(f32(bottom ? t1 : t0));
+   }
+}
+
+/* The palette into TMEM, to where the unit then reads it from */
+static void texture_palette(u32 map, u32 address, u32 entries, u32 format, u32 place)
+{
+   bpw(0x64, address >> 5);
+   bpw(0x65, place | ((entries * 2 / 32) << 10));
+   bpw((map < 4 ? 0x98 + map : 0xb8 + map - 4), place | (format << 10));
+}
+
 static void texture_rectangle(u32 k, u32 d)
 {
    const u32 *t = ram_tex[below(RAM_TEX_CHOICES)];
    const u32 entries = t[0] == 8 ? 16 : t[0] == 9 ? 256 : t[0] == 10 ? 16384 : 0;
-   const u32 map = below(8), regs = map < 4 ? 0x80 + map : 0xa0 + map - 4;
+   const u32 map = below(8);
    const u32 mipmapped = below(2), alpha_shown = below(3) == 0;
-   const u32 x = d % 4, y = d / 4;
    u32 width = 1u << below(8), height = 1u << below(8), wrap = below(3) | (below(3) << 2);
    u32 levels = 1, bytes = 0, seed, i, mode0, mode1;
    float texel, s0, t0, s1, t1;
@@ -958,9 +1012,7 @@ static void texture_rectangle(u32 k, u32 d)
       frame_writes[2 * d + 1][k].size = entries * 2;
       /* the palette into TMEM, the smaller ones to one of eight places */
       i = entries > 256 ? 0 : below(8);
-      bpw(0x64, DRAW_TLUT_ADDR(k, d) >> 5);
-      bpw(0x65, i | ((entries * 2 / 32) << 10));
-      bpw(regs + 0x18, i | (t[2] << 10));
+      texture_palette(map, DRAW_TLUT_ADDR(k, d), entries, t[2], i);
       frame_nwrites[k]++;
    }
 
@@ -974,17 +1026,7 @@ static void texture_rectangle(u32 k, u32 d)
       if (levels > 1 && !below(3))
          mode1 |= below(levels) << 4;
    }
-   bpw(regs, mode0);
-   bpw(regs + 4, mode1);
-   bpw(regs + 8, (width - 1) | ((height - 1) << 10) | (t[0] << 20));
-   bpw(regs + 0x14, DRAW_TEX_ADDR(k, d) >> 5);
-   bpw(0x30, width - 1);
-   bpw(0x31, height - 1);
-   bpw(0x28, map | (1 << 6) | (0x3f << 12) | (7 << 19));
-   bpw(0xc0, 0xfff8);
-   bpw(0xc1, 0xffc0);
-   bpw(0xf6, alpha_shown ? 3 | (3 << 2) : 1 << 2);
-   bpw(0xf7, alpha_shown ? 3 | (3 << 2) : 2 | (3 << 2));
+   texture_state(map, mode0, mode1, t[0], width, height, DRAW_TEX_ADDR(k, d), alpha_shown);
 
    /* from below the first texel to past the last; a mipmap shrunk to between two levels */
    if (mipmapped)
@@ -995,24 +1037,12 @@ static void texture_rectangle(u32 k, u32 d)
    t0 = (float)below(48) / 16.0f - 1.5f;
    s1 = s0 + 160.0f / (texel * (float)width);
    t1 = t0 + 120.0f / (texel * (float)height);
-   put8(0x81);
-   be16(4);
-   for (i = 0; i < 4; i++)
-   {
-      const u32 right = i == 1 || i == 2, bottom = i >= 2;
-      be32(f32((float)(x + right) * 0.5f - 1.0f));
-      be32(f32(1.0f - (float)(y + bottom) * 0.5f));
-      be32(f32(0.0f));
-      be32(0xffffffffu);
-      be32(f32(right ? s1 : s0));
-      be32(f32(bottom ? t1 : t0));
-   }
+   texture_quad(d, s0, t0, s1, t1);
 }
 
-static void textures_frame(u32 k)
+/* What the rectangles are drawn with: one texture coordinate, through matrix 0, and VAT 1 */
+static void textures_begin(void)
 {
-   u32 d;
-   random_state = random_seed * 100003 + k * 7919 + 1;
    bpw(0x00, 0x11);
    bpw(0x40, 0);
    bpw(0x41, 0x18);
@@ -1023,13 +1053,239 @@ static void textures_frame(u32 k)
    cpw(0x71, 1 | (4 << 1) | (1 << 13) | (5 << 14) | (1 << 21) | (4 << 22) | (1u << 30));
    cpw(0x50, (1 << 9) | (1 << 13));
    cpw(0x60, 1);
-   for (d = 0; d < TEXTURE_DRAWS; d++)
-      texture_rectangle(k, d);
+}
+
+static void textures_end(void)
+{
    cpw(0x60, 0);
    xf1(0x1008, 1);
    xf1(0x103f, 0);
    bpw(0xf6, 0);
    bpw(0xf7, 0);
+}
+
+static void textures_frame(u32 k)
+{
+   u32 d;
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   textures_begin();
+   for (d = 0; d < TEXTURE_DRAWS; d++)
+      texture_rectangle(k, d);
+   textures_end();
+}
+
+/* The picture the copies are taken of: cells of a colour, an alpha and a depth each */
+#define CELL 16
+#define CELLS_ACROSS (640 / CELL)
+#define CELLS_DOWN (480 / CELL)
+
+static void copy_source(void)
+{
+   /* the vertices' z as it is */
+   static const float proj_z[2] = {1.0f, 0.0f};
+   u32 z[2], cell, i;
+
+   z[0] = f32(proj_z[0]);
+   z[1] = f32(proj_z[1]);
+   xfw(0x1024, z, 2);
+   bpw(0x00, 0x10);
+   bpw(0x28, bp[0x28]);
+   bpw(0xc0, 0xfffa);
+   bpw(0xc1, 0xffd0);
+   bpw(0x40, 1 | (7 << 1) | 0x10);
+   bpw(0x41, 0x18);
+   bpw(0xf3, (7 << 16) | (7 << 19));
+   cpw(0x72, 1 | (4 << 1) | (1 << 13) | (5 << 14) | (1u << 30));
+   put8(0x82);
+   be16(4 * CELLS_ACROSS * CELLS_DOWN);
+   for (cell = 0; cell < CELLS_ACROSS * CELLS_DOWN; cell++)
+   {
+      const u32 color = below(0x10000) | (below(0x10000) << 16);
+      /* in the middle of 16, for no renderer's rounding to change more than the lowest bits */
+      const u32 depth = f32((float)(below(1u << 20) * 16 + 8) / 16777215.0f - 1.0f);
+      for (i = 0; i < 4; i++)
+      {
+         const u32 x = cell % CELLS_ACROSS + (i == 1 || i == 2);
+         const u32 y = cell / CELLS_ACROSS + (i >= 2);
+         be32(f32((float)(x * CELL) / 320.0f - 1.0f));
+         be32(f32(1.0f - (float)(y * CELL) / 240.0f));
+         be32(depth);
+         be32(color);
+      }
+   }
+   xfw(0x1024, &xfregs[0x24], 2);
+}
+
+/* A palette where entries next to each other are nearly the same: an index a step off is no other
+ * colour */
+static u8 *ramp_palette(u32 entries, u32 format)
+{
+   u8 *p = (u8 *)malloc(entries * 2);
+   u32 i;
+   if (!p)
+   {
+      fprintf(stderr, "gxgen: out of memory\n");
+      exit(1);
+   }
+   for (i = 0; i < entries; i++)
+   {
+      const u32 v = i * 255 / (entries - 1);
+      u32 texel;
+      if (format == 0) /* IA8 */
+         texel = ((255 - v) << 8) | v;
+      else if (format == 1) /* RGB565 */
+         texel = ((v >> 3) << 11) | ((v >> 2) << 5) | ((255 - v) >> 3);
+      else /* RGB5A3, opaque */
+         texel = 0x8000 | ((v >> 3) << 10) | ((v >> 3) << 5) | ((255 - v) >> 3);
+      p[i * 2] = (u8)(texel >> 8);
+      p[i * 2 + 1] = (u8)texel;
+   }
+   return p;
+}
+
+/* One of the sixteen copies: how its texture is drawn after them all */
+struct copied
+{
+   u32 width;
+   u32 height;
+   u32 format;
+   u32 palette_format;
+   u32 is_depth;
+};
+
+#define BIG_SIZE 128
+
+/* The registers of a copy of width by height texels from a place set by chance */
+static void copy_part(const u32 *c, u32 width, u32 height, u32 half, u32 gamma, u32 address,
+      u32 across, u32 pixel_format)
+{
+   const u32 *filter = copy_filter[below(3) ? 0 : below(COPY_CHOICES)];
+   /* the copy's format field: the real format rotated right by one */
+   const u32 tpf = c[0] < 8 ? c[0] * 2 : (c[0] - 8) * 2 + 1;
+   const u32 clear = below(6) == 0;
+   const u32 x = below((640 - width * (1 + half)) / 2) * 2;
+   const u32 y = below((480 - height * (1 + half)) / 2) * 2;
+
+   bpw(0x49, x | (y << 10));
+   bpw(0x4a, (width * (1 + half) - 1) | ((height * (1 + half) - 1) << 10));
+   bpw(0x4b, address >> 5);
+   bpw(0x4d, across / 32);
+   bpw(0x53, filter[0] | (filter[1] << 6) | (filter[2] << 12) | (filter[3] << 18));
+   bpw(0x54, filter[4] | (filter[5] << 6) | (filter[6] << 12));
+   if (c[2])
+      bpw(0x43, 3); /* the depth buffer, Z24 */
+   bpw(0x52, below(4) | (tpf << 3) | (gamma << 7) | (half << 9) | (clear << 11) | (c[1] << 15)
+         | (1u << 16));
+   if (c[2])
+      bpw(0x43, pixel_format);
+}
+
+/* A copy set by chance, alone, or up to three into a texture in RAM, over each other or not */
+static void copy_texture(u32 k, u32 d, u32 pixel_format, struct copied *out)
+{
+   const u32 choice = below(TEX_COPY_CHOICES);
+   const u32 *c = tex_copy[choice];
+   const u32 indices = below(3) == 0;
+   /* Where a texel's low bits end up above others, what makes them by rounding is left out */
+   const u32 exact = choice >= TEX_COPY_CHOICES - TEX_COPY_REINTERPRETED || (indices && c[3] >= 3);
+   const u32 gamma = below(3) || exact ? 0 : below(3);
+   /* and of the four depths it takes one or the middle of them, by renderer */
+   const u32 half = !exact && !c[2] && below(3) == 0;
+   const u32 inside = below(4) == 0;
+   const u32 bits = c[3] == 0 ? 4 : c[3] < 3 ? 8 : c[3] < 6 ? 16 : 32;
+   const u32 block_width = bits <= 8 ? 8 : 4, block_height = bits == 4 ? 8 : 4;
+   const u32 block_bytes = bits == 32 ? 64 : 32;
+   u32 width = (1 + below(12)) * 8, height = (1 + below(12)) * 8;
+   const u32 address = DRAW_TEX_ADDR(k, d);
+   u32 across, entries = 0, parts;
+
+   /* no whole blocks */
+   if (!inside && !below(4))
+   {
+      width = 1 + below(96);
+      height = 1 + below(96);
+   }
+   out->width = width;
+   out->height = height;
+   out->format = c[3];
+   out->palette_format = below(3);
+   out->is_depth = c[2];
+   if (inside)
+      out->width = out->height = BIG_SIZE;
+   if (bits < 32 && indices)
+   {
+      /* read as the indices of a palette */
+      out->format = bits == 4 ? 8 : bits == 8 ? 9 : 10;
+      entries = bits == 4 ? 16 : bits == 8 ? 256 : 16384;
+   }
+
+   if (inside)
+   {
+      const u32 bytes = BIG_SIZE * BIG_SIZE * bits / 8;
+      frame_writes[2 * d][k].address = address;
+      frame_writes[2 * d][k].data = (u8 *)malloc(bytes);
+      if (!frame_writes[2 * d][k].data)
+      {
+         fprintf(stderr, "gxgen: out of memory\n");
+         exit(1);
+      }
+      /* not 0, which is also what RAM has of a copy that is not written there */
+      memset(frame_writes[2 * d][k].data, (int)below(255) + 1, bytes);
+      frame_writes[2 * d][k].size = bytes;
+      frame_nwrites[k]++;
+   }
+   if (entries)
+   {
+      frame_writes[2 * d + 1][k].address = DRAW_TLUT_ADDR(k, d);
+      frame_writes[2 * d + 1][k].data = ramp_palette(entries, out->palette_format);
+      frame_writes[2 * d + 1][k].size = entries * 2;
+      frame_nwrites[k]++;
+   }
+   across = (out->width + block_width - 1) / block_width * block_bytes;
+   if (!inside)
+   {
+      copy_part(c, width, height, half, gamma, address, across, pixel_format);
+      return;
+   }
+   for (parts = 1 + below(3); parts; parts--)
+   {
+      u32 to = address + below((BIG_SIZE - width) / block_width + 1) * block_bytes;
+      to += below((BIG_SIZE - height) / block_height + 1) * across;
+      copy_part(c, width, height, half, gamma, to, across, pixel_format);
+      width = (1 + below(12)) * 8;
+      height = (1 + below(12)) * 8;
+   }
+}
+
+static void copies_frame(u32 k)
+{
+   static struct copied copied[TEXTURE_DRAWS];
+   u32 pixel_format, d;
+
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   pixel_format = below(2);
+   bpw(0x43, pixel_format);
+   copy_source();
+   for (d = 0; d < TEXTURE_DRAWS; d++)
+      copy_texture(k, d, pixel_format, &copied[d]);
+   textures_begin();
+   for (d = 0; d < TEXTURE_DRAWS; d++)
+   {
+      /* Some again the one before, by what its palette is in another format: there the entries next
+       * to each other are not alike, so none of a depth, whose lowest bits may be a step off */
+      const u32 again = d && copied[d - 1].format >= 8 && !copied[d - 1].is_depth && !below(3);
+      const struct copied *c = &copied[d - again];
+      const u32 palette_format = (c->palette_format + again) % 3;
+      const u32 map = below(8);
+      const u32 entries = c->format == 8 ? 16 : c->format == 9 ? 256 : 16384;
+      if (c->format >= 8)
+         texture_palette(map, DRAW_TLUT_ADDR(k, d - again), entries, palette_format,
+               entries > 256 ? 0 : below(8));
+      texture_state(map, 0, 0, c->format, c->width, c->height, DRAW_TEX_ADDR(k, d - again),
+            below(3) == 0);
+      texture_quad(d, 0.0f, 0.0f, 1.0f, 1.0f);
+   }
+   textures_end();
 }
 
 static void copy_to_xfb(const u32 *copy_regs, u32 gamma)
@@ -1078,7 +1334,10 @@ static void frame(u32 k, u32 combos)
 
    if (textures)
    {
-      textures_frame(k);
+      if (copies)
+         copies_frame(k);
+      else
+         textures_frame(k);
       frame_number(k);
       copy_to_xfb(copy_regs, 0);
       return;
@@ -1156,7 +1415,7 @@ int main(int argc, char **argv)
    if (argc < 2 || !passes)
    {
       fprintf(stderr, "usage: gxgen <out.dff> [passes]"
-                      " [motion | random [seed] | textures [seed]]\n");
+                      " [motion | random [seed] | textures [seed] | copies [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
@@ -1164,7 +1423,8 @@ int main(int argc, char **argv)
       combos *= radix[i];
    nframes = combos * passes;
    random_draws = argc > 3 && !strcmp(argv[3], "random");
-   textures = argc > 3 && !strcmp(argv[3], "textures");
+   copies = argc > 3 && !strcmp(argv[3], "copies");
+   textures = copies || (argc > 3 && !strcmp(argv[3], "textures"));
    if (random_draws || textures)
    {
       nframes = textures ? TEXTURE_FRAMES : RANDOM_FRAMES;

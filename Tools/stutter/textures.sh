@@ -2,18 +2,20 @@
 # Textures are drawn as the software renderer draws them: gxgen.c makes
 # frames of rectangles with a texture each, set by chance (the formats, the
 # palettes, the sizes, the wrap modes, the filters, the levels), stutter.c
-# plays them on it and on Vulkan, and texdiff.c compares the pictures.
+# plays them on it and on Vulkan, and texdiff.c compares the pictures. Then
+# the same with textures that are copies of parts of the EFB.
 #
 #    Tools/stutter/textures.sh <core>
 #
 # On Vulkan it is with the textures decoded on the CPU, on the GPU and with
-# the shaders sampling them by themselves. With BACKEND=gl it is on OpenGL,
-# on a context of EGL's with no window.
+# the shaders sampling them by themselves; the copies stay on the GPU, or go
+# through RAM. With BACKEND=gl it is on OpenGL, on a context of EGL's with no
+# window.
 #
 # Exits 0 and prints PASS when every rectangle is the same, 1 and a FAIL line
 # for each run where one is not. SEEDS (1 7) are the runs of chance. Each time
 # it runs it makes a directory of its own in OUT, and leaves it there: some
-# 400 MB of pictures a seed. Vulkan needs a driver, for which Mesa's lavapipe
+# 600 MB of pictures a seed. Vulkan needs a driver, for which Mesa's lavapipe
 # will do. By hand, for any change to the texture cache, to the texture
 # decoders or to how the shaders sample.
 
@@ -58,12 +60,12 @@ status=0
 
 # play <name> <backend> [arguments]: the pictures of the stream in <name>
 play() {
-   run=$DIR/$seed-$1
+   run=$DIR/$seed-$stream-$1
    backend=$2
    shift 2
    mkdir -p "$run" "$run-save"
-   timeout 600 "$OUT/textures$EXE" "$CORE" "$DIR/$seed.dff" --backend "$backend" --frames 70 \
-      --system "$DIR/system" --save "$run-save" --check --pictures "$run" "$@" \
+   timeout 600 "$OUT/textures$EXE" "$CORE" "$DIR/$seed-$stream.dff" --backend "$backend" \
+      --frames 70 --system "$DIR/system" --save "$run-save" --check --pictures "$run" "$@" \
       --opt dolphin_main_cpu_thread=disabled --opt dolphin_shader_compilation_mode=0 \
       > "$run.txt" 2> "$run.log" || echo "the core stopped" >> "$run.log"
 }
@@ -74,19 +76,30 @@ same() {
    shift
    play "$what" "$BACKEND" "$@" --opt dolphin_efb_emulate_format_changes=enabled \
       --opt dolphin_force_true_color=disabled
-   "$OUT/texdiff$EXE" "$DIR/$seed-$what" "$DIR/$seed-software" > "$DIR/$seed-$what.diff" || true
-   if ! grep -q "^frames=64 different=0" "$DIR/$seed-$what.diff"; then
-      echo "textures $what: FAIL ($(tail -n 1 "$DIR/$seed-$what.diff"); see $DIR/$seed-$what.diff)"
+   diff=$DIR/$seed-$stream-$what.diff
+   "$OUT/texdiff$EXE" "$DIR/$seed-$stream-$what" "$DIR/$seed-$stream-software" > "$diff" || true
+   if ! grep -q "^frames=64 different=0" "$diff"; then
+      echo "textures $stream $what: FAIL ($(tail -n 1 "$diff"); see $diff)"
       status=1
    fi
 }
 
-for seed in $SEEDS; do
-   "$OUT/gxgen$EXE" "$DIR/$seed.dff" 1 textures "$seed" > /dev/null
+# begin <what>: the software renderer's pictures of a stream of gxgen's
+begin() {
+   stream=$1
+   "$OUT/gxgen$EXE" "$DIR/$seed-$stream.dff" 1 "$stream" "$seed" > /dev/null
    play software software
+}
+
+for seed in $SEEDS; do
+   begin textures
    same cpu --opt dolphin_gpu_texture_decoding=disabled
    same gpu --opt dolphin_gpu_texture_decoding=enabled
    same sampled --opt dolphin_fast_texture_sampling=disabled
+   begin copies
+   same kept --opt dolphin_disable_copy_filter=disabled
+   same ram --opt dolphin_disable_copy_filter=disabled --opt dolphin_efb_to_texture=disabled \
+      --opt dolphin_defer_efb_copies=disabled
 done
 
 [ $status -eq 0 ] && echo "textures: PASS"
