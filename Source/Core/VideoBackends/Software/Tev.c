@@ -146,7 +146,11 @@ static INLINE void set_raster_color(u32 channel, u32 swap)
    {
       case RAS_COLOR_CHAN_COLOR0:
       case RAS_COLOR_CHAN_COLOR1:
-         set_swapped(&s_tev.raster, g_sw_tev.color[channel == RAS_COLOR_CHAN_COLOR1], swap);
+         /* a color past those there are is zero */
+         if (channel < bpmem.genMode.numcolchans)
+            set_swapped(&s_tev.raster, g_sw_tev.color[channel], swap);
+         else
+            set_all(&s_tev.raster, 0);
          break;
       case RAS_COLOR_CHAN_ALPHA_BUMP:
          set_all(&s_tev.raster, s_tev.alpha_bump);
@@ -284,23 +288,26 @@ static void indirect(u32 stage, s32 s, s32 t)
    static const u8 shifts[4] = {0, 3, 4, 5};
    static const u8 bump_shifts[4] = {0, 5, 4, 3};
    const u32 word = bpmem.tevind[stage].fullhex;
+   const u32 sampled = common_bits(word, TevStageIndirect_bt_BITS);
+   /* The console makes noise of a stage there is not: here it moves nothing */
+   const bool has_sample = sampled < bpmem.genMode.numindstages;
    const u32 format = common_bits(word, TevStageIndirect_fmt_BITS);
    const u32 matrix = common_bits(word, TevStageIndirect_matrix_index_BITS);
    const u32 matrix_id = common_bits(word, TevStageIndirect_matrix_id_BITS);
    const u32 bump = common_bits(word, TevStageIndirect_bs_BITS);
-   const u8 *const sample = s_tev.indirect[common_bits(word, TevStageIndirect_bt_BITS)];
+   const u8 *const sample = s_tev.indirect[sampled];
    const s32 bias = format == IND_TEX_FORMAT_8 ? -128 : 1;
    s32 offset[2] = {0, 0};
 
    /* The samples are alpha, blue and green, which are S, T and U */
-   s_tev.alpha_bump = bump == IND_TEX_BUMP_ALPHA_OFF ? 0 : sample[4 - bump];
+   s_tev.alpha_bump = has_sample && bump != IND_TEX_BUMP_ALPHA_OFF ? sample[4 - bump] : 0;
    if (format == IND_TEX_FORMAT_8)
       s_tev.alpha_bump &= 0xf8;
    else
       s_tev.alpha_bump = (u8)(s_tev.alpha_bump << bump_shifts[format]);
 
    /* What overflows is of no matter: the lower 24 bits are used */
-   if (matrix != IND_MTX_INDEX_OFF)
+   if (has_sample && matrix != IND_MTX_INDEX_OFF)
    {
       const IND_MTX *const mtx = &bpmem.indmtx[matrix - 1];
       const int shift = 17 - (int)ind_mtx_scale(mtx);
@@ -403,6 +410,15 @@ static INLINE void run_stage(u32 stage)
       s_tev.raw_texture.s.b = texel[COLOR_CHANNEL_BLUE];
       s_tev.raw_texture.s.a = texel[COLOR_CHANNEL_ALPHA];
       set_swapped(&s_tev.texture, texel, common_bits(ac, AlphaCombiner_tswap_BITS));
+   }
+   else
+   {
+      /* white with no texture; and black, it seems, with no texgens */
+      const s16 none = bpmem.genMode.numtexgens > 0 ? 255 : 0;
+      s_tev.texture.s.r = none;
+      s_tev.texture.s.g = none;
+      s_tev.texture.s.b = none;
+      s_tev.texture.s.a = none;
    }
 
    s_tev.constant.s.r = *constant->r;
@@ -598,6 +614,9 @@ void sw_tev_draw(void)
 
    for (i = 0; i < 4; i++)
       set_color(&s_tev.regs[i], constants->colors[i]);
+   /* none of the pixel before's */
+   memset(&s_tev.raw_texture, 0, sizeof(s_tev.raw_texture));
+   memset(&s_tev.coords, 0, sizeof(s_tev.coords));
    sample_indirect_stages();
    for (i = 0; i <= last_stage; i++)
       run_stage(i);
