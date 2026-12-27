@@ -31,7 +31,7 @@
 #include "Core/Config/MainSettings.h"
 #include "Core/Config/SessionSettings.h"
 #include "Core/ConfigManager.h"
-#include "Core/HW/GCMemcard/MemcardUndo.h"
+#include "Core/HeldMemory.h"
 #include "Core/WiiNand.h"
 
 #define CARD_LOG(level) level, COMMON_LOG_EXPANSIONINTERFACE, __FILE__, __LINE__
@@ -98,7 +98,7 @@ typedef struct gci_memcard
    memory_card_t base; /* first: the card is cast to it and back */
    /* The card's data, a block for each of its blocks: the system's at the start are not used */
    u8 *blocks;
-   memcard_undo_t undo;
+   held_memory_t undo;
    /* The block last read or written, at last_data */
    u8 *last_data;
    sthread_t *flush_thread;
@@ -172,7 +172,7 @@ static u8 *gci_save_block(const gci_memcard_t *card, const gci_save_t *save, u32
 /* Before one of those is written, at block */
 static void gci_keep_block(gci_memcard_t *card, const u8 *block)
 {
-   memcard_undo_keep(&card->undo, (u32)(block - card->blocks), MEMCARD_BLOCK_SIZE);
+   held_memory_keep(&card->undo, (u32)(block - card->blocks), MEMCARD_BLOCK_SIZE);
 }
 
 /* The save's data from its file, to its blocks but for the loose ones, which have it */
@@ -917,7 +917,7 @@ memory_card_t *gci_memcard_new(exi_slot_t slot, const memcard_header_data_t *hea
       common_msg_alert(CARD_ALERT, "Out of memory for the GCI folder's memory card");
    else
    {
-      memcard_undo_init(&card->undo, card->blocks, MEMCARD_MAX_BLOCKS * MEMCARD_BLOCK_SIZE, NULL,
+      held_memory_init(&card->undo, card->blocks, MEMCARD_MAX_BLOCKS * MEMCARD_BLOCK_SIZE, NULL,
             NULL);
       strcpy(header_name, card->folder);
       strcat(header_name, HEADER_FILE);

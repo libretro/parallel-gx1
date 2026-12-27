@@ -9,6 +9,7 @@
 
 #include "Common/CommonTypes.h"
 #include "Core/HW/DSPInterface.h"
+#include "Core/HeldMemory.h"
 #include "Core/SystemC.h"
 
 RETRO_BEGIN_DECLS
@@ -76,6 +77,8 @@ typedef struct dspi_aram
   u32 size;
   u32 mask;
   u8* ptr; /* aka audio ram, auxiliary ram, MEM2, EXRAM, etc... */
+  /* All but wii_mode's: held states leave it out */
+  held_memory_t held;
 } dspi_aram_t;
 
 struct dsp_interface
@@ -114,6 +117,9 @@ void dspi_reinit(dsp_interface_t* dspi, bool hle);
 void dspi_shutdown(dsp_interface_t* dspi);
 void dspi_do_state(dsp_interface_t* dspi, struct pointer_wrap* p);
 void dspi_register_mmio(dsp_interface_t* dspi, struct mmio_mapping* mmio, u32 base);
+
+/* Before size bytes of ARAM from offset change, whoever changes them */
+void dspi_keep_aram(dsp_interface_t* dspi, u32 offset, u32 size);
 
 /* dspi_generate_interrupt_from_emu, dspi_read_aram and dspi_write_aram: DSPInterface.h */
 

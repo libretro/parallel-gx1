@@ -103,11 +103,12 @@ uint8_t *patch_manager_main_ram(uint32_t address, uint32_t length)
 
 uint8_t *patch_manager_aram(uint32_t address, uint32_t length)
 {
-   const dsp_interface_t *const dsp = core_system_dsp(core_system_instance());
+   dsp_interface_t *const dsp = core_system_dsp(core_system_instance());
 
    if (       dsp->aram.wii_mode || !dsp->aram.ptr || address >= dsp->aram.size
          || length > dsp->aram.size - address)
       return NULL;
+   dspi_keep_aram(dsp, address, length);
    return dsp->aram.ptr + address;
 }
 

@@ -27,6 +27,10 @@
  *                 past the ends of both memories, the audio DMA and the
  *                 control register, with states, the same way, and the sound
  *                 hashed too. dsp-wii is for a Wii.
+ *    dsp-held     that on a GameCube with the states of a frontend that runs
+ *                 ahead, a few at a time, which leave out ARAM: what is there
+ *                 after going back to one has to be, byte for byte, what a
+ *                 normal state had that was made with it.
  *    decrementer  is given values, and has to count each down to 0 in the
  *                 time that takes, however large it is.
  *
@@ -887,6 +891,110 @@ static int fuzz_dsp(u32 rounds, int is_wii)
    return failed || round != rounds;
 }
 
+#define HELD_COUNT 4
+
+/* A state that is held, and a normal one of the same moment */
+typedef struct held_pair
+{
+   saved_state_t normal;
+   void *held;
+   size_t size;
+   int is_held;
+} held_pair_t;
+
+static void held_done(held_pair_t *pair)
+{
+   if (pair->is_held)
+      lifetime.release(pair->held, pair->size);
+   pair->is_held = 0;
+}
+
+static int held_save(held_pair_t *pair)
+{
+   held_done(pair);
+   /* loaded once, as a load has the core set up the view again, and the state says so */
+   if (     !state_save(&pair->normal, 0) || !state_load(&pair->normal)
+         || !state_save(&pair->normal, 0))
+      return 0;
+   state_context = RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED;
+   if (!pair->held)
+   {
+      pair->size = p_serialize_size();
+      pair->held = malloc(pair->size);
+   }
+   pair->is_held = lifetime.release && pair->held && p_serialize(pair->held, pair->size);
+   state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   return pair->is_held;
+}
+
+static int held_load(const held_pair_t *pair)
+{
+   saved_state_t now;
+   size_t i;
+   int is_loaded, is_same;
+   memset(&now, 0, sizeof(now));
+   state_context = RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED;
+   is_loaded     = p_unserialize(pair->held, pair->size);
+   state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   if (!is_loaded || !state_save(&now, 0))
+      return 0;
+   for (i = 0; i < now.size && i < pair->normal.size; i++)
+      if (now.data[i] != pair->normal.data[i])
+         break;
+   is_same = i == now.size && i == pair->normal.size;
+   printf(is_same ? " back" : " not back: byte %lu of %lu", (unsigned long)i,
+         (unsigned long)now.size);
+   free(now.data);
+   return is_same;
+}
+
+static int fuzz_dsp_held(u32 rounds)
+{
+   held_pair_t pairs[HELD_COUNT];
+   int failed = 0;
+   u32 round, i;
+   memset(pairs, 0, sizeof(pairs));
+   for (i = 0; i < BUFFER_SIZE; i += 4)
+      put_ram(BUFFER + i, rnd(0));
+   for (round = 0; round < rounds; round++)
+   {
+      held_pair_t *const pair = &pairs[rnd(HELD_COUNT)];
+      list_length             = 0;
+      for (i = rnd(24) + 1u; i; i--)
+         random_dsp(0);
+      if (!list_run())
+         break;
+      printf("%u", round);
+      switch (rnd(8))
+      {
+         case 0:
+         case 1:
+         case 2:
+            failed |= !held_save(pair);
+            break;
+         case 3: /* a normal state while others are held */
+            if (pair->normal.is_saved)
+               failed |= !state_load(&pair->normal);
+            break;
+         case 4:
+            held_done(pair);
+            break;
+         default:
+            if (pair->is_held)
+               failed |= !held_load(pair);
+            break;
+      }
+      printf("\n");
+   }
+   for (i = 0; i < HELD_COUNT; i++)
+   {
+      held_done(&pairs[i]);
+      free(pairs[i].held);
+      free(pairs[i].normal.data);
+   }
+   return failed || round != rounds;
+}
+
 static int decrementer(void)
 {
    /* past 2^32 cycles, of which there are 12 for each of its ticks */
@@ -990,7 +1098,7 @@ int main(int argc, char **argv)
       fprintf(stderr, "usage: hwregs <out.dol> gc|wii\n"
             "       hwregs <core> <dol> <system dir> <save dir> <mode> [seed] [rounds]\n"
             "modes: fuzz, fuzz-wii, fifo, fifo-wii, fifo-dual, vi, vi-wii,"
-            " vi-dual, vi-modes, dsp, dsp-wii, decrementer\n");
+            " vi-dual, vi-modes, dsp, dsp-wii, dsp-held, decrementer\n");
       return 2;
    }
    system_dir   = argv[3];
@@ -1056,6 +1164,8 @@ int main(int argc, char **argv)
       failed = decrementer();
    else if (!strcmp(mode, "vi-modes"))
       failed = vi_modes();
+   else if (!strcmp(mode, "dsp-held"))
+      failed = fuzz_dsp_held(rounds);
    else if (!strncmp(mode, "dsp", 3))
       failed = fuzz_dsp(rounds, !strcmp(mode, "dsp-wii"));
    else if (!strncmp(mode, "vi", 2))

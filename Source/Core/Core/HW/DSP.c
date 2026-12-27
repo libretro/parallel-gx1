@@ -106,8 +106,14 @@ void dspi_destroy(dsp_interface_t *dspi)
 
 void dspi_do_state(dsp_interface_t *dspi, pointer_wrap_t *p)
 {
-   if (!dspi->aram.wii_mode)
+   if (!dspi->aram.wii_mode && p->is_held)
+      held_log_do_state(&dspi->aram.held.log, p);
+   else if (!dspi->aram.wii_mode)
+   {
+      if (pointer_wrap_is_read(p))
+         dspi_keep_aram(dspi, 0, dspi->aram.size);
       pointer_wrap_do_memory(p, dspi->aram.ptr, dspi->aram.size);
+   }
    POINTER_WRAP_DO(p, dspi->dsp_control);
    POINTER_WRAP_DO(p, dspi->audio_dma);
    POINTER_WRAP_DO(p, dspi->aram_dma);
@@ -161,7 +167,10 @@ void dspi_generate_interrupt_from_emu(dsp_interface_t *dspi, int type, int cycle
 static void dspi_free_aram(dsp_interface_t *dspi)
 {
    if (!dspi->aram.wii_mode && dspi->aram.ptr)
+   {
+      held_log_free(&dspi->aram.held.log);
       common_free_memory_pages(dspi->aram.ptr, dspi->aram.size);
+   }
    dspi->aram.ptr = NULL;
 }
 
@@ -184,6 +193,7 @@ void dspi_reinit(dsp_interface_t *dspi, bool hle)
       dspi->aram.size = DSPI_ARAM_SIZE;
       dspi->aram.mask = DSPI_ARAM_MASK;
       dspi->aram.ptr  = (u8*)common_allocate_memory_pages(DSPI_ARAM_SIZE);
+      held_memory_init(&dspi->aram.held, dspi->aram.ptr, DSPI_ARAM_SIZE, NULL, NULL);
    }
 
    memset(&dspi->audio_dma, 0, sizeof(dspi->audio_dma));
@@ -269,6 +279,12 @@ void dspi_update_audio_dma(dsp_interface_t *dspi)
 
 /* ARAM */
 
+void dspi_keep_aram(dsp_interface_t *dspi, u32 offset, u32 size)
+{
+   if (!dspi->aram.wii_mode)
+      held_memory_keep(&dspi->aram.held, offset, size);
+}
+
 /* Between ARAM and the main memory, each run that is in one piece on both sides in one copy. What
  * is not in the main memory is written nowhere, and reads as 0. */
 static void dspi_transfer_aram(dsp_interface_t *dspi, u32 bytes, bool is_to_mram)
@@ -296,6 +312,12 @@ static void dspi_transfer_aram(dsp_interface_t *dspi, u32 bytes, bool is_to_mram
       }
       if (mram && run > available)
          run = (u32)available;
+      if (!is_to_mram)
+      {
+         dspi_keep_aram(dspi, offset, run);
+         if (mirror)
+            dspi_keep_aram(dspi, (u32)(mirror - aram->ptr), run);
+      }
 
       if (is_to_mram)
       {
@@ -389,6 +411,7 @@ u8 dspi_read_aram(const dsp_interface_t *dspi, u32 address)
 void dspi_write_aram(dsp_interface_t *dspi, u8 value, u32 address)
 {
    /* TODO: verify this on Wii */
+   dspi_keep_aram(dspi, address & dspi->aram.mask, 1);
    dspi->aram.ptr[address & dspi->aram.mask] = value;
 }
 
