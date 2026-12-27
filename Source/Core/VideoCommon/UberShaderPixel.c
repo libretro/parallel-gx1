@@ -901,8 +901,7 @@ static void up_blend_leaf(const struct up_build *u, u32 i, const void *ctx)
 
 /* LookupIndirectTexture: indcoord from the indirect stage bt, in a block of its own */
 static void up_lookup_indirect(const struct up_build *u, struct rslc_var *indcoord,
-      struct rslc_var *bt, struct rslc_var *bias, struct rslc_var *layer,
-      struct rslc_var *const *fixpoint_uv)
+      struct rslc_var *bt, struct rslc_var *layer, struct rslc_var *const *fixpoint_uv)
 {
    const struct shader_build *sb = u->sb;
    struct rslc_var *iref, *texcoord, *texmap, *uv, *shift;
@@ -936,7 +935,10 @@ static void up_lookup_indirect(const struct up_build *u, struct rslc_var *indcoo
       sb_set(sb, up_r(sb, uv),
             sb_bin(sb, RSLC_B_SHR,
                   sb_ind_coord(sb, uv, shift, u->c.ps[PSU_EFBSCALE],
-                        sb_bin(sb, RSLC_B_EQ, up_r(sb, bias), sb_u(sb, 7)), 0),
+                        sb_bin(sb, RSLC_B_NE,
+                              sb_bin(sb, RSLC_B_BAND, up_r(sb, iref), sb_u(sb, 1u << 17)),
+                              sb_u(sb, 0)),
+                        0),
                   up_r(sb, shift)));
    }
    else
@@ -958,10 +960,19 @@ static void up_lookup_indirect(const struct up_build *u, struct rslc_var *indcoo
    rslc_b_stmt(sb->b, rslc_b_end_block(sb->b));
 }
 
+/* The upper 5 bits of what an indirect stage sampled, which its format leaves at the bottom:
+ * (e << (fmt == 0u ? 0 : 6 - fmt)) & 248 */
+static uint32_t up_alpha_bump(const struct shader_build *sb, uint32_t e, struct rslc_var *fmt)
+{
+   const uint32_t shift = rslc_b_select(sb->b,
+         sb_bin(sb, RSLC_B_EQ, up_r(sb, fmt), sb_u(sb, IND_TEX_FORMAT_8)), sb_u(sb, 0),
+         sb_bin(sb, RSLC_B_SUB, sb_u(sb, 6), up_r(sb, fmt)));
+   return sb_bin(sb, RSLC_B_BAND, sb_bin(sb, RSLC_B_SHL, e, shift), sb_i(sb, 0xf8));
+}
+
 /* indcoord.c = (indcoord.c >> shift) + ((bias & bit) != 0u ? one : 0); for one format */
 static void up_ind_format(const struct up_build *u, struct rslc_var *indcoord,
-      struct rslc_var *bias, struct rslc_var *s, int shift, int one, enum rslc_b_binop bump_op,
-      int bump)
+      struct rslc_var *bias, int shift, int one)
 {
    static const char *const comps[3] = {"x", "y", "z"};
    const struct shader_build *sb = u->sb;
@@ -977,8 +988,6 @@ static void up_ind_format(const struct up_build *u, struct rslc_var *indcoord,
          c = sb_bin(sb, RSLC_B_SHR, c, sb_i(sb, shift));
       sb_set(sb, sb_swz(sb, up_r(sb, indcoord), comps[k]), sb_bin(sb, RSLC_B_ADD, c, sel));
    }
-   sb_set(sb, sb_mem(sb, up_r(sb, s), ST_ALPHA_BUMP),
-         sb_bin(sb, bump_op, sb_mem(sb, up_r(sb, s), ST_ALPHA_BUMP), sb_i(sb, bump)));
    rslc_b_stmt(sb->b, rslc_b_break(sb->b));
 }
 
@@ -1051,22 +1060,24 @@ static void up_texturing(const struct up_build *u, struct rslc_var *s, struct rs
       struct rslc_var *indcoord = rslc_b_local(sb->b, "indcoord", sb->i[3], 0, false);
       struct rslc_var *mtxidx, *shift;
       uint32_t body, mtx_then;
-      up_lookup_indirect(u, indcoord, bt, bias, layer, fixpoint_uv);
+      up_lookup_indirect(u, indcoord, bt, layer, fixpoint_uv);
       rslc_b_stmt(sb->b,
             rslc_b_if(sb->b, sb_bin(sb, RSLC_B_NE, up_r(sb, bs), sb_u(sb, 0)),
                   up_set_stmt(sb, sb_mem(sb, up_r(sb, s), ST_ALPHA_BUMP),
-                        sb_idx(sb, up_r(sb, indcoord),
-                              sb_bin(sb, RSLC_B_SUB, up_r(sb, bs), sb_u(sb, 1)))),
+                        up_alpha_bump(sb,
+                              sb_idx(sb, up_r(sb, indcoord),
+                                    sb_bin(sb, RSLC_B_SUB, up_r(sb, bs), sb_u(sb, 1))),
+                              fmt)),
                   0));
       rslc_b_begin_block(sb->b);
       rslc_b_stmt(sb->b, rslc_b_case(sb->b, (int32_t)IND_TEX_FORMAT_8));
-      up_ind_format(u, indcoord, bias, s, 0, -128, RSLC_B_BAND, 0xf8);
+      up_ind_format(u, indcoord, bias, 0, -128);
       rslc_b_stmt(sb->b, rslc_b_case(sb->b, (int32_t)IND_TEX_FORMAT_5));
-      up_ind_format(u, indcoord, bias, s, 3, 1, RSLC_B_SHL, 5);
+      up_ind_format(u, indcoord, bias, 3, 1);
       rslc_b_stmt(sb->b, rslc_b_case(sb->b, (int32_t)IND_TEX_FORMAT_4));
-      up_ind_format(u, indcoord, bias, s, 4, 1, RSLC_B_SHL, 4);
+      up_ind_format(u, indcoord, bias, 4, 1);
       rslc_b_stmt(sb->b, rslc_b_case(sb->b, (int32_t)IND_TEX_FORMAT_3));
-      up_ind_format(u, indcoord, bias, s, 5, 1, RSLC_B_SHL, 3);
+      up_ind_format(u, indcoord, bias, 5, 1);
       body = rslc_b_end_block(sb->b);
       rslc_b_stmt(sb->b, rslc_b_switch(sb->b, up_r(sb, fmt), body));
 
@@ -1671,7 +1682,16 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
       uber_vertex_lighting_build(sb, &l);
       /* The number of colors available to TEV is determined by numColorChans. Normally this is
        * performed in the vertex shader after lighting, but with per-pixel lighting, we need to
-       * perform it here. TODO: Actually implement this for ubershaders */
+       * perform it here. */
+      for (k = 0; k < 2; k++)
+         rslc_b_stmt(sb->b,
+               rslc_b_if(sb->b,
+                     sb_bin(sb, RSLC_B_LE, sb_ref(sb, u->c.vs[SU_NUMCOLORCHANS]),
+                           sb_u(sb, (u32)k)),
+                     up_set_stmt(sb, up_r(sb, k ? lit1 : lit0),
+                           sb_con(sb, sb->f[4], 4, sb_f(sb, 0.0), sb_f(sb, 0.0), sb_f(sb, 0.0),
+                                 sb_f(sb, 0.0))),
+                     0));
       colors[0].var = lit0;
       colors[0].member = -1;
       colors[1].var = lit1;
@@ -1742,8 +1762,6 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
          z = sb_bin(sb, RSLC_B_SUB, sb_f(sb, 1.0), z);
       zcoord = rslc_b_local(sb->b, "zCoord", sb->i[1],
             sb_con(sb, sb->i[1], 1, sb_bin(sb, RSLC_B_MUL, z, sb_f(sb, 16777216.0))), false);
-      sb_set(sb, up_r(sb, zcoord),
-            sb_call(sb, "clamp", 3, up_r(sb, zcoord), sb_i(sb, 0), sb_i(sb, 0xFFFFFF)));
    }
    else
    {
@@ -1788,6 +1806,9 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
                         sb_u(sb, 0)),
                   then_s, 0));
    }
+
+   sb_set(sb, up_r(sb, zcoord),
+         sb_call(sb, "clamp", 3, up_r(sb, zcoord), sb_i(sb, 0), sb_i(sb, 0xFFFFFF)));
 
    /* Depth Texture */
    early_zcoord = rslc_b_local(sb->b, "early_zCoord", sb->i[1], up_r(sb, zcoord), false);

@@ -1,7 +1,7 @@
 /* gxgen: writes the stutter harness's synthetic corpus, FIFO logs the
  * core's FIFO player replays (.dff).
  *
- *    gxgen <out.dff> [passes] [motion]
+ *    gxgen <out.dff> [passes] [motion | random [seed]]
  *
  * Each frame draws two quads in one combination of the GX state that
  * decides which pipeline a draw needs, copied from the EFB to the XFB:
@@ -27,6 +27,12 @@
  * depth updated, moved 16 EFB pixels right of the frame before's through
  * position matrix 0 (back to the left every 16 frames), for the temporal
  * upscaler's motion vectors (stutter --upscaler).
+ * With "random" there are RANDOM_FRAMES frames, and each then draws
+ * RANDOM_DRAWS strips and points with the TEV, the indirect stages, the
+ * alpha test, fog, blending, depth, lighting, the texture coordinates and
+ * the vertices' components set by chance, from the seed on: what a renderer
+ * draws of them is to be the same with each kind of shader it has
+ * (shaders.sh).
  *
  * C89, no dependencies: builds with any C compiler on Linux and Windows. */
 #include <stdio.h>
@@ -579,6 +585,274 @@ static void motion_band(u32 k)
    xfw(0x0000, xfmem, 12);
 }
 
+#define RANDOM_FRAMES 16
+#define RANDOM_DRAWS 32
+static int random_draws;
+static u32 random_seed = 12345;
+static u32 random_state;
+
+static u32 below(u32 n)
+{
+   random_state ^= random_state << 13;
+   random_state ^= random_state >> 17;
+   random_state ^= random_state << 5;
+   return (random_state >> 4) % n;
+}
+
+/* a register set to v, or one time in three to what it was */
+static void random_bp(u32 reg, u32 v)
+{
+   static u32 last[256];
+   if (below(3))
+      last[reg] = v;
+   bpw(reg, last[reg]);
+}
+
+/* the same of XF's, from 0x1000 on */
+static void random_xf(u32 reg, u32 v)
+{
+   static u32 last[0x60];
+   if (below(3))
+      last[reg - 0x1000] = v;
+   xf1(reg, last[reg - 0x1000]);
+}
+
+/* n words of XF memory, each from -1 to 1 */
+static void random_floats(u32 address, u32 n)
+{
+   u32 v[16], i;
+   for (i = 0; i < n; i++)
+      v[i] = f32((float)below(200) / 100.0f - 1.0f);
+   xfw(address, v, n);
+}
+
+/* one thing of the state */
+static void random_register(void)
+{
+   u32 v[12], a, b, c;
+   switch (below(32))
+   {
+      case 0: /* the lighting channels, and their colours */
+         a = below(4);
+         random_xf(0x100e + a, below(2) ? 1 : below(0x8000));
+         break;
+      case 1:
+         a = below(4);
+         random_xf(0x100a + a, below(0x7fffffff));
+         break;
+      case 2:
+         random_xf(0x1012, below(2));
+         break;
+      case 3: /* the texture coordinates */
+         a = below(3);
+         b = below(4) << 1;
+         /* of the lights and the first coordinate, or of a colour */
+         if (a && !below(3))
+            b = ((1 + below(3)) << 4) | (below(3) << 15);
+         random_xf(0x1040 + a, b | ((below(3) ? 5 : below(2)) << 7));
+         break;
+      case 4:
+         a = below(3);
+         b = below(61);
+         random_xf(0x1050 + a, b | (below(2) << 8));
+         break;
+      case 5:
+         xfw(0x101a, &xfregs[0x1a], 6);
+         break;
+      case 6:
+         xfw(0x1020, &xfregs[0x20], 7);
+         break;
+      case 7: /* the combiners */
+      case 8:
+      case 9:
+      case 10:
+         a = below(6);
+         random_bp(0xc0 + a, below(0xffffff));
+         break;
+      case 11: /* the indirect ones, with the matrices and the kinds there are */
+         a = below(3);
+         b = below(0x200) | (below(4) << 9);
+         c = below(3) << 11;
+         random_bp(0x10 + a, below(3) ? b | c | (below(256) << 13) : 0);
+         break;
+      case 12:
+         a = below(2);
+         b = below(3) << 3;
+         c = below(16) << 6;
+         random_bp(0x28 + a, b | c | (below(16) << 18));
+         break;
+      case 13:
+         random_bp(0x27, below(0x1000));
+         break;
+      case 14: /* depth, blending, the constant alpha and the EFB's format */
+         a = below(2);
+         random_bp(0x40, a | (7 << 1) | (below(2) << 4));
+         break;
+      case 15:
+         a = below(8);
+         random_bp(0x41, 0x18 | a | (below(64) << 5));
+         break;
+      case 16:
+         random_bp(0x42, below(0x200));
+         break;
+      case 17:
+         a = below(2);
+         random_bp(0x43, a | (below(2) << 6));
+         break;
+      case 18: /* the alpha test */
+         a = below(65536);
+         b = below(2) ? 7 : below(8);
+         c = below(2) ? 7 : below(8);
+         random_bp(0xf3, a | (b << 16) | (c << 19) | (below(4) << 22));
+         break;
+      case 19: /* the depth texture */
+         a = below(3);
+         random_bp(0xf5, a | (below(3) << 2));
+         break;
+      case 20: /* the constants' selection and the swaps */
+         a = below(8);
+         random_bp(0xf6 + a, below(0xffffff));
+         break;
+      case 21: /* fog */
+         random_bp(0xf1, below(0x1000000));
+         break;
+      case 22:
+         random_bp(0xe8, below(0x800));
+         break;
+      case 23:
+         a = below(3);
+         random_bp(0xee + a, below(0xffffff));
+         break;
+      case 24:
+         random_bp(0xf2, below(0xffffff));
+         break;
+      case 25: /* the TEV's colours */
+         a = below(8);
+         bpw(0xe0 + a, below(0xffffff));
+         break;
+      case 26: /* a light: its colour, and where it is */
+         a = 0x600 + 16 * below(3);
+         xf1(a + 3, below(0x7fffffff));
+         random_floats(a + 4, 12);
+         break;
+      case 27: /* matrices */
+         a = below(61);
+         random_floats(0x500 + 4 * a, 12);
+         break;
+      case 28:
+         a = below(4);
+         random_floats(0x400 + 3 * a, 9);
+         break;
+      case 29:
+         a = below(9);
+         random_bp(0x06 + a, below(0xffffff));
+         break;
+      case 30:
+         a = below(2);
+         random_bp(0x25 + a, below(0xffff));
+         break;
+      default:
+         memset(v, 0, sizeof(v));
+         v[0] = v[5] = v[10] = f32(1.0f);
+         v[3] = f32((float)below(5) / 10.0f);
+         xfw(4 * 60, v, 12);
+         break;
+   }
+}
+
+static void random_frame(u32 k)
+{
+   static const u32 cleared[6] = {0x40, 0x42, 0x43, 0xe8, 0xf1, 0xf5};
+   u32 texgens = 1, channels = 1, stages = 0, indirect = 0, normal = 0, color0 = 1, color1 = 0;
+   u32 d, i;
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   /* VAT 1: float position, normal and coordinates, both colours rgba8888 */
+   cpw(0x71, 1 | (4 << 1) | (4 << 10) | (1 << 13) | (5 << 14) | (1 << 17) | (5 << 18) | (1 << 21)
+         | (4 << 22) | (1u << 30));
+   cpw(0x60, 1);
+   cpw(0x50, (1 << 9) | (1 << 13));
+   xf1(0x1008, 1 | (1 << 4));
+   xf1(0x103f, texgens);
+   xf1(0x1040, 5 << 7);
+   cpw(0x30, 60 << 6);
+   xf1(0x1018, 60 << 6);
+   bpw(0x28, 1 << 6);
+   /* the texture is the first frame's */
+   bpw(0x80, 0);
+   bpw(0x84, 0);
+   bpw(0x88, 63 | (63 << 10) | (4 << 20));
+   bpw(0x94, RAM_TEX_ADDR(0) >> 5);
+   bpw(0x30, 63);
+   bpw(0x31, 63);
+   for (d = 0; d < RANDOM_DRAWS; d++)
+   {
+      u32 m[12], n = below(6);
+      memset(m, 0, sizeof(m));
+      m[0] = m[5] = m[10] = f32(1.0f);
+      m[3] = f32(((float)below(3) - 1.0f) / 3.0f);
+      m[7] = f32(((float)below(3) - 1.0f) / 3.0f);
+      xfw(0, m, 12);
+      while (n--)
+         random_register();
+      if (!below(6))
+      {
+         texgens = below(3);
+         xf1(0x103f, texgens);
+      }
+      if (!below(6))
+      {
+         channels = below(3);
+         xf1(0x1009, channels);
+      }
+      if (!below(4))
+         stages = below(3);
+      if (!below(4))
+         indirect = below(5);
+      if (!below(3))
+      {
+         normal = below(2);
+         color0 = below(2);
+         color1 = below(2);
+         xf1(0x1008, (color0 + color1) | (normal << 2) | (1 << 4));
+         cpw(0x50, (1 << 9) | (normal << 11) | (color0 << 13) | (color1 << 15));
+      }
+      /* now and then culled, or with the depth of the triangle before */
+      n = below(4) ? 0 : below(3) << 14;
+      n |= below(16) ? 0 : 1u << 19;
+      /* no indirect stages without a coordinate, which there is no telling what they do with */
+      bpw(0x00, n | texgens | (channels << 4) | (stages << 10) | ((texgens ? indirect : 0) << 16));
+      put8(below(3) ? 0x99 : 0xb9);
+      be16(24);
+      for (i = 0; i < 24; i++)
+      {
+         be32(f32((float)(i / 2) * 0.02f));
+         be32(f32(i & 1 ? 0.1f : 0.0f));
+         be32(f32(0.0f));
+         for (n = 0; n < 3 * normal; n++)
+            be32(f32((float)below(200) / 100.0f - 1.0f));
+         for (n = 0; n < color0 + color1; n++)
+            be32(below(0x7fffffff));
+         be32(f32((float)i / 24.0f));
+         be32(f32(i & 1 ? 1.0f : 0.0f));
+      }
+   }
+   /* and back, for what the next frame draws first */
+   for (i = 0; i < 16; i++)
+      bpw(0x10 + i, 0);
+   for (i = 0; i < 6; i++)
+      bpw(cleared[i], 0);
+   cpw(0x30, 0);
+   cpw(0x50, cp[0x50]);
+   cpw(0x60, 0);
+   xf1(0x1008, 1);
+   xf1(0x1009, 1);
+   xf1(0x1012, 0);
+   xf1(0x1018, 0);
+   xf1(0x103f, 0);
+   xf1(0x1040, 5 << 7);
+   xfw(0x0000, xfmem, 12);
+}
+
 static void frame(u32 k, u32 combos)
 {
    static const u32 xf_viewport_n = 6, xf_proj_n = 7;
@@ -633,6 +907,8 @@ static void frame(u32 k, u32 combos)
    frame_number(k);
    if (motion)
       motion_band(k);
+   if (random_draws)
+      random_frame(k);
 
    /* EFB to XFB */
    for (i = 0; i < 10; i++)
@@ -687,13 +963,20 @@ int main(int argc, char **argv)
 
    if (argc < 2 || !passes)
    {
-      fprintf(stderr, "usage: gxgen <out.dff> [passes]\n");
+      fprintf(stderr, "usage: gxgen <out.dff> [passes] [motion | random [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
    for (i = 0; i < 4; i++)
       combos *= radix[i];
    nframes = combos * passes;
+   if (argc > 3 && !strcmp(argv[3], "random"))
+   {
+      random_draws = 1;
+      nframes = RANDOM_FRAMES;
+      if (argc > 4)
+         random_seed = (u32)atoi(argv[4]);
+   }
 
    /* position matrix 0: identity, 3 rows of 4 */
    for (i = 0; i < 3; i++)

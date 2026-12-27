@@ -278,7 +278,7 @@ struct rslc_func *uber_lighting_function_build(
 void uber_vertex_lighting_build(const struct shader_build *sb, const struct uber_lighting *l)
 {
    struct rslc_var *chan, *colorreg, *alphareg, *mat, *lacc, *lit_color;
-   uint32_t init, body, then_s, inner;
+   uint32_t init, body, then_s;
 
    init = rslc_b_decl_stmt(sb->b, "chan", sb->u[1], sb_u(sb, 0u), &chan);
    rslc_b_begin_block(sb->b);
@@ -314,26 +314,11 @@ void uber_vertex_lighting_build(const struct shader_build *sb, const struct uber
    rslc_b_stmt(sb->b, rslc_b_if(sb->b, ul_nonzero(sb, BFE(enablelighting, colorreg)), then_s, 0));
 
    rslc_b_begin_block(sb->b);
-   rslc_b_begin_block(sb->b);
-   inner = ul_if_set(sb,
-         ul_nonzero(sb,
-               sb_bin(sb, RSLC_B_BAND, sb_ref(sb, l->uniforms[SU_COMPONENTS]),
-                     sb_u(sb, VB_HAS_COL0))),
-         sb_swz(sb, sb_ref(sb, lacc), "w"),
-         ul_round255(sb, 1, sb_swz(sb, sb_access_ref(sb, &l->in_color[0]), "w")),
-         ul_set_stmt(sb, sb_swz(sb, sb_ref(sb, lacc), "w"), sb_i(sb, 255)));
    rslc_b_stmt(sb->b,
-         ul_if_set(sb,
-               ul_nonzero(sb,
-                     sb_bin(sb, RSLC_B_BAND, sb_ref(sb, l->uniforms[SU_COMPONENTS]),
-                           sb_bin(sb, RSLC_B_SHL, sb_u(sb, VB_HAS_COL0), sb_ref(sb, chan)))),
-               sb_swz(sb, sb_ref(sb, lacc), "w"),
-               ul_round255(sb, 1, ul_pick_color(sb, l, chan, "w")), inner));
-   then_s = rslc_b_end_block(sb->b);
-   rslc_b_begin_block(sb->b);
-   sb_set(sb, sb_swz(sb, sb_ref(sb, lacc), "w"), sb_swz(sb, ul_material(sb, l, chan, 0), "w"));
-   body = rslc_b_end_block(sb->b);
-   rslc_b_stmt(sb->b, rslc_b_if(sb->b, ul_nonzero(sb, BFE(ambsource, alphareg)), then_s, body));
+         ul_if_set(sb, ul_nonzero(sb, BFE(ambsource, alphareg)), sb_swz(sb, sb_ref(sb, lacc), "w"),
+               ul_round255(sb, 1, ul_pick_color(sb, l, chan, "w")),
+               ul_set_stmt(sb, sb_swz(sb, sb_ref(sb, lacc), "w"),
+                     sb_swz(sb, ul_material(sb, l, chan, 0), "w"))));
    ul_lights(sb, l, alphareg, lacc, "w");
    then_s = rslc_b_end_block(sb->b);
    rslc_b_stmt(sb->b, rslc_b_if(sb->b, ul_nonzero(sb, BFE(enablelighting, alphareg)), then_s, 0));

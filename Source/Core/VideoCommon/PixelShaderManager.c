@@ -83,9 +83,11 @@ void psm_init(pixel_shader_manager_t *psm)
 void psm_redo(pixel_shader_manager_t *psm)
 {
    psm->fog_range_adjusted_changed = true;
+   psm->indirect_dirty = true;
 
    psm_set_efb_scale_changed(psm, fbm_scale_xf(1), fbm_scale_yf(1));
    psm_set_fog_param_changed(psm);
+   psm_set_alpha_test_changed(psm);
 
    psm->dirty = true;
 }
@@ -146,6 +148,7 @@ void psm_set_constants(pixel_shader_manager_t *psm)
    if (psm->indirect_dirty)
    {
       uint4 pack[16];
+      u32 not_surfaces = 0;
       u32 i;
       memcpy(pack, psm->constants.pack1, sizeof(pack));
       for (i = 0; i < 4; i++)
@@ -160,12 +163,20 @@ void psm_set_constants(pixel_shader_manager_t *psm)
           * indirect stage. */
          pack[i][2] = bpmem.tevind[i].hex;
 
+         if (tev_indirect_is_active(bpmem.tevind[i]) && bpmem.tevind[i].bias != IND_TEX_BIAS_STU)
+            not_surfaces |= 1u << stage;
+
          /* We use an extra bit (1 << 16) to provide a fast way of testing if this feature is in
           * use. Note also that this is indexed by indirect stage, not by TEV stage. */
          if (tev_indirect_is_active(bpmem.tevind[i]) && stage < bpmem.genMode.numindstages)
             pack[stage][3] = iref_texcoord(bpmem.tevindref, stage)
                   | iref_texmap(bpmem.tevindref, stage) << 8 | 1 << 16;
       }
+
+      /* another (1 << 17) where all of a stage's offsets are a surface's, as in pb_fragment_body */
+      for (i = 0; i < 4; i++)
+         if (pack[i][3] && !(not_surfaces & (1u << i)))
+            pack[i][3] |= 1 << 17;
 
       psm_put(psm, psm->constants.pack1, pack, sizeof(pack));
       psm->indirect_dirty = false;
@@ -230,8 +241,12 @@ void psm_set_alpha_test_changed(pixel_shader_manager_t *psm)
    /* Force alphaTest Uniform to zero if it will always pass.
     * (set an extra bit to distinguish from "never && never")
     * TODO: we could optimize this further and check the actual constants,
-    * i.e. "a <= 0" and "a >= 255" will always pass. */
-   u32 alpha_test = alpha_test_result(bpmem.alpha_test) != ALPHA_TEST_PASS ?
+    * i.e. "a <= 0" and "a >= 255" will always pass.
+    * One that always fails discards nothing where the depth is tested first: it is written still,
+    * and the blending state writes no color. */
+   const AlphaTestResult result = alpha_test_result(bpmem.alpha_test);
+   const u32 alpha_test = result == ALPHA_TEST_UNDETERMINED
+               || (result == ALPHA_TEST_FAIL && bp_emulated_z(&bpmem) == EMULATED_Z_LATE) ?
          bpmem.alpha_test.hex | 1u << 31 :
          0;
    psm_update(psm, &psm->constants.alphaTest, alpha_test);
@@ -371,6 +386,7 @@ void psm_set_zmode_control(pixel_shader_manager_t *psm)
    psm_update(psm, &psm->constants.late_ztest, late_ztest);
    psm_update(psm, &psm->constants.rgba6_format, rgba6_format);
    psm_update(psm, &psm->constants.dither, dither);
+   psm_set_alpha_test_changed(psm);
    psm->dest_alpha_dirty = true;
 }
 

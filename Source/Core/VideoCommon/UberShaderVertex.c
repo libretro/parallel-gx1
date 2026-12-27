@@ -294,7 +294,7 @@ static void uv_texgen_body(const struct uv_build *v, struct rslc_var *texgen)
 {
    const struct shader_build *sb = v->sb;
    const u32 num_texgen = v->num_texgen;
-   struct rslc_var *coord, *tex_mtx_info, *texgentype, *output_tex;
+   struct rslc_var *coord, *tex_mtx_info, *texgentype, *output_tex, *is_regular;
    uint32_t body, then_s, else_s;
    u32 i;
 
@@ -517,16 +517,24 @@ static void uv_texgen_body(const struct uv_build *v, struct rslc_var *texgen)
             sb_con(sb, sb->f[3], 3, dots[0], dots[1], dots[2]));
    }
    then_s = rslc_b_end_block(sb->b);
+   /* a coordinate made of a color or for a bump map has none */
+   is_regular = rslc_b_local(sb->b, "is_regular", sb->bl,
+         sb_bin(sb, RSLC_B_OR,
+               sb_bin(sb, RSLC_B_EQ, sb_ref(sb, texgentype), sb_u(sb, TEX_GEN_TYPE_REGULAR)),
+               sb_bin(sb, RSLC_B_GT, sb_ref(sb, texgentype), sb_u(sb, TEX_GEN_TYPE_COLOR1))),
+         false);
    rslc_b_stmt(sb->b,
-         rslc_b_if(sb->b, sb_bin(sb, RSLC_B_NE, uv_u(v, SU_DUALTEXINFO), sb_u(sb, 0u)), then_s, 0));
+         rslc_b_if(sb->b,
+               sb_bin(sb, RSLC_B_AND, sb_ref(sb, is_regular),
+                     sb_bin(sb, RSLC_B_NE, uv_u(v, SU_DUALTEXINFO), sb_u(sb, 0u))),
+               then_s, 0));
 
    /* When q is 0, the GameCube appears to have a special case
     * This can be seen in devkitPro's neheGX Lesson08 example for Wii
     * Makes differences in Rogue Squadron 3 (Hoth sky) and The Last Story (shadow culling) */
    rslc_b_stmt(sb->b,
          rslc_b_if(sb->b,
-               sb_bin(sb, RSLC_B_AND,
-                     sb_bin(sb, RSLC_B_EQ, sb_ref(sb, texgentype), sb_u(sb, TEX_GEN_TYPE_REGULAR)),
+               sb_bin(sb, RSLC_B_AND, sb_ref(sb, is_regular),
                      sb_bin(sb, RSLC_B_EQ, sb_swz(sb, sb_ref(sb, output_tex), "z"), sb_f(sb, 0.0))),
                uv_stmt_set(sb, sb_swz(sb, sb_ref(sb, output_tex), "xy"),
                      sb_call(sb, "clamp", 3,
@@ -889,12 +897,12 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
       rslc_b_begin_block(sb->b);
       c0 = UV_COLOR(0);
       sb_set(sb, sb_ref(sb, vertex_color[0]), sb_ref(sb, c0));
-      sb_set(sb, sb_ref(sb, vertex_color[1]), sb_ref(sb, c0));
+      sb_set(sb, sb_ref(sb, vertex_color[1]), uv_u(&v, SU_MISSING_COLOR_VALUE));
       col0_s = rslc_b_end_block(sb->b);
       rslc_b_begin_block(sb->b);
       c1 = UV_COLOR(1);
       sb_set(sb, sb_ref(sb, vertex_color[0]), sb_ref(sb, c1));
-      sb_set(sb, sb_ref(sb, vertex_color[1]), sb_ref(sb, c1));
+      sb_set(sb, sb_ref(sb, vertex_color[1]), uv_u(&v, SU_MISSING_COLOR_VALUE));
       col1_s = rslc_b_end_block(sb->b);
       rslc_b_begin_block(sb->b);
       sb_set(sb, sb_ref(sb, vertex_color[0]), uv_u(&v, SU_MISSING_COLOR_VALUE));
@@ -1016,8 +1024,7 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
        * be reverted to their previous stage. */
       sb_set(sb, O(plain.colors_0), sb_ref(sb, vertex_color[0]));
       sb_set(sb, O(plain.colors_1), sb_ref(sb, vertex_color[1]));
-      /* Note that the numColorChans logic should be (but currently isn't)
-       * performed in the pixel shader. */
+      /* The numColorChans logic is performed in the pixel shader. */
    }
    else
    {

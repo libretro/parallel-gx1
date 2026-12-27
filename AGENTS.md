@@ -570,6 +570,11 @@ delivery summary, not in the commit message.
   that both come to the same registers, stacks, memory, hardware registers and
   exceptions; it must print PASS. Run it for any change to `Core/DSP`, on
   x86-64, where that recompiler is.
+  `Tools/stutter/shaders.sh <core>` plays draws whose state is set by
+  chance with the specialized shaders and with the ubershaders, on Vulkan:
+  every shader has to build, and both have to draw the same. It must print
+  PASS. Run it for any change to the shaders' generators or to the
+  constants they read.
   `Tools/stutter/vertexloader.sh` decodes made-up vertices of made-up layouts
   by the generated vertex loader and by the one of C functions, and checks that
   both come to the same; it must print PASS. Run it for any change to
