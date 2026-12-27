@@ -17,6 +17,7 @@
 #include "VideoCommon/CPMemory.h"
 #include "VideoCommon/FramebufferManager.h"
 #include "VideoCommon/GeometryShaderManager.h"
+#include "VideoCommon/Gfx.h"
 #include "VideoCommon/GraphicsMods.h"
 #include "VideoCommon/VideoConfigC.h"
 #include "VideoCommon/XFMemory.h"
@@ -67,6 +68,23 @@ void vsm_init(vertex_shader_manager_t *vsm)
    memset(&vsm->constants, 0, sizeof(vsm->constants));
    memcpy(vsm->projection_matrix, identity, sizeof(vsm->projection_matrix));
    vsm->dirty = true;
+}
+
+/* size bytes of the constants, at to, have other values */
+static void vsm_changed(vertex_shader_manager_t *vsm, const void *to, size_t size)
+{
+   if (!vsm->dirty && gfx_vertex_constants_uploaded(
+             (size_t)((const u8 *)to - (const u8 *)&vsm->constants), size))
+      vsm->dirty = true;
+}
+
+/* Those are to be what is at from */
+static void vsm_put(vertex_shader_manager_t *vsm, void *to, const void *from, size_t size)
+{
+   if (!memcmp(to, from, size))
+      return;
+   memcpy(to, from, size);
+   vsm_changed(vsm, to, size);
 }
 
 /* The projection from XF into vsm->projection_matrix, and with the headset's view into @out */
@@ -183,8 +201,7 @@ void vsm_set_projection_matrix(vertex_shader_manager_t *vsm, xf_state_t *xf_stat
       common_mat44_t corrected_matrix;
       xf_state->projection_changed = false;
       vsm_load_projection(vsm, &corrected_matrix);
-      memcpy(vsm->constants.projection, corrected_matrix.data, 4 * sizeof(float4));
-      vsm->dirty = true;
+      vsm_put(vsm, vsm->constants.projection, corrected_matrix.data, 4 * sizeof(float4));
    }
 }
 
@@ -273,7 +290,8 @@ static void vsm_set_light(LightConstants *dstlight, const XFLight *light)
 
 static void vsm_set_viewport(vertex_shader_manager_t *vsm)
 {
-   VertexShaderConstants *const constants = &vsm->constants;
+   float4 correction;
+   float viewport[2];
    /* The console GPU places the pixel center at 7/12 unless antialiasing
     * is enabled, while D3D and OpenGL place it at 0.5. See the comment
     * in VertexShaderGen.c for details.
@@ -287,15 +305,15 @@ static void vsm_set_viewport(vertex_shader_manager_t *vsm)
                                                       fbm_scale_xf(2.f * xfmem.viewport.ht);
    const float pixel_size_x = 2.f / viewport_width;
    const float pixel_size_y = 2.f / viewport_height;
-   constants->pixelcentercorrection[0] = pixel_center_correction * pixel_size_x;
-   constants->pixelcentercorrection[1] = pixel_center_correction * pixel_size_y;
+   correction[0] = pixel_center_correction * pixel_size_x;
+   correction[1] = pixel_center_correction * pixel_size_y;
 
    /* By default we don't change the depth value at all in the vertex shader. */
-   constants->pixelcentercorrection[2] = 1.0f;
-   constants->pixelcentercorrection[3] = 0.0f;
+   correction[2] = 1.0f;
+   correction[3] = 0.0f;
 
-   constants->viewport[0] = (2.f * xfmem.viewport.wd);
-   constants->viewport[1] = (2.f * xfmem.viewport.ht);
+   viewport[0] = (2.f * xfmem.viewport.wd);
+   viewport[1] = (2.f * xfmem.viewport.ht);
 
    if (vsm_use_vertex_depth_range())
    {
@@ -305,23 +323,24 @@ static void vsm_set_viewport(vertex_shader_manager_t *vsm)
       {
          /* Sometimes the console also tries to use the reversed-Z trick. We can only do
           * that with the expected accuracy if the backend can reverse the depth range. */
-         constants->pixelcentercorrection[2] = fabs(xfmem.viewport.zRange) / 16777215.0f;
+         correction[2] = (float)(fabs(xfmem.viewport.zRange) / 16777215.0f);
          if (xfmem.viewport.zRange < 0.0f)
-            constants->pixelcentercorrection[3] = xfmem.viewport.farZ / 16777215.0f;
+            correction[3] = xfmem.viewport.farZ / 16777215.0f;
          else
-            constants->pixelcentercorrection[3] = 1.0f - xfmem.viewport.farZ / 16777215.0f;
+            correction[3] = 1.0f - xfmem.viewport.farZ / 16777215.0f;
       }
       else
       {
          /* For backends that don't support reversing the depth range we can still render
           * cases where the console uses the reversed-Z trick. But we simply can't provide
           * the expected accuracy, which might result in z-fighting. */
-         constants->pixelcentercorrection[2] = xfmem.viewport.zRange / 16777215.0f;
-         constants->pixelcentercorrection[3] = 1.0f - xfmem.viewport.farZ / 16777215.0f;
+         correction[2] = xfmem.viewport.zRange / 16777215.0f;
+         correction[3] = 1.0f - xfmem.viewport.farZ / 16777215.0f;
       }
    }
 
-   vsm->dirty = true;
+   vsm_put(vsm, vsm->constants.pixelcentercorrection, correction, sizeof(correction));
+   vsm_put(vsm, vsm->constants.viewport, viewport, sizeof(viewport));
    bp_set_scissor_and_viewport();
 }
 
@@ -342,17 +361,15 @@ static void vsm_set_projection(vertex_shader_manager_t *vsm, const char *const *
       if (modded)
          graphics_mods_on_projection(textures, num_textures, &corrected_matrix);
 
-      memcpy(vsm->constants.projection, corrected_matrix.data, 4 * sizeof(float4));
-      vsm->dirty = true;
+      vsm_put(vsm, vsm->constants.projection, corrected_matrix.data, 4 * sizeof(float4));
    }
 }
 
 /* A texture coordinate's matrix, from where XF has it */
 static void vsm_load_texmatrix(vertex_shader_manager_t *vsm, u32 texcoord, u32 index)
 {
-   memcpy(vsm->constants.texmatrices[3 * texcoord], &xfmem.posMatrices[index * 4],
+   vsm_put(vsm, vsm->constants.texmatrices[3 * texcoord], &xfmem.posMatrices[index * 4],
          3 * sizeof(float4));
-   vsm->dirty = true;
 }
 
 /* Syncs the shader constant buffers with xfmem */
@@ -387,7 +404,7 @@ void vsm_set_constants(vertex_shader_manager_t *vsm, const char *const *textures
       const int endn = (transform_changed[1] + 3) / 4;
       memcpy(constants->transformmatrices[startn], &xfmem.posMatrices[startn * 4],
             (endn - startn) * sizeof(float4));
-      vsm->dirty = true;
+      vsm_changed(vsm, constants->transformmatrices[startn], (endn - startn) * sizeof(float4));
       xf_state_reset_range(xf_state->minmax_transform_matrices_changed);
    }
 
@@ -397,7 +414,7 @@ void vsm_set_constants(vertex_shader_manager_t *vsm, const char *const *textures
       const int endn = (normal_changed[1] + 2) / 3;
       for (i = startn; i < endn; i++)
          memcpy(constants->normalmatrices[i], &xfmem.normalMatrices[3 * i], 12);
-      vsm->dirty = true;
+      vsm_changed(vsm, constants->normalmatrices[startn], (endn - startn) * sizeof(float4));
       xf_state_reset_range(xf_state->minmax_normal_matrices_changed);
    }
 
@@ -407,7 +424,8 @@ void vsm_set_constants(vertex_shader_manager_t *vsm, const char *const *textures
       const int endn = (post_changed[1] + 3) / 4;
       memcpy(constants->posttransformmatrices[startn], &xfmem.postMatrices[startn * 4],
             (endn - startn) * sizeof(float4));
-      vsm->dirty = true;
+      vsm_changed(vsm, constants->posttransformmatrices[startn],
+            (endn - startn) * sizeof(float4));
       xf_state_reset_range(xf_state->minmax_post_transform_matrices_changed);
    }
 
@@ -420,22 +438,23 @@ void vsm_set_constants(vertex_shader_manager_t *vsm, const char *const *textures
 
       for (i = istart; i < iend; ++i)
          vsm_set_light(&constants->lights[i], &xfmem.lights[i]);
-      vsm->dirty = true;
+      vsm_changed(vsm, &constants->lights[istart], (iend - istart) * sizeof(constants->lights[0]));
 
       xf_state_reset_range(xf_state->minmax_lights_changed);
    }
 
    for (i = 0; i < 4; i++)
    {
+      int4 material;
       u32 data;
       if (!(xf_state->materials_changed & (1u << i)))
          continue;
       data = i >= 2 ? xfmem.matColor[i - 2] : xfmem.ambColor[i];
-      constants->materials[i][0] = (data >> 24) & 0xFF;
-      constants->materials[i][1] = (data >> 16) & 0xFF;
-      constants->materials[i][2] = (data >> 8) & 0xFF;
-      constants->materials[i][3] = data & 0xFF;
-      vsm->dirty = true;
+      material[0] = (data >> 24) & 0xFF;
+      material[1] = (data >> 16) & 0xFF;
+      material[2] = (data >> 8) & 0xFF;
+      material[3] = data & 0xFF;
+      vsm_put(vsm, constants->materials[i], material, sizeof(material));
    }
    xf_state->materials_changed = 0;
 
@@ -447,11 +466,10 @@ void vsm_set_constants(vertex_shader_manager_t *vsm, const char *const *textures
             &xfmem.normalMatrices[3 * (g_main_cp_state.matrix_index_a.PosNormalMtxIdx & 31)];
       xf_state->pos_normal_matrix_changed = false;
 
-      memcpy(constants->posnormalmatrix, pos, 3 * sizeof(float4));
-      memcpy(constants->posnormalmatrix[3], norm, 3 * sizeof(float));
-      memcpy(constants->posnormalmatrix[4], norm + 3, 3 * sizeof(float));
-      memcpy(constants->posnormalmatrix[5], norm + 6, 3 * sizeof(float));
-      vsm->dirty = true;
+      vsm_put(vsm, constants->posnormalmatrix, pos, 3 * sizeof(float4));
+      vsm_put(vsm, constants->posnormalmatrix[3], norm, 3 * sizeof(float));
+      vsm_put(vsm, constants->posnormalmatrix[4], norm + 3, 3 * sizeof(float));
+      vsm_put(vsm, constants->posnormalmatrix[5], norm + 6, 3 * sizeof(float));
    }
 
    if (xf_state->tex_matrices_changed[0])
@@ -490,8 +508,8 @@ void vsm_set_constants(vertex_shader_manager_t *vsm, const char *const *textures
          constants->xfmem_pack1[i][0] = xfmem.texMtxInfo[i].hex;
       for (i = 0; i < (int)(sizeof(xfmem.postMtxInfo) / sizeof(xfmem.postMtxInfo[0])); i++)
          constants->xfmem_pack1[i][1] = xfmem.postMtxInfo[i].hex;
-
-      vsm->dirty = true;
+      vsm_changed(vsm, &constants->xfmem_dualTexInfo, sizeof(constants->xfmem_dualTexInfo));
+      vsm_changed(vsm, constants->xfmem_pack1, sizeof(constants->xfmem_pack1));
    }
 
    if (xf_state->lighting_config_changed)
@@ -504,7 +522,8 @@ void vsm_set_constants(vertex_shader_manager_t *vsm, const char *const *textures
          constants->xfmem_pack1[i][3] = xfmem.alpha[i].hex;
       }
       constants->xfmem_numColorChans = xfmem.numChan.numColorChans;
-      vsm->dirty = true;
+      vsm_changed(vsm, &constants->xfmem_numColorChans, sizeof(constants->xfmem_numColorChans));
+      vsm_changed(vsm, constants->xfmem_pack1, 2 * sizeof(constants->xfmem_pack1[0]));
    }
 }
 

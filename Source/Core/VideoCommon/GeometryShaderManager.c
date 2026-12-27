@@ -102,12 +102,15 @@ void gsm_set_constants(geometry_shader_manager_t *gsm, PrimitiveType prim)
 
    if (gsm->viewport_changed)
    {
+      const float width = 2.0f * xfmem.viewport.wd;
+      const float height = -2.0f * xfmem.viewport.ht;
       gsm->viewport_changed = false;
-
-      constants->lineptparams[0] = 2.0f * xfmem.viewport.wd;
-      constants->lineptparams[1] = -2.0f * xfmem.viewport.ht;
-
-      gsm->dirty = true;
+      if (constants->lineptparams[0] != width || constants->lineptparams[1] != height)
+      {
+         constants->lineptparams[0] = width;
+         constants->lineptparams[1] = height;
+         gsm->dirty = true;
+      }
    }
 }
 

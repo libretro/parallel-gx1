@@ -116,6 +116,8 @@ void dx12_execute(bool wait)
    dx12_resolve_pending_queries();
    dx12_context_execute(wait);
    s_gfx.dirty = DIRTY_ALL;
+   /* the ones that stay the same are kept no longer than the list that was run */
+   gfx_vertex_manager_invalidate_constants();
 }
 
 static void dx12_set_root_signatures(void)

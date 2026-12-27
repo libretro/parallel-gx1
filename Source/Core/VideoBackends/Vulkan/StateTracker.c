@@ -735,4 +735,6 @@ void vulkan_execute(bool on_thread, bool wait_for_completion)
    vulkan_end_render_pass();
    vulkan_submit(on_thread, wait_for_completion, false);
    vulkan_state_invalidate();
+   /* the ones that stay the same are kept no longer than the command buffer that was submitted */
+   gfx_vertex_manager_invalidate_constants();
 }

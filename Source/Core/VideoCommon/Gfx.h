@@ -119,6 +119,12 @@ void gfx_set_viewport_and_scissor(struct gfx_rect rect);
 void gfx_set_constant_reads(
       const struct gfx_constant_spans *vertex, const struct gfx_constant_spans *pixel);
 
+/* Whether the last upload of the vertex or the pixel shader's constants wrote any of size bytes
+ * at offset, so that another value there needs one again. What it left out is uploaded when a
+ * draw reads it. */
+bool gfx_vertex_constants_uploaded(size_t offset, size_t size);
+bool gfx_pixel_constants_uploaded(size_t offset, size_t size);
+
 static INLINE void gfx_set_compute_image_texture(u32 index, struct gfx_texture *texture,
       bool read, bool write)
 {

@@ -9,9 +9,47 @@
 #include "Common/MsgHandler.h"
 #include "Common/PointerWrap.h"
 #include "VideoCommon/FramebufferManager.h"
+#include "VideoCommon/Gfx.h"
 #include "VideoCommon/RenderState.h"
 #include "VideoCommon/VideoConfigC.h"
 #include "VideoCommon/XFMemory.h"
+
+/* size bytes of the constants, at to, have other values */
+static void psm_changed(pixel_shader_manager_t *psm, const void *to, size_t size)
+{
+   if (!psm->dirty && gfx_pixel_constants_uploaded(
+             (size_t)((const u8 *)to - (const u8 *)&psm->constants), size))
+      psm->dirty = true;
+}
+
+/* Those are to be what is at from */
+static void psm_put(pixel_shader_manager_t *psm, void *to, const void *from, size_t size)
+{
+   if (!memcmp(to, from, size))
+      return;
+   memcpy(to, from, size);
+   psm_changed(psm, to, size);
+}
+
+/* A constant alone, and four */
+static void psm_update(pixel_shader_manager_t *psm, void *constant, u32 value)
+{
+   u32 *const to = (u32 *)constant;
+   if (*to == value)
+      return;
+   *to = value;
+   psm_changed(psm, to, sizeof(*to));
+}
+
+static void psm_update4(pixel_shader_manager_t *psm, void *constant, s32 x, s32 y, s32 z, s32 w)
+{
+   int4 values;
+   values[0] = x;
+   values[1] = y;
+   values[2] = z;
+   values[3] = w;
+   psm_put(psm, constant, values, sizeof(values));
+}
 
 void psm_init(pixel_shader_manager_t *psm)
 {
@@ -55,13 +93,10 @@ void psm_redo(pixel_shader_manager_t *psm)
 void psm_set_constants(pixel_shader_manager_t *psm)
 {
    /* XF's, not tracked as it is written: compared as the draws go */
-   if (psm->constants.xfmem_numTexGen != xfmem.numTexGen.numTexGens)
-   {
-      psm->constants.xfmem_numTexGen = xfmem.numTexGen.numTexGens;
-      psm->dirty = true;
-   }
+   psm_update(psm, &psm->constants.xfmem_numTexGen, xfmem.numTexGen.numTexGens);
    if (psm->fog_range_adjusted_changed)
    {
+      float adjust[2] = {0.0f, 1.0f};
       /* set by two components, so keep changed flag here
        * TODO: try to split both registers and move this logic to the shader */
       if (bpmem.fogRange.Base.Enabled == 1)
@@ -71,6 +106,7 @@ void psm_set_constants(pixel_shader_manager_t *psm)
          const float scale = 4.0f;
          int center = ((u32)bpmem.fogRange.Base.Center) - 342;
          float ScreenSpaceCenter;
+         float4 range[3];
          size_t i, vec_index = 0;
          /* normalize center to make calculations easy */
          ScreenSpaceCenter = center / (2.0f * xfmem.viewport.wd);
@@ -82,41 +118,38 @@ void psm_set_constants(pixel_shader_manager_t *psm)
           * they are the coefficients from the center to the border of the screen
           * so to simplify I use the hi coefficient as K in the shader taking 256 as the scale
           * TODO: Shouldn't this be EFBToScaledXf? */
-         psm->constants.fogf[2] = ScreenSpaceCenter;
-         psm->constants.fogf[3] = (float)fbm_scale((int)(2.0f * xfmem.viewport.wd));
+         adjust[0] = ScreenSpaceCenter;
+         adjust[1] = (float)fbm_scale((int)(2.0f * xfmem.viewport.wd));
 
+         memcpy(range, psm->constants.fogrange, sizeof(range));
          for (i = 0; i < sizeof(bpmem.fogRange.K) / sizeof(bpmem.fogRange.K[0]); i++)
          {
-            float4 *const range = psm->constants.fogrange;
             range[vec_index / 4][vec_index % 4] = fog_range_k(bpmem.fogRange.K[i], 0) * scale;
             vec_index++;
             range[vec_index / 4][vec_index % 4] = fog_range_k(bpmem.fogRange.K[i], 1) * scale;
             vec_index++;
          }
+         psm_put(psm, psm->constants.fogrange, range, sizeof(range));
       }
-      else
-      {
-         psm->constants.fogf[2] = 0;
-         psm->constants.fogf[3] = 1;
-      }
-      psm->dirty = true;
+      psm_put(psm, &psm->constants.fogf[2], adjust, sizeof(adjust));
 
       psm->fog_range_adjusted_changed = false;
    }
 
    if (psm->viewport_changed)
    {
-      psm->constants.zbias[1][0] = (s32)xfmem.viewport.farZ;
-      psm->constants.zbias[1][1] = (s32)xfmem.viewport.zRange;
-      psm->dirty = true;
+      psm_update(psm, &psm->constants.zbias[1][0], (u32)(s32)xfmem.viewport.farZ);
+      psm_update(psm, &psm->constants.zbias[1][1], (u32)(s32)xfmem.viewport.zRange);
       psm->viewport_changed = false;
    }
 
    if (psm->indirect_dirty)
    {
+      uint4 pack[16];
       u32 i;
+      memcpy(pack, psm->constants.pack1, sizeof(pack));
       for (i = 0; i < 4; i++)
-         psm->constants.pack1[i][3] = 0;
+         pack[i][3] = 0;
 
       for (i = 0; i < (bpmem.genMode.numtevstages + 1u); ++i)
       {
@@ -125,16 +158,16 @@ void psm_set_constants(pixel_shader_manager_t *psm)
          /* Note: a tevind of zero just happens to be a passthrough, so no need
           * to set an extra bit.  Furthermore, wrap and add to previous apply even if there is no
           * indirect stage. */
-         psm->constants.pack1[i][2] = bpmem.tevind[i].hex;
+         pack[i][2] = bpmem.tevind[i].hex;
 
          /* We use an extra bit (1 << 16) to provide a fast way of testing if this feature is in
           * use. Note also that this is indexed by indirect stage, not by TEV stage. */
          if (tev_indirect_is_active(bpmem.tevind[i]) && stage < bpmem.genMode.numindstages)
-            psm->constants.pack1[stage][3] = iref_texcoord(bpmem.tevindref, stage)
+            pack[stage][3] = iref_texcoord(bpmem.tevindref, stage)
                   | iref_texmap(bpmem.tevindref, stage) << 8 | 1 << 16;
       }
 
-      psm->dirty = true;
+      psm_put(psm, psm->constants.pack1, pack, sizeof(pack));
       psm->indirect_dirty = false;
    }
 
@@ -147,70 +180,49 @@ void psm_set_constants(pixel_shader_manager_t *psm)
             bpmem.dstalpha.hex :
             0;
 
-      if (psm->constants.dstalpha != dstalpha)
-      {
-         psm->constants.dstalpha = dstalpha;
-         psm->dirty = true;
-      }
+      psm_update(psm, &psm->constants.dstalpha, dstalpha);
    }
 }
 
 void psm_set_tev_color(pixel_shader_manager_t *psm, int index, int component, s32 value)
 {
-   psm->constants.colors[index][component] = value;
-   psm->dirty = true;
+   psm_update(psm, &psm->constants.colors[index][component], (u32)value);
 }
 
 void psm_set_tev_konst_color(pixel_shader_manager_t *psm, int index, int component, s32 value)
 {
-   psm->constants.kcolors[index][component] = value;
-   psm->dirty = true;
+   if (psm->constants.kcolors[index][component] == value)
+      return;
+   psm_update(psm, &psm->constants.kcolors[index][component], (u32)value);
 
    /* Konst for ubershaders. We build the whole array on cpu so the gpu can do a single indirect
     * access. */
    if (component != 3) /* Alpha doesn't included in the .rgb konsts */
-      psm->constants.konst[index + 12][component] = value;
+      psm_update(psm, &psm->constants.konst[index + 12][component], (u32)value);
 
    /* .rrrr .gggg .bbbb .aaaa konsts */
-   psm->constants.konst[index + 16 + component * 4][0] = value;
-   psm->constants.konst[index + 16 + component * 4][1] = value;
-   psm->constants.konst[index + 16 + component * 4][2] = value;
-   psm->constants.konst[index + 16 + component * 4][3] = value;
+   psm_update4(psm, psm->constants.konst[index + 16 + component * 4], value, value, value, value);
 }
 
 void psm_set_tev_order(pixel_shader_manager_t *psm, int index, u32 order)
 {
-   if (psm->constants.pack2[index][0] != order)
-   {
-      psm->constants.pack2[index][0] = order;
-      psm->dirty = true;
-   }
+   psm_update(psm, &psm->constants.pack2[index][0], order);
 }
 
 void psm_set_tev_ksel(pixel_shader_manager_t *psm, int index, u32 ksel)
 {
-   if (psm->constants.pack2[index][1] != ksel)
-   {
-      psm->constants.pack2[index][1] = ksel;
-      psm->dirty = true;
-   }
+   psm_update(psm, &psm->constants.pack2[index][1], ksel);
 }
 
 void psm_set_tev_combiner(pixel_shader_manager_t *psm, int index, int alpha, u32 combiner)
 {
-   if (psm->constants.pack1[index][alpha] != combiner)
-   {
-      psm->constants.pack1[index][alpha] = combiner;
-      psm->dirty = true;
-   }
+   psm_update(psm, &psm->constants.pack1[index][alpha], combiner);
 }
 
 void psm_set_alpha(pixel_shader_manager_t *psm)
 {
-   psm->constants.alpha[0] = bpmem.alpha_test.ref0;
-   psm->constants.alpha[1] = bpmem.alpha_test.ref1;
-   psm->constants.alpha[3] = (s32)(bpmem.dstalpha.alpha);
-   psm->dirty = true;
+   psm_update4(psm, psm->constants.alpha, bpmem.alpha_test.ref0, bpmem.alpha_test.ref1,
+         psm->constants.alpha[2], (s32)bpmem.dstalpha.alpha);
 }
 
 void psm_set_alpha_test_changed(pixel_shader_manager_t *psm)
@@ -222,38 +234,26 @@ void psm_set_alpha_test_changed(pixel_shader_manager_t *psm)
    u32 alpha_test = alpha_test_result(bpmem.alpha_test) != ALPHA_TEST_PASS ?
          bpmem.alpha_test.hex | 1u << 31 :
          0;
-   if (psm->constants.alphaTest != alpha_test)
-   {
-      psm->constants.alphaTest = alpha_test;
-      psm->dirty = true;
-   }
+   psm_update(psm, &psm->constants.alphaTest, alpha_test);
 }
 
 void psm_set_tex_dims(pixel_shader_manager_t *psm, int texmapid, u32 width, u32 height)
 {
    /* TODO: move this check out to callee. There we could just call this function on texture changes
     * or better, use textureSize() in glsl */
-   if (psm->constants.texdims[texmapid][0] != width
-         || psm->constants.texdims[texmapid][1] != height)
-      psm->dirty = true;
-
-   psm->constants.texdims[texmapid][0] = width;
-   psm->constants.texdims[texmapid][1] = height;
+   psm_update(psm, &psm->constants.texdims[texmapid][0], width);
+   psm_update(psm, &psm->constants.texdims[texmapid][1], height);
 }
 
 void psm_set_sampler_state(pixel_shader_manager_t *psm, int texmapid, u32 tm0, u32 tm1)
 {
-   if (psm->constants.pack2[texmapid][2] != tm0 || psm->constants.pack2[texmapid][3] != tm1)
-      psm->dirty = true;
-
-   psm->constants.pack2[texmapid][2] = tm0;
-   psm->constants.pack2[texmapid][3] = tm1;
+   psm_update(psm, &psm->constants.pack2[texmapid][2], tm0);
+   psm_update(psm, &psm->constants.pack2[texmapid][3], tm1);
 }
 
 void psm_set_ztexture_bias(pixel_shader_manager_t *psm)
 {
-   psm->constants.zbias[1][3] = bpmem.ztex1.bias;
-   psm->dirty = true;
+   psm_update(psm, &psm->constants.zbias[1][3], bpmem.ztex1.bias);
 }
 
 void psm_set_viewport_changed(pixel_shader_manager_t *psm)
@@ -265,26 +265,25 @@ void psm_set_viewport_changed(pixel_shader_manager_t *psm)
 
 void psm_set_efb_scale_changed(pixel_shader_manager_t *psm, float scalex, float scaley)
 {
-   psm->constants.efbscale[0] = 1.0f / scalex;
-   psm->constants.efbscale[1] = 1.0f / scaley;
-   psm->dirty = true;
+   float scale[2];
+   scale[0] = 1.0f / scalex;
+   scale[1] = 1.0f / scaley;
+   psm_put(psm, psm->constants.efbscale, scale, sizeof(scale));
 }
 
 void psm_set_zslope(pixel_shader_manager_t *psm, float dfdx, float dfdy, float f0)
 {
-   psm->constants.zslope[0] = dfdx;
-   psm->constants.zslope[1] = dfdy;
-   psm->constants.zslope[2] = f0;
-   psm->dirty = true;
+   float slope[3];
+   slope[0] = dfdx;
+   slope[1] = dfdy;
+   slope[2] = f0;
+   psm_put(psm, psm->constants.zslope, slope, sizeof(slope));
 }
 
 void psm_set_ind_tex_scale_changed(pixel_shader_manager_t *psm, bool high)
 {
-   psm->constants.indtexscale[high][0] = bpmem.texscale[high].ss0;
-   psm->constants.indtexscale[high][1] = bpmem.texscale[high].ts0;
-   psm->constants.indtexscale[high][2] = bpmem.texscale[high].ss1;
-   psm->constants.indtexscale[high][3] = bpmem.texscale[high].ts1;
-   psm->dirty = true;
+   psm_update4(psm, psm->constants.indtexscale[high], bpmem.texscale[high].ss0,
+         bpmem.texscale[high].ts0, bpmem.texscale[high].ss1, bpmem.texscale[high].ts1);
 }
 
 void psm_set_ind_matrix_changed(pixel_shader_manager_t *psm, int matrixidx)
@@ -293,15 +292,10 @@ void psm_set_ind_matrix_changed(pixel_shader_manager_t *psm, int matrixidx)
 
    /* xyz - static matrix
     * w - dynamic matrix scale / 128 */
-   psm->constants.indtexmtx[2 * matrixidx][0] = bpmem.indmtx[matrixidx].col0.ma;
-   psm->constants.indtexmtx[2 * matrixidx][1] = bpmem.indmtx[matrixidx].col1.mc;
-   psm->constants.indtexmtx[2 * matrixidx][2] = bpmem.indmtx[matrixidx].col2.me;
-   psm->constants.indtexmtx[2 * matrixidx][3] = 17 - scale;
-   psm->constants.indtexmtx[2 * matrixidx + 1][0] = bpmem.indmtx[matrixidx].col0.mb;
-   psm->constants.indtexmtx[2 * matrixidx + 1][1] = bpmem.indmtx[matrixidx].col1.md;
-   psm->constants.indtexmtx[2 * matrixidx + 1][2] = bpmem.indmtx[matrixidx].col2.mf;
-   psm->constants.indtexmtx[2 * matrixidx + 1][3] = 17 - scale;
-   psm->dirty = true;
+   psm_update4(psm, psm->constants.indtexmtx[2 * matrixidx], bpmem.indmtx[matrixidx].col0.ma,
+         bpmem.indmtx[matrixidx].col1.mc, bpmem.indmtx[matrixidx].col2.me, 17 - scale);
+   psm_update4(psm, psm->constants.indtexmtx[2 * matrixidx + 1], bpmem.indmtx[matrixidx].col0.mb,
+         bpmem.indmtx[matrixidx].col1.md, bpmem.indmtx[matrixidx].col2.mf, 17 - scale);
 }
 
 void psm_set_ztexture_type_changed(pixel_shader_manager_t *psm)
@@ -309,79 +303,61 @@ void psm_set_ztexture_type_changed(pixel_shader_manager_t *psm)
    switch (bpmem.ztex2.type)
    {
       case ZTEX_FORMAT_U8:
-         psm->constants.zbias[0][0] = 0;
-         psm->constants.zbias[0][1] = 0;
-         psm->constants.zbias[0][2] = 0;
-         psm->constants.zbias[0][3] = 1;
+         psm_update4(psm, psm->constants.zbias[0], 0, 0, 0, 1);
          break;
       case ZTEX_FORMAT_U16:
-         psm->constants.zbias[0][0] = 1;
-         psm->constants.zbias[0][1] = 0;
-         psm->constants.zbias[0][2] = 0;
-         psm->constants.zbias[0][3] = 256;
+         psm_update4(psm, psm->constants.zbias[0], 1, 0, 0, 256);
          break;
       case ZTEX_FORMAT_U24:
-         psm->constants.zbias[0][0] = 65536;
-         psm->constants.zbias[0][1] = 256;
-         psm->constants.zbias[0][2] = 1;
-         psm->constants.zbias[0][3] = 0;
+         psm_update4(psm, psm->constants.zbias[0], 65536, 256, 1, 0);
          break;
       default:
          common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__,
                "Invalid ztex format %u", (unsigned)bpmem.ztex2.type);
          break;
    }
-   psm->dirty = true;
 }
 
 void psm_set_ztexture_op_changed(pixel_shader_manager_t *psm)
 {
-   psm->constants.ztex_op = bpmem.ztex2.op;
-   psm->dirty = true;
+   psm_update(psm, &psm->constants.ztex_op, bpmem.ztex2.op);
 }
 
 void psm_set_tex_coord_changed(pixel_shader_manager_t *psm, u8 texmapid)
 {
    const TCoordInfo *const tc = &bpmem.texcoords[texmapid];
-   psm->constants.texdims[texmapid][2] = tc->s.scale_minus_1 + 1;
-   psm->constants.texdims[texmapid][3] = tc->t.scale_minus_1 + 1;
-   psm->dirty = true;
+   psm_update(psm, &psm->constants.texdims[texmapid][2], tc->s.scale_minus_1 + 1u);
+   psm_update(psm, &psm->constants.texdims[texmapid][3], tc->t.scale_minus_1 + 1u);
 }
 
 void psm_set_fog_color_changed(pixel_shader_manager_t *psm)
 {
-   psm->constants.fogcolor[0] = bpmem.fog.color.r;
-   psm->constants.fogcolor[1] = bpmem.fog.color.g;
-   psm->constants.fogcolor[2] = bpmem.fog.color.b;
-   psm->dirty = true;
+   psm_update4(psm, psm->constants.fogcolor, bpmem.fog.color.r, bpmem.fog.color.g,
+         bpmem.fog.color.b, psm->constants.fogcolor[3]);
 }
 
 void psm_set_fog_param_changed(pixel_shader_manager_t *psm)
 {
-   psm->constants.fogf[0] = fog_params_a(&bpmem.fog);
-   psm->constants.fogf[1] = fog_params_c(&bpmem.fog);
-   psm->constants.fogi[1] = bpmem.fog.b_magnitude;
-   psm->constants.fogi[3] = bpmem.fog.b_shift;
-   psm->constants.fogParam3 = bpmem.fog.c_proj_fsel.hex;
-   psm->dirty = true;
+   float params[2];
+   params[0] = fog_params_a(&bpmem.fog);
+   params[1] = fog_params_c(&bpmem.fog);
+   psm_put(psm, psm->constants.fogf, params, sizeof(params));
+   psm_update(psm, &psm->constants.fogi[1], bpmem.fog.b_magnitude);
+   psm_update(psm, &psm->constants.fogi[3], bpmem.fog.b_shift);
+   psm_update(psm, &psm->constants.fogParam3, bpmem.fog.c_proj_fsel.hex);
 }
 
 void psm_set_fog_range_adjust_changed(pixel_shader_manager_t *psm)
 {
    psm->fog_range_adjusted_changed = true;
 
-   if (psm->constants.fogRangeBase != bpmem.fogRange.Base.hex)
-   {
-      psm->constants.fogRangeBase = bpmem.fogRange.Base.hex;
-      psm->dirty = true;
-   }
+   psm_update(psm, &psm->constants.fogRangeBase, bpmem.fogRange.Base.hex);
 }
 
 void psm_set_gen_mode_changed(pixel_shader_manager_t *psm)
 {
-   psm->constants.genmode = bpmem.genMode.hex;
+   psm_update(psm, &psm->constants.genmode, bpmem.genMode.hex);
    psm->indirect_dirty = true;
-   psm->dirty = true;
 }
 
 void psm_set_zmode_control(pixel_shader_manager_t *psm)
@@ -392,25 +368,10 @@ void psm_set_zmode_control(pixel_shader_manager_t *psm)
          1 :
          0;
    u32 dither = rgba6_format && bpmem.blendmode.dither;
-   if (psm->constants.late_ztest != late_ztest || psm->constants.rgba6_format != rgba6_format
-         || psm->constants.dither != dither)
-   {
-      psm->constants.late_ztest = late_ztest;
-      psm->constants.rgba6_format = rgba6_format;
-      psm->constants.dither = dither;
-      psm->dirty = true;
-   }
+   psm_update(psm, &psm->constants.late_ztest, late_ztest);
+   psm_update(psm, &psm->constants.rgba6_format, rgba6_format);
+   psm_update(psm, &psm->constants.dither, dither);
    psm->dest_alpha_dirty = true;
-}
-
-/* A constant written, and dirty when it was another */
-static void psm_update(pixel_shader_manager_t *psm, u32 *constant, u32 value)
-{
-   if (*constant != value)
-   {
-      *constant = value;
-      psm->dirty = true;
-   }
 }
 
 void psm_set_blend_mode_changed(pixel_shader_manager_t *psm)
@@ -436,6 +397,7 @@ void psm_set_bounding_box_active(pixel_shader_manager_t *psm, bool active)
    if (enable == (psm->constants.bounding_box != 0))
       return;
 
+   /* the CPU thread turns it off, while the video thread may be uploading: always uploaded again */
    psm->constants.bounding_box = active;
    psm->dirty = true;
 }

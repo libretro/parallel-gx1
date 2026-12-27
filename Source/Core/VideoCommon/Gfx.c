@@ -68,6 +68,29 @@ static bool constants_covered(const struct gfx_constant_spans *reads,
    return true;
 }
 
+static bool constants_uploaded(const struct gfx_constant_spans *written, size_t offset,
+      size_t size)
+{
+   u32 i;
+   for (i = 0; i < GFX_CONSTANT_SPANS; i++)
+   {
+      const struct gfx_constant_span w = written->span[i];
+      if (offset < (size_t)w.offset + w.size && w.offset < offset + size)
+         return true;
+   }
+   return false;
+}
+
+bool gfx_vertex_constants_uploaded(size_t offset, size_t size)
+{
+   return constants_uploaded(&s_vertex_written, offset, size);
+}
+
+bool gfx_pixel_constants_uploaded(size_t offset, size_t size)
+{
+   return constants_uploaded(&s_pixel_written, offset, size);
+}
+
 void gfx_set_constant_reads(
       const struct gfx_constant_spans *vertex, const struct gfx_constant_spans *pixel)
 {
@@ -137,6 +160,8 @@ void gfx_links_fill(struct gfx_links *out)
    out->geometry.reads = &s_geometry_reads;
    out->geometry.written = &s_geometry_written;
    read_whole(&s_geometry_reads, sizeof(geometry->constants));
+   memset(&s_pixel_written, 0, sizeof(s_pixel_written));
+   memset(&s_vertex_written, 0, sizeof(s_vertex_written));
    /* until there is a draw to say what it reads */
    gfx_set_constant_reads(NULL, NULL);
    out->point_sampler.tm0 = point.tm0.hex;
