@@ -660,11 +660,10 @@ bool fifo_at_breakpoint(const cp_fifo_t* cp_fifo)
          (cp_load_reg(&cp_fifo->CPReadPointer) == cp_load_reg(&cp_fifo->CPBreakpoint));
 }
 
-void fifo_run_gpu_burst(fifo_manager_t* fifo)
+void fifo_run_gpu_burst(fifo_manager_t* fifo, u32 distance)
 {
   if (fifo->is_dual_core && !fifo->use_deterministic_gpu_thread &&
-      !fifo_use_sync_gpu(fifo) &&
-      cp_load_reg(&fifo->cp->fifo.CPReadWriteDistance) < FIFO_BURST_SIGNAL_AT)
+      !fifo_use_sync_gpu(fifo) && distance < FIFO_BURST_SIGNAL_AT)
   {
     if (!fifo->burst_waits)
     {
@@ -726,12 +725,16 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
       available_ticks -= cycles;
     }
 
-    if (cp_load_reg(&cp_fifo->CPReadPointer) == cp_load_reg(&cp_fifo->CPEnd))
-      cp_store_reg(&cp_fifo->CPReadPointer, cp_load_reg(&cp_fifo->CPBase));
-    else
-      retro_atomic_fetch_add_int(&cp_fifo->CPReadPointer, GATHER_PIPE_SIZE);
-
-    retro_atomic_fetch_sub_int(&cp_fifo->CPReadWriteDistance, GATHER_PIPE_SIZE);
+    /* this thread's alone, here: the GPU's has at most what is in the video buffer. A command can
+     * have set them anew. */
+    {
+      const u32 read_ptr = cp_load_reg(&cp_fifo->CPReadPointer);
+      cp_store_reg(&cp_fifo->CPReadPointer, read_ptr == cp_load_reg(&cp_fifo->CPEnd) ?
+                                                cp_load_reg(&cp_fifo->CPBase) :
+                                                read_ptr + GATHER_PIPE_SIZE);
+      cp_store_reg(&cp_fifo->CPReadWriteDistance,
+                   cp_load_reg(&cp_fifo->CPReadWriteDistance) - GATHER_PIPE_SIZE);
+    }
   }
 
   cp_set_status_from_gpu(command_processor);

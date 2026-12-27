@@ -20,6 +20,7 @@
 
 #include "Common/CommonTypes.h"
 #include "Core/SystemC.h"
+#include "VideoCommon/CommandProcessor.h"
 #include "VideoCommon/GpuLoop.h"
 
 RETRO_BEGIN_DECLS
@@ -60,6 +61,18 @@ typedef struct fifo_manager
   const struct memory_manager* memory;
   /* the system's, taken where fifo_update_deterministic_gpu_thread is called */
   bool is_dual_core;
+  /* depends on several settings and can change at runtime */
+  bool use_deterministic_gpu_thread;
+
+  size_t config_callback_id;
+  /* the settings, which any thread changes and both sides read */
+  retro_atomic_int_t config_sync_gpu;
+  retro_atomic_int_t config_sync_gpu_max_distance;
+  retro_atomic_int_t config_sync_gpu_min_distance;
+  retro_atomic_int_t config_sync_gpu_overclock; /* a float's bits */
+  /* What the threads write as they go is away from what both read for each block, and what one of
+   * them writes from the other's */
+  u8 pad0[CP_LINE_SIZE];
 
   gpu_loop_t gpu_loop;
   /* the thread that runs the loop: what one turn has to tell fifo_run_gpu_loop */
@@ -76,9 +89,6 @@ typedef struct fifo_manager
   u8 fifo_aux_data[FIFO_VIDEO_BUFFER_SIZE];
   u8* fifo_aux_write_ptr;
   u8* fifo_aux_read_ptr;
-
-  /* depends on several settings and can change at runtime */
-  bool use_deterministic_gpu_thread;
 
   struct ct_event_type* event_sync_gpu;
 
@@ -97,23 +107,20 @@ typedef struct fifo_manager
   u8* video_buffer_pp_read_ptr;
 
   retro_atomic_int_t sync_ticks;
+  u8 pad1[CP_LINE_SIZE];
+
+  /* the CPU thread's */
   bool syncing_suspended;
 
   /* the CPU thread: blocks have gone into the FIFO that the GPU loop was not signalled for,
    * and for how many slices */
   bool burst_waits;
   u32 burst_slices;
+  u8 pad2[CP_LINE_SIZE];
 
   /* Sync GPU: the GPU thread lets the CPU thread on that waits for it */
   retro_atomic_int_t sync_wakeup;
   retro_eventcount_t sync_wakeup_wake;
-
-  size_t config_callback_id;
-  /* the settings, which any thread changes and both sides read */
-  retro_atomic_int_t config_sync_gpu;
-  retro_atomic_int_t config_sync_gpu_max_distance;
-  retro_atomic_int_t config_sync_gpu_min_distance;
-  retro_atomic_int_t config_sync_gpu_overclock; /* a float's bits */
 } fifo_manager_t;
 
 /* Made with the system, whose parts it uses, before Init; gone with it */
@@ -153,8 +160,9 @@ void fifo_flush_gpu(fifo_manager_t* fifo);
  * need not be running yet. */
 void fifo_wait_for_gpu_to_take_fifo(fifo_manager_t* fifo);
 void fifo_run_gpu(fifo_manager_t* fifo);
-/* The CPU thread, a block of the gather pipe gone into the FIFO (FIFO_BURST_SIGNAL_AT) */
-void fifo_run_gpu_burst(fifo_manager_t* fifo);
+/* The CPU thread, a block of the gather pipe gone into the FIFO, which has distance bytes with it
+ * (FIFO_BURST_SIGNAL_AT) */
+void fifo_run_gpu_burst(fifo_manager_t* fifo, u32 distance);
 
 /* The CPU thread, every slice of its time */
 static INLINE void fifo_signal_burst(fifo_manager_t* fifo)

@@ -46,29 +46,45 @@ static INLINE void cp_store_reg_release(retro_atomic_int_t* reg, u32 value)
   retro_atomic_store_release_int(reg, (int)value);
 }
 
+/* Apart from what comes before by this, a member shares no cache line with it: 128 bytes are one
+ * on Apple's processors, and two that Intel's fetch together. */
+#define CP_LINE_SIZE 128
+
+/* In the order of who writes them, each part away from the others': a block of the FIFO takes no
+ * more lines from one thread to the other than it has to. The distance is the one both write. */
 typedef struct cp_fifo
 {
+  /* the CPU, seldom: the game sets the FIFO up */
   retro_atomic_int_t CPBase;
   retro_atomic_int_t CPEnd;
   retro_atomic_int_t CPHiWatermark;
   retro_atomic_int_t CPLoWatermark;
-  retro_atomic_int_t CPReadWriteDistance;
-  retro_atomic_int_t CPWritePointer;
-  retro_atomic_int_t CPReadPointer;
   retro_atomic_int_t CPBreakpoint;
-  retro_atomic_int_t SafeCPReadPointer;
 
   retro_atomic_int_t bFF_GPLinkEnable;
   retro_atomic_int_t bFF_GPReadEnable;
   retro_atomic_int_t bFF_BPEnable;
   retro_atomic_int_t bFF_BPInt;
-  retro_atomic_int_t bFF_Breakpoint;
-
   retro_atomic_int_t bFF_LoWatermarkInt;
   retro_atomic_int_t bFF_HiWatermarkInt;
 
+  /* either, when they change */
+  retro_atomic_int_t bFF_Breakpoint;
   retro_atomic_int_t bFF_LoWatermark;
   retro_atomic_int_t bFF_HiWatermark;
+  u8 pad0[CP_LINE_SIZE];
+
+  retro_atomic_int_t CPReadWriteDistance;
+  u8 pad1[CP_LINE_SIZE];
+
+  /* the CPU, each block */
+  retro_atomic_int_t CPWritePointer;
+  u8 pad2[CP_LINE_SIZE];
+
+  /* the GPU, each run of blocks */
+  retro_atomic_int_t CPReadPointer;
+  retro_atomic_int_t SafeCPReadPointer;
+  u8 pad3[CP_LINE_SIZE];
 } cp_fifo_t;
 
 /* Internal hardware addresses */
