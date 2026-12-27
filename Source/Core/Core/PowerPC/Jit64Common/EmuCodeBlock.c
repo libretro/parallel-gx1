@@ -868,8 +868,8 @@ void jit64_force_25_bit_precision(emu_code_block_t *e, X64Reg output, x64_oparg_
 static const PPC_ALIGNED(16) u64 double_msb[2] = {
       UINT64_C(0x8000000000000000), UINT64_C(0x8000000000000000)};
 
-/* All ones in the halves of output in which XMM1's is an even tie as a single, zeroes in the others:
- * (input & 0x1fffffff) == 0x10000000 */
+/* All ones in the halves of output in which XMM1's is an even tie as a single, zeroes in the
+ * others: (input & 0x1fffffff) == 0x10000000 */
 void jit64_even_ties(emu_code_block_t *e, X64Reg output)
 {
    x64_emitter_t *emit = &e->m_code.emit;

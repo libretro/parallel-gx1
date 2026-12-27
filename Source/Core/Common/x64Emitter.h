@@ -435,6 +435,7 @@ void common_x64_write_ssse3_op(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, 
 void common_x64_write_sse41_op(x64_emitter_t *e, uint8_t opPrefix, uint16_t op, X64Reg regOp,
                                x64_oparg_t arg, int extrabytes);
 void common_x64_pshufd(x64_emitter_t *e, X64Reg regOp, x64_oparg_t arg, uint8_t shuffle);
+void common_x64_pextrw(x64_emitter_t *e, X64Reg dest, X64Reg src, uint8_t word);
 void common_x64_pshuflw(x64_emitter_t *e, X64Reg regOp, x64_oparg_t arg, uint8_t shuffle);
 void common_x64_vcmppd(x64_emitter_t *e, X64Reg regOp1, X64Reg regOp2, x64_oparg_t arg,
                        uint8_t compare);
@@ -716,6 +717,10 @@ void common_x64_lock(x64_emitter_t *e);
 #define common_x64_por(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0xEB, (dest), (arg), 0)
 
 #define common_x64_paddq(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0xD4, (dest), (arg), 0)
+
+#define common_x64_psubq(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0xFB, (dest), (arg), 0)
+
+#define common_x64_pmuludq(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0xF4, (dest), (arg), 0)
 
 #define common_x64_paddd(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0xFE, (dest), (arg), 0)
 

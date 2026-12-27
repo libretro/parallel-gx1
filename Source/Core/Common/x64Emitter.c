@@ -1858,6 +1858,12 @@ void common_x64_pshufd(x64_emitter_t *e, X64Reg regOp, x64_oparg_t arg, uint8_t 
    common_x64_write8(e, shuffle);
 }
 
+void common_x64_pextrw(x64_emitter_t *e, X64Reg dest, X64Reg src, uint8_t word)
+{
+   common_x64_write_sse_op(e, 0x66, 0xC5, dest, common_x64_r(src), 1);
+   common_x64_write8(e, word);
+}
+
 void common_x64_pshuflw(x64_emitter_t *e, X64Reg regOp, x64_oparg_t arg, uint8_t shuffle)
 {
    common_x64_write_sse_op(e, 0xF2, 0x70, regOp, arg, 1);

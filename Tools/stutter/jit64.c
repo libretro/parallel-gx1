@@ -683,12 +683,14 @@ static u32 check_faults(jit_base_t *jit, const jit_block_t *block)
 #endif
 
 #ifdef _M_X86_64
+typedef double pair_t __attribute__((vector_size(16)));
+
 /* A routine of the recompiler's, whose result is in RAX, or else in XMM0 as its argument is, and
  * that may write any register its caller is to save. RBP is the state's, and what is below the
  * stack pointer may be in use. The stack is as in a block. */
-static u32 call_with_state(const u8 *routine, const u8 *state, double *value)
+static u32 call_with_state(const u8 *routine, const u8 *state, pair_t *value)
 {
-   register double xmm0 __asm__("xmm0") = *value;
+   register pair_t xmm0 __asm__("xmm0") = *value;
    u64 result = (u64)(uintptr_t)routine;
    __asm__ volatile("push %%rbx\n\tpush %%rbp\n\tmov %%rsp, %%rbx\n\tsub $192, %%rsp\n\t"
                     "and $-16, %%rsp\n\tmov %1, %%rbp\n\tcall *%0\n\t"
@@ -728,7 +730,7 @@ static void check_mfcr(const jit_base_t *jit)
    }
    for (n = 0; n < 20000; n++)
    {
-      double unused = 0;
+      pair_t unused = {0, 0};
       u32 expected  = 0;
       u32 cr;
 
@@ -748,47 +750,68 @@ static void check_mfcr(const jit_base_t *jit)
    }
 }
 
-/* fres and frsqrte: the value, and the exceptions the interpreter raises, but for the NaNs' */
-static void check_estimates(const jit_base_t *jit)
+static double rnd_estimated(void)
 {
    static const u32 exponents[] = {0, 1, 894, 895, 896, 1022, 1023, 1148, 1149, 2046, 2047};
-   ppc_state_t *const state     = &s_ppc.ppc_state;
-   u32 n;
+   const u32 exponent = chance(4) ? exponents[rnd() % 11] : chance(4) ? rnd() & 0x7ff
+      : 895 + rnd() % 254;
+   const u32 sign     = chance(4) ? 0x80000000 : 0;
+   if (chance(8))
+      return ppc_bits_double((u64)(sign | exponent << 20) << 32);
+   return ppc_bits_double((u64)(sign | exponent << 20 | (rnd() & 0xfffff)) << 32 | rnd());
+}
 
-   if (!make_executable(jit->routines->fres) || !make_executable(jit->routines->frsqrte))
+/* fres, frsqrte, ps_res and ps_rsqrte: the values, and the exceptions the interpreter raises, but
+ * for the NaNs' */
+static void check_estimates(const jit_base_t *jit)
+{
+   ppc_state_t *const state = &s_ppc.ppc_state;
+   const u8 *routines[4];
+   u32 n, i;
+
+   routines[0] = jit->routines->fres;
+   routines[1] = jit->routines->frsqrte;
+   routines[2] = jit->routines->ps_res;
+   routines[3] = jit->routines->ps_rsqrte;
+   for (i = 0; i < 4; i++)
    {
+      if (make_executable(routines[i]))
+         continue;
       printf("jit64: the estimates cannot be run\n");
       s_failures++;
       return;
    }
-   for (n = 0; n < 40000; n++)
+   for (n = 0; n < 200000; n++)
    {
-      const bool root    = (n & 1) != 0;
-      const u32 exponent = chance(2) ? exponents[rnd() % 11] : rnd() & 0x7ff;
-      const u32 sign     = rnd() & 0x80000000;
-      const bool whole   = chance(4);
-      const u64 bits     = (u64)(sign | exponent << 20 | (whole ? 0 : rnd() & 0xfffff)) << 32
-         | (whole ? 0 : rnd());
-      const double input = ppc_bits_double(bits);
-      double value       = input;
-      u32 flags          = 0;
-      double expected;
+      const u32 which = n & 3;
+      const bool root = (which & 1) != 0;
+      u32 flags       = 0;
+      double input[2], expected[2], result[2];
+      pair_t value;
 
-      if (!(bits << 1))
-         flags = FPSCR_FX | FPSCR_ZX;
-      else if (root && input < 0)
-         flags = FPSCR_FX | FPSCR_VXSQRT;
-      expected = root ? common_approximate_reciprocal_square_root(input)
-         : common_approximate_reciprocal(input);
-
+      for (i = 0; i < 2; i++)
+      {
+         input[i] = rnd_estimated();
+         if (i == 0 || which >= 2)
+         {
+            if (input[i] == 0)
+               flags |= FPSCR_FX | FPSCR_ZX;
+            else if (root && input[i] < 0)
+               flags |= FPSCR_FX | FPSCR_VXSQRT;
+         }
+         expected[i] = root ? common_approximate_reciprocal_square_root(input[i])
+            : common_approximate_reciprocal(input[i]);
+      }
+      memcpy(&value, input, sizeof(value));
       state->fpscr.Hex = 0;
-      call_with_state(root ? jit->routines->frsqrte : jit->routines->fres,
-            (const u8 *)state + 0x80, &value);
-      if (ppc_double_bits(value) == ppc_double_bits(expected) && state->fpscr.Hex == flags)
+      call_with_state(routines[which], (const u8 *)state + 0x80, &value);
+      memcpy(result, &value, sizeof(result));
+      if (     !memcmp(result, expected, which < 2 ? sizeof(result[0]) : sizeof(result))
+            && state->fpscr.Hex == flags)
          continue;
-      printf("jit64: %s of %g gives %g and not %g, FPSCR %08x and not %08x\n",
-            root ? "frsqrte" : "fres", input, value, expected, (unsigned)state->fpscr.Hex,
-            (unsigned)flags);
+      printf("jit64: %s of %g and %g gives %g and %g, not %g and %g, FPSCR %08x and not %08x\n",
+            root ? "rsqrte" : "res", input[0], input[1], result[0], result[1], expected[0],
+            expected[1], (unsigned)state->fpscr.Hex, (unsigned)flags);
       s_failures++;
       return;
    }
@@ -824,8 +847,9 @@ int main(int argc, char **argv)
          s_code[i] = 0x4e800020; /* blr */
       for (i = 0; i < 40; i++)
       {
-         s_code[(address / 4 + i) % CODE_WORDS] = make_instruction();
-         seen[ppc_get_op_info(*(UGeckoInstruction *)&s_code[(address / 4 + i) % CODE_WORDS])->type]++;
+         u32 *const word = &s_code[(address / 4 + i) % CODE_WORDS];
+         *word = make_instruction();
+         seen[ppc_get_op_info(*(UGeckoInstruction *)word)->type]++;
       }
       for (i = 0; i < 32; i++)
          s_ppc.ppc_state.gpr[i] = chance(6) ? 0xcc008000 : rnd();

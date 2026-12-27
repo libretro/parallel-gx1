@@ -32,6 +32,8 @@ typedef struct CommonAsmRoutinesBase
 
    const u8 *frsqrte;
    const u8 *fres;
+   const u8 *ps_rsqrte;
+   const u8 *ps_res;
    const u8 *mfcr;
    const u8 *cdts;
    const u8 *cstd;

@@ -175,67 +175,38 @@ void jit64_ps_mergexx(jit64_t *jit, UGeckoInstruction inst)
    rc_unlock3(&Ra, &Rb, &Rd);
 }
 
-/* routine for both halves, from and to XMM0. No register keeps a half of what it had before, or
- * each of these would wait for the one before it. */
-static void ps_estimate(jit64_t *jit, const void *routine, X64Reg d, X64Reg b)
+/* By the routine, which has both halves from and to XMM0 */
+static void ps_estimate(jit64_t *jit, UGeckoInstruction inst, const void *routine)
 {
    x64_emitter_t *emit = &jit->block.m_code.emit;
+   reg_cache_t *fpr    = &jit->fpr;
+   rc_reg_t gpr_guard, xmm2_guard, xmm3_guard, Rb, Rd;
 
-   common_x64_movapd_rm(emit, XMM0, common_x64_r(b));
-   common_x64_call(emit, routine);
-   if (d == b)
-      common_x64_movsd_rm(emit, d, common_x64_r(XMM0));
-   else
-      common_x64_movapd_rm(emit, d, common_x64_r(XMM0));
+   JIT64_DISABLE(bJITFloatingPointOff);
+   JIT64_FALLBACK_IF(inst.Rc);
+   JIT64_FALLBACK_IF(jit->base.jo.fp_exceptions || jit->base.jo.div_by_zero_exceptions);
 
-   common_x64_movapd_rm(emit, XMM0, common_x64_r(b));
-   common_x64_unpckhpd(emit, XMM0, common_x64_r(XMM0));
+   gpr_guard  = rc_scratch_xreg(&jit->gpr, RSCRATCH_EXTRA);
+   xmm2_guard = rc_scratch_xreg(fpr, XMM2);
+   xmm3_guard = rc_scratch_xreg(fpr, XMM3);
+   Rb         = rc_use(fpr, inst.FB, RC_READ);
+   Rd         = rc_bind(fpr, inst.FD, RC_WRITE);
+   rc_realize5(&gpr_guard, &xmm2_guard, &xmm3_guard, &Rb, &Rd);
+
+   common_x64_movapd_rm(emit, XMM0, rc_arg(&Rb));
    common_x64_call(emit, routine);
-   common_x64_movlhps(emit, d, XMM0);
+   jit64_finalize_single_result(jit, rc_reg(&Rd), common_x64_r(XMM0), true, false);
+   rc_unlock5(&gpr_guard, &xmm2_guard, &xmm3_guard, &Rb, &Rd);
 }
 
 void jit64_ps_rsqrte(jit64_t *jit, UGeckoInstruction inst)
 {
-   reg_cache_t *gpr = &jit->gpr;
-   reg_cache_t *fpr = &jit->fpr;
-   int b = inst.FB;
-   int d = inst.FD;
-   rc_reg_t scratch_guard, Rb, Rd;
-
-   JIT64_DISABLE(bJITFloatingPointOff);
-   JIT64_FALLBACK_IF(inst.Rc);
-   JIT64_FALLBACK_IF(jit->base.jo.fp_exceptions || jit->base.jo.div_by_zero_exceptions);
-
-   scratch_guard = rc_scratch_xreg(gpr, RSCRATCH_EXTRA);
-   Rb = rc_bind(fpr, b, RC_READ);
-   Rd = rc_bind(fpr, d, RC_WRITE);
-   rc_realize3(&scratch_guard, &Rb, &Rd);
-
-   ps_estimate(jit, jit->base.routines->frsqrte, rc_reg(&Rd), rc_reg(&Rb));
-   jit64_finalize_single_result(jit, rc_reg(&Rd), rc_arg(&Rd), true, false);
-   rc_unlock3(&scratch_guard, &Rb, &Rd);
+   ps_estimate(jit, inst, jit->base.routines->ps_rsqrte);
 }
 
 void jit64_ps_res(jit64_t *jit, UGeckoInstruction inst)
 {
-   reg_cache_t *gpr = &jit->gpr;
-   reg_cache_t *fpr = &jit->fpr;
-   int b = inst.FB;
-   int d = inst.FD;
-   rc_reg_t scratch_guard, Rb, Rd;
-
-   JIT64_DISABLE(bJITFloatingPointOff);
-   JIT64_FALLBACK_IF(inst.Rc);
-   JIT64_FALLBACK_IF(jit->base.jo.fp_exceptions || jit->base.jo.div_by_zero_exceptions);
-
-   scratch_guard = rc_scratch_xreg(gpr, RSCRATCH_EXTRA);
-   Rb = rc_bind(fpr, b, RC_READ);
-   Rd = rc_bind(fpr, d, RC_WRITE);
-   rc_realize3(&scratch_guard, &Rb, &Rd);
-
-   ps_estimate(jit, jit->base.routines->fres, rc_reg(&Rd), rc_reg(&Rb));
-   jit64_finalize_single_result(jit, rc_reg(&Rd), rc_arg(&Rd), true, false);
-   rc_unlock3(&scratch_guard, &Rb, &Rd);
+   ps_estimate(jit, inst, jit->base.routines->ps_res);
 }
 
 void jit64_ps_cmpxx(jit64_t *jit, UGeckoInstruction inst)

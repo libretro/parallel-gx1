@@ -3,9 +3,10 @@
  * saves around calls. Each case loads every register, runs a few dozen
  * random instructions over them (integer, carry, condition register,
  * floating point, sums that are ties but for what a double leaves out,
- * paired single, quantized, multiple and string loads and stores, hardware
- * registers at known and at unknown addresses, the gather pipe, short
- * forward branches, system calls), and saves every register to a log in RAM.
+ * estimates, paired single, quantized, multiple and string loads and
+ * stores, hardware registers at known and at unknown addresses, the gather
+ * pipe, short forward branches, system calls), and saves every register to
+ * a log in RAM.
  *
  *    regfuzz <out.dol> [seed]
  *    regfuzz -c <ram a> <ram b>
@@ -426,6 +427,26 @@ static void tie(void)
    emit(a_form(op, x & 4u ? f + 1u + (x >> 3) % 3u : f, f + 1u, f + 3u, f + 2u, form));
 }
 
+/* fres, ps_res, frsqrte and ps_rsqrte, of numbers that are not 0, and for the roots above it: no
+ * NaN comes of them */
+static void estimate(void)
+{
+   const u32 f    = fpr();
+   const u32 d    = fpr();
+   const u32 a    = base();
+   const u32 x    = rnd(0x100);
+   const u32 root = x & 1u;
+   const u32 pair = x & 2u;
+
+   emit(d_form(14, a, 31, TIES + rnd(64) * 24u));
+   emit(d_form(56, f, a, (x >> 2) % 3u * 8u));
+   if (root)
+      emit(x_form(4, f, 0, f, 264, 0)); /* ps_abs */
+   emit(a_form(pair ? 4 : root ? 63 : 59, d, 0, f, 0, root ? 26 : 24));
+   if (root && !pair)
+      define_ps1(d, f);
+}
+
 static void floating_memory(void)
 {
    const u32 kind = rnd(10);
@@ -488,6 +509,8 @@ static void instruction(int in_branch)
       hardware();
    else if (kind < 70)
       tie();
+   else if (kind < 72)
+      estimate();
    else if (kind < 82)
       floating();
    else if (kind < 93)

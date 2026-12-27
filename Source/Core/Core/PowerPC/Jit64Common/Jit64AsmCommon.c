@@ -295,6 +295,117 @@ static void gen_fres(emu_code_block_t *e)
    common_jit_register(start, common_x64_get_code_ptr(emit), "JIT_Fres");
 }
 
+/* Both halves of ps_rsqrte or ps_res, by the table and arithmetic of gen_frsqrte or gen_fres */
+#define BOTH(name, value) \
+   static const PPC_ALIGNED(16) u64 name[2] = {UINT64_C(value), UINT64_C(value)}
+BOTH(estimate_fraction, 0x000fffffffffffff);
+BOTH(estimate_one, 1);
+BOTH(rsqrte_low, 0x7ff);
+BOTH(rsqrte_exponent, 0xbfc);
+/* The upper halves: bias + bits is above limit, as an s32, where the exponent is out of range */
+BOTH(rsqrte_bias, 0x7ff0000000000000);
+BOTH(rsqrte_limit, 0xffdfffff00000000);
+BOTH(res_low, 0x3ff);
+BOTH(res_exponent, 0x7ff0000000000000);
+BOTH(res_two, 0x0020000000000000);
+BOTH(res_bias, 0x4810000000000000);
+BOTH(res_limit, 0x8fdfffff00000000);
+#undef BOTH
+
+static void gen_ps_estimate(emu_code_block_t *e, bool root, const u8 *routine)
+{
+   x64_emitter_t *emit = &e->m_code.emit;
+   const void *start   = common_x64_get_code_ptr(emit);
+   x64_fixup_branch_t complex;
+
+   /* Input and output in XMM0.
+    * This function clobbers all three RSCRATCH and XMM1-XMM3. */
+
+   /* XMM1 = the entries of the table, base below dec */
+   common_x64_movaps_rm(emit, XMM1, common_x64_r(XMM0));
+   common_x64_psrlq_i(emit, XMM1, root ? 48 : 47);
+   common_x64_movd_xmm_mr(emit, common_x64_r(RSCRATCH), XMM1);
+   common_x64_pextrw(emit, RSCRATCH2, XMM1, 4);
+   common_x64_and(emit, 32, common_x64_r(RSCRATCH), common_x64_imm8(0x1F));
+   common_x64_and(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm8(0x1F));
+   common_x64_mov(emit, 64, common_x64_r(RSCRATCH_EXTRA),
+         common_x64_imm_ptr(root ? JIT64_CONSTANT(e, common_frsqrte_expected)
+                                 : JIT64_CONSTANT(e, common_fres_expected)));
+   common_x64_movq_xmm_rm(
+         emit, XMM1, common_x64_mcomplex(RSCRATCH_EXTRA, RSCRATCH, SCALE_8, 0));
+   common_x64_movhps_rm(
+         emit, XMM1, common_x64_mcomplex(RSCRATCH_EXTRA, RSCRATCH2, SCALE_8, 0));
+
+   /* XMM1 = the fractions; what is above the 32 bits that count is cut off at the end */
+   common_x64_movaps_rm(emit, XMM2, common_x64_r(XMM0));
+   common_x64_psrlq_i(emit, XMM2, 37);
+   common_x64_pand(emit, XMM2, root ? JIT64_MCONST(e, rsqrte_low) : JIT64_MCONST(e, res_low));
+   common_x64_pshufd(emit, XMM3, common_x64_r(XMM1), 0xF5);
+   common_x64_pmuludq(emit, XMM2, common_x64_r(XMM3));
+   if (root)
+   {
+      common_x64_paddq(emit, XMM1, common_x64_r(XMM2));
+      common_x64_psllq(emit, XMM1, 26);
+   }
+   else
+   {
+      common_x64_paddq(emit, XMM2, JIT64_MCONST(e, estimate_one));
+      common_x64_psrlq_i(emit, XMM2, 1);
+      common_x64_psubq(emit, XMM1, common_x64_r(XMM2));
+      common_x64_psllq(emit, XMM1, 29);
+   }
+   common_x64_pand(emit, XMM1, JIT64_MCONST(e, estimate_fraction));
+
+   /* The complex path is for both where one of them needs it. */
+   common_x64_movaps_rm(emit, XMM3, common_x64_r(XMM0));
+   if (!root)
+      common_x64_pand(emit, XMM3, JIT64_MCONST(e, res_exponent));
+   common_x64_paddd(emit, XMM3, root ? JIT64_MCONST(e, rsqrte_bias) : JIT64_MCONST(e, res_bias));
+   common_x64_pcmpgtd(
+         emit, XMM3, root ? JIT64_MCONST(e, rsqrte_limit) : JIT64_MCONST(e, res_limit));
+   common_x64_movmskpd(emit, RSCRATCH, common_x64_r(XMM3));
+   common_x64_test(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH));
+   complex = common_x64_j_cc(emit, CC_NZ, X64_JUMP_SHORT);
+
+   if (root)
+   {
+      /* exponent = 0x3FF - ((exponent - 0x3FD) >> 1), which is (0xBFC - exponent) >> 1 */
+      common_x64_movaps_rm(emit, XMM2, JIT64_MCONST(e, rsqrte_exponent));
+      common_x64_psrlq_i(emit, XMM0, 52);
+      common_x64_psubq(emit, XMM2, common_x64_r(XMM0));
+      common_x64_psrlq_i(emit, XMM2, 1);
+      common_x64_psllq(emit, XMM2, 52);
+      common_x64_movaps_rm(emit, XMM0, common_x64_r(XMM2));
+   }
+   else
+   {
+      /* exponent = 0x7FD - exponent, under the same sign */
+      common_x64_pxor(emit, XMM0, JIT64_MCONST(e, res_exponent));
+      common_x64_psubq(emit, XMM0, JIT64_MCONST(e, res_two));
+      common_x64_psrlq_i(emit, XMM0, 52);
+      common_x64_psllq(emit, XMM0, 52);
+   }
+   common_x64_por(emit, XMM0, common_x64_r(XMM1));
+   common_x64_ret(emit);
+
+   /* One after the other, with the stack as the routine has it from a block */
+   common_x64_set_jump_target(emit, complex);
+   common_x64_sub(emit, 64, common_x64_r(RSP), common_x64_imm8(40));
+   common_x64_movups_mr(emit, common_x64_mdisp(RSP, 0), XMM0);
+   common_x64_call(emit, routine);
+   common_x64_movsd_mr(emit, common_x64_mdisp(RSP, 16), XMM0);
+   common_x64_movsd_rm(emit, XMM0, common_x64_mdisp(RSP, 8));
+   common_x64_call(emit, routine);
+   common_x64_movaps_rm(emit, XMM1, common_x64_r(XMM0));
+   common_x64_movsd_rm(emit, XMM0, common_x64_mdisp(RSP, 16));
+   common_x64_movlhps(emit, XMM0, XMM1);
+   common_x64_add(emit, 64, common_x64_r(RSP), common_x64_imm8(40));
+   common_x64_ret(emit);
+
+   common_jit_register(start, common_x64_get_code_ptr(emit),
+         root ? "JIT_ps_rsqrte" : "JIT_ps_res");
+}
+
 /* The flags of a field as the signs of four bytes, LT the highest; SO is shifted there */
 #define DWORDS(value) PPC_ALIGNED(16) u32 value[4]
 static const DWORDS(cr_ones) = {0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff};
@@ -783,6 +894,10 @@ void jit64_gen_common_routines(emu_code_block_t *e, CommonAsmRoutinesBase *routi
    gen_frsqrte(e);
    routines->fres = common_x64_align_code4(emit);
    gen_fres(e);
+   routines->ps_rsqrte = common_x64_align_code4(emit);
+   gen_ps_estimate(e, true, routines->frsqrte);
+   routines->ps_res = common_x64_align_code4(emit);
+   gen_ps_estimate(e, false, routines->fres);
    routines->mfcr = common_x64_align_code4(emit);
    gen_mfcr(e);
    routines->cdts = common_x64_align_code4(emit);
