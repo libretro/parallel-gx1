@@ -483,10 +483,10 @@ static void ram_texture_draw(u32 k)
       frame_writes[1][k].data = random_bytes(entries * 2, k + 0x10000);
       frame_writes[1][k].size = entries * 2;
       n = 2;
-      /* the palette into TMEM from 0x80000, then map 0 reads it from there */
+      /* the palette into TMEM, to where map 0 then reads it from */
       bpw(0x64, RAM_TLUT_ADDR(k) >> 5);
-      bpw(0x65, (0x80000 >> 9) | ((entries * 2 / 32) << 10));
-      bpw(0x98, (0x80000 >> 9) | (t[2] << 10));
+      bpw(0x65, (entries * 2 / 32) << 10);
+      bpw(0x98, t[2] << 10);
    }
    frame_nwrites[k] = n;
 

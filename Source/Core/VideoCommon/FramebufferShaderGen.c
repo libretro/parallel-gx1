@@ -536,22 +536,30 @@ bool fb_format_conversion_build(struct shader_build *sb, const void *arg)
    return rslc_b_func_end(sb->b);
 }
 
-/* uint(t.c * scale) */
+/* The upper bits of a component's eight, which are what a format of fewer holds, be the copy one
+ * of those or of the full color: uint(t.c * 255.0 + 0.5) >> (8 - bits) */
 static uint32_t fb_uq(
-      const struct shader_build *sb, struct rslc_var *t, const char *c, double scale)
+      const struct shader_build *sb, struct rslc_var *t, const char *c, int32_t bits)
 {
-   return sb_con(sb, sb->u[1], 1, sb_bin(sb, RSLC_B_MUL, fb_c(sb, t, c), sb_f(sb, scale)));
+   const uint32_t e = sb_con(sb, sb->u[1], 1,
+         sb_bin(sb, RSLC_B_ADD, sb_bin(sb, RSLC_B_MUL, fb_c(sb, t, c), sb_f(sb, 255.0)),
+               sb_f(sb, 0.5)));
+   return bits == 8 ? e : fb_shr(sb, e, 8 - bits);
 }
 
-/* float((raw >> shift) & mask) / div; no shift for 0 */
+/* The bits of raw from shift on, 3 to 6 or 8 of them, as 8 that repeat them, out of 255 */
 static uint32_t fb_field(
-      const struct shader_build *sb, struct rslc_var *raw, int32_t shift, uint32_t mask, double div)
+      const struct shader_build *sb, struct rslc_var *raw, int32_t shift, int32_t bits)
 {
    uint32_t e = sb_ref(sb, raw);
    if (shift)
       e = fb_shr(sb, e, shift);
-   return sb_bin(sb, RSLC_B_DIV,
-         sb_con(sb, sb->f[1], 1, sb_bin(sb, RSLC_B_BAND, e, sb_u(sb, mask))), sb_f(sb, div));
+   e = sb_bin(sb, RSLC_B_BAND, e, sb_u(sb, (1u << bits) - 1));
+   if (bits == 3)
+      e = fb_shr(sb, sb_bin(sb, RSLC_B_MUL, e, sb_u(sb, 0x49u)), 1);
+   else if (bits != 8)
+      e = fb_shr(sb, sb_bin(sb, RSLC_B_MUL, e, sb_u(sb, (1u << bits) + 1)), 2 * bits - 8);
+   return sb_bin(sb, RSLC_B_DIV, sb_con(sb, sb->f[1], 1, e), sb_f(sb, 255.0));
 }
 
 bool fb_texture_reinterpret_build(struct shader_build *sb, const void *arg)
@@ -615,23 +623,23 @@ bool fb_texture_reinterpret_build(struct shader_build *sb, const void *arg)
    {
       case TEXTURE_FORMAT_I8:
       case TEXTURE_FORMAT_C8:
-         sb_set(sb, sb_ref(sb, raw), fb_uq(sb, t, "r", 255.0));
+         sb_set(sb, sb_ref(sb, raw), fb_uq(sb, t, "r", 8));
          break;
       case TEXTURE_FORMAT_IA8:
          sb_set(sb, sb_ref(sb, raw),
-               fb_or(sb, fb_uq(sb, t, "r", 255.0), fb_shl(sb, fb_uq(sb, t, "a", 255.0), 8)));
+               fb_or(sb, fb_uq(sb, t, "r", 8), fb_shl(sb, fb_uq(sb, t, "a", 8), 8)));
          break;
       case TEXTURE_FORMAT_I4:
-         sb_set(sb, sb_ref(sb, raw), fb_uq(sb, t, "r", 15.0));
+         sb_set(sb, sb_ref(sb, raw), fb_uq(sb, t, "r", 4));
          break;
       case TEXTURE_FORMAT_IA4:
          sb_set(sb, sb_ref(sb, raw),
-               fb_or(sb, fb_uq(sb, t, "r", 15.0), fb_shl(sb, fb_uq(sb, t, "a", 15.0), 4)));
+               fb_or(sb, fb_uq(sb, t, "r", 4), fb_shl(sb, fb_uq(sb, t, "a", 4), 4)));
          break;
       case TEXTURE_FORMAT_RGB565:
          sb_set(sb, sb_ref(sb, raw),
-               fb_or(sb, fb_or(sb, fb_uq(sb, t, "b", 31.0), fb_shl(sb, fb_uq(sb, t, "g", 63.0), 5)),
-                     fb_shl(sb, fb_uq(sb, t, "r", 31.0), 11)));
+               fb_or(sb, fb_or(sb, fb_uq(sb, t, "b", 5), fb_shl(sb, fb_uq(sb, t, "g", 6), 5)),
+                     fb_shl(sb, fb_uq(sb, t, "r", 5), 11)));
          break;
       default: /* RGB5A3 */
          /* 0.8784 = 224 / 255 which is the maximum alpha value that can be represented in 3 bits */
@@ -639,19 +647,19 @@ bool fb_texture_reinterpret_build(struct shader_build *sb, const void *arg)
          sb_set(sb, sb_ref(sb, raw),
                fb_or(sb,
                      fb_or(sb,
-                           fb_or(sb, fb_uq(sb, t, "b", 31.0),
-                                 fb_shl(sb, fb_uq(sb, t, "g", 31.0), 5)),
-                           fb_shl(sb, fb_uq(sb, t, "r", 31.0), 10)),
+                           fb_or(sb, fb_uq(sb, t, "b", 5),
+                                 fb_shl(sb, fb_uq(sb, t, "g", 5), 5)),
+                           fb_shl(sb, fb_uq(sb, t, "r", 5), 10)),
                      sb_u(sb, 0x8000u)));
          then_s = rslc_b_end_block(sb->b);
          rslc_b_begin_block(sb->b);
          sb_set(sb, sb_ref(sb, raw),
                fb_or(sb,
                      fb_or(sb,
-                           fb_or(sb, fb_uq(sb, t, "b", 15.0),
-                                 fb_shl(sb, fb_uq(sb, t, "g", 15.0), 4)),
-                           fb_shl(sb, fb_uq(sb, t, "r", 15.0), 8)),
-                     fb_shl(sb, fb_uq(sb, t, "a", 7.0), 12)));
+                           fb_or(sb, fb_uq(sb, t, "b", 4),
+                                 fb_shl(sb, fb_uq(sb, t, "g", 4), 4)),
+                           fb_shl(sb, fb_uq(sb, t, "r", 4), 8)),
+                     fb_shl(sb, fb_uq(sb, t, "a", 3), 12)));
          else_s = rslc_b_end_block(sb->b);
          rslc_b_stmt(sb->b,
                rslc_b_if(sb->b, sb_bin(sb, RSLC_B_GT, fb_c(sb, t, "a"), sb_f(sb, 0.878)), then_s,
@@ -664,40 +672,40 @@ bool fb_texture_reinterpret_build(struct shader_build *sb, const void *arg)
    {
       case TEXTURE_FORMAT_I8:
       case TEXTURE_FORMAT_C8:
-         o = rslc_b_local(sb->b, "orgba", sb->f[1], fb_field(sb, raw, 0, 0xFFu, 255.0), false);
+         o = rslc_b_local(sb->b, "orgba", sb->f[1], fb_field(sb, raw, 0, 8), false);
          sb_set(sb, sb_ref(sb, ocol0),
                sb_con(sb, sb->f[4], 4, sb_ref(sb, o), sb_ref(sb, o), sb_ref(sb, o), sb_ref(sb, o)));
          break;
       case TEXTURE_FORMAT_IA8:
-         o = rslc_b_local(sb->b, "orgb", sb->f[1], fb_field(sb, raw, 0, 0xFFu, 255.0), false);
+         o = rslc_b_local(sb->b, "orgb", sb->f[1], fb_field(sb, raw, 0, 8), false);
          sb_set(sb, sb_ref(sb, ocol0),
                sb_con(sb, sb->f[4], 4, sb_ref(sb, o), sb_ref(sb, o), sb_ref(sb, o),
-                     fb_field(sb, raw, 8, 0xFFu, 255.0)));
+                     fb_field(sb, raw, 8, 8)));
          break;
       case TEXTURE_FORMAT_IA4:
-         o = rslc_b_local(sb->b, "orgb", sb->f[1], fb_field(sb, raw, 0, 0xFu, 15.0), false);
+         o = rslc_b_local(sb->b, "orgb", sb->f[1], fb_field(sb, raw, 0, 4), false);
          sb_set(sb, sb_ref(sb, ocol0),
                sb_con(sb, sb->f[4], 4, sb_ref(sb, o), sb_ref(sb, o), sb_ref(sb, o),
-                     fb_field(sb, raw, 4, 0xFu, 15.0)));
+                     fb_field(sb, raw, 4, 4)));
          break;
       case TEXTURE_FORMAT_RGB565:
          sb_set(sb, sb_ref(sb, ocol0),
-               sb_con(sb, sb->f[4], 4, fb_field(sb, raw, 10, 0x1Fu, 31.0),
-                     fb_field(sb, raw, 5, 0x1Fu, 31.0), fb_field(sb, raw, 0, 0x1Fu, 31.0),
+               sb_con(sb, sb->f[4], 4, fb_field(sb, raw, 11, 5),
+                     fb_field(sb, raw, 5, 6), fb_field(sb, raw, 0, 5),
                      sb_f(sb, 1.0)));
          break;
       default: /* RGB5A3 */
          rslc_b_begin_block(sb->b);
          sb_set(sb, sb_ref(sb, ocol0),
-               sb_con(sb, sb->f[4], 4, fb_field(sb, raw, 10, 0x1Fu, 31.0),
-                     fb_field(sb, raw, 5, 0x1Fu, 31.0), fb_field(sb, raw, 0, 0x1Fu, 31.0),
+               sb_con(sb, sb->f[4], 4, fb_field(sb, raw, 10, 5),
+                     fb_field(sb, raw, 5, 5), fb_field(sb, raw, 0, 5),
                      sb_f(sb, 1.0)));
          then_s = rslc_b_end_block(sb->b);
          rslc_b_begin_block(sb->b);
          sb_set(sb, sb_ref(sb, ocol0),
-               sb_con(sb, sb->f[4], 4, fb_field(sb, raw, 8, 0x0Fu, 15.0),
-                     fb_field(sb, raw, 4, 0x0Fu, 15.0), fb_field(sb, raw, 0, 0x0Fu, 15.0),
-                     fb_field(sb, raw, 12, 0x07u, 7.0)));
+               sb_con(sb, sb->f[4], 4, fb_field(sb, raw, 8, 4),
+                     fb_field(sb, raw, 4, 4), fb_field(sb, raw, 0, 4),
+                     fb_field(sb, raw, 12, 3)));
          else_s = rslc_b_end_block(sb->b);
          rslc_b_stmt(sb->b,
                rslc_b_if(sb->b,
