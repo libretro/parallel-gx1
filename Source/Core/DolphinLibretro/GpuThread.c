@@ -143,6 +143,8 @@ void libretro_gpu_thread_stop(void)
    retro_eventcount_notify(&s_to_gpu);
    fifo_interrupt_gpu_loop(gpu_fifo());
    sthread_join(s_thread);
+   /* a run can have armed the loop that it never came to: nobody is to wait for it */
+   fifo_give_up_gpu_loop(gpu_fifo());
    s_thread = NULL;
    presenter_take_frames(false);
 }
@@ -210,6 +212,7 @@ void libretro_gpu_thread_park(void)
       else
          retro_eventcount_commit_wait(&s_from_gpu, key);
    }
+   s_fields_seen = retro_atomic_load_acquire_int(&s_fields);
    /* a field swapped while the frontend's thread has the video state, a savestate's say, is not
     * presented */
    presenter_take_frames(false);

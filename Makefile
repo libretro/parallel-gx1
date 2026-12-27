@@ -239,6 +239,14 @@ ifeq ($(STATS), 1)
    SHARED  := $(subst link.T,link_stats.T,$(SHARED))
 endif
 
+# FIELD_WEDGE_US=2000: a core that gives up on a field after that long, not a
+# second, for Tools/stutter/states.sh. It sits beside the release one too.
+ifneq ($(FIELD_WEDGE_US),)
+   OBJ_DIR := $(OBJ_DIR)-wedge
+   TARGET  := $(basename $(TARGET))_wedge$(suffix $(TARGET))
+   FLAGS   += -DLIBRETRO_FIELD_WEDGE_US=$(FIELD_WEDGE_US)
+endif
+
 # PERF_TEST=1: the frontend's performance counters around retro_run's
 # field and frame hand-over (DolphinLibretro/Main.c); its objects and
 # core sit beside the release ones.

@@ -386,12 +386,20 @@ void libretro_finish_field(void)
       while (core_is_field_in_flight() && core_get_state(system) == CORE_STATE_RUNNING)
          libretro_gpu_thread_wait_field(LIBRETRO_FIELD_WEDGE_US, NULL);
       libretro_gpu_thread_park();
-      return;
    }
-   /* stepping is what the end of a field leaves; a field's end already asked for stops the loop at
-    * once, so it is run until the CPU thread has really stopped */
-   while (core_is_field_in_flight() && core_get_state(system) == CORE_STATE_RUNNING)
-      fifo_run_gpu_loop(core_system_fifo(system), 0);
+   else
+   {
+      /* stepping is what the end of a field leaves; a field's end already asked for stops the loop
+       * at once, so it is run until the CPU thread has really stopped */
+      while (core_is_field_in_flight() && core_get_state(system) == CORE_STATE_RUNNING)
+         fifo_run_gpu_loop(core_system_fifo(system), 0);
+   }
+   /* The CPU thread's part of a field ends before the GPU's. Where no run waited for that, the rest
+    * is done here: what was asked last, the field's picture say, is in no state and is not to come
+    * after one that is loaded, and what is drawn last would come after its picture. */
+   libretro_video_lock();
+   fifo_finish_field(core_system_fifo(system));
+   libretro_video_unlock();
 }
 
 void libretro_resume_after_field(void)

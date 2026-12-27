@@ -173,6 +173,11 @@ int fifo_run_gpu_loop(fifo_manager_t* fifo, s64 wedge_us);
 void fifo_arm_gpu_loop(fifo_manager_t* fifo);
 /* Any thread: the loop returns soon, its field not ended; kept until a run takes it */
 void fifo_interrupt_gpu_loop(fifo_manager_t* fifo);
+/* The thread that has the video state, with no loop running and the CPU thread at the field's end:
+ * what is left of the field */
+void fifo_finish_field(fifo_manager_t* fifo);
+/* No thread runs the loop any more: what waits for it, or was to, goes on */
+void fifo_give_up_gpu_loop(fifo_manager_t* fifo);
 /* Any thread, the video thread included */
 void fifo_exit_gpu_loop(fifo_manager_t* fifo);
 void fifo_emulator_state(fifo_manager_t* fifo, bool running);

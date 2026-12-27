@@ -230,6 +230,12 @@ reason a reader can see.
   back with it: where the sound is in the field, the half-line clock, and
   the memory cards. `frontend.sh` listens for breaks in the sound and
   `memcard.sh` reads the cards after such frames.
+- **A field is over when both threads are done with it.** What the CPU
+  thread asked of the GPU's before a field's end is done before a state is
+  saved or loaded, which has none of it. `Tools/stutter/states.sh <core>`
+  saves in dual core and loads in single; run it with
+  `LATE=1` on a core made with `make FIELD_WEDGE_US=2000` too, where fields
+  outlast the frontend's wait.
 - **libretro-common comes from upstream as it is.** A file it lacks is
   copied in unchanged from libretro/libretro-common; its files are not
   edited here.

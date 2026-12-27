@@ -255,6 +255,11 @@ void fifo_interrupt_gpu_loop(fifo_manager_t* fifo)
   gpu_loop_end(&fifo->gpu_loop);
 }
 
+void fifo_give_up_gpu_loop(fifo_manager_t* fifo)
+{
+  gpu_loop_give_up(&fifo->gpu_loop);
+}
+
 void fifo_sync_gpu(fifo_manager_t* fifo, bool may_move_read_ptr)
 {
   if (!fifo->use_deterministic_gpu_thread)
@@ -472,19 +477,9 @@ void fifo_reset_video_buffer(fifo_manager_t* fifo)
   fifo->fifo_aux_read_ptr = fifo->fifo_aux_data;
 }
 
-/* One turn of the GPU loop: keeps the hardware told of the CPU-GPU distance */
-static void fifo_gpu_loop_step(void* user)
+/* Keeps the hardware told of the CPU-GPU distance */
+static void fifo_take_what_is_there(fifo_manager_t* fifo)
 {
-  fifo_manager_t* const fifo = (fifo_manager_t*)user;
-
-  if (retro_atomic_load_acquire_int(&fifo->stop_gpu_loop_requested))
-    gpu_loop_end(&fifo->gpu_loop);
-  else if (retro_atomic_exchange_int(&fifo->gpu_loop_interrupt, 0))
-  {
-    fifo->gpu_loop_interrupted = true;
-    gpu_loop_end(&fifo->gpu_loop);
-  }
-
   /* what the CPU thread asked */
   async_requests_pull();
 
@@ -571,6 +566,27 @@ static void fifo_gpu_loop_step(void* user)
     vertex_manager_flush();
     fbm_refresh_peeks();
   }
+}
+
+/* One turn of the GPU loop */
+static void fifo_gpu_loop_step(void* user)
+{
+  fifo_manager_t* const fifo = (fifo_manager_t*)user;
+
+  if (retro_atomic_load_acquire_int(&fifo->stop_gpu_loop_requested))
+    gpu_loop_end(&fifo->gpu_loop);
+  else if (retro_atomic_exchange_int(&fifo->gpu_loop_interrupt, 0))
+  {
+    fifo->gpu_loop_interrupted = true;
+    gpu_loop_end(&fifo->gpu_loop);
+  }
+  fifo_take_what_is_there(fifo);
+}
+
+void fifo_finish_field(fifo_manager_t* fifo)
+{
+  fifo_take_what_is_there(fifo);
+  retro_atomic_store_release_int(&fifo->stop_gpu_loop_requested, 0);
 }
 
 void fifo_arm_gpu_loop(fifo_manager_t* fifo)

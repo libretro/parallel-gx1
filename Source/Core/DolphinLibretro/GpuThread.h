@@ -26,8 +26,11 @@ void libretro_gpu_thread_stop(void);
 
 /* The longest the frontend's thread waits for a field: only a wedged CPU or GPU thread reaches it,
  * never a disc read, a compile or a slow field, and what reaches it degrades to repeated frames,
- * not a frozen frontend. */
+ * not a frozen frontend. The Makefile's FIELD_WEDGE_US makes a core that comes to it at every turn,
+ * for Tools/stutter/states.sh. */
+#ifndef LIBRETRO_FIELD_WEDGE_US
 #define LIBRETRO_FIELD_WEDGE_US 1000000
+#endif
 
 /* Waits for a field to end on the GPU thread since the last call, until nothing has come for
  * wedge_us; true if one did. While it waits, audio (not NULL) is called on this thread each time
