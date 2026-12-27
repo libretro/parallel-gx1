@@ -167,6 +167,21 @@ bool texture_formats_are_compatible(TextureFormat from, TextureFormat to)
    return false;
 }
 
+TextureFormat texture_format_of_indices(TextureFormat format)
+{
+   switch (format)
+   {
+      case TEXTURE_FORMAT_C4:
+         return TEXTURE_FORMAT_I4;
+      case TEXTURE_FORMAT_C8:
+         return TEXTURE_FORMAT_I8;
+      case TEXTURE_FORMAT_C14X2:
+         return TEXTURE_FORMAT_IA8;
+      default:
+         return format;
+   }
+}
+
 bool texture_format_can_reinterpret(TextureFormat from, TextureFormat to)
 {
    switch (from)

@@ -48,6 +48,8 @@ static INLINE bool tlut_format_is_valid(TLUTFormat format)
 
 /* Whether a texture of from can be used as one of to as it is */
 bool texture_formats_are_compatible(TextureFormat from, TextureFormat to);
+/* The one a copy has to be of to be looked up in a palette as an indexed format, and any other */
+TextureFormat texture_format_of_indices(TextureFormat format);
 /* Whether the GPU can turn one into the other (fb_texture_reinterpret_build): so far, only
  * between texels of the same width */
 bool texture_format_can_reinterpret(TextureFormat from, TextureFormat to);

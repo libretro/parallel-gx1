@@ -1076,10 +1076,12 @@ static struct tcache_entry *convert_palette(
    {
       float multiplier;
       u32 texel_buffer_offset;
-      u32 pad[2];
+      u32 alpha_mask;
+      u32 pad;
    } uniforms;
    const bool is_i4 = copy->format == TEXTURE_FORMAT_I4;
-   const u32 palette_size = is_i4 ? 32 : 512;
+   const bool is_ia8 = copy->format == TEXTURE_FORMAT_IA8;
+   const u32 palette_size = is_i4 ? 32 : is_ia8 ? 32768 : 512;
    const struct gfx_pipeline *pipeline;
    struct tcache_entry *entry = allocate_converted(copy, copy->format);
 
@@ -1087,6 +1089,7 @@ static struct tcache_entry *convert_palette(
       return NULL;
    memset(&uniforms, 0, sizeof(uniforms));
    uniforms.multiplier = is_i4 ? 15.0f : 255.0f;
+   uniforms.alpha_mask = is_ia8 ? 0x3f : 0;
    if (!vertex_manager_upload_texel_buffer(
              palette, palette_size, TEXEL_BUFFER_FORMAT_R16_UINT, &uniforms.texel_buffer_offset))
       common_log(COMMON_LOG_LERROR, COMMON_LOG_VIDEO, __FILE__, __LINE__,
@@ -1184,6 +1187,7 @@ static bool update_from_copies(
       struct tcache_entry *entry, const u8 *palette, TLUTFormat tlut_format)
 {
    const bool is_paletted = texture_format_is_indexed(entry->format);
+   const TextureFormat copied_format = texture_format_of_indices(entry->format);
    u32 block_width;
    u32 block_height;
    u32 block_size;
@@ -1238,15 +1242,15 @@ static bool update_from_copies(
          continue;
       }
 
-      if (!texture_formats_are_compatible(entry->format, copy->format))
+      if (!texture_formats_are_compatible(copied_format, copy->format))
       {
          struct tcache_entry *converted;
-         if (!texture_format_can_reinterpret(entry->format, copy->format))
+         if (!texture_format_can_reinterpret(copied_format, copy->format))
          {
             range.first = texture_index_next(node);
             continue;
          }
-         converted = convert_format(copy, entry->format);
+         converted = convert_format(copy, copied_format);
          if (converted)
          {
             tcache_entry_set(&node->entry, converted);
@@ -1823,6 +1827,7 @@ static struct tcache_entry *get_texture(const struct texture_info *info)
 {
    const u32 samples = g_ActiveConfig.iSafeTextureCache_ColorSamples;
    const bool convert_palettes = g_backend_info.bSupportsPaletteConversion;
+   const TextureFormat copied_format = texture_format_of_indices(info->format);
    struct texture_index_node *node;
    struct texture_index_node *last;
    struct texture_index_node *oldest = NULL;
@@ -1894,10 +1899,10 @@ static struct tcache_entry *get_texture(const struct texture_info *info)
           * IA4 and I8 or RGB565 and RGB5A3: the only known game that needs it is Spiderman
           * Shattered Dimensions, which copies B8 and has an IA4 texture there. For the rest there
           * is the copy in RAM. */
-         if (!texture_formats_are_compatible(entry->format, info->format))
+         if (!texture_formats_are_compatible(entry->format, copied_format))
          {
             /* after the others, among which it may be converted already */
-            if (texture_format_can_reinterpret(entry->format, info->format))
+            if (texture_format_can_reinterpret(entry->format, copied_format))
                unreinterpreted = node;
             node = texture_index_next(node);
             continue;
@@ -1932,9 +1937,11 @@ static struct tcache_entry *get_texture(const struct texture_info *info)
       node = texture_index_next(node);
    }
 
-   if (unreinterpreted)
+   if (unreinterpreted && !unconverted)
    {
-      entry = convert_format(unreinterpreted->entry, info->format);
+      entry = convert_format(unreinterpreted->entry, copied_format);
+      if (entry && info->palette_size)
+         entry = convert_palette(entry, info->tlut.data, info->tlut_format);
       if (entry)
          return entry;
    }

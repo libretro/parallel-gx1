@@ -1463,6 +1463,7 @@ void palette_shader_text(struct shader_text *t, TLUTFormat palette_format, api_t
 
    shader_text_puts(t, "  float multiplier;\n");
    shader_text_puts(t, "  int texel_buffer_offset;\n");
+   shader_text_puts(t, "  int alpha_mask;\n");
    shader_text_puts(t, "};\n");
 
    if (g_backend_info.bSupportsGeometryShaders)
@@ -1478,7 +1479,10 @@ void palette_shader_text(struct shader_text *t, TLUTFormat palette_format, api_t
    shader_text_puts(t, "FRAGMENT_OUTPUT_LOCATION(0) out float4 ocol0;\n");
    shader_text_puts(t, "void main() {\n");
    shader_text_puts(t, "  float3 coords = v_tex0;\n");
-   shader_text_puts(t, "  int src = int(round(texture(samp1, coords).r * multiplier));\n");
+   shader_text_puts(t, "  float4 texel = texture(samp1, coords);\n");
+   shader_text_puts(t, "  int src = int(round(texel.r * multiplier));\n");
+   /* 14 bits' upper ones are an IA8 copy's alpha */
+   shader_text_puts(t, "  src |= (int(round(texel.a * 255.0)) & alpha_mask) << 8;\n");
    if (api_type == API_TYPE_METAL)
       shader_text_puts(
             t, "  src = int((palette[uint(src) >> 1] >> ((uint(src) & 1u) << 4)) & 0xFFFFu);\n");
