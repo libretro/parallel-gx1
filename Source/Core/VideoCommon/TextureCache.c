@@ -525,6 +525,13 @@ static INLINE u32 bytes_per_row(const struct tcache_entry *entry)
    return blocks_wide(entry) * (entry->format == TEXTURE_FORMAT_RGBA8 ? 64 : 32);
 }
 
+/* The bytes from the first of rows of blocks to the last, of row bytes each and stride apart. What
+ * is behind the last one is another's: the next texture's, say, where this is a part of one. */
+static INLINE u32 strided_size(u32 row, u32 rows, u32 stride)
+{
+   return rows ? (rows - 1) * stride + row : 0;
+}
+
 /* A copy's memory, its rows of blocks stride apart */
 static void set_copy_stride(struct tcache_entry *entry, u32 stride)
 {
@@ -532,7 +539,7 @@ static void set_copy_stride(struct tcache_entry *entry, u32 stride)
       common_log(COMMON_LOG_LERROR, COMMON_LOG_VIDEO, __FILE__, __LINE__,
             "The memory stride of a copy is too small");
    entry->memory_stride = stride;
-   entry->size_in_bytes = stride * blocks_high(entry);
+   entry->size_in_bytes = strided_size(bytes_per_row(entry), blocks_high(entry), stride);
 }
 
 /* A palette counts only where the format has one */
@@ -717,7 +724,8 @@ static void write_copy_to_ram(
 
 static void flush_efb_copy(struct tcache_entry *entry)
 {
-   const u32 size = entry->pending_height * entry->memory_stride;
+   const u32 size = strided_size(
+         entry->pending_width * 4, entry->pending_height, entry->memory_stride);
    u8 *data = mem_get_pointer_for_range(
          core_system_memory(core_system_instance()), entry->addr, size);
    struct gfx_staging_texture *staging = entry->pending_copy;
@@ -1063,6 +1071,9 @@ static struct tcache_entry *allocate_converted(
       return NULL;
    set_shape(entry, copy->addr, copy->size_in_bytes, format, copy->tlut_format, copy->native_width,
          copy->native_height, 1);
+   entry->memory_stride = copy->memory_stride;
+   /* as old as the copy: they are drawn over each other in that order */
+   entry->id = copy->id;
    set_hashes(entry, copy->base_hash, copy->hash);
    entry->may_have_overlapping_textures = copy->may_have_overlapping_textures;
    return insert_entry(entry, entry->addr) ? entry : NULL;
@@ -1181,6 +1192,45 @@ static void copy_layers(struct tcache_entry *to, const struct gfx_rect *to_rect,
             to->texture, from->texture, from_rect, layer, 0, to_rect, layer, 0);
 }
 
+/* Takes an entry nothing else has yet out of the cache */
+static void drop_new_entry(const struct tcache_entry *entry)
+{
+   struct texture_index_node *node = texture_index_lower_bound(&s_cache.by_address, entry->addr);
+
+   while (node->entry != entry)
+      node = texture_index_next(node);
+   drop_entry(node, false);
+}
+
+/* The oldest copy made after `after` that is over a part of the texture and not in it yet, its rows
+ * stride bytes apart, or NULL. What is in RAM of one is no longer its where that changed: it is
+ * dropped, as it will not be used for anything. */
+static struct texture_index_node *next_copy(const struct tcache_entry *entry, u32 stride, u64 after)
+{
+   struct node_range range = find_overlapping(entry->addr, entry->size_in_bytes);
+   struct texture_index_node *next = NULL;
+
+   while (range.first != range.last)
+   {
+      struct texture_index_node *const node = range.first;
+      struct tcache_entry *const copy = node->entry;
+
+      if (copy == entry || !tcache_entry_is_copy(copy) || copy->id < after
+            || (next && copy->id >= next->entry->id)
+            || !overlaps(copy, entry->addr, entry->size_in_bytes) || copy->memory_stride != stride
+            || has_reference(copy, entry))
+         range.first = texture_index_next(node);
+      else if (!memory_unchanged(copy))
+         range.first = drop_entry(node, false);
+      else
+      {
+         next = node;
+         range.first = texture_index_next(node);
+      }
+   }
+   return next;
+}
+
 /* Draws the copies over a texture's memory into it, those that are not in it yet; false where it
  * cannot be drawn to */
 static bool update_from_copies(
@@ -1192,7 +1242,8 @@ static bool update_from_copies(
    u32 block_height;
    u32 block_size;
    u32 blocks_x;
-   struct node_range range;
+   struct texture_index_node *node;
+   u64 after = 0;
 
    /* It is set for new textures, and for those a new copy is over */
    if (!entry->may_have_overlapping_textures)
@@ -1214,11 +1265,10 @@ static bool update_from_copies(
    block_size = block_width * block_height * texture_format_texel_nibbles(entry->format) / 2;
    blocks_x = blocks_wide(entry);
 
-   range = find_overlapping(entry->addr, entry->size_in_bytes);
-   while (range.first != range.last)
+   while ((node = next_copy(entry, blocks_x * block_size, after)))
    {
-      struct texture_index_node *node = range.first;
       struct tcache_entry *copy = node->entry;
+      struct tcache_entry *drawn;
       struct gfx_rect from;
       struct gfx_rect to;
       u32 src_y = 0;
@@ -1228,28 +1278,12 @@ static bool update_from_copies(
       u32 height;
       u32 blocks;
 
-      if (copy == entry || !tcache_entry_is_copy(copy)
-            || !overlaps(copy, entry->addr, entry->size_in_bytes)
-            || copy->memory_stride != blocks_x * block_size || has_reference(copy, entry))
-      {
-         range.first = texture_index_next(node);
-         continue;
-      }
-      /* one whose memory changed will not be used for anything */
-      if (!memory_unchanged(copy))
-      {
-         range.first = drop_entry(node, false);
-         continue;
-      }
-
+      after = copy->id + 1;
       if (!texture_formats_are_compatible(copied_format, copy->format))
       {
          struct tcache_entry *converted;
          if (!texture_format_can_reinterpret(copied_format, copy->format))
-         {
-            range.first = texture_index_next(node);
             continue;
-         }
          converted = convert_format(copy, copied_format);
          if (converted)
          {
@@ -1257,19 +1291,12 @@ static bool update_from_copies(
             copy = converted;
          }
       }
+      drawn = copy;
       if (is_paletted)
       {
-         struct tcache_entry *converted = convert_palette(copy, palette, tlut_format);
-         if (!converted)
-         {
-            range.first = texture_index_next(node);
+         drawn = convert_palette(copy, palette, tlut_format);
+         if (!drawn)
             continue;
-         }
-         /* so that it is not drawn into it again; and it is used, as if it was loaded itself */
-         link_entries(copy, entry);
-         copy->frame = FRAME_CURRENT;
-         tcache_entry_set(&node->entry, converted);
-         copy = converted;
       }
 
       /* Textures have no stride: where a copy starts before one, it is at the left of it */
@@ -1291,10 +1318,10 @@ static bool update_from_copies(
       height = MIN(copy->native_height - src_y, entry->native_height - dst_y);
 
       /* where one of them is scaled, both are */
-      if (is_scaled(entry) || is_scaled(copy))
+      if (is_scaled(entry) || is_scaled(drawn))
       {
          scale_entry(entry);
-         scale_entry(copy);
+         scale_entry(drawn);
          src_y = fbm_scale(src_y);
          dst_x = fbm_scale(dst_x);
          dst_y = fbm_scale(dst_y);
@@ -1303,24 +1330,16 @@ static bool update_from_copies(
       }
       from = gfx_rect_make(0, src_y, width, src_y + height);
       to = gfx_rect_make(dst_x, dst_y, dst_x + width, dst_y + height);
-      if (!is_within(copy, &from) || !is_within(entry, &to))
+      if (is_within(drawn, &from) && is_within(entry, &to))
       {
-         range.first = texture_index_next(node);
-         continue;
-      }
-      copy_layers(entry, &to, copy, &from);
-
-      if (is_paletted)
-      {
-         /* TODO: It would be nice to convert and copy in one step, but this isn't common */
-         range.first = drop_entry(node, false);
-      }
-      else
-      {
+         copy_layers(entry, &to, drawn, &from);
+         /* so that it is not drawn into it again; and it is used, as if it was loaded itself */
          link_entries(copy, entry);
          copy->frame = FRAME_CURRENT;
-         range.first = texture_index_next(node);
       }
+      /* TODO: It would be nice to convert and copy in one step, but this isn't common */
+      if (drawn != copy)
+         drop_new_entry(drawn);
    }
    return true;
 }
@@ -2597,12 +2616,24 @@ static void copy_to_ram(const struct efb_copy *copy, struct tcache_entry *entry,
       write_copy_to_ram(staging, data, row / 4, rows, copy->stride);
 }
 
-/* Drops what a copy (over size bytes from address on) writes over. What it is over in part and has
- * its stride is updated from it when it is next used. on_gpu, in_ram: where the copy is.
+/* Whether a copy, of rows of row bytes from address on, is over all of the entry, whose rows are as
+ * far apart */
+static bool is_written_over(
+      const struct tcache_entry *entry, u32 address, u32 row, u32 rows, u32 stride)
+{
+   const u32 offset = entry->addr - address;
+
+   return stride && entry->addr >= address && offset % stride + bytes_per_row(entry) <= row
+         && offset / stride + blocks_high(entry) <= rows;
+}
+
+/* Drops what a copy (rows of row bytes from address on) writes over. What it is over in part and
+ * has its stride is updated from it when it is next used. on_gpu, in_ram: where the copy is.
  * TODO: The logic to detect overlapping strided efb copies is not 100% accurate. */
 static void drop_overwritten(
-      u32 address, u32 size, u32 stride, bool is_strided, bool on_gpu, bool in_ram)
+      u32 address, u32 row, u32 rows, u32 stride, bool on_gpu, bool in_ram)
 {
+   const u32 size = strided_size(row, rows, stride);
    struct node_range range = find_overlapping(address, size);
 
    while (range.first != range.last)
@@ -2618,11 +2649,14 @@ static void drop_overwritten(
 
       if (overlaps(entry, address, size))
       {
-         const u32 end = MIN(entry->addr + entry->size_in_bytes, address + size);
-         const bool is_covered = end - MAX(entry->addr, address) == entry->size_in_bytes;
+         bool is_covered = !on_gpu || entry->memory_stride != stride;
+         if (!is_covered && !entry->is_xfb_copy)
+            is_covered = is_written_over(entry, address, row, rows, stride);
+         else if (!is_covered && (row == stride || entry->addr == address))
+            is_covered = entry->addr >= address
+                  && entry->addr + entry->size_in_bytes <= address + size;
 
-         if (!on_gpu || entry->memory_stride != stride
-               || (is_covered && (!is_strided || entry->addr == address)))
+         if (is_covered)
          {
             range.first = drop_entry(range.first, true);
             continue;
@@ -2691,7 +2725,7 @@ void texture_cache_copy_efb(const struct efb_copy *copy)
    row = common_align_up_u32(width, block_width) / block_width
          * (format == TEXTURE_FORMAT_RGBA8 ? 64 : 32);
    rows = common_align_up_u32(height, block_height) / block_height;
-   size = rows * copy->stride;
+   size = strided_size(row, rows, copy->stride);
    data = mem_get_pointer_for_range(
          core_system_memory(core_system_instance()), copy->address, size);
    if (!data)
@@ -2755,7 +2789,7 @@ void texture_cache_copy_efb(const struct efb_copy *copy)
    else
       fill_uninitialized(data, copy->stride, row, rows, is_xfb);
 
-   drop_overwritten(copy->address, size, copy->stride, copy->stride != row, on_gpu, in_ram);
+   drop_overwritten(copy->address, row, rows, copy->stride, on_gpu, in_ram);
 
    if (entry)
    {
