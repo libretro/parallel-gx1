@@ -602,6 +602,72 @@ static s32 add_buffers_with_ramp(s16 *dst, const s16 *src, s32 volume, s32 step)
    return (s32)v;
 }
 
+#if defined(_M_X86_64) || defined(_M_ARM_64)
+/* 8 samples by a volume each, the product's top half added to the buffer, saturated */
+#if defined(_M_X86_64)
+typedef __m128i volumes_8_t;
+static INLINE void add_8_with_volumes(s16 *dst, const s16 *src, volumes_8_t volumes)
+{
+   const __m128i add = _mm_mulhi_epi16(volumes, _mm_loadu_si128((const __m128i*)src));
+   _mm_storeu_si128(
+         (__m128i*)dst, _mm_adds_epi16(_mm_loadu_si128((const __m128i*)dst), add));
+}
+static INLINE volumes_8_t same_volumes(s16 volume)
+{
+   return _mm_set1_epi16(volume);
+}
+#else
+typedef int16x8_t volumes_8_t;
+static INLINE void add_8_with_volumes(s16 *dst, const s16 *src, volumes_8_t volumes)
+{
+   const int16x8_t in  = vld1q_s16(src);
+   const int16x8_t add =
+         vcombine_s16(vshrn_n_s32(vmull_s16(vget_low_s16(volumes), vget_low_s16(in)), 16),
+               vshrn_n_s32(vmull_s16(vget_high_s16(volumes), vget_high_s16(in)), 16));
+   vst1q_s16(dst, vqaddq_s16(vld1q_s16(dst), add));
+}
+static INLINE volumes_8_t same_volumes(s16 volume)
+{
+   return vdupq_n_s16(volume);
+}
+#endif
+
+/* The first 73 samples of add_buffers_with_dolby_volume, where every volume fits in 16 bits */
+static void add_73_with_dolby_volume(s16 *dst, const s16 *src, s16 volume, s32 step)
+{
+   const s32 start = volume * 65536;
+   u32 i;
+#if defined(_M_X86_64)
+   const __m128i step_4 = _mm_set1_epi32(4 * step);
+   __m128i v = _mm_setr_epi32(start, start + step, start + 2 * step, start + 3 * step);
+#else
+   const int32x4_t step_4 = vdupq_n_s32(4 * step);
+   s32 first[4];
+   int32x4_t v;
+   for (i = 0; i < 4; i++)
+      first[i] = start + (s32)i * step;
+   v = vld1q_s32(first);
+#endif
+   dst[0] = (s16)dsp_saturate_s16(dst[0] + ((volume * src[0]) >> 16));
+   /* each volume is for two samples */
+   for (i = 1; i < 65; i += 8)
+   {
+#if defined(_M_X86_64)
+      const __m128i volumes = _mm_srai_epi32(v, 16);
+      const __m128i four    = _mm_packs_epi32(volumes, volumes);
+      add_8_with_volumes(dst + i, src + i, _mm_unpacklo_epi16(four, four));
+      v = _mm_add_epi32(v, step_4);
+#else
+      const int16x4_t four = vshrn_n_s32(v, 16);
+      add_8_with_volumes(dst + i, src + i, vcombine_s16(vzip1_s16(four, four),
+               vzip2_s16(four, four)));
+      v = vaddq_s32(v, step_4);
+#endif
+   }
+   add_8_with_volumes(dst + 65, src + 65, same_volumes((s16)((start + 32 * step) >> 16)));
+}
+#endif
+
 /* Mixes a Dolby voice into a buffer as the UCode does: the volume, in 16.16, takes a 32nd
  * of the change asked for every two samples for the first 64 (the multiplies run one sample
  * ahead of the additions, so the first sample has a step of its own), then holds for the
@@ -610,16 +676,24 @@ static void add_buffers_with_dolby_volume(s16 *dst, const s16 *src, s16 volume, 
 {
    const s32 step = (s32)delta * (1 << 11);
    s64 v          = (s64)volume * 65536;
-   u32 i;
+   u32 i          = 0;
    if (!volume && !delta)
       return;
-   for (i = 0; i < FRAME_SAMPLES; i++)
+#if defined(_M_X86_64) || defined(_M_ARM_64)
+   if (volume + delta == (s16)(volume + delta))
+   {
+      add_73_with_dolby_volume(dst, src, volume, step);
+      v += (s64)step * 32;
+      i  = 73;
+   }
+#endif
+   for (; i < FRAME_SAMPLES; i++)
    {
       /* samples 1 and 2 at the first volume, 3 and 4 at the next, ... 63 and 64 at the 32nd;
        * the rest at the volume after the last step */
       if (i >= 3 && i <= 65 && (i & 1))
          v += step;
-      dst[i] = (s16)dsp_saturate_s16(dst[i] + (((s32)(v >> 16) * src[i]) >> 16));
+      dst[i] = (s16)dsp_saturate_s16(dst[i] + (((v >> 16) * src[i]) >> 16));
    }
 }
 
