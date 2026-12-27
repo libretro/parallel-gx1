@@ -16,6 +16,7 @@
 #include "VideoBackends/Software/SWVertex.h"
 #include "VideoBackends/Software/TextureSampler.h"
 #include "VideoCommon/BPMemory.h"
+#include "VideoCommon/BoundingBox.h"
 #include "VideoCommon/GfxQuery.h"
 #include "VideoCommon/PixelShaderManager.h"
 #include "VideoCommon/XFMemory.h"
@@ -645,7 +646,8 @@ void sw_tev_draw(void)
    }
 
    /* The console draws two by two pixels, which the bounding box is of */
-   sw_bounding_box_update(x & ~1, x | 1, y & ~1, y | 1);
+   if (g_bounding_box->active)
+      sw_bounding_box_update(x & ~1, x | 1, y & ~1, y | 1);
 
    sw_count_quad_pixel(GFX_QUERY_BLEND_INPUT);
    sw_efb_blend(x, y, output);

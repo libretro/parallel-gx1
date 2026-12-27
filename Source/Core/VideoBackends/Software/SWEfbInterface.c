@@ -468,8 +468,8 @@ uint32_t sw_peek_depth(uint16_t x, uint16_t y)
 
 void sw_count_quad_pixel(u32 type)
 {
-   /* The console draws quads, and here it is pixels: a third one counts as one */
-   if (++s_quad_pixels[type] != 3)
+   /* The console draws quads, and here it is pixels: a fourth one counts as one */
+   if (++s_quad_pixels[type] != 4)
       return;
    s_quad_pixels[type] = 0;
    s_queries[type]++;
