@@ -11,6 +11,11 @@
 
 RETRO_BEGIN_DECLS
 
+/* Above the register in alphaTest: that its comparisons are to be made; and that they need not be,
+ * for they always fail */
+#define ALPHA_TEST_TESTED (1u << 31)
+#define ALPHA_TEST_FAILED (1u << 30)
+
 /* loaded into vectors by the CPU as well */
 #ifdef _MSC_VER
 #define CONSTANTS_ALIGNED __declspec(align(16))

@@ -243,12 +243,13 @@ void psm_set_alpha_test_changed(pixel_shader_manager_t *psm)
     * TODO: we could optimize this further and check the actual constants,
     * i.e. "a <= 0" and "a >= 255" will always pass.
     * One that always fails discards nothing where the depth is tested first: it is written still,
-    * and the blending state writes no color. */
+    * and the blending state writes no color. What is left then is to keep the pixels out of the
+    * bounding box, for which there is a bit too. */
    const AlphaTestResult result = alpha_test_result(bpmem.alpha_test);
    const u32 alpha_test = result == ALPHA_TEST_UNDETERMINED
                || (result == ALPHA_TEST_FAIL && bp_emulated_z(&bpmem) == EMULATED_Z_LATE) ?
-         bpmem.alpha_test.hex | 1u << 31 :
-         0;
+         bpmem.alpha_test.hex | ALPHA_TEST_TESTED :
+         (result == ALPHA_TEST_FAIL ? ALPHA_TEST_FAILED : 0);
    psm_update(psm, &psm->constants.alphaTest, alpha_test);
 }
 

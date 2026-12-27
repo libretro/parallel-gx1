@@ -92,7 +92,9 @@ void pixel_shader_uid_get(struct pixel_shader_uid_data *uid_data, bool bounding_
    uid_data->genMode_numindstages = numIndStages;
    uid_data->genMode_numtevstages = numStages - 1;
    uid_data->genMode_numtexgens = numTexGens;
-   uid_data->bounding_box = g_ActiveConfig.bBBoxEnable && bounding_box;
+   /* what no pixel gets through the alpha test of is not in the box, discarded or not */
+   uid_data->bounding_box =
+      g_ActiveConfig.bBBoxEnable && bounding_box && pretest != ALPHA_TEST_FAIL;
    uid_data->rgba6_format = rgba6 && !g_ActiveConfig.bForceTrueColor;
    uid_data->dither = bpmem.blendmode.dither && rgba6 && !g_ActiveConfig.bForceTrueColor;
    uid_data->uint_output = blend_mode_uses_logic_op(bpmem.blendmode);

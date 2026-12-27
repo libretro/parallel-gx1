@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "VideoCommon/BPMemory.h"
+#include "VideoCommon/ConstantManager.h"
 #include "VideoCommon/DriverDetails.h"
 #include "VideoCommon/PixelShaderGen.h"
 #include "VideoCommon/ShaderBuild.h"
@@ -1846,6 +1847,9 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
       sb_set(sb, sb_bi(sb, "gl_FragDepth"), d);
    }
 
+#define UP_ALPHA_TEST_IS(flag)                                                                     \
+   sb_bin(sb, RSLC_B_NE, sb_bin(sb, RSLC_B_BAND, UP_PSU(PSU_ALPHATEST), sb_u(sb, flag)),           \
+         sb_u(sb, 0))
    /* Alpha Test */
    {
       const bool fetch_discard = early_depth
@@ -1881,7 +1885,7 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
             sb->b, rslc_b_switch(sb->b, UP_BFE(AlphaTest_logic, UP_PSU(PSU_ALPHATEST)), body));
       then_s = rslc_b_end_block(sb->b);
       rslc_b_stmt(sb->b,
-            rslc_b_if(sb->b, sb_bin(sb, RSLC_B_NE, UP_PSU(PSU_ALPHATEST), sb_u(sb, 0)), then_s, 0));
+            rslc_b_if(sb->b, UP_ALPHA_TEST_IS(ALPHA_TEST_TESTED), then_s, 0));
    }
 
    /* Hardware testing indicates that an alpha of 1 can pass an alpha test,
@@ -2088,7 +2092,11 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
       rslc_b_begin_block(sb->b);
       sb_do(sb, up_call(sb, u->c.update_bounding_box, 1, sb_swz(sb, up_r(sb, rawpos), "xy")));
       then_s = rslc_b_end_block(sb->b);
-      rslc_b_stmt(sb->b, rslc_b_if(sb->b, UP_PSU(PSU_BOUNDING_BOX), then_s, 0));
+      rslc_b_stmt(sb->b,
+            rslc_b_if(sb->b,
+                  sb_bin(sb, RSLC_B_AND, UP_PSU(PSU_BOUNDING_BOX),
+                        sb_un(sb, RSLC_B_NOT, UP_ALPHA_TEST_IS(ALPHA_TEST_FAILED))),
+                  then_s, 0));
    }
 
    if (use_framebuffer_fetch)
