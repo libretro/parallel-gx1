@@ -2025,12 +2025,21 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
     * for logic op. */
    if (uid_data->uint_output)
    {
+      sb_set(sb, up_r(sb, ocol0), sb_con(sb, sb->u[4], 1, up_r(sb, tev_result)));
+      rslc_b_stmt(sb->b,
+            rslc_b_if(sb->b, sb_bin(sb, RSLC_B_NE, UP_PSU(PSU_DSTALPHA), sb_u(sb, 0)),
+                  up_set_stmt(sb, sb_swz(sb, up_r(sb, ocol0), "a"),
+                        sb_con(sb, sb->u[1], 1,
+                              UP_BFE(ConstantAlpha_alpha, UP_PSU(PSU_DSTALPHA)))),
+                  0));
+      /* 6 bits are held as 8 that repeat them, which is so of what a logic op makes of two */
       rslc_b_stmt(sb->b,
             rslc_b_if(sb->b, UP_PSU(PSU_RGBA6_FORMAT),
                   up_set_stmt(sb, up_r(sb, ocol0),
-                        sb_con(sb, sb->u[4], 1,
-                              sb_bin(sb, RSLC_B_BAND, up_r(sb, tev_result), sb_i(sb, 0xFC)))),
-                  up_set_stmt(sb, up_r(sb, ocol0), sb_con(sb, sb->u[4], 1, up_r(sb, tev_result)))));
+                        sb_bin(sb, RSLC_B_BOR,
+                              sb_bin(sb, RSLC_B_BAND, up_r(sb, ocol0), sb_u(sb, 0xFCu)),
+                              sb_bin(sb, RSLC_B_SHR, up_r(sb, ocol0), sb_i(sb, 6)))),
+                  0));
    }
    else
    {
