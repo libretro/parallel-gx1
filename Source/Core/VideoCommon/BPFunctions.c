@@ -345,10 +345,9 @@ void bp_on_pixel_format_change(void)
     * When changing the EFB format, the pixel data won't get converted to the new format but stays
     * the same. Since we are always using an RGBA8 buffer though, this causes issues in some games.
     * Thus, we reinterpret the old EFB data with the new format here. */
+   g_fbm.pixel_format = format;
    if (!g_ActiveConfig.bEFBEmulateFormatChanges)
       return;
-
-   g_fbm.pixel_format = format;
 
    /* no need to reinterpret pixel data in these cases */
    if (format == old_format || old_format == PIXEL_FORMAT_NONE)

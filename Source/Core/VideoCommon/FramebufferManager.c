@@ -1090,7 +1090,8 @@ void fbm_flush_pokes(void)
 bool fbm_init(int efb_scale)
 {
    memset(&g_fbm, 0, sizeof(g_fbm));
-   g_fbm.pixel_format = PIXEL_FORMAT_NONE;
+   /* as the registers begin */
+   g_fbm.pixel_format = PIXEL_FORMAT_RGB8_Z24;
    g_fbm.tile_size = (u32)MAX(g_ActiveConfig.iEFBAccessTileSize, 0);
 
    if (!create_efb(efb_scale))
