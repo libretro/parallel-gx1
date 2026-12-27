@@ -386,7 +386,8 @@ static void encode_xfb_row(u8 *out, const struct gfx_rect *rect, const int rows[
          for (r = 0; r < 3; r++)
             sum += (colors[r] >> (8 * c) & 0xff) * weights[r];
          /* TODO: too large values being clamped is not confirmed on the console */
-         bytes[c] = gamma[MIN(sum >> 6, 255u)];
+         /* 9 bits of it are left, and then it is clamped */
+         bytes[c] = gamma[MIN(sum >> 6 & 0x1ff, 255u)];
       }
       line[i + 1] = to_yuv(bytes[SW_RED], bytes[SW_GREEN], bytes[SW_BLUE]);
    }

@@ -190,7 +190,7 @@ static DOLPHIN_FORCE_INLINE void encode_format(
             {
                struct texel texel = read_texel(src + t * row + s * pixel, kind, half);
                if (intensity)
-                  texel.r = (4096 + 66 * texel.r + 129 * texel.g + 25 * texel.b) >> 8;
+                  texel.r = (4096 + 128 + 66 * texel.r + 129 * texel.g + 25 * texel.b) >> 8;
                write_texel(block, t * block_width + s, format, texel);
             }
          }
@@ -227,32 +227,23 @@ static DOLPHIN_FORCE_INLINE void encode_source(
       case EFB_COPY_FORMAT_GB8:
          encode_format(encoder, kind, half, EFB_COPY_FORMAT_GB8);
          return;
+      case EFB_COPY_FORMAT_RA4:
+         encode_format(encoder, kind, half, EFB_COPY_FORMAT_RA4);
+         return;
+      case EFB_COPY_FORMAT_RA8:
+         encode_format(encoder, kind, half, EFB_COPY_FORMAT_RA8);
+         return;
+      case EFB_COPY_FORMAT_RGB565:
+         encode_format(encoder, kind, half, EFB_COPY_FORMAT_RGB565);
+         return;
+      case EFB_COPY_FORMAT_RGB5A3:
+         encode_format(encoder, kind, half, EFB_COPY_FORMAT_RGB5A3);
+         return;
+      case EFB_COPY_FORMAT_A8:
+         encode_format(encoder, kind, half, EFB_COPY_FORMAT_A8);
+         return;
       default:
          break;
-   }
-   /* FIXME: RA8 of the depth? */
-   if (kind != SOURCE_Z24)
-   {
-      switch (format)
-      {
-         case EFB_COPY_FORMAT_RA4:
-            encode_format(encoder, kind, half, EFB_COPY_FORMAT_RA4);
-            return;
-         case EFB_COPY_FORMAT_RA8:
-            encode_format(encoder, kind, half, EFB_COPY_FORMAT_RA8);
-            return;
-         case EFB_COPY_FORMAT_RGB565:
-            encode_format(encoder, kind, half, EFB_COPY_FORMAT_RGB565);
-            return;
-         case EFB_COPY_FORMAT_RGB5A3:
-            encode_format(encoder, kind, half, EFB_COPY_FORMAT_RGB5A3);
-            return;
-         case EFB_COPY_FORMAT_A8:
-            encode_format(encoder, kind, half, EFB_COPY_FORMAT_A8);
-            return;
-         default:
-            break;
-      }
    }
    common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__,
          "Unknown texture copy format: %u\n", (unsigned)format);
