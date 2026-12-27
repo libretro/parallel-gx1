@@ -79,6 +79,7 @@ void vertex_manager_on_config_change(void)
 {
    index_generator_init(&g_vertex_manager.indices, g_backend_info.bSupportsPrimitiveRestart,
          video_config_vs_line_point_expand(&g_Config));
+   vertex_manager_uids_changed();
 }
 
 bool vertex_manager_init(void)
@@ -88,6 +89,7 @@ bool vertex_manager_init(void)
    vm->created = true;
    vm->is_flushed = true;
    vm->pipeline_config_changed = true;
+   vm->uids_changed = true;
    vm->rasterization_state_changed = true;
    vm->depth_state_changed = true;
    vm->blending_state_changed = true;
@@ -204,6 +206,7 @@ struct gfx_data_reader vertex_manager_default_prepare_for_additional_data(
       vertex_manager_flush();
       self->primitive_type = type;
       self->rasterization_state_changed = true;
+      self->uids_changed = true;
    }
    else if (COMMON_UNLIKELY(!self->is_flushed && !has_room(self, primitive, count, bytes)))
       vertex_manager_draw_batch();
@@ -440,21 +443,14 @@ static void calculate_zslope(struct gfx_vertex_manager *vm, const vertex_shader_
    }
 }
 
-/* Makes the uids of the pipelines from what is set up now */
-static void update_pipeline_uids(struct gfx_vertex_manager *vm)
+/* The shaders' part of the uids, from registers of which any may have changed */
+static void update_shader_uids(struct gfx_vertex_manager *vm)
 {
    struct gx_pipeline_uid *const uid = &vm->pipeline_uid;
    struct gx_uber_pipeline_uid *const uber = &vm->uber_pipeline_uid;
-   struct gfx_vertex_format *const vertex_format = vlm_get_current_vertex_format();
    struct vertex_shader_uid_data vs_uid;
    struct pixel_shader_uid_data ps_uid;
    struct geometry_shader_uid_data gs_uid;
-   if (vertex_format != uid->vertex_format)
-   {
-      uid->vertex_format = vertex_format;
-      uber->vertex_format = vlm_get_uber_vertex_format(&vertex_format->decl);
-      vm->pipeline_config_changed = true;
-   }
 
    memset(&vs_uid, 0, sizeof(vs_uid));
    vertex_shader_uid_get(&vs_uid, vlm_current_components);
@@ -466,7 +462,7 @@ static void update_pipeline_uids(struct gfx_vertex_manager *vm)
    }
 
    memset(&ps_uid, 0, sizeof(ps_uid));
-   pixel_shader_uid_get(&ps_uid, g_bounding_box->active);
+   pixel_shader_uid_get(&ps_uid, vm->uids_bounding_box);
    if (memcmp(&ps_uid, &uid->ps_uid, sizeof(ps_uid)))
    {
       memcpy(&uid->ps_uid, &ps_uid, sizeof(ps_uid));
@@ -481,6 +477,28 @@ static void update_pipeline_uids(struct gfx_vertex_manager *vm)
       memcpy(&uid->gs_uid, &gs_uid, sizeof(gs_uid));
       memcpy(&uber->gs_uid, &gs_uid, sizeof(gs_uid));
       vm->pipeline_config_changed = true;
+   }
+}
+
+/* Makes the uids of the pipelines from what is set up now */
+static void update_pipeline_uids(struct gfx_vertex_manager *vm)
+{
+   struct gx_pipeline_uid *const uid = &vm->pipeline_uid;
+   struct gx_uber_pipeline_uid *const uber = &vm->uber_pipeline_uid;
+   struct gfx_vertex_format *const vertex_format = vlm_get_current_vertex_format();
+   const bool bounding_box = g_bounding_box->active;
+   if (vertex_format != uid->vertex_format)
+   {
+      uid->vertex_format = vertex_format;
+      uber->vertex_format = vlm_get_uber_vertex_format(&vertex_format->decl);
+      vm->pipeline_config_changed = true;
+   }
+
+   if (vm->uids_changed || vm->uids_bounding_box != bounding_box)
+   {
+      vm->uids_changed = false;
+      vm->uids_bounding_box = bounding_box;
+      update_shader_uids(vm);
    }
 
    if (vm->rasterization_state_changed)

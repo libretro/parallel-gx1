@@ -375,6 +375,31 @@ static bool is_trigger(u8 reg)
    }
 }
 
+/* Whether the shaders' uids are made from a register */
+static bool is_in_uids(u8 reg)
+{
+   switch (reg & 0xF0)
+   {
+      case BPMEM_GENMODE:
+         return reg == BPMEM_GENMODE;
+      case BPMEM_IND_CMD:
+      case BPMEM_TEV_COLOR_ENV:
+      case BPMEM_TEV_COLOR_ENV + 16:
+         return true;
+      case BPMEM_SCISSORTL:
+         return reg >= BPMEM_IREF;
+      case BPMEM_ZMODE:
+         return reg <= BPMEM_ZCOMPARE;
+      case BPMEM_TEV_COLOR_RA:
+         return reg >= BPMEM_FOGRANGE;
+      /* from the fog's parameters to the TEV's constant selections */
+      case BPMEM_FOGBEXPONENT:
+         return reg != BPMEM_FOGCOLOR;
+      default:
+         return false;
+   }
+}
+
 /* What is to follow a register just written; changes are the bits that are not as before */
 static void register_written(u8 reg, u32 value, u32 changes, int cycles_into_future)
 {
@@ -670,6 +695,8 @@ void bp_load_register(u8 reg, u32 value, int cycles_into_future)
 
    vertex_manager_flush();
    *word = now;
+   if (is_in_uids(reg))
+      vertex_manager_uids_changed();
 #if COMMON_LOG_HAS_DEBUG
    log_register(reg, now);
 #endif
@@ -693,6 +720,7 @@ void bp_preprocess_register(u8 reg, u32 value, int cycles_into_future)
  * is in the savestate */
 void bp_reload(void)
 {
+   vertex_manager_uids_changed();
    vertex_manager_rasterization_changed();
    bp_set_scissor_and_viewport();
    vertex_manager_depth_changed();

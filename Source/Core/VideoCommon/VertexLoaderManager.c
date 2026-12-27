@@ -363,6 +363,7 @@ void vlm_run_vertices(
       vertex_manager_flush();
       s_current_format       = loader->native_vertex_format;
       vlm_current_components = loader->native_components;
+      vertex_manager_uids_changed();
       vsm_set_vertex_format(core_system_vertex_shader_manager(core_system_instance()),
             loader->native_components, &loader->native_vtx_decl);
    }

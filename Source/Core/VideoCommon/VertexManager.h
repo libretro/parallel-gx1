@@ -72,6 +72,9 @@ struct gfx_vertex_manager
 
    /* what changed since the last draw */
    bool pipeline_config_changed;
+   bool uids_changed;
+   /* whether the bounding box was on for the uids there are */
+   bool uids_bounding_box;
    bool rasterization_state_changed;
    bool depth_state_changed;
    bool blending_state_changed;
@@ -178,6 +181,14 @@ static INLINE void vertex_manager_depth_changed(void)
 static INLINE void vertex_manager_blending_changed(void)
 {
    g_vertex_manager.blending_state_changed = true;
+}
+
+/* So did what the shaders' uids are made from: registers, the vertices' components, the kind of
+ * primitive, settings. The video thread's; the bounding box, which the CPU thread turns off, is
+ * looked at in each draw. */
+static INLINE void vertex_manager_uids_changed(void)
+{
+   g_vertex_manager.uids_changed = true;
 }
 
 /* The pipelines are not those there were */

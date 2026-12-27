@@ -49,7 +49,10 @@ static void before_register_write(
          if (xfmem.numChan.numColorChans != (value & 3))
             vertex_manager_flush();
          if (changes)
+         {
             xf_state->lighting_config_changed = true;
+            vertex_manager_uids_changed();
+         }
          break;
 
       case XFMEM_SETCHAN0_AMBCOLOR:
@@ -84,6 +87,7 @@ static void before_register_write(
          {
             vertex_manager_flush();
             xf_state->lighting_config_changed = true;
+            vertex_manager_uids_changed();
          }
          break;
 
@@ -91,7 +95,10 @@ static void before_register_write(
          if (xfmem.dualTexTrans.enabled != (value & 1))
             vertex_manager_flush();
          if (changes)
+         {
             xf_state->tex_mtx_info_changed = true;
+            vertex_manager_uids_changed();
+         }
          break;
 
       case XFMEM_SETMATRIXINDA:
@@ -133,6 +140,8 @@ static void before_register_write(
       case XFMEM_SETNUMTEXGENS:
          if (xfmem.numTexGen.numTexGens != (value & 15))
             vertex_manager_flush();
+         if (changes)
+            vertex_manager_uids_changed();
          break;
 
       case XFMEM_SETTEXMTXINFO:
@@ -155,6 +164,7 @@ static void before_register_write(
          {
             vertex_manager_flush();
             xf_state->tex_mtx_info_changed = true;
+            vertex_manager_uids_changed();
          }
          break;
 
