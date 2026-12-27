@@ -576,6 +576,12 @@ delivery summary, not in the commit message.
   or, with `BACKEND=gl`, on OpenGL: every shader has to build, and both have
   to draw the same. It must print PASS. Run it for any change to the shaders' generators or to the
   constants they read.
+  `Tools/stutter/textures.sh <core>` draws textures set by chance (formats,
+  palettes, sizes, wrap modes, filters, levels) and compares each with the
+  software renderer's, on Vulkan with the textures decoded on the CPU and on
+  the GPU and sampled by the shaders or, with `BACKEND=gl`, on OpenGL. It
+  must print PASS. Run it for any change to the texture cache, to the texture
+  decoders or to how the shaders sample.
   `Tools/stutter/vertexloader.sh` decodes made-up vertices of made-up layouts
   by the generated vertex loader and by the one of C functions, and checks that
   both come to the same; it must print PASS. Run it for any change to

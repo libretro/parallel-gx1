@@ -1,7 +1,7 @@
 /* gxgen: writes the stutter harness's synthetic corpus, FIFO logs the
  * core's FIFO player replays (.dff).
  *
- *    gxgen <out.dff> [passes] [motion | random [seed]]
+ *    gxgen <out.dff> [passes] [motion | random [seed] | textures [seed]]
  *
  * Each frame draws two quads in one combination of the GX state that
  * decides which pipeline a draw needs, copied from the EFB to the XFB:
@@ -33,6 +33,14 @@
  * the vertices' components set by chance, from the seed on: what a renderer
  * draws of them is to be the same with each kind of shader it has
  * (shaders.sh).
+ * With "textures" there are TEXTURE_FRAMES frames of sixteen rectangles
+ * instead, each of a texture of its own loaded from RAM and set by chance:
+ * the format, that of the palette, the size, the texture map, the wrap
+ * modes, the filters, the levels and the limits and bias of the level of
+ * detail, colours or alpha. The levels of one with more than one are of
+ * one colour each, for which level is drawn to show, and one with a single
+ * level is drawn larger than it is. What is drawn is to be the same with
+ * each renderer (textures.sh).
  *
  * C89, no dependencies: builds with any C compiler on Linux and Windows. */
 #include <stdio.h>
@@ -436,7 +444,10 @@ struct ram_write
    u8 *data;
    u32 size;
 };
-static struct ram_write *frame_writes[2];
+/* a texture and its palette for ram_texture_draw, or for each of the sixteen of textures_frame */
+#define TEXTURE_DRAWS 16
+#define FRAME_WRITES (2 * TEXTURE_DRAWS)
+static struct ram_write *frame_writes[FRAME_WRITES];
 static u32 *frame_nwrites;
 
 static u32 rng_state;
@@ -853,6 +864,186 @@ static void random_frame(u32 k)
    xfw(0x0000, xfmem, 12);
 }
 
+#define TEXTURE_FRAMES 64
+static int textures;
+
+/* apart from what ram_texture_draw writes; four frames' beside each other */
+#define DRAW_TEX_ADDR(k, d) (0x00a00000u + ((k) % 4 * TEXTURE_DRAWS + (d)) * 0x10000u)
+#define DRAW_TLUT_ADDR(k, d) (0x00e00000u + ((k) % 4 * TEXTURE_DRAWS + (d)) * 0x8000u)
+
+/* A level of width by height texels, in whole blocks, in bytes */
+static u32 level_bytes(const u32 *t, u32 width, u32 height)
+{
+   const u32 block_width = t[1] == 4 || t[1] == 8 ? 8 : 4;
+   const u32 block_height = t[1] == 4 ? 8 : 4;
+   width = (width + block_width - 1) / block_width * block_width;
+   height = (height + block_height - 1) / block_height * block_height;
+   return width * height * t[1] / 8;
+}
+
+/* One colour all over: a texel's bytes over and over */
+static void one_color(const u32 *t, u8 *p, u32 bytes)
+{
+   u8 texel[4];
+   u32 i;
+   for (i = 0; i < 4; i++)
+      texel[i] = (u8)below(256);
+   if (t[1] == 4)
+      texel[0] = (u8)((texel[0] & 15) * 17);
+   for (i = 0; i < bytes; i++)
+   {
+      if (t[0] == 14) /* CMPR: two colours, and all of the first */
+         p[i] = i % 8 < 4 ? texel[i % 4] : 0;
+      else if (t[1] == 32) /* RGBA8: a line of alpha and red, and one of green and blue */
+         p[i] = texel[(i / 32 % 2) * 2 + i % 2];
+      else
+         p[i] = texel[t[1] == 16 ? i % 2 : 0];
+   }
+}
+
+static void texture_rectangle(u32 k, u32 d)
+{
+   const u32 *t = ram_tex[below(RAM_TEX_CHOICES)];
+   const u32 entries = t[0] == 8 ? 16 : t[0] == 9 ? 256 : t[0] == 10 ? 16384 : 0;
+   const u32 map = below(8), regs = map < 4 ? 0x80 + map : 0xa0 + map - 4;
+   const u32 mipmapped = below(2), alpha_shown = below(3) == 0;
+   const u32 x = d % 4, y = d / 4;
+   u32 width = 1u << below(8), height = 1u << below(8), wrap = below(3) | (below(3) << 2);
+   u32 levels = 1, bytes = 0, seed, i, mode0, mode1;
+   float texel, s0, t0, s1, t1;
+   u8 *p;
+
+   /* no power of two: only to clamp */
+   if (!mipmapped && !below(4))
+   {
+      width = 1 + below(100);
+      height = 1 + below(100);
+      wrap = 0;
+   }
+   if (mipmapped)
+   {
+      width = height = 8u << below(4);
+      while ((width >> levels) && below(5))
+         levels++;
+   }
+   while (level_bytes(t, width, height) * 3 / 2 > 0x10000)
+      height = (height + 1) / 2;
+   if (mipmapped)
+      width = height;
+
+   for (i = 0; i < levels; i++)
+      bytes += level_bytes(t, width >> i, height >> i);
+   seed = below(0x10000000);
+   p = random_bytes(bytes, seed);
+   frame_writes[2 * d][k].address = DRAW_TEX_ADDR(k, d);
+   frame_writes[2 * d][k].data = p;
+   frame_writes[2 * d][k].size = bytes;
+   if (mipmapped)
+   {
+      for (i = 0; i < levels; i++)
+      {
+         const u32 n = level_bytes(t, width >> i, height >> i);
+         one_color(t, p, n);
+         p += n;
+      }
+   }
+   frame_nwrites[k]++;
+   if (entries)
+   {
+      frame_writes[2 * d + 1][k].address = DRAW_TLUT_ADDR(k, d);
+      /* one as long as the texture is the same bytes: a cache is not to mix up two such pairs */
+      if (entries * 2 != bytes)
+         seed = below(0x10000000);
+      frame_writes[2 * d + 1][k].data = random_bytes(entries * 2, seed);
+      frame_writes[2 * d + 1][k].size = entries * 2;
+      /* the palette into TMEM, the smaller ones to one of eight places */
+      i = entries > 256 ? 0 : below(8);
+      bpw(0x64, DRAW_TLUT_ADDR(k, d) >> 5);
+      bpw(0x65, i | ((entries * 2 / 32) << 10));
+      bpw(regs + 0x18, i | (t[2] << 10));
+      frame_nwrites[k]++;
+   }
+
+   /* the wraps, the filters, and the bias of the level, in quarters of one */
+   mode0 = wrap | (below(2) << 4) | (below(2) << 7) | (below(2) << 8);
+   mode1 = 0;
+   if (mipmapped)
+   {
+      mode0 |= (below(3) << 5) | (((below(9) - 4) * 8 & 0xff) << 9);
+      mode1 = (levels - 1) << 12;
+      if (levels > 1 && !below(3))
+         mode1 |= below(levels) << 4;
+   }
+   bpw(regs, mode0);
+   bpw(regs + 4, mode1);
+   bpw(regs + 8, (width - 1) | ((height - 1) << 10) | (t[0] << 20));
+   bpw(regs + 0x14, DRAW_TEX_ADDR(k, d) >> 5);
+   bpw(0x30, width - 1);
+   bpw(0x31, height - 1);
+   bpw(0x28, map | (1 << 6) | (0x3f << 12) | (7 << 19));
+   bpw(0xc0, 0xfff8);
+   bpw(0xc1, 0xffc0);
+   bpw(0xf6, alpha_shown ? 3 | (3 << 2) : 1 << 2);
+   bpw(0xf7, alpha_shown ? 3 | (3 << 2) : 2 | (3 << 2));
+
+   /* from below the first texel to past the last; a mipmap shrunk to between two levels */
+   if (mipmapped)
+      texel = 1.0f / (1.25f * (float)(1u << below(5)));
+   else
+      texel = 3.0f + (float)below(40) / 4.0f;
+   s0 = (float)below(48) / 16.0f - 1.5f;
+   t0 = (float)below(48) / 16.0f - 1.5f;
+   s1 = s0 + 160.0f / (texel * (float)width);
+   t1 = t0 + 120.0f / (texel * (float)height);
+   put8(0x81);
+   be16(4);
+   for (i = 0; i < 4; i++)
+   {
+      const u32 right = i == 1 || i == 2, bottom = i >= 2;
+      be32(f32((float)(x + right) * 0.5f - 1.0f));
+      be32(f32(1.0f - (float)(y + bottom) * 0.5f));
+      be32(f32(0.0f));
+      be32(0xffffffffu);
+      be32(f32(right ? s1 : s0));
+      be32(f32(bottom ? t1 : t0));
+   }
+}
+
+static void textures_frame(u32 k)
+{
+   u32 d;
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   bpw(0x00, 0x11);
+   bpw(0x40, 0);
+   bpw(0x41, 0x18);
+   bpw(0xf3, (7 << 16) | (7 << 19));
+   xf1(0x1008, 1 | (1 << 4));
+   xf1(0x103f, 1);
+   xf1(0x1040, 5 << 7);
+   cpw(0x71, 1 | (4 << 1) | (1 << 13) | (5 << 14) | (1 << 21) | (4 << 22) | (1u << 30));
+   cpw(0x50, (1 << 9) | (1 << 13));
+   cpw(0x60, 1);
+   for (d = 0; d < TEXTURE_DRAWS; d++)
+      texture_rectangle(k, d);
+   cpw(0x60, 0);
+   xf1(0x1008, 1);
+   xf1(0x103f, 0);
+   bpw(0xf6, 0);
+   bpw(0xf7, 0);
+}
+
+static void copy_to_xfb(const u32 *copy_regs, u32 gamma)
+{
+   u32 i;
+   for (i = 0; i < 10; i++)
+      bpw(copy_regs[i], bp[copy_regs[i]]);
+   /* the gather pipe moves 32 bytes at a time: NOPs before the copy, so
+    * the frame ends with it, as the player expects */
+   while ((len + 5) % 32)
+      put8(0);
+   bpw(0x52, (1 << 14) | (1 << 11) | (gamma << 7) | 3);
+}
+
 static void frame(u32 k, u32 combos)
 {
    static const u32 xf_viewport_n = 6, xf_proj_n = 7;
@@ -885,6 +1076,14 @@ static void frame(u32 k, u32 combos)
    bpw(0x43, (k / 3) & 1);
    bpw(0x44, bp[0x44]);
 
+   if (textures)
+   {
+      textures_frame(k);
+      frame_number(k);
+      copy_to_xfb(copy_regs, 0);
+      return;
+   }
+
    vtx(digit[2]);
    /* cycling alongside, at strides that keep meeting new partners */
    cull(k % CULL_CHOICES);
@@ -910,14 +1109,7 @@ static void frame(u32 k, u32 combos)
    if (random_draws)
       random_frame(k);
 
-   /* EFB to XFB */
-   for (i = 0; i < 10; i++)
-      bpw(copy_regs[i], bp[copy_regs[i]]);
-   /* the gather pipe moves 32 bytes at a time: NOPs before the copy, so
-    * the frame ends with it, as the player expects */
-   while ((len + 5) % 32)
-      put8(0);
-   bpw(0x52, (1 << 14) | (1 << 11) | (copy_gamma[(k / 2) % COPY_CHOICES] << 7) | 3);
+   copy_to_xfb(copy_regs, copy_gamma[(k / 2) % COPY_CHOICES]);
 }
 
 static void le32(FILE *f, u32 v)
@@ -963,17 +1155,19 @@ int main(int argc, char **argv)
 
    if (argc < 2 || !passes)
    {
-      fprintf(stderr, "usage: gxgen <out.dff> [passes] [motion | random [seed]]\n");
+      fprintf(stderr, "usage: gxgen <out.dff> [passes]"
+                      " [motion | random [seed] | textures [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
    for (i = 0; i < 4; i++)
       combos *= radix[i];
    nframes = combos * passes;
-   if (argc > 3 && !strcmp(argv[3], "random"))
+   random_draws = argc > 3 && !strcmp(argv[3], "random");
+   textures = argc > 3 && !strcmp(argv[3], "textures");
+   if (random_draws || textures)
    {
-      random_draws = 1;
-      nframes = RANDOM_FRAMES;
+      nframes = textures ? TEXTURE_FRAMES : RANDOM_FRAMES;
       if (argc > 4)
          random_seed = (u32)atoi(argv[4]);
    }
@@ -1004,7 +1198,9 @@ int main(int argc, char **argv)
    bp[0xf3] = 0x3f0000;
    bp[0x41] = 0x18;
    bp[0x44] = 3;
-   bp[0x4a] = 639 | (479 << 10);
+   /* all the lines there are for the textures: each renderer shows those as they are, with nothing
+    * to scale */
+   bp[0x4a] = 639 | ((textures ? 527 : 479) << 10);
    bp[0x4b] = 0x00100000 >> 5;
    bp[0x4d] = 640 * 2 / 32;
    bp[0x4e] = 0x100;
@@ -1015,11 +1211,15 @@ int main(int argc, char **argv)
    bp[0x53] = 0x595000;
    bp[0x54] = 0x000015;
 
-   frame_writes[0] = (struct ram_write *)calloc(nframes, sizeof(struct ram_write));
-   frame_writes[1] = (struct ram_write *)calloc(nframes, sizeof(struct ram_write));
+   for (i = 0; i < FRAME_WRITES; i++)
+   {
+      frame_writes[i] = (struct ram_write *)calloc(nframes, sizeof(struct ram_write));
+      if (!frame_writes[i])
+         return 1;
+   }
    frame_nwrites = (u32 *)calloc(nframes, sizeof(u32));
    mu_off = (unsigned long *)calloc(nframes, sizeof(*mu_off));
-   if (!frame_writes[0] || !frame_writes[1] || !frame_nwrites || !mu_off)
+   if (!frame_nwrites || !mu_off)
       return 1;
    data = (u8 **)calloc(nframes, sizeof(*data));
    data_len = (size_t *)calloc(nframes, sizeof(*data_len));
@@ -1099,9 +1299,11 @@ int main(int argc, char **argv)
    }
    for (k = 0; k < nframes; k++)
    {
-      for (i = 0; i < frame_nwrites[k]; i++)
+      for (i = 0; i < FRAME_WRITES; i++)
       {
          const struct ram_write *w = &frame_writes[i][k];
+         if (!w->data)
+            continue;
          le32(f, 0); /* before the frame's first command */
          le32(f, w->address);
          le64(f, off);
@@ -1113,8 +1315,10 @@ int main(int argc, char **argv)
    }
    for (k = 0; k < nframes; k++)
    {
-      for (i = 0; i < frame_nwrites[k]; i++)
+      for (i = 0; i < FRAME_WRITES; i++)
       {
+         if (!frame_writes[i][k].data)
+            continue;
          fwrite(frame_writes[i][k].data, 1, frame_writes[i][k].size, f);
          free(frame_writes[i][k].data);
       }
@@ -1124,8 +1328,8 @@ int main(int argc, char **argv)
    free(data_len);
    free(data_off);
    free(mu_off);
-   free(frame_writes[0]);
-   free(frame_writes[1]);
+   for (i = 0; i < FRAME_WRITES; i++)
+      free(frame_writes[i]);
    free(frame_nwrites);
    printf("%s: %u combinations, %u frames\n", argv[1], combos, nframes);
    return 0;
