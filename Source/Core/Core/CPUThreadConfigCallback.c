@@ -78,6 +78,7 @@ void cpu_config_remove_callback(size_t id)
 
 void cpu_config_check_for_changes(void)
 {
-   if (retro_atomic_exchange_int(&s_changed, 0))
+   /* each slice asks, and a setting seldom changes: a look first, as the exchange takes the line */
+   if (retro_atomic_load_relaxed_int(&s_changed) && retro_atomic_exchange_int(&s_changed, 0))
       cpu_config_run_callbacks();
 }
