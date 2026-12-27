@@ -401,6 +401,7 @@ static int fuzz_registers(u32 rounds, int is_wii)
  * still fit whatever the GPU does */
 typedef struct gpu_fifo
 {
+   int is_dual;
    int is_linked;
    u32 room;
 } gpu_fifo_t;
@@ -431,6 +432,8 @@ static void gpu_fifo_set_up(gpu_fifo_t *fifo)
    const u32 taken  = rnd(3) ? 0 : rnd(blocks / 2u);
    const u32 write  = base + (first + taken) % blocks * 32u;
    memset(ram + GPU_FIFO, 0, GPU_FIFO_BLOCKS * 32u);
+   if (fifo->is_dual && rnd(2))
+      list_add(PI_BASE + 0x18u, 1);
    cp_write(CP_CONTROL, 0);
    cp_write_both(CP_FIFO_START, base);
    cp_write_both(CP_FIFO_END, end);
@@ -492,8 +495,10 @@ static void random_fifo(gpu_fifo_t *fifo)
          cp_write_both(CP_BREAKPOINT, GPU_FIFO + rnd(GPU_FIFO_BLOCKS) * 32u);
          break;
       case 4:
-         /* the gather pipe is empty then; the FIFO linked, with nothing on */
-         if (fifo->is_linked)
+         /* The gather pipe is empty then; the FIFO linked, with nothing on. What the GPU has of a
+          * command goes as well, which in dual core can be the first half of one whose rest is in
+          * the FIFO: gpu_fifo_set_up does it there. */
+         if (fifo->is_linked && !fifo->is_dual)
             list_add(PI_BASE + 0x18u, 1);
          break;
       case 5:
@@ -559,6 +564,7 @@ static int fuzz_fifo(u32 rounds, int is_wii, int is_dual)
    u32 round, i;
    int failed = 0;
    memset(&state, 0, sizeof(state));
+   fifo.is_dual   = is_dual;
    fifo.is_linked = 0;
    fifo.room      = 0;
    saved          = fifo;
@@ -567,7 +573,18 @@ static int fuzz_fifo(u32 rounds, int is_wii, int is_dual)
       u32 h       = 0x811c9dc5u;
       list_length = 0;
       if (!fifo.is_linked || !fifo.room || rnd(3) == 0)
+      {
+         /* taken first in dual core, as the GPU can be in the middle of a command, whose rest it
+          * would take from the new FIFO: what it does then is anything, a primitive that waits
+          * for more than comes too */
+         if (is_dual && round && !gpu_fifo_empties())
+         {
+            failed = 1;
+            break;
+         }
+         list_length = 0;
          gpu_fifo_set_up(&fifo);
+      }
       for (i = rnd(20) + 1u; i; i--)
          random_fifo(&fifo);
       if (!list_run())

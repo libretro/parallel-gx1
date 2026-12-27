@@ -115,6 +115,7 @@ typedef struct fifo_manager
   /* the CPU thread: blocks have gone into the FIFO that the GPU loop was not signalled for,
    * and for how many slices */
   bool burst_waits;
+  u32 burst_bytes; /* since it was signalled last */
   u32 burst_slices;
   u8 pad2[CP_LINE_SIZE];
 

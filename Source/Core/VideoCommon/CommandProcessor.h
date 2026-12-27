@@ -51,7 +51,8 @@ static INLINE void cp_store_reg_release(retro_atomic_int_t* reg, u32 value)
 #define CP_LINE_SIZE 128
 
 /* In the order of who writes them, each part away from the others': a block of the FIFO takes no
- * more lines from one thread to the other than it has to. The distance is the one both write. */
+ * more lines from one thread to the other than it has to. How far the GPU is behind is what the
+ * CPU has counted less what the GPU has (cp_distance): neither writes the other's count. */
 typedef struct cp_fifo
 {
   /* the CPU, seldom: the game sets the FIFO up */
@@ -74,18 +75,33 @@ typedef struct cp_fifo
   retro_atomic_int_t bFF_HiWatermark;
   u8 pad0[CP_LINE_SIZE];
 
-  retro_atomic_int_t CPReadWriteDistance;
-  u8 pad1[CP_LINE_SIZE];
-
   /* the CPU, each block */
   retro_atomic_int_t CPWritePointer;
-  u8 pad2[CP_LINE_SIZE];
+  retro_atomic_int_t bytes_written;
+  /* the CPU's alone: bytes_read as it last looked, which can be less than it is now */
+  u32 bytes_read_seen;
+  u8 pad1[CP_LINE_SIZE];
 
   /* the GPU, each run of blocks */
   retro_atomic_int_t CPReadPointer;
   retro_atomic_int_t SafeCPReadPointer;
-  u8 pad3[CP_LINE_SIZE];
+  retro_atomic_int_t bytes_read;
+  u8 pad2[CP_LINE_SIZE];
 } cp_fifo_t;
+
+/* The bytes that wait in the FIFO, the register that is called the read/write distance. What was
+ * written is loaded so that all of it is in RAM for the GPU's thread. The counts wrap around. */
+static INLINE u32 cp_distance(const cp_fifo_t* fifo)
+{
+  const u32 bytes_read = cp_load_reg(&fifo->bytes_read);
+  return cp_load_reg_acquire(&fifo->bytes_written) - bytes_read;
+}
+
+/* Bytes taken from the FIFO, by the thread that is the GPU */
+static INLINE void cp_take_bytes(cp_fifo_t* fifo, u32 size)
+{
+  cp_store_reg_release(&fifo->bytes_read, cp_load_reg(&fifo->bytes_read) + size);
+}
 
 /* Internal hardware addresses */
 enum

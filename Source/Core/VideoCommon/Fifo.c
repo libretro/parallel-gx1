@@ -104,6 +104,7 @@ void fifo_construct(fifo_manager_t* fifo, command_processor_t* cp, struct core_t
   retro_atomic_int_init(&fifo->sync_ticks, 0);
   fifo->syncing_suspended = false;
   fifo->burst_waits = false;
+  fifo->burst_bytes = 0;
   fifo->burst_slices = 0;
   retro_atomic_int_init(&fifo->sync_wakeup, 0);
   retro_eventcount_init(&fifo->sync_wakeup_wake);
@@ -343,8 +344,7 @@ static u32 fifo_blocks_to_take(fifo_manager_t* fifo, u32 read_ptr)
 {
   const u32 most = 0x2000 / GATHER_PIPE_SIZE;
   const cp_fifo_t* const cp_fifo = &fifo->cp->fifo;
-  /* what it covers is in RAM */
-  const u32 distance = cp_load_reg_acquire(&cp_fifo->CPReadWriteDistance);
+  const u32 distance = cp_distance(cp_fifo);
   const u32 hi_watermark = cp_load_reg(&cp_fifo->CPHiWatermark);
   const u32 lo_watermark = cp_load_reg(&cp_fifo->CPLoWatermark);
   u32 blocks = distance / GATHER_PIPE_SIZE;
@@ -505,11 +505,14 @@ static void fifo_take_what_is_there(fifo_manager_t* fifo)
   {
     command_processor_t* const command_processor = fifo->cp;
     cp_fifo_t* const cp_fifo = &command_processor->fifo;
+    /* the signal was taken: what was written before one that found it still there is seen
+     * (fifo_signal_loop) */
+    retro_atomic_thread_fence_seq_cst();
     cp_set_status_from_gpu(command_processor);
 
     while (!cp_is_interrupt_waiting(command_processor) &&
            cp_load_reg_acquire(&cp_fifo->bFF_GPReadEnable) &&
-           cp_load_reg(&cp_fifo->CPReadWriteDistance) && !fifo_at_breakpoint(cp_fifo))
+           cp_distance(cp_fifo) && !fifo_at_breakpoint(cp_fifo))
     {
       u32 cycles_executed = 0;
       u32 read_ptr;
@@ -529,8 +532,7 @@ static void fifo_take_what_is_there(fifo_manager_t* fifo)
           opcode_decoder_run_fifo(fifo->video_buffer_read_ptr, write_ptr, &cycles_executed, NULL);
 
       cp_store_reg(&cp_fifo->CPReadPointer, read_ptr);
-      retro_atomic_fetch_add_seq_cst_int(&cp_fifo->CPReadWriteDistance,
-                                         -(int)(blocks * GATHER_PIPE_SIZE));
+      cp_take_bytes(cp_fifo, blocks * GATHER_PIPE_SIZE);
       if (write_ptr == fifo->video_buffer_read_ptr)
         cp_store_reg(&cp_fifo->SafeCPReadPointer, cp_load_reg(&cp_fifo->CPReadPointer));
 
@@ -620,19 +622,26 @@ static int fifo_taken_or_held(void* user)
   fifo_manager_t* const fifo = (fifo_manager_t*)user;
   command_processor_t* const command_processor = fifo->cp;
   const cp_fifo_t* const cp_fifo = &command_processor->fifo;
-  return !cp_load_reg(&cp_fifo->CPReadWriteDistance) || !cp_load_reg(&cp_fifo->bFF_GPReadEnable) ||
+  return !cp_distance(cp_fifo) || !cp_load_reg(&cp_fifo->bFF_GPReadEnable) ||
          fifo_at_breakpoint(cp_fifo) || cp_is_interrupt_waiting(command_processor) ||
          !fifo_emu_running(fifo);
+}
+
+/* What the CPU thread wrote into the FIFO is seen by the GPU loop before it is done with this
+ * signal, or with the one it was given before and has not taken: gpu_loop_signal only looks then */
+static void fifo_signal_loop(fifo_manager_t* fifo)
+{
+  fifo->burst_waits = false;
+  fifo->burst_bytes = 0;
+  retro_atomic_thread_fence_seq_cst();
+  gpu_loop_signal(&fifo->gpu_loop);
 }
 
 /* Blocks the loop was not told of yet */
 static void fifo_signal_waiting_burst(fifo_manager_t* fifo)
 {
   if (fifo->burst_waits)
-  {
-    fifo->burst_waits = false;
-    gpu_loop_signal(&fifo->gpu_loop);
-  }
+    fifo_signal_loop(fifo);
 }
 
 void fifo_wait_for_gpu_to_take_fifo(fifo_manager_t* fifo)
@@ -662,8 +671,9 @@ bool fifo_at_breakpoint(const cp_fifo_t* cp_fifo)
 
 void fifo_run_gpu_burst(fifo_manager_t* fifo, u32 distance)
 {
-  if (fifo->is_dual_core && !fifo->use_deterministic_gpu_thread &&
-      !fifo_use_sync_gpu(fifo) && distance < FIFO_BURST_SIGNAL_AT)
+  fifo->burst_bytes += GATHER_PIPE_SIZE;
+  if (fifo->is_dual_core && !fifo->use_deterministic_gpu_thread && !fifo_use_sync_gpu(fifo) &&
+      (distance < FIFO_BURST_SIGNAL_AT || fifo->burst_bytes < FIFO_BURST_SIGNAL_AT))
   {
     if (!fifo->burst_waits)
     {
@@ -679,11 +689,11 @@ void fifo_run_gpu(fifo_manager_t* fifo)
 {
   const bool is_dual_core = fifo->is_dual_core;
 
-  fifo->burst_waits = false;
-
   /* wakes the GPU thread */
   if (is_dual_core && !fifo->use_deterministic_gpu_thread)
-    gpu_loop_signal(&fifo->gpu_loop);
+    fifo_signal_loop(fifo);
+  else
+    fifo->burst_waits = false;
 
   /* wakes the sync GPU callback where it is suspended */
   if ((!is_dual_core || fifo->use_deterministic_gpu_thread || fifo_use_sync_gpu(fifo)) &&
@@ -704,7 +714,7 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
   u32 missing = 0;
   int available_ticks = (int)(ticks * fifo_gpu_overclock(fifo)) +
                         retro_atomic_load_seq_cst_int(&fifo->sync_ticks);
-  while (cp_load_reg(&cp_fifo->bFF_GPReadEnable) && cp_load_reg(&cp_fifo->CPReadWriteDistance) &&
+  while (cp_load_reg(&cp_fifo->bFF_GPReadEnable) && cp_distance(cp_fifo) &&
          !fifo_at_breakpoint(cp_fifo) && available_ticks >= 0)
   {
     if (fifo->use_deterministic_gpu_thread)
@@ -723,8 +733,7 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
         blocks = most;
       missing -= blocks * GATHER_PIPE_SIZE;
       cp_store_reg(&cp_fifo->CPReadPointer, fifo_read_data(fifo, read_ptr, blocks));
-      cp_store_reg(&cp_fifo->CPReadWriteDistance,
-                   cp_load_reg(&cp_fifo->CPReadWriteDistance) - blocks * GATHER_PIPE_SIZE);
+      cp_take_bytes(cp_fifo, blocks * GATHER_PIPE_SIZE);
       continue;
     }
     else
@@ -756,8 +765,7 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
       cp_store_reg(&cp_fifo->CPReadPointer, read_ptr == cp_load_reg(&cp_fifo->CPEnd) ?
                                                 cp_load_reg(&cp_fifo->CPBase) :
                                                 read_ptr + GATHER_PIPE_SIZE);
-      cp_store_reg(&cp_fifo->CPReadWriteDistance,
-                   cp_load_reg(&cp_fifo->CPReadWriteDistance) - GATHER_PIPE_SIZE);
+      cp_take_bytes(cp_fifo, GATHER_PIPE_SIZE);
     }
   }
 

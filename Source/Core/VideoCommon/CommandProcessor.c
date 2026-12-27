@@ -36,13 +36,21 @@ static void cp_do_flag(pointer_wrap_t *p, retro_atomic_int_t *flag)
       CP_SET_FLAG(*flag, value ? 1 : 0);
 }
 
+/* The CPU's: the distance is written, or a state's */
+static void cp_set_distance(cp_fifo_t *fifo, u32 distance)
+{
+   fifo->bytes_read_seen = cp_load_reg(&fifo->bytes_read);
+   cp_store_reg_release(&fifo->bytes_written, fifo->bytes_read_seen + distance);
+}
+
 static void cp_fifo_init(cp_fifo_t *fifo)
 {
    cp_store_reg(&fifo->CPBase, 0);
    cp_store_reg(&fifo->CPEnd, 0);
    cp_store_reg(&fifo->CPHiWatermark, 0);
    cp_store_reg(&fifo->CPLoWatermark, 0);
-   cp_store_reg(&fifo->CPReadWriteDistance, 0);
+   cp_store_reg(&fifo->bytes_read, 0);
+   cp_set_distance(fifo, 0);
    cp_store_reg(&fifo->CPWritePointer, 0);
    cp_store_reg(&fifo->CPReadPointer, 0);
    cp_store_reg(&fifo->CPBreakpoint, 0);
@@ -61,11 +69,14 @@ static void cp_fifo_init(cp_fifo_t *fifo)
 
 static void cp_fifo_do_state(cp_fifo_t *fifo, pointer_wrap_t *p)
 {
+   u32 distance = cp_distance(fifo);
    pointer_wrap_do_atomic_int(p, &fifo->CPBase);
    pointer_wrap_do_atomic_int(p, &fifo->CPEnd);
    pointer_wrap_do_atomic_int(p, &fifo->CPHiWatermark);
    pointer_wrap_do_atomic_int(p, &fifo->CPLoWatermark);
-   pointer_wrap_do_atomic_int(p, &fifo->CPReadWriteDistance);
+   POINTER_WRAP_DO(p, distance);
+   if (pointer_wrap_is_read(p))
+      cp_set_distance(fifo, distance);
    pointer_wrap_do_atomic_int(p, &fifo->CPWritePointer);
    pointer_wrap_do_atomic_int(p, &fifo->CPReadPointer);
    pointer_wrap_do_atomic_int(p, &fifo->CPBreakpoint);
@@ -176,7 +187,7 @@ void cp_set_status_from_gpu(command_processor_t *cp)
    if (breakpoint != cp_load_reg(&fifo->bFF_Breakpoint))
       cp_store_reg(&fifo->bFF_Breakpoint, breakpoint);
 
-   interrupt = cp_check_watermarks(cp, cp_load_reg(&fifo->CPReadWriteDistance));
+   interrupt = cp_check_watermarks(cp, cp_distance(fifo));
    if (interrupt == CP_FLAG(cp->interrupt_set) || CP_FLAG(cp->interrupt_waiting))
       return;
    if (!cp->gpu->is_dual_core)
@@ -219,7 +230,7 @@ static void cp_report_linked_fifo(const command_processor_t *cp)
          "Ignore and continue?",
          (unsigned)cp_load_reg(&fifo->CPBase), (unsigned)cp_load_reg(&fifo->CPEnd),
          (unsigned)cp_load_reg(&fifo->CPWritePointer),
-         (unsigned)cp_load_reg(&fifo->CPReadWriteDistance), (unsigned)cp->pi->fifo_cpu_base,
+         (unsigned)cp_distance(fifo), (unsigned)cp->pi->fifo_cpu_base,
          (unsigned)cp->pi->fifo_cpu_end, (unsigned)cp->pi->fifo_cpu_write_pointer))
       Crash();
 }
@@ -229,7 +240,7 @@ void cp_gather_pipe_bursted(command_processor_t *cp)
    cp_fifo_t *const fifo           = &cp->fifo;
    fifo_manager_t *const gpu       = cp->gpu;
    processor_interface_t *const pi = cp->pi;
-   u32 base, end, write_pointer, distance;
+   u32 base, end, write_pointer, bytes_written, distance;
 
    base = cp_load_reg(&fifo->CPBase);
    end  = cp_load_reg(&fifo->CPEnd);
@@ -237,11 +248,11 @@ void cp_gather_pipe_bursted(command_processor_t *cp)
    /* not linked: the gather pipe's data is not ours */
    if (!cp->cp_ctrl_reg.GPLinkEnable)
    {
-      cp_set_status_from_cpu(cp, cp_load_reg(&fifo->CPReadWriteDistance));
+      cp_set_status_from_cpu(cp, cp_distance(fifo));
       /* In multibuffer mode the FIFO attached to the GPU cannot be written to. Dual core needs
        * this for one game. */
       if (gpu->is_dual_core && !gpu->use_deterministic_gpu_thread && pi->fifo_cpu_end == end
-            && pi->fifo_cpu_base == base && cp_load_reg(&fifo->CPReadWriteDistance) > 0)
+            && pi->fifo_cpu_base == base && cp_distance(fifo) > 0)
          fifo_flush_gpu(gpu);
       fifo_run_gpu(gpu);
       return;
@@ -252,15 +263,19 @@ void cp_gather_pipe_bursted(command_processor_t *cp)
    write_pointer = write_pointer == end ? base : write_pointer + GATHER_PIPE_SIZE;
    cp_store_reg(&fifo->CPWritePointer, write_pointer);
 
-   /* The distance before this block, for the status: taken as it is added, for its line to come
-    * from the GPU's thread once. Only where that thread takes blocks is it another's too. */
-   if (gpu->is_dual_core && !gpu->use_deterministic_gpu_thread)
-      distance = (u32)retro_atomic_fetch_add_seq_cst_int(&fifo->CPReadWriteDistance,
-            GATHER_PIPE_SIZE);
-   else
+   bytes_written = cp_load_reg(&fifo->bytes_written) + GATHER_PIPE_SIZE;
+   cp_store_reg_release(&fifo->bytes_written, bytes_written);
+
+   /* The distance before this block, for the status. With what the GPU had read when it was last
+    * looked at, it is at least what it is now: under both watermarks, and too little to tell the
+    * GPU's thread of, it is so whatever was read since, and that thread's line stays there. */
+   distance = bytes_written - fifo->bytes_read_seen - GATHER_PIPE_SIZE;
+   if (     distance >= cp_load_reg(&fifo->CPLoWatermark)
+         || distance > cp_load_reg(&fifo->CPHiWatermark)
+         || distance + GATHER_PIPE_SIZE >= FIFO_BURST_SIGNAL_AT)
    {
-      distance = cp_load_reg(&fifo->CPReadWriteDistance);
-      cp_store_reg(&fifo->CPReadWriteDistance, distance + GATHER_PIPE_SIZE);
+      fifo->bytes_read_seen = cp_load_reg(&fifo->bytes_read);
+      distance              = bytes_written - fifo->bytes_read_seen - GATHER_PIPE_SIZE;
    }
    cp_set_status_from_cpu(cp, distance);
    distance += GATHER_PIPE_SIZE;
@@ -278,7 +293,7 @@ void cp_gather_pipe_bursted(command_processor_t *cp)
 
    fifo_run_gpu_burst(gpu, distance);
 
-   if ((distance > end - base && cp_load_reg(&fifo->CPReadWriteDistance) > end - base)
+   if ((distance > end - base && cp_distance(fifo) > end - base)
          || write_pointer != pi->fifo_cpu_write_pointer || base != pi->fifo_cpu_base
          || end != pi->fifo_cpu_end)
       cp_report_linked_fifo(cp);
@@ -289,7 +304,7 @@ void cp_gather_pipe_bursted(command_processor_t *cp)
 void cp_set_status_register(command_processor_t *cp)
 {
    const cp_fifo_t *const fifo = &cp->fifo;
-   const bool is_empty         = !cp_load_reg(&fifo->CPReadWriteDistance);
+   const bool is_empty         = !cp_distance(fifo);
    /* one FIFO is always attached to the GPU */
    cp->cp_status_reg.Breakpoint = cp_load_reg(&fifo->bFF_Breakpoint);
    cp->cp_status_reg.ReadIdle   = is_empty
@@ -390,7 +405,7 @@ static u16 cp_high_mask(void)
 static void cp_fetch_last_block(command_processor_t *cp)
 {
    const cp_fifo_t *const fifo = &cp->fifo;
-   const u32 distance          = cp_load_reg(&fifo->CPReadWriteDistance);
+   const u32 distance          = cp_distance(fifo);
    if (distance && distance <= GATHER_PIPE_SIZE && cp_load_reg(&fifo->bFF_GPReadEnable)
          && !fifo_at_breakpoint(fifo))
       fifo_wait_for_gpu_to_take_fifo(cp->gpu);
@@ -426,13 +441,30 @@ static u16 cp_distance_hi_read_on_thread(core_system_t *system, uintptr_t ctx, u
    return (u16)(cp_distance_on_thread(&cp->fifo) >> 16);
 }
 
+static u16 cp_distance_lo_read(core_system_t *system, uintptr_t ctx, u32 addr)
+{
+   const command_processor_t *const cp = (const command_processor_t*)ctx;
+   (void)system;
+   (void)addr;
+   return (u16)cp_distance(&cp->fifo);
+}
+
+static void cp_distance_lo_write(core_system_t *system, uintptr_t ctx, u32 addr, u16 val)
+{
+   command_processor_t *const cp = (command_processor_t*)ctx;
+   (void)system;
+   (void)addr;
+   cp_set_distance(&cp->fifo, (cp_distance(&cp->fifo) & 0xFFFF0000)
+         | (val & WMASK_LO_ALIGN_32BIT));
+}
+
 static u16 cp_distance_hi_read(core_system_t *system, uintptr_t ctx, u32 addr)
 {
    command_processor_t *const cp = (command_processor_t*)ctx;
    (void)system;
    (void)addr;
    fifo_sync_gpu_for_register_access(cp->gpu);
-   return (u16)(cp_load_reg(&cp->fifo.CPReadWriteDistance) >> 16);
+   return (u16)(cp_distance(&cp->fifo) >> 16);
 }
 
 static void cp_distance_hi_write(core_system_t *system, uintptr_t ctx, u32 addr, u16 val)
@@ -441,7 +473,8 @@ static void cp_distance_hi_write(core_system_t *system, uintptr_t ctx, u32 addr,
    (void)system;
    (void)addr;
    fifo_sync_gpu_for_register_access(cp->gpu);
-   cp_write_high(&cp->fifo.CPReadWriteDistance, val & cp_high_mask());
+   cp_set_distance(&cp->fifo, (cp_distance(&cp->fifo) & 0x0000FFFF)
+         | (u32)(val & cp_high_mask()) << 16);
    fifo_run_gpu(cp->gpu);
 }
 
@@ -500,7 +533,6 @@ void cp_register_mmio(command_processor_t *cp, mmio_mapping_t *mmio, u32 base)
 {
    cp_fifo_t *const fifo   = &cp->fifo;
    const uintptr_t ctx     = (uintptr_t)cp;
-   u16 *const distance     = mmio_low_part((void*)&fifo->CPReadWriteDistance);
    u16 *const read_pointer = mmio_low_part((void*)&fifo->CPReadPointer);
    /* some read differently on one core and on two */
    const bool is_on_thread = cp->gpu->is_dual_core;
@@ -534,9 +566,9 @@ void cp_register_mmio(command_processor_t *cp, mmio_mapping_t *mmio, u32 base)
          mmio_direct_write16(&cp->unk_0a_reg, 0x00FF));
 
    mmio_register16(mmio, base | CP_FIFO_RW_DISTANCE_LO,
-         is_on_thread ? mmio_complex_read16(cp_distance_lo_read_on_thread, ctx)
-            : mmio_direct_read16(distance, 0xFFFFFFFF),
-         mmio_direct_write16(distance, WMASK_LO_ALIGN_32BIT));
+         mmio_complex_read16(is_on_thread ? cp_distance_lo_read_on_thread : cp_distance_lo_read,
+               ctx),
+         mmio_complex_write16(cp_distance_lo_write, ctx));
    mmio_register16(mmio, base | CP_FIFO_RW_DISTANCE_HI,
          mmio_complex_read16(is_on_thread ? cp_distance_hi_read_on_thread : cp_distance_hi_read,
                ctx),
@@ -604,7 +636,7 @@ void cp_handle_unknown_opcode(command_processor_t *cp, u8 cmd_byte, const u8 *bu
          (unsigned)cmd_byte, (const void*)buffer, CP_YES_NO(preprocess),
          (unsigned)cp_load_reg(&fifo->CPBase), (unsigned)cp_load_reg(&fifo->CPEnd),
          (unsigned)cp_load_reg(&fifo->CPHiWatermark), (unsigned)cp_load_reg(&fifo->CPLoWatermark),
-         (unsigned)cp_load_reg(&fifo->CPReadWriteDistance),
+         (unsigned)cp_distance(fifo),
          (unsigned)cp_load_reg(&fifo->CPWritePointer),
          (unsigned)cp_load_reg(&fifo->CPReadPointer), (unsigned)cp_load_reg(&fifo->CPBreakpoint),
          CP_YES_NO(cp_load_reg(&fifo->bFF_GPReadEnable)),
