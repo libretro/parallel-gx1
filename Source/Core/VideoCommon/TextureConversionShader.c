@@ -718,10 +718,11 @@ bool efb_encoding_shader_build(struct shader_build *sb, const void *arg)
    if (a->api_type == API_TYPE_OPENGL)
       sb_set(sb, ec_swz(sb, e->uv0, "y"),
             sb_bin(sb, RSLC_B_SUB, sb_f(sb, 1.0), ec_swz(sb, e->uv0, "y")));
+   /* From a texel to the next, and from a row to the one the copy filter takes with it: that is the
+    * EFB's next, scaled down or not */
    e->pixel_size = rslc_b_local(sb->b, "pixel_size", sb->f[2],
          sb_bin(sb, RSLC_B_DIV,
-               sb_con(sb, sb->f[2], 2, ec_swz(sb, e->ps[EC_POSITION], "w"),
-                     ec_swz(sb, e->ps[EC_POSITION], "w")),
+               sb_con(sb, sb->f[2], 2, ec_swz(sb, e->ps[EC_POSITION], "w"), sb_i(sb, 1)),
                sb_con(sb, sb->f[2], 2, sb_i(sb, GFX_NATIVE_EFB_WIDTH),
                      sb_i(sb, GFX_NATIVE_EFB_HEIGHT))),
          false);
