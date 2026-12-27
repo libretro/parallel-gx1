@@ -502,16 +502,16 @@ bool fb_format_conversion_build(struct shader_build *sb, const void *arg)
       case EFB_REINTERPRET_RGB8_TO_RGBA6:
          src = rslc_b_local(sb->b, "src8", sb->i[4], fb_scaled_int4(sb, val, 255.0), false);
          dst = rslc_b_local(sb->b, "dst6", sb->i[4], 0, false);
-         fb_set_c(sb, dst, "r", fb_shr(sb, fb_c(sb, src, "r"), 2));
+         /* each above the two bits that sb_rgba6 leaves out */
+         fb_set_c(sb, dst, "r", fb_c(sb, src, "r"));
          fb_set_c(sb, dst, "g",
-               fb_or(sb, fb_shl(sb, fb_and(sb, fb_c(sb, src, "r"), 0x3), 4),
-                     fb_shr(sb, fb_c(sb, src, "g"), 4)));
+               fb_or(sb, fb_shl(sb, fb_and(sb, fb_c(sb, src, "r"), 0x3), 6),
+                     fb_shr(sb, fb_c(sb, src, "g"), 2)));
          fb_set_c(sb, dst, "b",
-               fb_or(sb, fb_shl(sb, fb_and(sb, fb_c(sb, src, "g"), 0xF), 2),
-                     fb_shr(sb, fb_c(sb, src, "b"), 6)));
-         fb_set_c(sb, dst, "a", fb_and(sb, fb_c(sb, src, "b"), 0x3F));
-         sb_set(sb, sb_ref(sb, ocol0),
-               sb_bin(sb, RSLC_B_DIV, sb_con(sb, sb->f[4], 1, sb_ref(sb, dst)), sb_f(sb, 63.0)));
+               fb_or(sb, fb_shl(sb, fb_and(sb, fb_c(sb, src, "g"), 0xF), 4),
+                     fb_shr(sb, fb_c(sb, src, "b"), 4)));
+         fb_set_c(sb, dst, "a", fb_shl(sb, fb_and(sb, fb_c(sb, src, "b"), 0x3F), 2));
+         sb_set(sb, sb_ref(sb, ocol0), sb_rgba6(sb, sb_ref(sb, dst), 4));
          break;
 
       case EFB_REINTERPRET_RGBA6_TO_RGB8:

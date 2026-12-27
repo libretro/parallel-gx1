@@ -2050,11 +2050,7 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
       rslc_b_stmt(sb->b,
             rslc_b_if(sb->b, UP_PSU(PSU_RGBA6_FORMAT),
                   up_set_stmt(sb, sb_swz(sb, up_r(sb, ocol0), "rgb"),
-                        sb_bin(sb, RSLC_B_DIV,
-                              sb_con(sb, sb->f[3], 1,
-                                    sb_bin(sb, RSLC_B_SHR, sb_swz(sb, up_r(sb, tev_result), "rgb"),
-                                          sb_i(sb, 2))),
-                              sb_f(sb, 63.0))),
+                        sb_rgba6(sb, sb_swz(sb, up_r(sb, tev_result), "rgb"), 3)),
                   up_set_stmt(sb, sb_swz(sb, up_r(sb, ocol0), "rgb"),
                         sb_bin(sb, RSLC_B_DIV,
                               sb_con(sb, sb->f[3], 1, sb_swz(sb, up_r(sb, tev_result), "rgb")),
@@ -2062,18 +2058,12 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
       rslc_b_stmt(sb->b,
             rslc_b_if(sb->b, sb_bin(sb, RSLC_B_NE, UP_PSU(PSU_DSTALPHA), sb_u(sb, 0)),
                   up_set_stmt(sb, sb_swz(sb, up_r(sb, ocol0), "a"),
-                        sb_bin(sb, RSLC_B_DIV,
-                              sb_con(sb, sb->f[1], 1,
-                                    sb_bin(sb, RSLC_B_SHR,
-                                          UP_BFE(ConstantAlpha_alpha, UP_PSU(PSU_DSTALPHA)),
-                                          sb_i(sb, 2))),
-                              sb_f(sb, 63.0))),
+                        sb_rgba6(sb,
+                              sb_con(sb, sb->i[1], 1,
+                                    UP_BFE(ConstantAlpha_alpha, UP_PSU(PSU_DSTALPHA))),
+                              1)),
                   up_set_stmt(sb, sb_swz(sb, up_r(sb, ocol0), "a"),
-                        sb_bin(sb, RSLC_B_DIV,
-                              sb_con(sb, sb->f[1], 1,
-                                    sb_bin(sb, RSLC_B_SHR, sb_swz(sb, up_r(sb, tev_result), "a"),
-                                          sb_i(sb, 2))),
-                              sb_f(sb, 63.0)))));
+                        sb_rgba6(sb, sb_swz(sb, up_r(sb, tev_result), "a"), 1))));
       if (use_dual_source || use_framebuffer_fetch)
       {
          /* Dest alpha override (dual source blending)

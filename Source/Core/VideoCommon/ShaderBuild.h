@@ -85,6 +85,9 @@ uint32_t sb_un(const struct shader_build *sb, enum rslc_b_unop op, uint32_t e);
 /* type(args...), name(args...): n arguments follow */
 uint32_t sb_con(const struct shader_build *sb, const struct rslc_type *type, unsigned n, ...);
 uint32_t sb_call(const struct shader_build *sb, const char *name, unsigned n, ...);
+/* The upper 6 bits of an int of 8, or of n of them, as the EFB holds them: as 8 that repeat them,
+ * out of 255. That over 63 instead is one less for some. */
+uint32_t sb_rgba6(const struct shader_build *sb, uint32_t e, unsigned n);
 /* l = r;  l op= r; as a statement of the open block */
 bool sb_set(const struct shader_build *sb, uint32_t l, uint32_t r);
 bool sb_op_set(const struct shader_build *sb, enum rslc_b_binop op, uint32_t l, uint32_t r);

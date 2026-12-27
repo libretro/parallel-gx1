@@ -272,6 +272,14 @@ uint32_t sb_ind_coord(const struct shader_build *sb, const struct rslc_var *coor
    return rslc_b_select(sb->b, snap, at, sb_ref(sb, coord));
 }
 
+uint32_t sb_rgba6(const struct shader_build *sb, uint32_t e, unsigned n)
+{
+   /* v << 2 | v >> 4 */
+   e = sb_bin(sb, RSLC_B_MUL, sb_bin(sb, RSLC_B_SHR, e, sb_i(sb, 2)), sb_i(sb, 65));
+   e = sb_bin(sb, RSLC_B_SHR, e, sb_i(sb, 4));
+   return sb_bin(sb, RSLC_B_DIV, sb_con(sb, sb->f[n], 1, e), sb_f(sb, 255.0));
+}
+
 bool sb_set(const struct shader_build *sb, uint32_t l, uint32_t r)
 {
    return rslc_b_stmt(sb->b, rslc_b_expr(sb->b, rslc_b_assign(sb->b, RSLC_B_SET, l, r)));

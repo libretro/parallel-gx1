@@ -2624,10 +2624,7 @@ bool pixel_shader_build(struct shader_build *sb, const void *arg)
    {
       if (uid_data->rgba6_format)
          sb_set(sb, sb_swz(sb, sb_ref(sb, ocol0), "rgb"),
-               sb_bin(sb, RSLC_B_DIV,
-                     sb_con(sb, sb->f[3], 1,
-                           sb_bin(sb, RSLC_B_SHR, pb_swz(&p, p.prev, "rgb"), sb_i(sb, 2))),
-                     sb_f(sb, 63.0)));
+               sb_rgba6(sb, pb_swz(&p, p.prev, "rgb"), 3));
       else
          sb_set(sb, sb_swz(sb, sb_ref(sb, ocol0), "rgb"),
                sb_bin(sb, RSLC_B_DIV, sb_con(sb, sb->f[3], 1, pb_swz(&p, p.prev, "rgb")),
@@ -2638,10 +2635,7 @@ bool pixel_shader_build(struct shader_build *sb, const void *arg)
       {
          uint32_t al = uid_data->useDstAlpha ? sb_swz(sb, PSU(PSU_ALPHA), "a") :
                                                pb_swz(&p, p.prev, "a");
-         sb_set(sb, sb_swz(sb, sb_ref(sb, ocol0), "a"),
-               sb_bin(sb, RSLC_B_DIV,
-                     sb_con(sb, sb->f[1], 1, sb_bin(sb, RSLC_B_SHR, al, sb_i(sb, 2))),
-                     sb_f(sb, 63.0)));
+         sb_set(sb, sb_swz(sb, sb_ref(sb, ocol0), "a"), sb_rgba6(sb, al, 1));
       }
       /* Use dual-source color blending to perform dst alpha in a single pass */
       if (use_dual_source)
