@@ -143,6 +143,7 @@ void jit64_avx_shift(emu_code_block_t *e, jit64_avx_shift_fn_t avx_op,
 
 void jit64_force_25_bit_precision(emu_code_block_t *e, X64Reg output, x64_oparg_t input,
       X64Reg tmp);
+void jit64_even_ties(emu_code_block_t *e, X64Reg output);
 
 /* RSCRATCH might get trashed */
 void jit64_convert_single_to_double(emu_code_block_t *e, X64Reg dst, X64Reg src, bool src_is_gpr);

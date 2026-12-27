@@ -723,8 +723,6 @@ void common_x64_lock(x64_emitter_t *e);
 
 #define common_x64_pcmpgtd(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0x66, (dest), (arg), 0)
 
-#define common_x64_pcmpeqw(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0x75, (dest), (arg), 0)
-
 #define common_x64_pmovmskb(e, dest, arg) common_x64_write_sse_op((e), 0x66, 0xD7, (dest), (arg), 0)
 
 #define common_x64_vaddsd(e, regOp1, regOp2, arg) \

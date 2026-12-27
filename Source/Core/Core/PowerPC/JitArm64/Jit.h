@@ -328,6 +328,7 @@ void jit_arm64_set_fprf_if_needed(jit_arm64_t *jit, bool single, ARM64Reg reg);
  * a single precision multiply. To be precise, it drops the low 28 bits of the mantissa,
  * rounding to nearest as it does. */
 void jit_arm64_force_25bit_precision(jit_arm64_t *jit, ARM64Reg output, ARM64Reg input);
+void jit_arm64_even_ties(arm64_emitter_t *emit, ARM64Reg output, ARM64Reg tmp);
 void jit_arm64_fp_arith(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_fp_logic(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_fselx(jit_arm64_t *jit, UGeckoInstruction inst);

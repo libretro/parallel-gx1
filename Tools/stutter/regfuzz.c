@@ -2,10 +2,10 @@
  * to check which registers the recompiler keeps, flushes, discards and
  * saves around calls. Each case loads every register, runs a few dozen
  * random instructions over them (integer, carry, condition register,
- * floating point, paired single, quantized, multiple and string loads and stores,
- * hardware registers at known and at unknown addresses, the gather pipe,
- * short forward branches, system calls), and saves every register to a log
- * in RAM.
+ * floating point, sums that are ties but for what a double leaves out,
+ * paired single, quantized, multiple and string loads and stores, hardware
+ * registers at known and at unknown addresses, the gather pipe, short
+ * forward branches, system calls), and saves every register to a log in RAM.
  *
  *    regfuzz <out.dol> [seed]
  *    regfuzz -c <ram a> <ram b>
@@ -42,7 +42,8 @@ typedef unsigned int u32;
 #define ADDRS 0x1e00u   /* hardware register addresses */
 #define GPRS 0x2000u    /* what the cases load: 16 sets of r0-r29 */
 #define FPRS 0x2800u    /* and of f0-f31, as doubles: 4 sets */
-#define DATA_SIZE 0x2c00u
+#define TIES 0x2c00u    /* operands of the additions in tie(): 64 of 3 pairs of singles */
+#define DATA_SIZE 0x3200u
 
 #define MMIO_REVISION 0xcc00302cu /* reads as a constant */
 #define MMIO_VOLUME 0xcc006c04u   /* keeps what is written */
@@ -216,7 +217,15 @@ static void condition(void)
    }
    case 4: emit(x_form(19, crf, (x % 8u) << 2, 0, 0, 0)); break;          /* mcrf */
    case 5: read_cr(a, gpr_but(a, a)); break;
-   case 6: emit((31u << 26) | (a << 21) | ((x & 255u) << 12) | (144u << 1)); break; /* mtcrf */
+   case 6: /* mtcrf */
+      if (x & 0x300u)
+         emit((31u << 26) | (a << 21) | ((x & 255u) << 12) | (144u << 1));
+      else /* all of it and back, where the SO bits are known */
+      {
+         emit((31u << 26) | (a << 21) | (255u << 12) | (144u << 1));
+         emit((31u << 26) | (b << 21) | (19u << 1));
+      }
+      break;
    default:
       if (x & 1u)
          mfspr(a, (x & 2u) ? XER : CTR);
@@ -396,6 +405,27 @@ static void floating(void)
       define_ps1(d, a);
 }
 
+/* A multiplication and addition whose result is next to the middle of two singles, closer than a
+ * double tells: which of them it is has to come from what the double leaves out. */
+static void tie(void)
+{
+   static const u32 ops[] = {28, 29, 30, 31, 14, 15};
+   const u32 f    = rnd(28);
+   const u32 a    = base();
+   const u32 x    = rnd(0x100);
+   const u32 op   = x & 1u ? 4u : 59u;
+   const u32 form = ops[rnd(op == 4u ? 6 : 4)];
+
+   emit(d_form(14, a, 31, TIES + rnd(64) * 24u));
+   emit(d_form(56, f + 1u, a, 0));
+   emit(d_form(56, f + 2u, a, 8));
+   emit(d_form(56, f + 3u, a, 16));
+   if (x & 2u) /* another block, which does not know that they are singles */
+      emit((17u << 26) | 2u);
+   /* half the time over one of the operands */
+   emit(a_form(op, x & 4u ? f + 1u + (x >> 3) % 3u : f, f + 1u, f + 3u, f + 2u, form));
+}
+
 static void floating_memory(void)
 {
    const u32 kind = rnd(10);
@@ -456,6 +486,8 @@ static void instruction(int in_branch)
       string();
    else if (kind < 67)
       hardware();
+   else if (kind < 70)
+      tie();
    else if (kind < 82)
       floating();
    else if (kind < 93)
@@ -538,6 +570,23 @@ static void put_double(u32 offset, u32 single)
    data[offset / 4u + 1u] = single << 29;
 }
 
+/* The operands of tie(): (1 + 2^-k) * (1 - 2^-k) is 1 but for its last bits, here times half of
+ * what the last bit of the addend is worth. Or it is 1, which is a tie. */
+static void put_ties(u32 *at)
+{
+   u32 lane;
+   for (lane = 0; lane < 2; lane++)
+   {
+      const u32 k        = 15u + rnd(8);
+      const u32 exponent = 100u + rnd(50);
+      const u32 exact    = rnd(4) == 0;
+      at[lane]      = rnd(2) << 31 | 127u << 23 | (exact ? 0 : 1u << (23u - k));
+      at[lane + 2u] = rnd(2) << 31 | (exact ? (exponent - 24u) << 23
+            : ((exponent - 24u) << 23) - (1u << (24u - k)));
+      at[lane + 4u] = rnd(2) << 31 | exponent << 23 | (rnd32() & 0x7fffffu);
+   }
+}
+
 static void fill_data(void)
 {
    static const u32 edges[] = {0, 1, 0xffffffffu, 0x80000000u, 0x7fffffffu, 0xffff8000u};
@@ -557,6 +606,8 @@ static void fill_data(void)
       data[GPRS / 4u + i] = rnd(4) ? rnd32() : edges[rnd(6)];
    for (i = 0; i < 0x80; i++)
       put_double(FPRS + i * 8u, rnd_single());
+   for (i = 0; i < 64; i++)
+      put_ties(&data[TIES / 4u + i * 6u]);
 }
 
 static void put32(FILE *f, u32 v)

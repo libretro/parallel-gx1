@@ -55,6 +55,16 @@ void jit_arm64_force_25bit_precision(jit_arm64_t *jit, ARM64Reg output, ARM64Reg
    }
 }
 
+/* All ones in the halves of output in which Q0's is an even tie as a single, zeroes in the others:
+ * (input & 0x1fffffff) == 0x10000000. Clobbers tmp and X0. */
+void jit_arm64_even_ties(arm64_emitter_t *emit, ARM64Reg output, ARM64Reg tmp)
+{
+   common_arm64_movi2r(emit, ARM64_REG_X0, UINT64_C(0x8000000000000000));
+   common_arm64_fp_shl_v(emit, 64, output, ARM64_REG_Q0, 35);
+   common_arm64_fp_dup(emit, 64, tmp, ARM64_REG_X0);
+   common_arm64_fp_cmeq(emit, 64, output, output, tmp);
+}
+
 static bool inputs_are_singles(
       const arm64_reg_cache_t *rc, UGeckoInstruction inst, bool use_b, bool use_c)
 {
@@ -280,7 +290,21 @@ void jit_arm64_fp_arith(jit_arm64_t *jit, UGeckoInstruction inst)
        * here */
       if (error_free_transformation)
       {
-         /* We've calculated s := a + b (with a = VA * rounded_c_reg, b = negate_b ? -VB : VB) */
+         /* We've calculated s := a + b (with a = VA * rounded_c_reg, b = negate_b ? -VB : VB).
+          * The error of it matters where s is an even tie as a single, which is rare: when
+          * (s & 0x1fffffff) == 0x10000000. */
+         arm64_fixup_branch_t no_tie, even_tie, rounded;
+
+         common_arm64_fp_fmov(emit, ARM64_REG_X0, ARM64_REG_D0, false);
+         common_arm64_movi2r(emit, ARM64_REG_W1, 0x80000000);
+         common_arm64_cmp_opt(emit, ARM64_REG_W1, ARM64_REG_W0,
+               common_arm64_arith_option_shift(ARM64_REG_W0, ARM64_SHIFT_LSL, 3));
+         no_tie   = common_arm64_b_cc(emit, CC_NEQ);
+         even_tie = common_arm64_b(emit);
+         common_arm64_set_jump_target(emit, no_tie);
+
+         jit_arm64_switch_to_far_code(jit);
+         common_arm64_set_jump_target(emit, even_tie);
 
          /* a' := s - b */
          if (negate_b)
@@ -311,6 +335,9 @@ void jit_arm64_fp_arith(jit_arm64_t *jit, UGeckoInstruction inst)
             common_arm64_fp_fsub(emit, ARM64_REG_D2, ARM64_REG_D2, VB);
 
          common_arm64_bl_to(emit, jit->routines.fmadds_eft);
+         rounded = common_arm64_b(emit);
+         jit_arm64_switch_to_near_code(jit);
+         common_arm64_set_jump_target(emit, rounded);
       }
 
       if (has_nan_early_fixup)

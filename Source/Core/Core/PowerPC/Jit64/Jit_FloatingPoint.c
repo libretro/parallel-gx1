@@ -62,7 +62,9 @@ void jit64_finalize_single_result(
       }
       else
       {
-         common_x64_cvtsd2ss(emit, output, input);
+         /* not of input into output, which would wait for what was in output */
+         jit64_avx_op(&jit->block, 0xF2, 0x5A /* CVTSD2SS */, output, input, input, false, false,
+               output);
          set_fprf_if_needed(jit, common_x64_r(output), true);
          common_x64_cvtss2sd(emit, output, common_x64_r(output));
          if (duplicate)
@@ -400,6 +402,31 @@ static u32 registers_to_save_across_call(jit64_t *jit, u32 scratch, u32 to_save)
    return jit64_caller_saved_registers_in_use(jit, to_save) & ~(scratch & ~to_save);
 }
 
+/* The jump taken when XMM1 is, or a half of it, an even tie as a single: when
+ * (input & 0x1fffffff) == 0x10000000. Clobbers XMM0 and RSCRATCH. */
+static x64_fixup_branch_t check_even_tie(emu_code_block_t *e, bool packed)
+{
+   x64_emitter_t *emit = &e->m_code.emit;
+   if (!packed)
+   {
+      common_x64_movd_xmm_mr(emit, common_x64_r(RSCRATCH), XMM1);
+      common_x64_shl(emit, 32, common_x64_r(RSCRATCH), common_x64_imm8(3));
+      common_x64_cmp(emit, 32, common_x64_r(RSCRATCH), common_x64_imm32(0x80000000));
+      return common_x64_j_cc(emit, CC_E, X64_JUMP_NEAR);
+   }
+   jit64_even_ties(e, XMM0);
+   if (cpu_info.bSSE4_1)
+   {
+      common_x64_ptest(emit, XMM0, common_x64_r(XMM0));
+   }
+   else
+   {
+      common_x64_pmovmskb(emit, RSCRATCH, common_x64_r(XMM0));
+      common_x64_test(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH));
+   }
+   return common_x64_j_cc(emit, CC_NZ, X64_JUMP_NEAR);
+}
+
 void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
 {
    emu_code_block_t *e = &jit->block;
@@ -425,7 +452,7 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
    X64Reg Rc_rounded = XMM3;
    u32 scratch_registers = COMMON_BIT(XMM0 + 16) | COMMON_BIT(XMM1 + 16);
    rc_reg_t xmm2_guard, xmm3_guard, Ra, Rb, Rc, Rd, result_xmm_guard, Rc_duplicated_guard;
-   x64_fixup_branch_t handled_nans;
+   x64_fixup_branch_t handled_nans, even_tie, rounded;
    bool have_handled_nans = false;
 
    JIT64_DISABLE(bJITFloatingPointOff);
@@ -763,7 +790,10 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
       }
 
       /* We've calculated s := a + b, with a = Ra * Rc_rounded_duplicated, b = subtract ? -Rb :
-       * Rb */
+       * Rb. The error of it matters where s is a tie, which is rare. */
+      even_tie = check_even_tie(e, packed);
+      jit64_switch_to_far_code(e);
+      common_x64_set_jump_target(emit, even_tie);
 
       if (packed)
       {
@@ -893,6 +923,9 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
 
          common_x64_call(emit, jit->base.routines->fmadds_eft);
       }
+      rounded = common_x64_j(emit, X64_JUMP_NEAR);
+      jit64_switch_to_near_code(e);
+      common_x64_set_jump_target(emit, rounded);
    }
 
    /* Using x64's nmadd/nmsub would require us to swap the sign of the addend

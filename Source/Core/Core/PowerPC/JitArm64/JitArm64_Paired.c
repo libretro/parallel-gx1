@@ -3,6 +3,7 @@
 
 #include "Core/PowerPC/JitArm64/Jit.h"
 
+#include "Common/CPUDetect.h"
 #include "Common/Config/Config.h"
 #include "Core/Config/SessionSettings.h"
 
@@ -312,7 +313,31 @@ void jit_arm64_ps_arith(jit_arm64_t *jit, UGeckoInstruction inst)
        * here */
       if (error_free_transformation)
       {
-         /* We've calculated s := a + b (with a = VA * rounded_c_reg, b = negate_b ? -VB : VB) */
+         /* We've calculated s := a + b (with a = VA * rounded_c_reg, b = negate_b ? -VB : VB).
+          * The error of it matters where one of s is an even tie as a single, which is rare. */
+         arm64_fixup_branch_t no_tie, even_tie, rounded;
+
+         jit_arm64_even_ties(emit, ARM64_REG_Q1, ARM64_REG_Q2);
+         common_arm64_fp_xtn(emit, 32, ARM64_REG_D2, ARM64_REG_Q1);
+         if (cpu_info.bAFP)
+         {
+            common_arm64_fp_fcmp_zero(emit, ARM64_REG_D2);
+            no_tie = common_arm64_b_cc(emit, CC_EQ);
+         }
+         else
+         {
+            /* If we don't have AFP and the emulated software has NI set, subnormals will compare
+             * equal to zero, so we can't use FCMP unless we were to put some shuffle instruction
+             * before it. FMOV is a little slower than FCMP, but it's faster than adding an extra
+             * instruction. */
+            common_arm64_fp_fmov(emit, ARM64_REG_X0, ARM64_REG_D2, false);
+            no_tie = common_arm64_cbz(emit, ARM64_REG_X0);
+         }
+         even_tie = common_arm64_b(emit);
+         common_arm64_set_jump_target(emit, no_tie);
+
+         jit_arm64_switch_to_far_code(jit);
+         common_arm64_set_jump_target(emit, even_tie);
 
          /* a' := s - b
           * (Transformed into -a' := b - s) */
@@ -376,6 +401,9 @@ void jit_arm64_ps_arith(jit_arm64_t *jit, UGeckoInstruction inst)
             common_arm64_fp_fsub_v(emit, size, ARM64_REG_Q2, ARM64_REG_Q2, VB);
 
          common_arm64_bl_to(emit, jit->routines.ps_madd_eft);
+         rounded = common_arm64_b(emit);
+         jit_arm64_switch_to_near_code(jit);
+         common_arm64_set_jump_target(emit, rounded);
       }
 
       if (jit->base.m_accurate_nans)

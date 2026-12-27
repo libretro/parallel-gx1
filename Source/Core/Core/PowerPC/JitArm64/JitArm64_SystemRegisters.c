@@ -787,37 +787,27 @@ void jit_arm64_mfcr(jit_arm64_t *jit, UGeckoInstruction inst)
    XB = common_arm64_encode_reg_to_64(WB);
    XC = common_arm64_encode_reg_to_64(WC);
 
+   common_arm64_movi2r(emit, XB, PPC_CR_SO | PPC_CR_LT);
    for (i = 0; i < 8; i++)
    {
-      ARM64Reg CR = arm64_gpr_cr(gpr, i);
-      ARM64Reg WCR = common_arm64_encode_reg_to_32(CR);
+      const ARM64Reg CR    = arm64_gpr_cr(gpr, i);
+      const ARM64Reg WCR   = common_arm64_encode_reg_to_32(CR);
+      const ARM64Reg flags = i == 0 ? WA : WC;
 
-      /* SO and LT */
-      if (i == 0)
-      {
-         common_arm64_movi2r(emit, XB, PPC_CR_SO | PPC_CR_LT);
-         common_arm64_and_opt(emit, XA, XB, CR,
-               common_arm64_arith_option_shift(CR, ARM64_SHIFT_LSR, PPC_CR_EMU_SO_BIT));
-      }
-      else
-      {
-         common_arm64_and_opt(emit, XC, XB, CR,
-               common_arm64_arith_option_shift(CR, ARM64_SHIFT_LSR, PPC_CR_EMU_SO_BIT));
-         common_arm64_orr_opt(
-               emit, XA, XC, XA, common_arm64_arith_option_shift(XA, ARM64_SHIFT_LSL, 4));
-      }
-
-      /* EQ */
-      common_arm64_orr_imm(
-            emit, WC, WA, common_arm64_logical_imm(1 << PPC_CR_EQ_BIT, ARM64_GPR_B32));
-      common_arm64_cmp(emit, WCR, ARM64_REG_WZR);
-      common_arm64_csel(emit, WA, WC, WA, CC_EQ);
-
-      /* GT */
-      common_arm64_orr_imm(
-            emit, WC, WA, common_arm64_logical_imm(1 << PPC_CR_GT_BIT, ARM64_GPR_B32));
+      /* GT and EQ: the carry of 0 - WCR is set when that is 0 */
       common_arm64_cmp(emit, CR, ARM64_REG_ZR);
-      common_arm64_csel(emit, WA, WC, WA, CC_GT);
+      common_arm64_cset(emit, flags, CC_GT);
+      common_arm64_cmp(emit, ARM64_REG_WZR, WCR);
+      common_arm64_adc(emit, flags, flags, flags);
+      if (i != 0)
+         common_arm64_orr_opt(
+               emit, XA, XC, XA, common_arm64_arith_option_shift(XA, ARM64_SHIFT_LSL, 3));
+
+      /* SO and LT, on either side of them */
+      common_arm64_and_opt(emit, XC, XB, CR,
+            common_arm64_arith_option_shift(CR, ARM64_SHIFT_LSR, PPC_CR_EMU_SO_BIT));
+      common_arm64_orr_opt(
+            emit, XA, XC, XA, common_arm64_arith_option_shift(XA, ARM64_SHIFT_LSL, 1));
 
       /* To reduce register pressure, flush registers that would be flushed after this instruction
        * anyway. */

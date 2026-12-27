@@ -304,7 +304,7 @@ static void generate_fprf(jit_arm64_t *jit, bool single)
 }
 
 /* Inputs:
- * D0: Result with potentially incorrect rounding
+ * D0: Result that is an even tie as a single
  * D1: First error term
  * D2: Second error term, negated
  *
@@ -312,37 +312,27 @@ static void generate_fprf(jit_arm64_t *jit, bool single)
 static void generate_fmadds_eft(jit_arm64_t *jit)
 {
    arm64_emitter_t *emit = &jit->code.emit;
-   arm64_fixup_branch_t even_tie;
-   const u8 *ret;
-
-   /* Check if D0 is an even tie, i.e. check (input & 0x1fffffff) == 0x10000000 */
-   common_arm64_fp_fmov(emit, ARM64_REG_X0, ARM64_REG_D0, false);
-   common_arm64_movi2r(emit, ARM64_REG_W1, 0x80000000);
-   common_arm64_cmp_opt(emit, ARM64_REG_W1, ARM64_REG_W0,
-         common_arm64_arith_option_shift(ARM64_REG_W0, ARM64_SHIFT_LSL, 3));
-   even_tie = common_arm64_b_cc(emit, CC_EQ);
-
-   ret = common_arm64_get_code_ptr(emit);
-   common_arm64_ret(emit, ARM64_REG_X30);
+   arm64_fixup_branch_t is_exact;
 
    /* Check if the error is 0 */
-   common_arm64_set_jump_target(emit, even_tie);
    common_arm64_fp_fsub(emit, ARM64_REG_D1, ARM64_REG_D1, ARM64_REG_D2);
    common_arm64_fp_fcmp_zero(emit, ARM64_REG_D1);
-   common_arm64_b_cc_to(emit, CC_EQ, ret);
+   is_exact = common_arm64_b_cc(emit, CC_EQ);
 
    /* Round D0 up or down */
+   common_arm64_fp_fmov(emit, ARM64_REG_X0, ARM64_REG_D0, false);
    common_arm64_movz(emit, ARM64_REG_X1, 1, ARM64_SHIFT_AMOUNT_0);
    common_arm64_cneg(emit, ARM64_REG_X1, ARM64_REG_X1, CC_LT);
    common_arm64_cmp_imm(emit, ARM64_REG_X0, 0, false);
    common_arm64_cneg(emit, ARM64_REG_X1, ARM64_REG_X1, CC_LT);
    common_arm64_add(emit, ARM64_REG_X0, ARM64_REG_X0, ARM64_REG_X1);
    common_arm64_fp_fmov(emit, ARM64_REG_D0, ARM64_REG_X0, false);
+   common_arm64_set_jump_target(emit, is_exact);
    common_arm64_ret(emit, ARM64_REG_X30);
 }
 
 /* Inputs:
- * Q0: Results with potentially incorrect rounding
+ * Q0: Results of which one or both are
  * Q1: First error terms
  * Q2: Second error terms, negated
  *
@@ -350,31 +340,8 @@ static void generate_fmadds_eft(jit_arm64_t *jit)
 static void generate_ps_madd_eft(jit_arm64_t *jit)
 {
    arm64_emitter_t *emit = &jit->code.emit;
-   arm64_fixup_branch_t even_tie;
 
-   /* Check if Q0 has an even tie, i.e. check (input & 0x1fffffff) == 0x10000000 */
-   common_arm64_movi2r(emit, ARM64_REG_X0, UINT64_C(0x8000000000000000));
-   common_arm64_fp_shl_v(emit, 64, ARM64_REG_Q3, ARM64_REG_Q0, 35);
-   common_arm64_fp_dup(emit, 64, ARM64_REG_Q4, ARM64_REG_X0);
-   common_arm64_fp_cmeq(emit, 64, ARM64_REG_Q3, ARM64_REG_Q3, ARM64_REG_Q4);
-
-   /* Just for performance, exit early if there is no even tie */
-   common_arm64_fp_xtn(emit, 32, ARM64_REG_D4, ARM64_REG_Q3);
-   if (cpu_info.bAFP)
-   {
-      common_arm64_fp_fcmp_zero(emit, ARM64_REG_D4);
-      even_tie = common_arm64_b_cc(emit, CC_NEQ);
-   }
-   else
-   {
-      /* If we don't have AFP and the emulated software has NI set, subnormals will compare equal to
-       * zero, so we can't use FCMP unless we were to put some shuffle instruction before it.
-       * FMOV is a little slower than FCMP, but it's faster than adding an extra instruction. */
-      common_arm64_fp_fmov(emit, ARM64_REG_X0, ARM64_REG_D4, false);
-      even_tie = common_arm64_cbnz(emit, ARM64_REG_X0);
-   }
-   common_arm64_ret(emit, ARM64_REG_X30);
-   common_arm64_set_jump_target(emit, even_tie);
+   jit_arm64_even_ties(emit, ARM64_REG_Q3, ARM64_REG_Q4);
 
    /* Check if the error is zero */
    common_arm64_fp_fsub_v(emit, 64, ARM64_REG_Q1, ARM64_REG_Q1, ARM64_REG_Q2);

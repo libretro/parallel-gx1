@@ -362,7 +362,7 @@ static void gen_mfcr(emu_code_block_t *e)
 
 /* Inputs:
  * XMM0: First error term
- * XMM1: Result with potentially incorrect rounding
+ * XMM1: Result that is an even tie as a single
  * XMM2: Second error term, negated
  *
  * Outputs result with corrected rounding in XMM1.
@@ -370,75 +370,38 @@ static void gen_mfcr(emu_code_block_t *e)
 static void gen_fmadds_eft(emu_code_block_t *e)
 {
    x64_emitter_t *emit = &e->m_code.emit;
-   x64_fixup_branch_t even_tie;
-   const u8 *ret;
-
-   /* Check if XMM1 is an even tie, i.e. check (input & 0x1fffffff) == 0x10000000 */
-   common_x64_movq_xmm_mr(emit, common_x64_r(RSCRATCH), XMM1);
-   common_x64_mov(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm32(0x80000000));
-   common_x64_lea(emit, 32, RSCRATCH2, common_x64_mcomplex(RSCRATCH2, RSCRATCH, SCALE_8, 0));
-   common_x64_test(emit, 32, common_x64_r(RSCRATCH2), common_x64_r(RSCRATCH2));
-   even_tie = common_x64_j_cc(emit, CC_Z, X64_JUMP_SHORT);
-
-   ret = common_x64_get_code_ptr(emit);
-   common_x64_ret(emit);
+   x64_fixup_branch_t is_exact;
 
    /* Check if the error is 0 */
-   common_x64_set_jump_target(emit, even_tie);
    common_x64_subsd(emit, XMM0, common_x64_r(XMM2));
    common_x64_xorpd(emit, XMM2, common_x64_r(XMM2));
    common_x64_ucomisd(emit, XMM0, common_x64_r(XMM2));
-   common_x64_j_cc_to(emit, CC_E, ret);
+   is_exact = common_x64_j_cc(emit, CC_E, X64_JUMP_SHORT);
 
    /* Round XMM1 up or down */
+   common_x64_movq_xmm_mr(emit, common_x64_r(RSCRATCH), XMM1);
    common_x64_movq_xmm_mr(emit, common_x64_r(RSCRATCH2), XMM0);
    common_x64_xor(emit, 64, common_x64_r(RSCRATCH2), common_x64_r(RSCRATCH));
    common_x64_sar(emit, 64, common_x64_r(RSCRATCH2), common_x64_imm8(63));
    common_x64_or(emit, 64, common_x64_r(RSCRATCH2), common_x64_imm8(1));
    common_x64_add(emit, 64, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
    common_x64_movq_xmm_rm(emit, XMM1, common_x64_r(RSCRATCH));
+   common_x64_set_jump_target(emit, is_exact);
    common_x64_ret(emit);
 }
 
-static const PPC_ALIGNED(16) u64 double_msb[2] = {
-      UINT64_C(0x8000000000000000), UINT64_C(0x8000000000000000)};
 static const PPC_ALIGNED(16) u64 double_lsb[2] = {1, 1};
 
 /* Inputs:
  * XMM0: First error terms
- * XMM1: Results with potentially incorrect rounding
+ * XMM1: Results of which one or both are
  * XMM2: Second error terms, negated
  *
  * Outputs results with corrected rounding in XMM1. Clobbers RSCRATCH, XMM0-XMM3, and flags. */
 static void gen_ps_madd_eft(emu_code_block_t *e)
 {
    x64_emitter_t *emit = &e->m_code.emit;
-   x64_fixup_branch_t even_tie;
-   /* Check if XMM1 has an even tie, i.e. check (input & 0x1fffffff) == 0x10000000 */
-   jit64_avx_shift(e, common_x64_vpsllq, common_x64_psllq, XMM3, XMM1, 35);
-   if (cpu_info.bSSE4_1)
-   {
-      common_x64_pcmpeqq(emit, XMM3, JIT64_MCONST(e, double_msb));
-   }
-   else
-   {
-      common_x64_pcmpeqw(emit, XMM3, JIT64_MCONST(e, double_msb));
-      common_x64_pshufd(emit, XMM3, common_x64_r(XMM3), 0xF5);
-   }
-
-   /* Just for performance, exit early if there is no even tie */
-   if (cpu_info.bSSE4_1)
-   {
-      common_x64_ptest(emit, XMM3, common_x64_r(XMM3));
-   }
-   else
-   {
-      common_x64_pmovmskb(emit, RSCRATCH, common_x64_r(XMM3));
-      common_x64_test(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH));
-   }
-   even_tie = common_x64_j_cc(emit, CC_NZ, X64_JUMP_SHORT);
-   common_x64_ret(emit);
-   common_x64_set_jump_target(emit, even_tie);
+   jit64_even_ties(e, XMM3);
 
    /* Check if the error is zero */
    common_x64_subpd(emit, XMM0, common_x64_r(XMM2));
