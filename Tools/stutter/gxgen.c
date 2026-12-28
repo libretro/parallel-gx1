@@ -2,7 +2,7 @@
  * core's FIFO player replays (.dff).
  *
  *    gxgen <out.dff> [passes]
- *       [motion | (random | textures | copies | vertices | tev) [seed]]
+ *       [motion | (random | textures | copies | vertices | tev | pixels) [seed]]
  *
  * Each frame draws two quads in one combination of the GX state that
  * decides which pipeline a draw needs, copied from the EFB to the XFB:
@@ -57,6 +57,10 @@
  * is set by chance is what a pixel goes through: up to sixteen stages with
  * their inputs, constants and swaps, the indirect stages and matrices, the
  * depth texture, the fog, the alpha test and the depth test.
+ * With "pixels" the cells are drawn over one another, and what is set by
+ * chance is how a color, an alpha and a depth go into the EFB: the blending,
+ * the logic ops, the constant alpha, what is updated, the two tests and which
+ * of them is first. Each shows the color, the alpha or the depth left there.
  *
  * C89, no dependencies: builds with any C compiler on Linux and Windows. */
 #include <stdio.h>
@@ -890,6 +894,8 @@ static int copies;
 static int vertices;
 /* or what the TEV makes of cells */
 static int tevs;
+/* or what is made of theirs and of what is there */
+static int pixels;
 
 /* apart from what ram_texture_draw writes; four frames' beside each other */
 #define DRAW_TEX_ADDR(k, d) (0x00a00000u + ((k) % 4 * TEXTURE_DRAWS + (d)) * 0x10000u)
@@ -1972,10 +1978,39 @@ static void tev_rectangle(u32 d, u32 pixel_format)
    tev_cells(d);
 }
 
+/* The state for tev_cells: what XF and CP make of their vertices */
+static void cells_begin(void)
+{
+   u32 depth_as_is[2];
+   depth_as_is[0] = f32(1.0f);
+   depth_as_is[1] = 0;
+   xfw(0x1024, depth_as_is, 2);
+   xf1(0x1008, 2 | (TEV_COORDS << 4));
+   xf1(0x100f, 1);
+   xf1(0x1011, 1);
+   cpw(0x50, (1 << 9) | (1 << 13) | (1 << 15));
+   cpw(0x60, 1 | (1 << 2) | (1 << 4));
+   cpw(0x73, 1 | (4 << 1) | (1 << 13) | (5 << 14) | (1 << 17) | (5 << 18) | (1 << 21) | (4 << 22)
+         | (1u << 30));
+   cpw(0x83, 1 | (4 << 1) | (1 << 9) | (4 << 10) | (1u << 31));
+   cpw(0x93, 0);
+}
+
+/* The pixel format stays the frame's, for the copy to the XFB comes after this */
+static void cells_end(u32 pixel_format)
+{
+   bpw(0x43, pixel_format);
+   bpw(0xf3, (7 << 16) | (7 << 19));
+   xf1(0x1009, 1);
+   xfw(0x1020, &xfregs[0x20], 7);
+   cpw(0x50, cp[0x50]);
+   textures_end();
+}
+
 static void tev_frame(u32 k)
 {
    static const u32 cleared[5] = {0x40, 0xe8, 0xf1, 0xf5, 0x10};
-   u32 depth_as_is[2], pixel_format, i;
+   u32 pixel_format, i;
 
    random_state = random_seed * 100003 + k * 7919 + 1;
    /* the frame's, for a change of it is what the bits of a color are to the other */
@@ -2003,30 +2038,102 @@ static void tev_frame(u32 k)
       xf1(0x1040 + i, (5 + i) << 7);
    }
    bpw(0x41, 0x18);
-   depth_as_is[0] = f32(1.0f);
-   depth_as_is[1] = 0;
-   xfw(0x1024, depth_as_is, 2);
-   xf1(0x1008, 2 | (TEV_COORDS << 4));
-   xf1(0x100f, 1);
-   xf1(0x1011, 1);
-   cpw(0x50, (1 << 9) | (1 << 13) | (1 << 15));
-   cpw(0x60, 1 | (1 << 2) | (1 << 4));
-   cpw(0x73, 1 | (4 << 1) | (1 << 13) | (5 << 14) | (1 << 17) | (5 << 18) | (1 << 21) | (4 << 22)
-         | (1u << 30));
-   cpw(0x83, 1 | (4 << 1) | (1 << 9) | (4 << 10) | (1u << 31));
-   cpw(0x93, 0);
+   cells_begin();
    for (i = 0; i < TEXTURE_DRAWS; i++)
       tev_rectangle(i, pixel_format);
 
    for (i = 0; i < 5; i++)
       bpw(cleared[i], 0);
-   bpw(0x43, pixel_format);
+   cells_end(pixel_format);
+}
+
+/* ---- the pixels: what is done with a color, an alpha and a depth */
+
+/* What a rectangle of cells is of: the vertices' first color and alpha as they are */
+static void plain_cells(u32 d, u32 blend, u32 depth)
+{
+   bpw(0x41, blend);
+   bpw(0x40, depth);
+   tev_cells(d);
+}
+
+/* One of the colors that are made of a color and of what is there. Exact is whether every renderer
+ * has the same bits there: a logic op makes much of one that differs. */
+static void random_blend(int *exact)
+{
+   u32 blend = (below(8) << 5) | (below(8) << 8) | (below(16) << 12)
+         | ((u32)(below(4) != 0) << 3) | ((u32)(below(4) != 0) << 4);
+   const u32 kind = below(4);
+   /* a constant alpha beside a logic op is not for the renderers to do in one draw */
+   const u32 constant = !(kind == 0 && *exact) && !below(3);
+   if (kind == 0 && *exact)
+      blend |= 2;
+   else if (kind)
+   {
+      /* blended or as they are, and dithered or not */
+      blend |= (u32)(kind != 1) | ((u32)!below(5) << 11) | (below(2) << 2);
+      *exact = 0;
+   }
+   bpw(0x42, below(256) | (constant << 8));
+   bpw(0x41, blend);
+}
+
+static void pixels_rectangle(u32 d, u32 pixel_format)
+{
+   const u32 draws = 1 + below(3), shown = below(4);
+   int exact = 1;
+   u32 i;
+
+   /* the background: its color, alpha and depth as they are */
+   bpw(0x42, 0);
    bpw(0xf3, (7 << 16) | (7 << 19));
+   plain_cells(d, 0x18, 1 | (7 << 1) | 0x10);
+
+   for (i = 0; i < draws; i++)
+   {
+      random_blend(&exact);
+      bpw(0xf3, below(0x10000) | ((below(2) ? 7 : below(8)) << 16)
+            | ((below(2) ? 7 : below(8)) << 19) | (below(4) << 22));
+      /* the depth compared before the alpha or after it */
+      bpw(0x43, (pixel_format) | (below(2) << 6));
+      bpw(0x40, (u32)(below(4) != 0) | ((below(2) ? 7 : below(8)) << 1) | (below(2) << 4));
+      tev_cells(d);
+   }
+
+   /* and what they left there: the color, the alpha as a gray, or which cells are nearer */
+   bpw(0x42, 0);
+   bpw(0xf3, (7 << 16) | (7 << 19));
+   if (shown == 1)
+   {
+      bpw(0xc0, 0xfffc);
+      plain_cells(d, 0x18 | 1 | (6 << 8), 0);
+      bpw(0xc0, 0xfffa);
+   }
+   else if (shown == 2)
+      plain_cells(d, 0x18, 1 | (4 << 1));
+}
+
+static void pixels_frame(u32 k)
+{
+   u32 pixel_format, i;
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   cells_begin();
    xf1(0x1009, 1);
-   xfw(0x1020, &xfregs[0x20], 7);
-   cpw(0x50, cp[0x50]);
-   textures_end();
-   bpw(0x43, 0);
+   xf1(0x103f, 0);
+   bpw(0x00, 1 << 4);
+   bpw(0x28, 7 << 19);
+   bpw(0xc0, 0xfffa);
+   bpw(0xc1, 0xffd0);
+   /* red, green, blue and alpha */
+   bpw(0xf6, 0 | (1 << 2));
+   bpw(0xf7, 2 | (3 << 2));
+   pixel_format = below(2);
+   bpw(0x43, pixel_format);
+   for (i = 0; i < TEXTURE_DRAWS; i++)
+      pixels_rectangle(i, pixel_format);
+   bpw(0x40, 0);
+   bpw(0x41, 0x18);
+   cells_end(pixel_format);
 }
 
 static void copy_to_xfb(const u32 *copy_regs, u32 gamma)
@@ -2075,7 +2182,9 @@ static void frame(u32 k, u32 combos)
 
    if (textures)
    {
-      if (tevs)
+      if (pixels)
+         pixels_frame(k);
+      else if (tevs)
          tev_frame(k);
       else if (vertices)
          vertices_frame(k);
@@ -2160,7 +2269,8 @@ int main(int argc, char **argv)
    if (argc < 2 || !passes)
    {
       fprintf(stderr, "usage: gxgen <out.dff> [passes]"
-                      " [motion | (random | textures | copies | vertices | tev) [seed]]\n");
+                      " [motion | (random | textures | copies | vertices | tev | pixels)"
+                      " [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
@@ -2171,7 +2281,8 @@ int main(int argc, char **argv)
    copies = argc > 3 && !strcmp(argv[3], "copies");
    vertices = argc > 3 && !strcmp(argv[3], "vertices");
    tevs = argc > 3 && !strcmp(argv[3], "tev");
-   textures = copies || vertices || tevs || (argc > 3 && !strcmp(argv[3], "textures"));
+   pixels = argc > 3 && !strcmp(argv[3], "pixels");
+   textures = copies || vertices || tevs || pixels || (argc > 3 && !strcmp(argv[3], "textures"));
    if (random_draws || textures)
    {
       nframes = textures ? TEXTURE_FRAMES : RANDOM_FRAMES;

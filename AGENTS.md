@@ -582,12 +582,13 @@ delivery summary, not in the commit message.
   the GPU and sampled by the shaders or, with `BACKEND=gl`, on OpenGL. It does
   the same with copies of the EFB, whole textures and parts of ones, kept on
   the GPU and through RAM, with meshes whose vertices, matrices, lights and
-  texture coordinates are set by chance, and with cells whose TEV stages,
-  indirect textures, depth textures, fog and tests are. It must print PASS. Run
-  it for any change to the texture cache, to the texture decoders, to EFB
-  copies, to how the shaders sample or to what they do with vertices, lights and
-  the TEV's stages, and with shaders on OpenGL too: GLSL refuses what the other
-  compilers take.
+  texture coordinates are set by chance, with cells whose TEV stages, indirect
+  textures, depth textures, fog and tests are, and with cells over one another
+  whose blending, logic ops and updates are. It must print PASS. Run it for any
+  change to the texture cache, to the texture decoders, to EFB copies, to how
+  the shaders sample or to what they do with vertices, lights, the TEV's stages
+  and what is in the EFB, and with shaders on OpenGL too: GLSL refuses what the
+  other compilers take.
   `Tools/stutter/vertexloader.sh` decodes made-up vertices of made-up layouts
   by the generated vertex loader and by the one of C functions, and checks that
   both come to the same; it must print PASS. Run it for any change to
