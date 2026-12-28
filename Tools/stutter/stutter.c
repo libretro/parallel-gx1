@@ -1834,12 +1834,16 @@ int main(int argc, char **argv)
       }
       else if (!strcmp(a, "--opt") && n_opts < MAX_OPTS && strchr(v, '='))
       {
-         /* key=value, split in place */
-         char *eq = strchr(argv[i], '=');
+         /* key=value, split in place: the last there is of a key counts */
+         char *eq    = strchr(argv[i], '=');
+         unsigned at = 0;
          *eq = 0;
-         opt_key[n_opts] = argv[i];
-         opt_val[n_opts] = eq + 1;
-         n_opts++;
+         while (at < n_opts && strcmp(opt_key[at], argv[i]))
+            at++;
+         opt_key[at] = argv[i];
+         opt_val[at] = eq + 1;
+         if (at == n_opts)
+            n_opts++;
       }
       else if (!strcmp(a, "--turn") && strchr(v, '='))
       {

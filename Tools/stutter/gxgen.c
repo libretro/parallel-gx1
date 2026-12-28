@@ -2637,11 +2637,56 @@ static void zeros(FILE *f, unsigned long n)
    }
 }
 
-int main(int argc, char **argv)
+/* The registers a log starts with, for a picture of so many lines */
+static void gxgen_registers(u32 lines)
 {
    static const float viewport[6] = {320.0f, -240.0f, 16777215.0f, 342.0f + 320.0f,
       342.0f + 240.0f, 16777215.0f};
    static const float proj[6] = {1.0f, 0.0f, 1.0f, 0.0f, 0.0f, -0.5f};
+   u32 i;
+
+   /* position matrix 0: identity, 3 rows of 4 */
+   for (i = 0; i < 3; i++)
+      xfmem[i * 4 + i] = f32(1.0f);
+   xfregs[0x08] = 1;
+   xfregs[0x09] = 1;
+   xfregs[0x0e] = 1;
+   xfregs[0x10] = 1;
+   for (i = 0; i < 6; i++)
+      xfregs[0x1a + i] = f32(viewport[i]);
+   for (i = 0; i < 6; i++)
+      xfregs[0x20 + i] = f32(proj[i]);
+   xfregs[0x26] = 1; /* orthographic */
+
+   cp[0x50] = (1 << 9) | (1 << 13); /* position and colour 0 direct */
+   cp[0x70] = 1 | (4 << 1) | (1 << 13) | (5 << 14) | (1u << 30);
+
+   bp[0x00] = 0x10;
+   bp[0x20] = 342 | (342 << 12);
+   bp[0x21] = (342 + 479) | ((342 + 639) << 12);
+   bp[0x59] = 171 | (171 << 10);
+   bp[0x28] = 0x3f | (0x3f << 12) | (7 << 19);
+   bp[0xc0] = 0xfffa;
+   bp[0xc1] = 0xffd0;
+   bp[0xf3] = 0x3f0000;
+   bp[0x41] = 0x18;
+   bp[0x44] = 3;
+   /* all the lines there are for the textures: each renderer shows those as they are, with nothing
+    * to scale */
+   bp[0x4a] = 639 | ((lines - 1) << 10);
+   bp[0x4b] = 0x00100000 >> 5;
+   bp[0x4d] = 640 * 2 / 32;
+   bp[0x4e] = 0x100;
+   bp[0x4f] = 0xff80;
+   bp[0x50] = 0x8080;
+   /* copy filter: coefficients 0 0 21 22 21 0 0 (sum 64); all zero would
+    * scale every copy to black */
+   bp[0x53] = 0x595000;
+   bp[0x54] = 0x000015;
+}
+
+int main(int argc, char **argv)
+{
    const unsigned long hdr = 128, frame_info = 8 + 4 + 4 + 4 + 8 + 4 + 32;
    unsigned long off, bp_off, cp_off, xfm_off, xfr_off, tex_off, fl_off;
    u32 passes = argc > 2 ? (u32)atoi(argv[2]) : 2;
@@ -2679,44 +2724,7 @@ int main(int argc, char **argv)
          random_seed = (u32)atoi(argv[4]);
    }
 
-   /* position matrix 0: identity, 3 rows of 4 */
-   for (i = 0; i < 3; i++)
-      xfmem[i * 4 + i] = f32(1.0f);
-   xfregs[0x08] = 1;
-   xfregs[0x09] = 1;
-   xfregs[0x0e] = 1;
-   xfregs[0x10] = 1;
-   for (i = 0; i < 6; i++)
-      xfregs[0x1a + i] = f32(viewport[i]);
-   for (i = 0; i < 6; i++)
-      xfregs[0x20 + i] = f32(proj[i]);
-   xfregs[0x26] = 1; /* orthographic */
-
-   cp[0x50] = (1 << 9) | (1 << 13); /* position and colour 0 direct */
-   cp[0x70] = 1 | (4 << 1) | (1 << 13) | (5 << 14) | (1u << 30);
-
-   bp[0x00] = 0x10;
-   bp[0x20] = 342 | (342 << 12);
-   bp[0x21] = (342 + 479) | ((342 + 639) << 12);
-   bp[0x59] = 171 | (171 << 10);
-   bp[0x28] = 0x3f | (0x3f << 12) | (7 << 19);
-   bp[0xc0] = 0xfffa;
-   bp[0xc1] = 0xffd0;
-   bp[0xf3] = 0x3f0000;
-   bp[0x41] = 0x18;
-   bp[0x44] = 3;
-   /* all the lines there are for the textures: each renderer shows those as they are, with nothing
-    * to scale */
-   bp[0x4a] = 639 | ((textures ? 527 : 479) << 10);
-   bp[0x4b] = 0x00100000 >> 5;
-   bp[0x4d] = 640 * 2 / 32;
-   bp[0x4e] = 0x100;
-   bp[0x4f] = 0xff80;
-   bp[0x50] = 0x8080;
-   /* copy filter: coefficients 0 0 21 22 21 0 0 (sum 64); all zero would
-    * scale every copy to black */
-   bp[0x53] = 0x595000;
-   bp[0x54] = 0x000015;
+   gxgen_registers(textures ? 528 : 480);
 
    for (i = 0; i < FRAME_WRITES; i++)
    {

@@ -591,6 +591,13 @@ delivery summary, not in the commit message.
   copies, to how the shaders sample or to what they do with vertices, lights,
   lines and points, the TEV's stages and what is in the EFB, and with shaders on
   OpenGL too: GLSL refuses what the other compilers take.
+  `Tools/stutter/readback.sh <core>` runs a made-up program that draws what is
+  set by chance and reads what the CPU gets back of it: pixels of the EFB and
+  their depths, those it writes itself, the bounding box and the pixel engine's
+  counters. It compares them with the software renderer's, on Vulkan or, with
+  `BACKEND=gl`, on OpenGL, on one core and on two. It must print PASS. Run it
+  for any change to the EFB's accesses, to the bounding box, to the queries, to
+  the pixel engine or to when what is gathered is drawn.
   `Tools/stutter/vertexloader.sh` decodes made-up vertices of made-up layouts
   by the generated vertex loader and by the one of C functions, and checks that
   both come to the same; it must print PASS. Run it for any change to
