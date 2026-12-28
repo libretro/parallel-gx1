@@ -16,6 +16,7 @@
 #include "VideoCommon/GfxQuery.h"
 #include "VideoCommon/GfxRect.h"
 #include "VideoCommon/LookUpTables.h"
+#include "VideoCommon/VideoCommon.h"
 
 #define EFB_PLANE (SW_EFB_STRIDE * EFB_HEIGHT)
 /* A copy is of whole blocks, of up to eight rows, each of two where it is scaled down */
@@ -58,11 +59,20 @@ static INLINE void store24(u8 *to, u32 value, u32 mask)
    memcpy(to, &word, sizeof(word));
 }
 
-/* ---- the formats. TODO: RGB565_Z16 is not right yet: it is as RGB8_Z24 is */
+/* ---- the formats. Three samples a pixel, with which RGB565_Z16 smooths, are not emulated: it has
+ * one, of its colors and depths but in 24 bits each. */
 
 static bool has_alpha(void)
 {
    return bpmem.zcontrol.pixel_format == PIXEL_FORMAT_RGBA6_Z24;
+}
+
+/* A depth as the format keeps it */
+static INLINE u32 kept_depth(u32 depth)
+{
+   if (bpmem.zcontrol.pixel_format == PIXEL_FORMAT_RGB565_Z16)
+      return Z24ToZ16ToZ24(depth, bpmem.zcontrol.zformat);
+   return depth;
 }
 
 /* Whether the format is one for pixels at all */
@@ -97,7 +107,12 @@ static u32 read_color(u32 x, u32 y)
       return 0;
    value = load24(color_at(x, y));
    if (!has_alpha())
+   {
+      /* what is there may be of another format */
+      if (bpmem.zcontrol.pixel_format == PIXEL_FORMAT_RGB565_Z16)
+         value = RGBA8ToRGB565ToRGBA8(value);
       return 0xff | value << 8;
+   }
    return (u32)Convert6To8(value & 0x3f) | (u32)Convert6To8((value >> 6) & 0x3f) << 8
          | (u32)Convert6To8((value >> 12) & 0x3f) << 16
          | (u32)Convert6To8((value >> 18) & 0x3f) << 24;
@@ -111,7 +126,12 @@ static INLINE void store_color(u32 x, u32 y, u32 color, bool rgb, bool alpha)
                   | ((color >> 8) & 0xfc0000),
             (rgb ? 0xffffc0 : 0) | (alpha ? 0x3f : 0));
    else if (rgb)
-      store24(color_at(x, y), color >> 8, 0xffffff);
+   {
+      color >>= 8;
+      if (bpmem.zcontrol.pixel_format == PIXEL_FORMAT_RGB565_Z16)
+         color = RGBA8ToRGB565ToRGBA8(color);
+      store24(color_at(x, y), color, 0xffffff);
+   }
 }
 
 /* As far as the color and alpha updates are on */
@@ -131,7 +151,7 @@ static INLINE u32 read_depth(u32 x, u32 y)
 static INLINE void write_depth(u32 x, u32 y, u32 depth)
 {
    if (bpmem.zmode.update_enable && is_supported())
-      store24(depth_at(x, y), depth, 0xffffff);
+      store24(depth_at(x, y), kept_depth(depth), 0xffffff);
 }
 
 /* ---- blending */
@@ -264,8 +284,9 @@ void sw_efb_blend(u16 x, u16 y, u8 *color)
 
 bool sw_efb_test_depth(u16 x, u16 y, u32 z)
 {
-   const u32 depth = read_depth(x, y);
+   const u32 depth = kept_depth(read_depth(x, y));
    bool pass;
+   z = kept_depth(z);
    switch (bpmem.zmode.func)
    {
       case COMPARE_MODE_NEVER:
@@ -480,7 +501,7 @@ void sw_poke_color(uint32_t x, uint32_t y, uint32_t color)
 void sw_poke_depth(uint32_t x, uint32_t y, uint32_t depth)
 {
    if (is_supported())
-      store24(depth_at(x, y), depth, 0xffffff);
+      store24(depth_at(x, y), kept_depth(depth), 0xffffff);
 }
 
 void sw_count_quad_pixel(u32 type)
