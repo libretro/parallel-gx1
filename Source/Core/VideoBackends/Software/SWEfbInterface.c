@@ -103,13 +103,8 @@ static u32 read_color(u32 x, u32 y)
          | (u32)Convert6To8((value >> 18) & 0x3f) << 24;
 }
 
-/* As far as the color and alpha updates are on */
-static void write_color(u32 x, u32 y, u32 color)
+static INLINE void store_color(u32 x, u32 y, u32 color, bool rgb, bool alpha)
 {
-   const bool rgb = bpmem.blendmode.color_update;
-   const bool alpha = bpmem.blendmode.alpha_update;
-   if ((!rgb && !alpha) || !is_supported())
-      return;
    if (has_alpha())
       store24(color_at(x, y),
             ((color >> 2) & 0x3f) | ((color >> 4) & 0xfc0) | ((color >> 6) & 0x3f000)
@@ -117,6 +112,15 @@ static void write_color(u32 x, u32 y, u32 color)
             (rgb ? 0xffffc0 : 0) | (alpha ? 0x3f : 0));
    else if (rgb)
       store24(color_at(x, y), color >> 8, 0xffffff);
+}
+
+/* As far as the color and alpha updates are on */
+static void write_color(u32 x, u32 y, u32 color)
+{
+   const bool rgb = bpmem.blendmode.color_update;
+   const bool alpha = bpmem.blendmode.alpha_update;
+   if ((rgb || alpha) && is_supported())
+      store_color(x, y, color, rgb, alpha);
 }
 
 static INLINE u32 read_depth(u32 x, u32 y)
@@ -454,16 +458,29 @@ void sw_efb_encode_xfb(
 
 /* ---- what the CPU reads */
 
-uint32_t sw_peek_color(uint16_t x, uint16_t y)
+uint32_t sw_peek_color(uint32_t x, uint32_t y)
 {
    const u32 color = read_color(x, y);
    /* RGBA to ARGB */
    return color >> 8 | (color & 0xff) << 24;
 }
 
-uint32_t sw_peek_depth(uint16_t x, uint16_t y)
+uint32_t sw_peek_depth(uint32_t x, uint32_t y)
 {
    return read_depth(x, y);
+}
+
+void sw_poke_color(uint32_t x, uint32_t y, uint32_t color)
+{
+   /* ARGB to RGBA */
+   if (is_supported())
+      store_color(x, y, color << 8 | color >> 24, true, true);
+}
+
+void sw_poke_depth(uint32_t x, uint32_t y, uint32_t depth)
+{
+   if (is_supported())
+      store24(depth_at(x, y), depth, 0xffffff);
 }
 
 void sw_count_quad_pixel(u32 type)

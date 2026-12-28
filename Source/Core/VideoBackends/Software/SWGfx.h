@@ -25,9 +25,11 @@ struct gfx_data_reader sw_prepare_for_additional_data(struct gfx_vertex_manager 
 /* The EFB (SWEfbInterface.c): what the registers say of it is cleared, as far as its updates are
  * on */
 void sw_clear_efb(void);
-/* The EFB as the CPU peeks it: color as ARGB, and depth */
-uint32_t sw_peek_color(uint16_t x, uint16_t y);
-uint32_t sw_peek_depth(uint16_t x, uint16_t y);
+/* The EFB as the CPU peeks and pokes it: color as ARGB, and depth of 24 bits */
+uint32_t sw_peek_color(uint32_t x, uint32_t y);
+uint32_t sw_peek_depth(uint32_t x, uint32_t y);
+void sw_poke_color(uint32_t x, uint32_t y, uint32_t color);
+void sw_poke_depth(uint32_t x, uint32_t y, uint32_t depth);
 void sw_reset_queries(void);
 uint32_t sw_query_result(uint32_t type);
 

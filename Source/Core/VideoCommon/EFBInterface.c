@@ -13,11 +13,13 @@
 #include "VideoCommon/AsyncRequests.h"
 #include "VideoCommon/FramebufferManager.h"
 #include "VideoCommon/PixelEngine.h"
+#include "VideoCommon/VertexManager.h"
 #include "VideoCommon/VideoBackendKind.h"
 #include "VideoCommon/VideoCommon.h"
 #include "VideoCommon/VideoConfig.h"
 
-/* An access the video thread makes: a peek's value comes back in it */
+/* An access the video thread makes: a peek's value comes back in it. What the value is, is the
+ * renderer's: the software one has its colors and depths as the CPU does. */
 struct efb_access
 {
    u32 x;
@@ -26,31 +28,51 @@ struct efb_access
    {
       u32 color;
       float depth;
+      u32 z24;
    } value;
 };
 
 static void peek_color_on_gpu(void *data)
 {
    struct efb_access *const peek = (struct efb_access *)data;
-   peek->value.color = fbm_peek_color(peek->x, peek->y);
+   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
+      peek->value.color = sw_peek_color(peek->x, peek->y);
+   else
+      peek->value.color = fbm_peek_color(peek->x, peek->y);
 }
 
 static void peek_depth_on_gpu(void *data)
 {
    struct efb_access *const peek = (struct efb_access *)data;
-   peek->value.depth = fbm_peek_depth(peek->x, peek->y);
+   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
+      peek->value.z24 = sw_peek_depth(peek->x, peek->y);
+   else
+      peek->value.depth = fbm_peek_depth(peek->x, peek->y);
 }
 
 static void poke_color_on_gpu(void *data)
 {
    const struct efb_access *const poke = (const struct efb_access *)data;
-   fbm_poke_color(poke->x, poke->y, poke->value.color);
+   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
+   {
+      /* written at once, so over what was drawn before it */
+      vertex_manager_flush();
+      sw_poke_color(poke->x, poke->y, poke->value.color);
+   }
+   else
+      fbm_poke_color(poke->x, poke->y, poke->value.color);
 }
 
 static void poke_depth_on_gpu(void *data)
 {
    const struct efb_access *const poke = (const struct efb_access *)data;
-   fbm_poke_depth(poke->x, poke->y, poke->value.depth);
+   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
+   {
+      vertex_manager_flush();
+      sw_poke_depth(poke->x, poke->y, poke->value.z24);
+   }
+   else
+      fbm_poke_depth(poke->x, poke->y, poke->value.depth);
 }
 
 static bool skips_access(u16 x, u16 y)
@@ -60,8 +82,7 @@ static bool skips_access(u16 x, u16 y)
 
 static bool skips_poke(u16 x, u16 y)
 {
-   return g_video_backend_kind == VIDEO_BACKEND_NULL
-         || g_video_backend_kind == VIDEO_BACKEND_SOFTWARE || skips_access(x, y);
+   return g_video_backend_kind == VIDEO_BACKEND_NULL || skips_access(x, y);
 }
 
 /* Between RGBA and the BGRA the CPU sees */
@@ -77,12 +98,12 @@ static u32 read_color(u16 x, u16 y)
 
    if (g_video_backend_kind == VIDEO_BACKEND_NULL)
       return 0;
-   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
-      return sw_peek_color(x, y);
 
    peek.x = x;
    peek.y = y;
    async_requests_push_blocking(peek_color_on_gpu, &peek);
+   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
+      return peek.value.color;
    color = swap_red_blue(peek.value.color);
 
    if (bpmem.zcontrol.pixel_format == PIXEL_FORMAT_RGBA6_Z24)
@@ -121,12 +142,12 @@ u32 efb_peek_depth(u16 x, u16 y)
 
    if (skips_access(x, y) || g_video_backend_kind == VIDEO_BACKEND_NULL)
       return 0;
-   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
-      return sw_peek_depth(x, y);
 
    peek.x = x;
    peek.y = y;
    async_requests_push_blocking(peek_depth_on_gpu, &peek);
+   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
+      return peek.value.z24;
    depth = peek.value.depth;
 
    /* The depth buffer is inverted for precision near the far plane */
@@ -149,7 +170,8 @@ void efb_poke_color(u16 x, u16 y, u32 color)
       return;
    poke.x = x;
    poke.y = y;
-   poke.value.color = swap_red_blue(color);
+   poke.value.color =
+      g_video_backend_kind == VIDEO_BACKEND_SOFTWARE ? color : swap_red_blue(color);
    async_requests_push(poke_color_on_gpu, &poke, sizeof(poke));
 }
 
@@ -160,8 +182,14 @@ void efb_poke_depth(u16 x, u16 y, u32 depth)
       return;
    poke.x = x;
    poke.y = y;
-   poke.value.depth = (float)(depth & 0xFFFFFF) / 16777216.0f;
-   if (!g_backend_info.bSupportsReversedDepthRange)
-      poke.value.depth = 1.0f - poke.value.depth;
+   depth &= 0xFFFFFF;
+   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
+      poke.value.z24 = depth;
+   else
+   {
+      poke.value.depth = (float)depth / 16777216.0f;
+      if (!g_backend_info.bSupportsReversedDepthRange)
+         poke.value.depth = 1.0f - poke.value.depth;
+   }
    async_requests_push(poke_depth_on_gpu, &poke, sizeof(poke));
 }
