@@ -1,7 +1,9 @@
 #!/bin/sh
 # Random instructions over every register: regfuzz.c writes a program for
 # each seed, the core runs it on its recompiler and on the interpreter, and
-# every register after every case must match, and memory too.
+# every register after every case must match, and memory too, and all of them
+# at each exception. Each seed runs without the MMU, and with it, where it has
+# loads and stores that fault as well.
 #
 #    Tools/stutter/regfuzz.sh <core> [seeds] [frames]
 #
@@ -43,25 +45,33 @@ $HOSTCC -std=c89 -pedantic -Wall -Wextra -O2 -o "$DIR/regfuzz$EXE" "$HERE/regfuz
 status=0
 seed=$FIRST
 while [ "$seed" -lt $((FIRST + SEEDS)) ]; do
-   "$DIR/regfuzz$EXE" "$DIR/$seed.dol" "$seed" > /dev/null
-   ran=1
-   for cpu in interpreter jit; do
-      opt=
-      [ $cpu = interpreter ] && opt="--opt dolphin_cpu_core=0"
-      if ! $RUN "$OUT/stutter$EXE" "$CORE" "$DIR/$seed.dol" --backend software \
-         --frames "$FRAMES" --system "$DIR/system" --save "$DIR/save" \
-         --opt dolphin_main_cpu_thread=disabled $opt \
-         --ram "$DIR/$seed-$cpu.bin" > "$DIR/$seed-$cpu.txt" 2> "$DIR/$seed-$cpu.log"; then
-         echo "regfuzz seed $seed $cpu: FAIL (the core stopped; see $DIR/$seed-$cpu.log)"
-         ran=0
+   for mmu in disabled enabled; do
+      name=$seed
+      faults=
+      if [ $mmu = enabled ]; then
+         name=$seed-mmu
+         faults=faults
+      fi
+      "$DIR/regfuzz$EXE" "$DIR/$name.dol" "$seed" $faults > /dev/null
+      ran=1
+      for cpu in interpreter jit; do
+         opt=
+         [ $cpu = interpreter ] && opt="--opt dolphin_cpu_core=0"
+         if ! $RUN "$OUT/stutter$EXE" "$CORE" "$DIR/$name.dol" --backend software \
+            --frames "$FRAMES" --system "$DIR/system" --save "$DIR/save" \
+            --opt dolphin_main_cpu_thread=disabled --opt dolphin_main_mmu=$mmu $opt \
+            --ram "$DIR/$name-$cpu.bin" > "$DIR/$name-$cpu.txt" 2> "$DIR/$name-$cpu.log"; then
+            echo "regfuzz seed $name $cpu: FAIL (the core stopped; see $DIR/$name-$cpu.log)"
+            ran=0
+            status=1
+         fi
+      done
+      if [ $ran -eq 1 ] &&
+         ! "$DIR/regfuzz$EXE" -c "$DIR/$name-interpreter.bin" "$DIR/$name-jit.bin"; then
+         echo "regfuzz seed $name: FAIL (interpreter, recompiler above; see $DIR)"
          status=1
       fi
    done
-   if [ $ran -eq 1 ] &&
-      ! "$DIR/regfuzz$EXE" -c "$DIR/$seed-interpreter.bin" "$DIR/$seed-jit.bin"; then
-      echo "regfuzz seed $seed: FAIL (interpreter, recompiler above; see $DIR)"
-      status=1
-   fi
    seed=$((seed + 1))
 done
 

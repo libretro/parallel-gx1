@@ -10,8 +10,12 @@
  * and CTR, system calls, routines that it changes while it runs), and saves
  * every register to a log in RAM.
  *
- *    regfuzz <out.dol> [seed]
+ *    regfuzz <out.dol> [seed] [faults]
  *    regfuzz -c <ram a> <ram b>
+ *
+ * With faults, there are loads and stores that have no translation too, which
+ * is for a core whose MMU is on. A handler saves all registers at each of
+ * them, at each trap and at each instruction that floating point is off for.
  *
  * The second form compares the logs of two runs and names the registers
  * that differ in the first case that does. regfuzz.sh runs the program on the recompiler
@@ -48,6 +52,24 @@ typedef unsigned int u32;
 #define TIES 0x2c00u    /* operands of the additions in tie(): 64 of 3 pairs of singles */
 #define DATA_SIZE 0x3200u
 
+/* What the handler of the exceptions saves for each: r0-r31, the vector, SRR0, SRR1, CR, XER, CTR,
+ * LR, DAR, DSISR, then f0-f31 as doubles */
+#define TRACE_ADDRESS 0x80900000u
+#define TRACE_ENTRY 0x1a8u
+#define TRACE_SPRS 0x80u
+#define TRACE_FPRS 0xa8u
+#define TRACES 7000u
+
+/* The handlers' own words, in low memory */
+#define SAVED_R1 0x60u
+#define SAVED_R2 0x64u
+#define SAVED_CR 0x68u
+#define TRACE_NEXT 0x6cu
+#define SAVED_DEC_R1 0x70u
+
+#define FAULTS 0x30000000u /* nothing is mapped here where the MMU is on */
+#define TICKS 100u         /* from one interrupt of the decrementer to the next */
+
 #define MMIO_REVISION 0xcc00302cu /* reads as a constant */
 #define MMIO_VOLUME 0xcc006c04u   /* keeps what is written */
 #define GATHER_PIPE 0xcc008000u
@@ -56,6 +78,7 @@ static u32 code[0x80000];
 static u32 ncode;
 static u32 data[DATA_SIZE / 4u];
 static u32 state;
+static int faults; /* loads and stores that have no translation as well */
 
 static u32 rnd(u32 n)
 {
@@ -120,6 +143,7 @@ static void li32(u32 rd, u32 v)
 
 #define XER 1u
 #define LR 8u
+#define DEC 22u
 #define CTR 9u
 #define GQR0 912u
 #define HID2 920u
@@ -778,6 +802,95 @@ static void change_code(void)
    }
 }
 
+/* tw, twi: the handler goes on at the next */
+static void trap(void)
+{
+   const u32 to = rnd(32);
+   const u32 a  = gpr();
+   if (rnd(2))
+      emit(x_form(31, to, a, gpr(), 4, 0));
+   else
+      emit(d_form(3, to, a, rnd(0x10000)));
+}
+
+/* Without floating point, until the first instruction of it: the handler enables it, and the
+ * instruction runs again. */
+static void float_unavailable(void)
+{
+   const u32 r = gpr();
+   u32 i;
+   emit((31u << 26) | (r << 21) | (83u << 1)); /* mfmsr */
+   emit((21u << 26) | (r << 21) | (r << 16) | (19u << 6) | (17u << 1)); /* rlwinm: less FP */
+   emit((31u << 26) | (r << 21) | (146u << 1)); /* mtmsr */
+   for (i = rnd(4); i; i--)
+      integer();
+   if (rnd(2))
+      floating();
+}
+
+/* A GQR is given what it has, after which the recompiler does not know it */
+static void rewrite_gqr(u32 gqr, u32 r)
+{
+   mfspr(r, GQR0 + gqr);
+   mtspr(GQR0 + gqr, r);
+}
+
+/* A load or a store that the MMU has no translation for, at an address that the recompiler knows or
+ * not. Neither the registers nor the one to update may change. */
+static void fault(void)
+{
+   static const u32 d_forms[] = {32, 34, 40, 42, 36, 38, 44, 48, 50, 52, 54};
+   static const u32 x_forms[] = {23, 87, 279, 343, 151, 215, 407, 535, 599, 663, 727};
+   static const u32 others[]  = {983, 534, 790, 662, 918, 20, 1014};
+   const u32 a      = base();
+   const u32 b      = gpr_but(a, a);
+   const u32 d      = gpr_but(a, b);
+   const u32 kind   = rnd(6);
+   const u32 update = rnd(2);
+   const u32 offset = rnd(0x100) * 8u;
+   u32 op;
+
+   if (rnd(2))
+      integer();
+   if (rnd(2))
+      li32(a, FAULTS + rnd(0x1000) * 8u);
+   else
+      emit(d_form(32, a, 31, ADDRS + 12u));
+   emit(d_form(14, b, 0, offset));
+   switch (kind)
+   {
+   case 0:
+   case 1:
+      op = d_forms[rnd(11)] + update;
+      emit(d_form(op, d, a, offset));
+      break;
+   case 2:
+   case 3:
+      op = x_forms[rnd(11)] + update * 32u;
+      emit(x_form(31, d, a, b, op, 0));
+      break;
+   case 4:
+      op = others[rnd(7)];
+      emit(x_form(31, op == 1014u ? 0 : d, a, b, op, 0));
+      break;
+   default:
+   {
+      const u32 store   = rnd(2);
+      const u32 one     = rnd(2);
+      const u32 gqr     = rnd(5);
+      const u32 indexed = rnd(2);
+      if (rnd(2))
+         rewrite_gqr(gqr, d);
+      if (indexed)
+         emit((4u << 26) | (d << 21) | (a << 16) | (b << 11) | (one << 10) | (gqr << 7) |
+              ((6u + store + update * 32u) << 1));
+      else
+         emit(d_form(56u + store * 4u + update, d, a, (one << 15) | (gqr << 12) | offset));
+      break;
+   }
+   }
+}
+
 /* The compares of either half */
 static void compare_halves(void)
 {
@@ -824,6 +937,8 @@ static void floating_indexed(void)
          emit(x_form(63, f, 0, f, 12, 0)); /* frsp */
          define_ps1(f, f);
       }
+      if (rnd(4) == 0)
+         rewrite_gqr(gqr, a);
       emit(d_form(14, a, 31, (gqr ? QUANTS : SINGLES) + 0x100u));
       if (kind == 3)
       {
@@ -919,8 +1034,17 @@ static void floating_memory(void)
 static void instruction(int in_branch)
 {
    const u32 kind = rnd(100);
-   if (kind < 20)
+   if (kind < 17)
       integer();
+   else if (kind < 19)
+      trap();
+   else if (kind < 20)
+   {
+      if (faults && rnd(4))
+         fault();
+      else
+         float_unavailable();
+   }
    else if (kind < 23)
       change_code();
    else if (kind < 24)
@@ -1071,6 +1195,7 @@ static void fill_data(void)
    data[ADDRS / 4u]      = MMIO_REVISION;
    data[ADDRS / 4u + 1u] = MMIO_VOLUME;
    data[ADDRS / 4u + 2u] = GATHER_PIPE;
+   data[ADDRS / 4u + 3u] = FAULTS + 0x1000u;
    for (i = 0; i < 0x200; i++)
       data[GPRS / 4u + i] = rnd(4) ? rnd32() : edges[rnd(6)];
    for (i = 0; i < 0x80; i++)
@@ -1089,20 +1214,114 @@ static void put32(FILE *f, u32 v)
    fwrite(b, 1, 4, f);
 }
 
+/* Writes what an exception interrupts, with the MMU off, and goes on: past a trap or a fault, or at
+ * the instruction that floating point was off for. r1 holds the vector. */
+static void handler(void)
+{
+   static const u32 sprs[] = {26, 27, 0, XER, CTR, LR, 19, 18};
+   u32 i;
+   emit(d_form(36, 2, 0, SAVED_R2));
+   emit((31u << 26) | (2u << 21) | (19u << 1)); /* mfcr */
+   emit(d_form(36, 2, 0, SAVED_CR));
+   emit(d_form(32, 2, 0, TRACE_NEXT));
+   emit(d_form(36, 0, 2, 0));
+   for (i = 3; i < 32; i++)
+      emit(d_form(36, i, 2, i * 4u));
+   emit(d_form(32, 3, 0, SAVED_R1));
+   emit(d_form(36, 3, 2, 4));
+   emit(d_form(32, 3, 0, SAVED_R2));
+   emit(d_form(36, 3, 2, 8));
+   emit(d_form(36, 1, 2, TRACE_SPRS));
+   for (i = 0; i < 8; i++)
+   {
+      if (i == 2)
+         read_cr(3, 4);
+      else
+         mfspr(3, sprs[i]);
+      emit(d_form(36, 3, 2, TRACE_SPRS + 4u + i * 4u));
+   }
+   emit((31u << 26) | (3u << 21) | (83u << 1));
+   emit(d_form(24, 3, 3, 0x2000));
+   emit((31u << 26) | (3u << 21) | (146u << 1));
+   for (i = 0; i < 32; i++)
+      emit(d_form(54, i, 2, TRACE_FPRS + i * 8u));
+   emit(d_form(14, 3, 2, TRACE_ENTRY));
+   emit(d_form(36, 3, 0, TRACE_NEXT));
+   emit(d_form(11, 0, 1, 0x800)); /* cmpwi */
+   emit((16u << 26) | (12u << 21) | (2u << 16) | 20u); /* beq */
+   mfspr(3, 26);
+   emit(d_form(14, 3, 3, 4));
+   mtspr(26, 3);
+   emit((18u << 26) | 16u);
+   mfspr(3, 27);
+   emit(d_form(24, 3, 3, 0x2000));
+   mtspr(27, 3);
+   emit(d_form(32, 3, 0, SAVED_CR));
+   emit((31u << 26) | (3u << 21) | (255u << 12) | (144u << 1));
+   emit(d_form(32, 4, 2, 16));
+   emit(d_form(32, 3, 2, 12));
+   emit(d_form(32, 1, 0, SAVED_R1));
+   emit(d_form(32, 2, 0, SAVED_R2));
+   emit(0x4c000064u); /* rfi */
+}
+
+/* r3 is a vector, from here on this instruction and the next */
+static void vector_word(u32 at, u32 word)
+{
+   li32(4, word);
+   emit(d_form(36, 4, 3, at * 4u));
+}
+
+/* The vectors that are not the system call's: those of the exceptions above, and the decrementer's,
+ * which leaves everything as it is */
+static void vectors(u32 to)
+{
+   static const u32 exceptions[] = {0x300, 0x700, 0x800};
+   u32 i;
+   for (i = 0; i < 3; i++)
+   {
+      li32(3, 0x80000000u + exceptions[i]);
+      vector_word(0, d_form(36, 1, 0, SAVED_R1));
+      vector_word(1, d_form(14, 1, 0, exceptions[i]));
+      vector_word(2, (18u << 26) | (address_of(to) & 0x01fffffcu) | 2u); /* ba */
+      emit(x_form(31, 0, 0, 3, 982, 0));
+   }
+   li32(3, 0x80000900u);
+   vector_word(0, d_form(36, 1, 0, SAVED_DEC_R1));
+   vector_word(1, d_form(14, 1, 0, TICKS));
+   vector_word(2, (31u << 26) | (1u << 21) | spr_field(DEC) | (467u << 1));
+   vector_word(3, d_form(32, 1, 0, SAVED_DEC_R1));
+   vector_word(4, 0x4c000064u);
+   emit(x_form(31, 0, 0, 3, 982, 0));
+   li32(3, 0x80000000u + TRACE_NEXT);
+   vector_word(0, TRACE_ADDRESS & 0x01ffffffu);
+   li32(3, 0x123456u);
+   emit(x_form(31, 3, FAULTS >> 28, 0, 210, 0)); /* mtsr */
+   li32(3, TICKS);
+   mtspr(DEC, 3);
+}
+
 static int write_program(const char *path)
 {
    /* GQR1-4: u8, u16, s8 and s16, each with a scale */
    static const u32 gqrs[] = {0x04040404u, 0x3c053c05u, 0x02060206u, 0x08070807u};
    u32 header[64];
-   u32 i;
+   u32 i, over, handler_at;
    FILE *f;
 
    fill_data();
    routines();
+   over = ncode;
+   emit(0);
+   handler_at = ncode;
+   handler();
+   code[over] = (18u << 26) | ((ncode - over) * 4u);
 
-   /* floating point on, paired singles and quantized accesses on */
+   vectors(handler_at);
+
+   /* floating point and interrupts on, paired singles and quantized accesses on */
    emit((31u << 26) | (3u << 21) | (83u << 1));  /* mfmsr */
-   emit(d_form(24, 3, 3, 0x2000));
+   emit(d_form(24, 3, 3, 0xa000));
    emit((31u << 26) | (3u << 21) | (146u << 1)); /* mtmsr */
    li32(3, 0xa0000000u);
    mtspr(HID2, 3);
@@ -1169,19 +1388,58 @@ static int write_program(const char *path)
 }
 
 #define COMPARED ((LOG_ADDRESS - DATA_ADDRESS) + CASES * LOG_SIZE + 4u)
+#define LOADED ((TRACE_ADDRESS - DATA_ADDRESS) + TRACES * TRACE_ENTRY)
 
 static unsigned char *load(const char *path)
 {
-   unsigned char *p = (unsigned char*)malloc(COMPARED);
+   unsigned char *p = (unsigned char*)malloc(LOADED);
    FILE *f          = fopen(path, "rb");
    if (!f || !p || fseek(f, (long)(DATA_ADDRESS & 0x01ffffffu), SEEK_SET) ||
-       fread(p, 1, COMPARED, f) != COMPARED)
+       fread(p, 1, LOADED, f) != LOADED)
    {
       fprintf(stderr, "regfuzz: cannot read %s\n", path);
       exit(2);
    }
    fclose(f);
    return p;
+}
+
+static u32 word_at(const unsigned char *p)
+{
+   return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3];
+}
+
+/* The first exception that differs, and by what registers. Returns whether one does; count gets how
+ * many there were. */
+static int compare_traces(const unsigned char *a, const unsigned char *b, u32 *count)
+{
+   static const char *const special[] = {"vector", "SRR0", "SRR1", "CR", "XER", "CTR", "LR", "DAR",
+                                         "DSISR"};
+   u32 n, at;
+   for (n = 0; n < TRACES && word_at(a + n * TRACE_ENTRY + TRACE_SPRS); n++)
+   {
+      const unsigned char *x = a + n * TRACE_ENTRY;
+      const unsigned char *y = b + n * TRACE_ENTRY;
+      if (!memcmp(x, y, TRACE_ENTRY))
+         continue;
+      printf("exception %u, %03x at %08x\n", (unsigned)n, (unsigned)word_at(x + TRACE_SPRS),
+             (unsigned)word_at(x + TRACE_SPRS + 4));
+      for (at = 0; at < TRACE_ENTRY; at += 4)
+      {
+         if (word_at(x + at) == word_at(y + at))
+            continue;
+         if (at < TRACE_SPRS)
+            printf("   r%u", (unsigned)(at / 4u));
+         else if (at < TRACE_SPRS + sizeof(special) / sizeof(special[0]) * 4u)
+            printf("   %s", special[(at - TRACE_SPRS) / 4u]);
+         else
+            printf("   f%u %s", (unsigned)((at - TRACE_FPRS) / 8u), (at & 4u) ? "low" : "high");
+         printf(": %08x %08x\n", (unsigned)word_at(x + at), (unsigned)word_at(y + at));
+      }
+      return 1;
+   }
+   *count = n;
+   return n < TRACES && word_at(b + n * TRACE_ENTRY + TRACE_SPRS);
 }
 
 static int compare(const char *path_a, const char *path_b)
@@ -1192,10 +1450,19 @@ static int compare(const char *path_a, const char *path_b)
    unsigned char *b         = load(path_b);
    const unsigned char *end = a + COMPARED - 4u;
    u32 i, n, shown          = 0;
+   u32 traces               = 0;
 
    if (end[0] != 0x60 || end[1] != 0x0d || end[2] != 0xf0 || end[3] != 0x0d)
    {
       printf("the program did not finish\n");
+      shown = 8;
+   }
+   if (compare_traces(a + (TRACE_ADDRESS - DATA_ADDRESS), b + (TRACE_ADDRESS - DATA_ADDRESS),
+                      &traces))
+      shown = 8;
+   else if (!traces || traces == TRACES)
+   {
+      printf("%u exceptions\n", (unsigned)traces);
       shown = 8;
    }
    /* the log first, whose order is the program's, then the data */
@@ -1236,9 +1503,10 @@ int main(int argc, char **argv)
       return compare(argv[2], argv[3]);
    if (argc < 2)
    {
-      fprintf(stderr, "usage: regfuzz <out.dol> [seed] | regfuzz -c <ram a> <ram b>\n");
+      fprintf(stderr, "usage: regfuzz <out.dol> [seed] [faults] | regfuzz -c <ram a> <ram b>\n");
       return 2;
    }
+   faults = argc > 3;
    state = (argc > 2 ? (u32)strtoul(argv[2], NULL, 0) : 1u) * 0x9e3779b9u + 1u;
    if (!state)
       state = 1;
