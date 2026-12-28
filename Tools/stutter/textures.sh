@@ -6,7 +6,8 @@
 # the same with textures that are copies of parts of the EFB, with meshes
 # whose vertices, matrices, lights and texture coordinates are set by chance,
 # with cells whose TEV stages, indirect textures, depth textures, fog and tests
-# are, and with cells over one another whose blending is.
+# are, with cells over one another whose blending is, and with primitives whose
+# viewport, scissor, culling and widths are.
 #
 #    Tools/stutter/textures.sh <core>
 #
@@ -17,13 +18,14 @@
 # EGL's with no window.
 #
 # Exits 0 and prints PASS when every rectangle is the same, 1 and a FAIL line
-# for each run where one is not. STREAMS (textures copies vertices tev pixels)
-# are what is drawn, and SEEDS (1 7) the runs of chance. Each time it runs it
-# makes a directory of its own in OUT, and leaves it there: some 1500 MB of
-# pictures a seed. Vulkan needs a driver, for which Mesa's lavapipe will do. By hand, for
-# any change to the texture cache, to the texture decoders, to how the shaders
-# sample or to what they do with vertices, lights, the TEV's stages and what
-# is in the EFB. The dither's steps are too small for it to see.
+# for each run where one is not. STREAMS (textures copies vertices tev pixels
+# shapes) are what is drawn, and SEEDS (1 7) the runs of chance. Each time it
+# runs it makes a directory of its own in OUT, and leaves it there: some 1800 MB
+# of pictures a seed. Vulkan needs a driver, for which Mesa's lavapipe will do.
+# By hand, for any change to the texture cache, to the texture decoders, to how
+# the shaders sample or to what they do with vertices, lights, lines and points,
+# the TEV's stages and what is in the EFB. The dither's steps are too small for
+# it to see.
 
 set -e
 
@@ -31,7 +33,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CORE=$1
 SEEDS=${SEEDS:-1 7}
-STREAMS=${STREAMS:-textures copies vertices tev pixels}
+STREAMS=${STREAMS:-textures copies vertices tev pixels shapes}
 BACKEND=${BACKEND:-vulkan}
 OUT=${OUT:-$PWD/stutter-out}
 CC=${CC:-cc}
@@ -112,7 +114,7 @@ for seed in $SEEDS; do
             same ram --opt dolphin_disable_copy_filter=disabled \
                --opt dolphin_efb_to_texture=disabled --opt dolphin_defer_efb_copies=disabled
             ;;
-         vertices | tev | pixels)
+         vertices | tev | pixels | shapes)
             same own
             same uber --opt dolphin_shader_compilation_mode=1
             ;;

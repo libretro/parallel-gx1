@@ -2,7 +2,8 @@
  * core's FIFO player replays (.dff).
  *
  *    gxgen <out.dff> [passes]
- *       [motion | (random | textures | copies | vertices | tev | pixels) [seed]]
+ *       [motion | (random | textures | copies | vertices | tev | pixels | shapes)
+ *       [seed]]
  *
  * Each frame draws two quads in one combination of the GX state that
  * decides which pipeline a draw needs, copied from the EFB to the XFB:
@@ -61,6 +62,11 @@
  * chance is how a color, an alpha and a depth go into the EFB: the blending,
  * the logic ops, the constant alpha, what is updated, the two tests and which
  * of them is first. Each shows the color, the alpha or the depth left there.
+ * With "shapes" the rectangles have triangles, quads, strips, fans, lines and
+ * points, some in part out of sight, and what is set by chance is where they
+ * go: the viewport, which can mirror them, the scissor and its offset, the
+ * perspective, the culling, the widths and a point's texture offset, and
+ * zfreeze.
  *
  * C89, no dependencies: builds with any C compiler on Linux and Windows. */
 #include <stdio.h>
@@ -896,6 +902,8 @@ static int vertices;
 static int tevs;
 /* or what is made of theirs and of what is there */
 static int pixels;
+/* or which pixels primitives are of */
+static int shapes;
 
 /* apart from what ram_texture_draw writes; four frames' beside each other */
 #define DRAW_TEX_ADDR(k, d) (0x00a00000u + ((k) % 4 * TEXTURE_DRAWS + (d)) * 0x10000u)
@@ -1756,12 +1764,10 @@ static void mesh(u32 k, u32 d)
       free(attrs[i].data);
 }
 
-static void vertices_frame(u32 k)
+static void ramp_texture(u32 k)
 {
    struct ram_write *write = &frame_writes[1][k];
-   u32 d, i;
-
-   random_state = random_seed * 100003 + k * 7919 + 1;
+   u32 i;
    /* the ramp: brighter to the right, and half as much to the bottom */
    write->address = RAMP_ADDR;
    write->data = random_bytes(RAMP_BYTES, 1);
@@ -1777,6 +1783,14 @@ static void vertices_frame(u32 k)
       write->data[i * 2] = (u8)(texel >> 8);
       write->data[i * 2 + 1] = (u8)texel;
    }
+}
+
+static void vertices_frame(u32 k)
+{
+   u32 d;
+
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   ramp_texture(k);
    bpw(0x40, 0);
    bpw(0x41, 0x18);
    bpw(0xf3, (7 << 16) | (7 << 19));
@@ -2136,6 +2150,224 @@ static void pixels_frame(u32 k)
    cells_end(pixel_format);
 }
 
+/* ---- the shapes: which pixels a primitive is of, and what it has there */
+
+/* the depths of the perspective: w at the nearest and at the farthest */
+#define NEAREST 1.0f
+#define FARTHEST 10.0f
+
+/* from low to high, in 1024 steps */
+static float between(float low, float high)
+{
+   return low + (high - low) * (float)below(1025) / 1024.0f;
+}
+
+/* that of every vertex of a shape, or 0 for each to have its own */
+static u32 shape_color;
+
+/* A vertex anywhere in the rectangle or a bit past it, its position given on the viewport */
+static void shape_vertex(float x, float y, float depth, int perspective, int clipped)
+{
+   if (perspective)
+   {
+      /* some nearer or farther than there is anything, and some behind the eye */
+      const float w = clipped ? between(-2.0f, FARTHEST * 1.5f) : between(1.1f, 8.0f);
+      const float scale = w > 0.25f ? w : 0.25f;
+      be32(f32(x * scale));
+      be32(f32(y * scale));
+      be32(f32(-w));
+   }
+   else
+   {
+      be32(f32(x));
+      be32(f32(y));
+      be32(f32(clipped ? depth * 1.5f + 0.25f : depth));
+   }
+   be32(shape_color ? shape_color : below(0x10000) | (below(0x10000) << 16));
+   be32(f32(between(0.0f, 1.0f)));
+   be32(f32(between(0.0f, 1.0f)));
+}
+
+/* Triangles, quads, strips, fans, lines or points of a few vertices */
+static void random_shape(int perspective, int clipped, int one_color)
+{
+   static const u8 kinds[8] = {0x80, 0x90, 0x98, 0xa0, 0xa8, 0xb0, 0xb8, 0x90};
+   static const u8 counts[8] = {4, 6, 6, 6, 6, 5, 6, 3};
+   const u32 kind = below(8);
+   const float past = clipped ? 1.4f : 0.95f;
+   const float x = between(-0.6f, 0.6f), y = between(-0.6f, 0.6f);
+   u32 i;
+   /* Over a perspective the software renderer has the colors go evenly over the screen, and the
+    * others over the shape. Which is the console's isn't known. */
+   shape_color = one_color ? below(0x10000) | (below(0x10000) << 16) : 0;
+   put8((u8)(kinds[kind] | 1));
+   be16(counts[kind]);
+   for (i = 0; i < counts[kind]; i++)
+   {
+      if (kind == 0)
+      {
+         /* around its middle, for it to be convex */
+         const float dx = between(0.1f, 0.35f), dy = between(0.1f, 0.35f);
+         shape_vertex(x + (i == 1 || i == 2 ? dx : -dx), y + (i >= 2 ? dy : -dy),
+               between(-0.9f, -0.1f), perspective, clipped);
+      }
+      else if (kind == 6)
+         shape_vertex(between(-0.45f, 0.45f), between(-0.45f, 0.45f), between(-0.9f, -0.1f),
+               perspective, clipped);
+      else
+         shape_vertex(between(-past, past), between(-past, past), between(-0.9f, -0.1f),
+               perspective, clipped);
+   }
+}
+
+static void shapes_rectangle(u32 d)
+{
+   const u32 left = d % 4 * 160, top = d / 4 * 120;
+   const u32 textured = below(2), zfreeze = !below(4), draws = 1 + below(3);
+   const int perspective = (int)below(2), clipped = !below(3);
+   /* where the console's 342 is, by twos: what is drawn is moved by it, and the scissor */
+   const u32 moved_x = below(2) ? below(200) : 171, moved_y = below(2) ? below(200) : 171;
+   float view[6], proj[7];
+   u32 values[7], largest, i;
+
+   view[0] = (float)(below(4) ? 80 : 20 + below(60)) + (below(2) ? 0.0f : 0.25f);
+   view[1] = (float)(below(4) ? 60 : 20 + below(40));
+   /* upside down or mirrored, the two sides of a triangle are the other way around */
+   if (below(4))
+      view[1] = -view[1];
+   if (!below(6))
+      view[0] = -view[0];
+   view[2] = 16777215.0f;
+   view[3] = (float)(left + 80 + moved_x * 2) + (float)below(16) / 16.0f;
+   view[4] = (float)(top + 60 + moved_y * 2) + (float)below(16) / 16.0f;
+   view[5] = 16777215.0f;
+   for (i = 0; i < 6; i++)
+      values[i] = f32(view[i]);
+   xfw(0x101a, values, 6);
+
+   memset(proj, 0, sizeof(proj));
+   proj[0] = proj[2] = proj[4] = 1.0f;
+   if (perspective)
+   {
+      proj[4] = -NEAREST / (FARTHEST - NEAREST);
+      proj[5] = -FARTHEST * NEAREST / (FARTHEST - NEAREST);
+   }
+   for (i = 0; i < 6; i++)
+      values[i] = f32(proj[i]);
+   values[6] = !perspective;
+   xfw(0x1020, values, 7);
+
+   /* the rectangle, or a part of it */
+   {
+      const u32 part = below(2);
+      const u32 x0 = left + moved_x * 2 + (part ? below(60) : 0);
+      const u32 y0 = top + moved_y * 2 + (part ? below(40) : 0);
+      const u32 x1 = left + moved_x * 2 + 159 - (part ? below(60) : 0);
+      const u32 y1 = top + moved_y * 2 + 119 - (part ? below(40) : 0);
+      bpw(0x20, y0 | (x0 << 12));
+      bpw(0x21, y1 | (x1 << 12));
+      bpw(0x59, moved_x | (moved_y << 10));
+   }
+
+   bpw(0xc0, textured ? 0xfff8 : 0xfffa);
+   bpw(0x28, textured ? 1 << 6 : 0);
+   bpw(0x40, below(2) ? 1 | (3 << 1) | (1 << 4) : 1 | (7 << 1) | (1 << 4));
+   /* a point's offset alone: which of a line's sides has it goes by the line's direction on the
+    * software renderer, and not on the others, and which is the console's isn't known */
+   bpw(0x30, (RAMP_SIZE - 1) | ((u32)(below(3) != 0) << 19));
+   bpw(0x31, RAMP_SIZE - 1);
+   if (zfreeze)
+   {
+      /* A slope for them to be compared with, and then one that is as it should be, whose slope the
+       * others get. All of theirs are the same, and so none of them leaves its depth. */
+      shape_color = perspective && !textured ? 0x8040c0ffu : 0;
+      bpw(0x00, 0x11);
+      bpw(0x40, 1 | (7 << 1) | (1 << 4));
+      put8(0x99);
+      be16(4);
+      shape_vertex(-0.9f, -0.9f, between(-0.9f, -0.1f), perspective, 0);
+      shape_vertex(0.9f, -0.9f, between(-0.9f, -0.1f), perspective, 0);
+      shape_vertex(-0.9f, 0.9f, between(-0.9f, -0.1f), perspective, 0);
+      shape_vertex(0.9f, 0.9f, between(-0.9f, -0.1f), perspective, 0);
+      bpw(0x40, 1 | ((below(2) ? 3 : 7) << 1));
+      put8(0x91);
+      be16(3);
+      shape_vertex(between(-0.9f, -0.5f), between(0.5f, 0.9f), -0.3f, perspective, 0);
+      shape_vertex(between(0.5f, 0.9f), between(0.5f, 0.9f), -0.5f, perspective, 0);
+      shape_vertex(between(-0.4f, 0.4f), between(-0.9f, -0.5f), -0.7f, perspective, 0);
+      if (below(2))
+      {
+         /* and one out of sight, whose slope they don't: a draw of its own for another state */
+         bpw(0x22, 0);
+         put8(0x91);
+         be16(3);
+         shape_vertex(between(1.1f, 1.5f), between(0.5f, 0.9f), -0.7f, perspective, 0);
+         shape_vertex(between(1.1f, 1.5f), between(0.5f, 0.9f), -0.5f, perspective, 0);
+         shape_vertex(between(1.1f, 1.5f), between(-0.9f, -0.5f), -0.3f, perspective, 0);
+      }
+   }
+   /* Points stay within the viewport, and lines nearly, which the others clip their squares to,
+    * and the software renderer doesn't */
+   largest = 240;
+   for (i = 0; i < 2; i++)
+   {
+      const u32 most = (u32)(6.0f * (view[i] < 0.0f ? -view[i] : view[i])) - 6;
+      largest = most < largest ? most : largest;
+   }
+   for (i = 0; i < draws; i++)
+   {
+      bpw(0x22, (6 + below(largest / 4)) | ((6 + below(largest)) << 8) | (below(8) << 16)
+            | (below(8) << 19));
+      bpw(0x00, 0x11 | (below(3) ? 0 : below(4) << 14) | (zfreeze << 19));
+      random_shape(perspective, clipped, perspective && !textured);
+   }
+}
+
+static void shapes_frame(u32 k)
+{
+   u32 d;
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   ramp_texture(k);
+   textures_begin();
+   texture_state(0, 2 | (2 << 2) | (1 << 4) | (4 << 5), 0, 4, RAMP_SIZE, RAMP_SIZE, RAMP_ADDR, 0);
+   xf1(0x1009, 1);
+   xf1(0x1011, 1);
+   bpw(0xc1, 0xffd0);
+   bpw(0xf6, 0 | (1 << 2));
+   bpw(0xf7, 2 | (3 << 2));
+   bpw(0x43, 0);
+   /* a gray background, as far as can be: the frame before's depth is there still */
+   bpw(0x00, 0x11);
+   bpw(0x28, 0);
+   bpw(0xc0, 0xfffa);
+   bpw(0x40, 1 | (7 << 1) | (1 << 4));
+   put8(0x81);
+   be16(4);
+   for (d = 0; d < 4; d++)
+   {
+      be32(f32(d == 1 || d == 2 ? 1.0f : -1.0f));
+      be32(f32(d >= 2 ? 1.0f : -1.0f));
+      be32(f32(0.49f));
+      be32(0x606060ffu);
+      be32(0);
+      be32(0);
+   }
+   for (d = 0; d < TEXTURE_DRAWS; d++)
+      shapes_rectangle(d);
+
+   for (d = 0x20; d < 0x22; d++)
+      bpw(d, bp[d]);
+   bpw(0x59, bp[0x59]);
+   bpw(0x00, 0x10);
+   bpw(0x40, 0);
+   bpw(0xc0, 0xfffa);
+   bpw(0x28, bp[0x28]);
+   bpw(0x22, 6 | (6 << 8));
+   xfw(0x101a, &xfregs[0x1a], 6);
+   xfw(0x1020, &xfregs[0x20], 7);
+   textures_end();
+}
+
 static void copy_to_xfb(const u32 *copy_regs, u32 gamma)
 {
    u32 i;
@@ -2182,7 +2414,9 @@ static void frame(u32 k, u32 combos)
 
    if (textures)
    {
-      if (pixels)
+      if (shapes)
+         shapes_frame(k);
+      else if (pixels)
          pixels_frame(k);
       else if (tevs)
          tev_frame(k);
@@ -2269,8 +2503,8 @@ int main(int argc, char **argv)
    if (argc < 2 || !passes)
    {
       fprintf(stderr, "usage: gxgen <out.dff> [passes]"
-                      " [motion | (random | textures | copies | vertices | tev | pixels)"
-                      " [seed]]\n");
+                      " [motion | (random | textures | copies | vertices | tev | pixels |"
+                      " shapes) [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
@@ -2282,7 +2516,9 @@ int main(int argc, char **argv)
    vertices = argc > 3 && !strcmp(argv[3], "vertices");
    tevs = argc > 3 && !strcmp(argv[3], "tev");
    pixels = argc > 3 && !strcmp(argv[3], "pixels");
-   textures = copies || vertices || tevs || pixels || (argc > 3 && !strcmp(argv[3], "textures"));
+   shapes = argc > 3 && !strcmp(argv[3], "shapes");
+   textures = copies || vertices || tevs || pixels || shapes
+         || (argc > 3 && !strcmp(argv[3], "textures"));
    if (random_draws || textures)
    {
       nframes = textures ? TEXTURE_FRAMES : RANDOM_FRAMES;
