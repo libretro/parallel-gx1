@@ -5,8 +5,9 @@
  * register, floating point in each rounding mode, sums that are ties but
  * for what a double leaves out, divisions, conversions, estimates, paired
  * single, quantized, multiple and string loads and stores, reservations,
- * hardware registers at known and at unknown addresses, the gather pipe,
- * short forward branches, jumps to LR and CTR, system calls), and saves
+ * the FPSCR and the system's registers, hardware registers at known and at
+ * unknown addresses, the gather pipe, short forward branches, jumps to LR
+ * and CTR, system calls, routines that it changes while it runs), and saves
  * every register to a log in RAM.
  *
  *    regfuzz <out.dol> [seed]
@@ -577,6 +578,206 @@ static void rounding(void)
    }
 }
 
+/* The FPSCR itself, set, changed and read a few times. The interpreter keeps in it what arithmetic
+ * raises, and the recompiler does not, so all of it is set first, and no arithmetic is in between.
+ * What it held goes to the integers' place in memory: as a double it is a NaN, which stays out of
+ * the cases' registers. */
+static void status_register(void)
+{
+   const u32 f   = fpr();
+   const u32 end = 1u + rnd(8);
+   u32 i;
+   emit(d_form(50, f, 31, INTS + rnd(0x200) * 8u));
+   emit((63u << 26) | (255u << 17) | (f << 11) | (711u << 1)); /* mtfsf */
+   for (i = 0; i < end; i++)
+   {
+      const u32 kind = rnd(7);
+      const u32 rc   = rnd(4) == 0;
+      if (kind == 0)
+      {
+         emit(d_form(50, f, 31, INTS + rnd(0x200) * 8u));
+         emit((63u << 26) | (rnd(256) << 17) | (f << 11) | (711u << 1) | rc);
+      }
+      else if (kind == 1)
+         emit((63u << 26) | (rnd(8) << 23) | (rnd(16) << 12) | (134u << 1) | rc); /* mtfsfi */
+      else if (kind == 2)
+         emit((63u << 26) | (rnd(32) << 21) | (38u << 1) | rc); /* mtfsb1 */
+      else if (kind == 3)
+         emit((63u << 26) | (rnd(32) << 21) | (70u << 1) | rc); /* mtfsb0 */
+      else if (kind == 4)
+         emit((63u << 26) | (rnd(8) << 23) | (rnd(8) << 18) | (64u << 1)); /* mcrfs */
+      else
+      {
+         emit((63u << 26) | (f << 21) | (583u << 1) | rc); /* mffs */
+         emit(d_form(54, f, 31, INTS + rnd(0x200) * 8u));
+      }
+   }
+   emit((63u << 26) | (f << 21) | (583u << 1));
+   emit(d_form(54, f, 31, INTS + rnd(0x200) * 8u));
+   emit(d_form(50, f, 31, DOUBLES + rnd(0x80) * 8u));
+   /* nothing enabled, and to the nearest */
+   emit((63u << 26) | (6u << 23) | (134u << 1));
+   emit((63u << 26) | (7u << 23) | (134u << 1));
+}
+
+/* Registers of the system's that hold what they are given: the segments that no address here is of,
+ * SPRG0-3, DAR and DSISR. And the time base, whose value is not for keeping. */
+static void system_registers(void)
+{
+   static const u32 sprs[] = {272, 273, 274, 275, 18, 19};
+   const u32 kind = rnd(6);
+   const u32 sr   = 4u + rnd(4);
+   const u32 r    = gpr();
+   const u32 b    = gpr_but(r, r);
+   if (kind == 0)
+   {
+      emit(x_form(31, r, sr, 0, 210, 0)); /* mtsr */
+      emit(x_form(31, gpr(), sr, 0, 595, 0)); /* mfsr */
+   }
+   else if (kind == 1)
+   {
+      emit(d_form(15, b, 0, (sr << 12) | rnd(0x1000)));
+      emit(x_form(31, r, 0, b, 242, 0)); /* mtsrin */
+      emit(d_form(15, b, 0, (sr << 12) | rnd(0x1000)));
+      emit(x_form(31, gpr(), 0, b, 659, 0)); /* mfsrin */
+   }
+   else if (kind == 2)
+   {
+      emit((31u << 26) | (r << 21) | spr_field(268u + rnd(2)) | (371u << 1)); /* mftb, mftbu */
+      emit(d_form(14, r, 0, rnd(0x10000)));
+   }
+   else
+   {
+      const u32 spr = sprs[rnd(6)];
+      mtspr(spr, r);
+      if (rnd(2))
+         integer();
+      mfspr(gpr(), spr);
+   }
+}
+
+/* Routines that the cases call and change while they run. Their size is not that of a cache line,
+ * so one starts in the line where another ends. */
+#define ROUTINES 16u
+#define ROUTINE_SIZE 11u /* instructions */
+
+/* An instruction for a place in a routine: integer, a branch on in it, a return, and at its end a
+ * return or a branch to a later one, whose block may then have this code as well */
+static u32 routine_word(u32 routine, u32 at)
+{
+   const u32 kind  = rnd(12);
+   const u32 left  = ROUTINE_SIZE - at;
+   const u32 saved = ncode;
+   u32 word;
+   if (at == ROUTINE_SIZE - 1u)
+   {
+      if (kind < 6 && routine + 1u < ROUTINES)
+         return (18u << 26) | (1u + rnd(ROUTINES - routine - 1u) * ROUTINE_SIZE) * 4u;
+      return 0x4e800020u; /* blr */
+   }
+   if (kind == 0)
+      return (18u << 26) | (1u + rnd(left - 1u)) * 4u;
+   if (kind == 1)
+   {
+      const u32 bo  = rnd(2) ? 12u : 4u;
+      const u32 bit = crbit();
+      return (16u << 26) | (bo << 21) | (bit << 16) | (1u + rnd(left - 1u)) * 4u;
+   }
+   if (kind == 2)
+      return 0x4e800020u;
+   integer();
+   word  = code[saved];
+   ncode = saved;
+   return word;
+}
+
+/* The first of the program: a branch over the routines, and they */
+static void routines(void)
+{
+   u32 i;
+   emit((18u << 26) | (1u + ROUTINES * ROUTINE_SIZE) * 4u);
+   for (i = 0; i < ROUTINES * ROUTINE_SIZE; i++)
+      emit(routine_word(i / ROUTINE_SIZE, i % ROUTINE_SIZE));
+}
+
+static u32 address_of(u32 word) { return LOAD_ADDRESS + word * 4u; }
+
+static void call(u32 routine)
+{
+   const u32 to = 1u + routine * ROUTINE_SIZE;
+   if (rnd(4))
+      emit((18u << 26) | (((to - ncode) * 4u) & 0x03fffffcu) | 1u); /* bl */
+   else
+   {
+      const u32 a = base();
+      li32(a, address_of(to));
+      mtspr(CTR, a);
+      emit((19u << 26) | (20u << 21) | (528u << 1) | 1u); /* bctrl */
+   }
+}
+
+/* what was written to the address in b is code from here on */
+static void sync_code(u32 b)
+{
+   if (rnd(2))
+   {
+      emit(x_form(31, 0, 0, b, 54, 0)); /* dcbst */
+      emit(x_form(31, 0, 0, 0, 598, 0)); /* sync */
+   }
+   emit(x_form(31, 0, 0, b, 982, 0)); /* icbi */
+   emit((19u << 26) | (150u << 1)); /* isync */
+}
+
+/* Changes a routine that has run or not, calls it or one that may branch to it, and changes it back
+ * at times. Or changes what comes next here. */
+static void change_code(void)
+{
+   const u32 a       = base();
+   const u32 b       = 1u + (a + rnd(27)) % 28u;
+   const u32 routine = rnd(ROUTINES);
+   const u32 at      = rnd(ROUTINE_SIZE);
+   const u32 where   = address_of(1u + routine * ROUTINE_SIZE + at);
+   const u32 back    = rnd(2);
+
+   if (rnd(4) == 0)
+   {
+      const u32 word = routine_word(ROUTINES, ROUTINE_SIZE - 2u);
+      const u32 from = ncode;
+      if (word >> 26 == 16 || word >> 26 == 18 || word >> 26 == 19)
+         return;
+      li32(a, word);
+      li32(b, 0);
+      emit(d_form(36, a, b, 0));
+      sync_code(b);
+      if (rnd(2))
+         integer();
+      code[from + 2u] |= address_of(ncode) >> 16;
+      code[from + 3u] |= address_of(ncode) & 0xffffu;
+      integer();
+      return;
+   }
+   if (rnd(2))
+      call(routine);
+   li32(b, where);
+   if (back)
+   {
+      emit(d_form(32, a, b, 0));
+      mtspr(272, a); /* SPRG0: no routine has it */
+   }
+   li32(a, routine_word(routine, at));
+   emit(d_form(36, a, b, 0));
+   sync_code(b);
+   call(rnd(2) ? routine : rnd(routine + 1u));
+   if (back)
+   {
+      mfspr(a, 272);
+      li32(b, where);
+      emit(d_form(36, a, b, 0));
+      sync_code(b);
+      call(routine);
+   }
+}
+
 /* The compares of either half */
 static void compare_halves(void)
 {
@@ -718,8 +919,14 @@ static void floating_memory(void)
 static void instruction(int in_branch)
 {
    const u32 kind = rnd(100);
-   if (kind < 25)
+   if (kind < 20)
       integer();
+   else if (kind < 23)
+      change_code();
+   else if (kind < 24)
+      status_register();
+   else if (kind < 25)
+      system_registers();
    else if (kind < 28)
       overflow();
    else if (kind < 30)
@@ -891,6 +1098,7 @@ static int write_program(const char *path)
    FILE *f;
 
    fill_data();
+   routines();
 
    /* floating point on, paired singles and quantized accesses on */
    emit((31u << 26) | (3u << 21) | (83u << 1));  /* mfmsr */

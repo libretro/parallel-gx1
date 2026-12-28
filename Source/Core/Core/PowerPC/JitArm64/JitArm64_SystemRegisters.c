@@ -976,7 +976,7 @@ void jit_arm64_mtfsb1x(jit_arm64_t *jit, UGeckoInstruction inst)
    JIT_ARM64_FALLBACK_IF(inst.Rc);
    JIT_ARM64_FALLBACK_IF(jit->base.jo.fp_exceptions);
 
-   if (mask == FPSCR_FEX || mask == FPSCR_VX)
+   if (mask == FPSCR_FEX || mask == FPSCR_VX || (mask & FPSCR_WRITE_MASK) == 0)
       return;
 
    {
@@ -1016,6 +1016,8 @@ void jit_arm64_mtfsfix(jit_arm64_t *jit, UGeckoInstruction inst)
    JIT_ARM64_DISABLE(bJITSystemRegistersOff);
    JIT_ARM64_FALLBACK_IF(inst.Rc);
    JIT_ARM64_FALLBACK_IF(jit->base.jo.fp_exceptions);
+
+   imm &= FPSCR_WRITE_MASK >> shift;
 
    {
       ARM64Reg WA = arm64_rc_get_reg(gpr);
@@ -1069,13 +1071,15 @@ void jit_arm64_mtfsfx(jit_arm64_t *jit, UGeckoInstruction inst)
       if (inst.FM & (1 << i))
          mask |= 0xFU << (4 * i);
    }
+   mask &= FPSCR_WRITE_MASK;
 
-   if (mask == 0xFFFFFFFF)
+   if (mask == FPSCR_WRITE_MASK)
    {
       ARM64Reg VB = arm64_fpr_r(fpr, inst.FB, ARM64_FPR_LOWER_PAIR);
       ARM64Reg WA = arm64_rc_get_reg(gpr);
 
       common_arm64_fp_fmov(emit, WA, common_arm64_encode_reg_to_single(VB), false);
+      common_arm64_and_imm(emit, WA, WA, common_arm64_logical_imm(mask, ARM64_GPR_B32));
 
       update_fp_exception_summary(jit, WA);
       common_arm64_str(emit, ARM64_INDEX_UNSIGNED, WA, PPC_REG, PPCSTATE_OFF(fpscr));

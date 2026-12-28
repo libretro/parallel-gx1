@@ -911,7 +911,7 @@ void jit64_mtfsb1x(jit64_t *jit, UGeckoInstruction inst)
    JIT64_FALLBACK_IF(inst.Rc);
    JIT64_FALLBACK_IF(jit->base.jo.fp_exceptions);
 
-   if (mask == FPSCR_FEX || mask == FPSCR_VX)
+   if (mask == FPSCR_FEX || mask == FPSCR_VX || (mask & FPSCR_WRITE_MASK) == 0)
       return;
 
    common_x64_mov(emit, 32, common_x64_r(RSCRATCH), PPCSTATE(fpscr));
@@ -951,7 +951,7 @@ void jit64_mtfsfix(jit64_t *jit, UGeckoInstruction inst)
    reg_cache_t *gpr = &jit->gpr;
    u8 imm = (inst.hex >> (31 - 19)) & 0xF;
    u32 mask = 0xF0000000 >> (4 * inst.CRFD);
-   u32 or_mask = imm << (28 - 4 * inst.CRFD);
+   u32 or_mask = (imm << (28 - 4 * inst.CRFD)) & FPSCR_WRITE_MASK;
    u32 and_mask = ~mask;
 
    JIT64_DISABLE(bJITSystemRegistersOff);
@@ -1007,10 +1007,10 @@ void jit64_mtfsfx(jit64_t *jit, UGeckoInstruction inst)
    else
       common_x64_mov(emit, 32, common_x64_r(RSCRATCH), rc_arg(&Rb));
 
+   common_x64_and(emit, 32, common_x64_r(RSCRATCH), common_x64_imm32(mask & FPSCR_WRITE_MASK));
    if (mask != 0xFFFFFFFF)
    {
       common_x64_mov(emit, 32, common_x64_r(RSCRATCH2), PPCSTATE(fpscr));
-      common_x64_and(emit, 32, common_x64_r(RSCRATCH), common_x64_imm32(mask));
       common_x64_and(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm32(~mask));
       common_x64_or(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
    }
