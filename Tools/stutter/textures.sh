@@ -3,24 +3,26 @@
 # frames of rectangles with a texture each, set by chance (the formats, the
 # palettes, the sizes, the wrap modes, the filters, the levels), stutter.c
 # plays them on it and on Vulkan, and texdiff.c compares the pictures. Then
-# the same with textures that are copies of parts of the EFB, and with meshes
-# whose vertices, matrices, lights and texture coordinates are set by chance.
+# the same with textures that are copies of parts of the EFB, with meshes
+# whose vertices, matrices, lights and texture coordinates are set by chance,
+# and with cells whose TEV stages, indirect textures, depth textures, fog and
+# tests are.
 #
 #    Tools/stutter/textures.sh <core>
 #
 # On Vulkan it is with the textures decoded on the CPU, on the GPU and with
 # the shaders sampling them by themselves; the copies stay on the GPU, or go
-# through RAM; the meshes go through each draw's own shaders and through the
-# ubershaders. With BACKEND=gl it is on OpenGL, on a context of EGL's with no
-# window.
+# through RAM; the meshes and the cells go through each draw's own shaders and
+# through the ubershaders. With BACKEND=gl it is on OpenGL, on a context of
+# EGL's with no window.
 #
 # Exits 0 and prints PASS when every rectangle is the same, 1 and a FAIL line
-# for each run where one is not. STREAMS (textures copies vertices) are what
-# is drawn, and SEEDS (1 7) the runs of chance. Each time it runs it makes a
-# directory of its own in OUT, and leaves it there: some 900 MB of pictures a
-# seed. Vulkan needs a driver, for which Mesa's lavapipe will do. By hand, for
+# for each run where one is not. STREAMS (textures copies vertices tev) are
+# what is drawn, and SEEDS (1 7) the runs of chance. Each time it runs it makes
+# a directory of its own in OUT, and leaves it there: some 1200 MB of pictures
+# a seed. Vulkan needs a driver, for which Mesa's lavapipe will do. By hand, for
 # any change to the texture cache, to the texture decoders, to how the shaders
-# sample or to what they do with vertices and lights.
+# sample or to what they do with vertices, lights and the TEV's stages.
 
 set -e
 
@@ -28,7 +30,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CORE=$1
 SEEDS=${SEEDS:-1 7}
-STREAMS=${STREAMS:-textures copies vertices}
+STREAMS=${STREAMS:-textures copies vertices tev}
 BACKEND=${BACKEND:-vulkan}
 OUT=${OUT:-$PWD/stutter-out}
 CC=${CC:-cc}
@@ -109,7 +111,7 @@ for seed in $SEEDS; do
             same ram --opt dolphin_disable_copy_filter=disabled \
                --opt dolphin_efb_to_texture=disabled --opt dolphin_defer_efb_copies=disabled
             ;;
-         vertices)
+         vertices | tev)
             same own
             same uber --opt dolphin_shader_compilation_mode=1
             ;;

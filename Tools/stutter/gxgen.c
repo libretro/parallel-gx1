@@ -2,7 +2,7 @@
  * core's FIFO player replays (.dff).
  *
  *    gxgen <out.dff> [passes]
- *       [motion | (random | textures | copies | vertices) [seed]]
+ *       [motion | (random | textures | copies | vertices | tev) [seed]]
  *
  * Each frame draws two quads in one combination of the GX state that
  * decides which pipeline a draw needs, copied from the EFB to the XFB:
@@ -53,6 +53,10 @@
  * attributes, their formats, whether they are indexed and through which
  * matrices they go, the projection, the lights, the colour channels and the
  * texture coordinates. Each shows a colour, an alpha or a coordinate.
+ * With "tev" the cells have a colour, coordinates and a depth each, and what
+ * is set by chance is what a pixel goes through: up to sixteen stages with
+ * their inputs, constants and swaps, the indirect stages and matrices, the
+ * depth texture, the fog, the alpha test and the depth test.
  *
  * C89, no dependencies: builds with any C compiler on Linux and Windows. */
 #include <stdio.h>
@@ -884,6 +888,8 @@ static int textures;
 static int copies;
 /* or meshes instead */
 static int vertices;
+/* or what the TEV makes of cells */
+static int tevs;
 
 /* apart from what ram_texture_draw writes; four frames' beside each other */
 #define DRAW_TEX_ADDR(k, d) (0x00a00000u + ((k) % 4 * TEXTURE_DRAWS + (d)) * 0x10000u)
@@ -1788,6 +1794,241 @@ static void vertices_frame(u32 k)
    textures_end();
 }
 
+/* ---- the TEV */
+
+/* the textures there are: of noise, 32 bits a texel */
+#define NOISE_TEXTURES 4
+#define NOISE_SIZE 64
+#define NOISE_BYTES (NOISE_SIZE * NOISE_SIZE * 4)
+#define NOISE_ADDR(i) (0x00f80000u + (i) * NOISE_BYTES)
+#define TEV_COORDS 3
+
+/* A float in 20 bits: 11 of mantissa, 8 of exponent and the sign */
+static u32 f20(float f)
+{
+   return f32(f) >> 12;
+}
+
+/* Fog as the SDK works it out: from start to end, for a view from 1 to away */
+static void random_fog(void)
+{
+   static const u32 types[5] = {2, 4, 5, 6, 7};
+   const float away = 2.0f + (float)below(100);
+   const float start = (float)below(1000) / 1000.0f * away;
+   const float length = (0.05f + (float)below(1000) / 1000.0f) * away;
+   const u32 flat = below(2), type = types[below(5)];
+   float a, b, c;
+   u32 shift = 1, i, k;
+   if (!below(3))
+   {
+      bpw(0xf1, 0);
+      return;
+   }
+   if (flat)
+   {
+      a = (away - 1.0f) / length;
+      b = 0.0f;
+      c = (start - 1.0f) / length;
+   }
+   else
+   {
+      a = away / ((away - 1.0f) * length);
+      b = away / (away - 1.0f);
+      c = start / length;
+      while (b > 1.0f)
+      {
+         b *= 0.5f;
+         a *= 0.5f;
+         shift++;
+      }
+      a *= 0.5f;
+   }
+   bpw(0xee, f20(a));
+   bpw(0xef, (u32)(b * 8388638.0f));
+   bpw(0xf0, shift);
+   bpw(0xf1, f20(c) | (flat << 20) | (type << 21));
+   bpw(0xf2, below(0x1000000));
+   bpw(0xe8, (342 + 320) | ((u32)!below(3) << 10));
+   for (i = 0, k = 200 + below(300); i < 5; i++)
+   {
+      const u32 first = k;
+      k += below(200);
+      bpw(0xe9 + i, first | (k << 12));
+      k += below(200);
+   }
+}
+
+/* An indirect stage's is one of those there are */
+static void random_stage(u32 i, u32 indirect, u32 *orders)
+{
+   /* those there are: the colours, the alpha bumps and none */
+   static const u32 rasters[5] = {0, 1, 5, 6, 7};
+   const u32 matrix = below(3) ? below(4) : 0, bump = below(4), sampled = below(4);
+   u32 raster = rasters[below(5)];
+   u32 order;
+   /* The bump of a stage without one is an earlier one's to a shader and none to the software
+    * renderer, and what the console makes of it isn't known */
+   if ((raster == 5 || raster == 6) && (!bump || sampled >= indirect))
+      raster = 7;
+   order = below(8) | (below(5) ? below(TEV_COORDS) << 3 : below(8) << 3)
+         | ((u32)(below(4) != 0) << 6) | (raster << 7);
+   if (i & 1)
+      *orders = (*orders & 0xfff) | (order << 12);
+   else
+      *orders = order;
+   bpw(0x28 + i / 2, *orders);
+   bpw(0xc0 + 2 * i, below(0x1000000));
+   bpw(0xc1 + 2 * i, below(0x1000000));
+   bpw(0x10 + i, sampled | (below(4) << 2) | (below(8) << 4) | (bump << 7) | (matrix << 9)
+         | ((matrix ? below(3) : 0) << 11) | (below(7) << 13) | (below(7) << 16)
+         | (below(2) << 19) | ((u32)!below(4) << 20));
+}
+
+/* A rectangle's cells at depths set by chance, in the middle of 16 for no renderer's rounding to
+ * change more than the lowest bits, with colours and coordinates in the middle of a texel */
+static void tev_cells(u32 d)
+{
+   u32 c, i;
+   put8(0x83);
+   be16(MESH_CELLS * 4);
+   for (c = 0; c < MESH_CELLS; c++)
+   {
+      const u32 depth = f32((float)(below(1u << 20) * 16 + 8) / 16777215.0f - 1.0f);
+      u32 colors[2], coords[2 * TEV_COORDS];
+      for (i = 0; i < 2; i++)
+         colors[i] = below(0x10000) | (below(0x10000) << 16);
+      for (i = 0; i < 2 * TEV_COORDS; i++)
+         coords[i] = f32(((float)below(2 * NOISE_SIZE) + 0.5f) / (float)NOISE_SIZE);
+      for (i = 0; i < 4; i++)
+      {
+         const u32 x = d % 4 * 160 + (c % MESH_ACROSS + (i == 1 || i == 2)) * 20;
+         const u32 y = d / 4 * 120 + (c / MESH_ACROSS + (i >= 2)) * 20;
+         u32 n;
+         be32(f32((float)x / 320.0f - 1.0f));
+         be32(f32(1.0f - (float)y / 240.0f));
+         be32(depth);
+         for (n = 0; n < 2; n++)
+            be32(colors[n]);
+         for (n = 0; n < 2 * TEV_COORDS; n++)
+            be32(coords[n]);
+      }
+   }
+}
+
+static void tev_rectangle(u32 d, u32 pixel_format)
+{
+   const u32 stages = below(3) ? 1 + below(4) : 1 + below(16);
+   const u32 texgens = below(8) ? 1 + below(TEV_COORDS) : 0;
+   /* without a coordinate there is no telling what an indirect stage does */
+   const u32 indirect = texgens && below(2) ? 1 + below(4) : 0;
+   const u32 channels = below(3);
+   u32 orders = 0, i;
+
+   /* the background: its colour and depth as they are */
+   xf1(0x1009, 1);
+   xf1(0x103f, 0);
+   bpw(0x00, 1 << 4);
+   bpw(0x40, 1 | (7 << 1) | 0x10);
+   bpw(0x43, pixel_format);
+   bpw(0xf1, 0);
+   bpw(0xf3, (7 << 16) | (7 << 19));
+   bpw(0xf5, 0);
+   bpw(0xf6, 0);
+   bpw(0xf7, 0);
+   bpw(0x10, 0);
+   bpw(0x28, 7 << 19);
+   bpw(0xc0, 0xfffa);
+   bpw(0xc1, 0xffd0);
+   tev_cells(d);
+
+   for (i = 0; i < 8; i++)
+      bpw(0xf6 + i, below(0x1000000));
+   for (i = 0; i < 4; i++)
+   {
+      /* a register's 11 bits, and a constant's 8 */
+      bpw(0xe0 + 2 * i, below(0x800) | (below(0x800) << 12));
+      bpw(0xe1 + 2 * i, below(0x800) | (below(0x800) << 12));
+      bpw(0xe0 + 2 * i, below(0x100) | (below(0x100) << 12) | (1u << 23));
+      bpw(0xe1 + 2 * i, below(0x100) | (below(0x100) << 12) | (1u << 23));
+   }
+   for (i = 0; i < stages; i++)
+      random_stage(i, indirect, &orders);
+   for (i = 0; i < 9; i++)
+      bpw(0x06 + i, below(0x1000000));
+   for (i = 0; i < 2; i++)
+      bpw(0x25 + i, below(0x10000) & (below(2) ? 0x3333 : 0xffff));
+   bpw(0x27, below(0x1000000));
+   random_fog();
+   bpw(0xf4, below(0x1000000));
+   bpw(0xf5, below(3) | ((below(3) ? 0 : 1 + below(2)) << 2));
+   /* the depth compared after the texture */
+   bpw(0x43, pixel_format | (below(2) << 6));
+   bpw(0x40, below(2) | ((below(2) ? 7 : below(8)) << 1) | (below(2) << 4));
+   bpw(0xf3, below(0x10000) | ((below(2) ? 7 : below(8)) << 16)
+         | ((below(2) ? 7 : below(8)) << 19) | (below(4) << 22));
+   bpw(0x00, texgens | (channels << 4) | ((stages - 1) << 10) | (indirect << 16));
+   xf1(0x1009, channels);
+   xf1(0x103f, texgens);
+   tev_cells(d);
+}
+
+static void tev_frame(u32 k)
+{
+   static const u32 cleared[5] = {0x40, 0xe8, 0xf1, 0xf5, 0x10};
+   u32 depth_as_is[2], pixel_format, i;
+
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   /* the frame's, for a change of it is what the bits of a color are to the other */
+   pixel_format = below(2);
+   for (i = 0; i < NOISE_TEXTURES; i++)
+   {
+      struct ram_write *write = &frame_writes[i][k];
+      write->address = NOISE_ADDR(i);
+      write->data = random_bytes(NOISE_BYTES, i + 1);
+      write->size = NOISE_BYTES;
+      frame_nwrites[k]++;
+   }
+   for (i = 0; i < 8; i++)
+   {
+      const u32 regs = i < 4 ? 0x80 + i : 0xa0 + i - 4;
+      bpw(regs, 1 | (1 << 2));
+      bpw(regs + 4, 0);
+      bpw(regs + 8, (NOISE_SIZE - 1) | ((NOISE_SIZE - 1) << 10) | (6 << 20));
+      bpw(regs + 0x14, NOISE_ADDR(i % NOISE_TEXTURES) >> 5);
+   }
+   for (i = 0; i < TEV_COORDS; i++)
+   {
+      bpw(0x30 + 2 * i, NOISE_SIZE - 1);
+      bpw(0x31 + 2 * i, NOISE_SIZE - 1);
+      xf1(0x1040 + i, (5 + i) << 7);
+   }
+   bpw(0x41, 0x18);
+   depth_as_is[0] = f32(1.0f);
+   depth_as_is[1] = 0;
+   xfw(0x1024, depth_as_is, 2);
+   xf1(0x1008, 2 | (TEV_COORDS << 4));
+   xf1(0x100f, 1);
+   xf1(0x1011, 1);
+   cpw(0x50, (1 << 9) | (1 << 13) | (1 << 15));
+   cpw(0x60, 1 | (1 << 2) | (1 << 4));
+   cpw(0x73, 1 | (4 << 1) | (1 << 13) | (5 << 14) | (1 << 17) | (5 << 18) | (1 << 21) | (4 << 22)
+         | (1u << 30));
+   cpw(0x83, 1 | (4 << 1) | (1 << 9) | (4 << 10) | (1u << 31));
+   cpw(0x93, 0);
+   for (i = 0; i < TEXTURE_DRAWS; i++)
+      tev_rectangle(i, pixel_format);
+
+   for (i = 0; i < 5; i++)
+      bpw(cleared[i], 0);
+   bpw(0x43, pixel_format);
+   bpw(0xf3, (7 << 16) | (7 << 19));
+   xf1(0x1009, 1);
+   xfw(0x1020, &xfregs[0x20], 7);
+   cpw(0x50, cp[0x50]);
+   textures_end();
+   bpw(0x43, 0);
+}
+
 static void copy_to_xfb(const u32 *copy_regs, u32 gamma)
 {
    u32 i;
@@ -1834,7 +2075,9 @@ static void frame(u32 k, u32 combos)
 
    if (textures)
    {
-      if (vertices)
+      if (tevs)
+         tev_frame(k);
+      else if (vertices)
          vertices_frame(k);
       else if (copies)
          copies_frame(k);
@@ -1917,7 +2160,7 @@ int main(int argc, char **argv)
    if (argc < 2 || !passes)
    {
       fprintf(stderr, "usage: gxgen <out.dff> [passes]"
-                      " [motion | (random | textures | copies | vertices) [seed]]\n");
+                      " [motion | (random | textures | copies | vertices | tev) [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
@@ -1927,7 +2170,8 @@ int main(int argc, char **argv)
    random_draws = argc > 3 && !strcmp(argv[3], "random");
    copies = argc > 3 && !strcmp(argv[3], "copies");
    vertices = argc > 3 && !strcmp(argv[3], "vertices");
-   textures = copies || vertices || (argc > 3 && !strcmp(argv[3], "textures"));
+   tevs = argc > 3 && !strcmp(argv[3], "tev");
+   textures = copies || vertices || tevs || (argc > 3 && !strcmp(argv[3], "textures"));
    if (random_draws || textures)
    {
       nframes = textures ? TEXTURE_FRAMES : RANDOM_FRAMES;
