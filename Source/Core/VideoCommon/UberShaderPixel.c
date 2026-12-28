@@ -1896,6 +1896,10 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
          rslc_b_if(sb->b, sb_bin(sb, RSLC_B_EQ, sb_swz(sb, up_r(sb, tev_result), "a"), sb_i(sb, 1)),
                up_set_stmt(sb, sb_swz(sb, up_r(sb, tev_result), "a"), sb_i(sb, 0)), 0));
 
+   /* FIXME: Fog is implemented the same as ShaderGen, but ShaderGen's fog is all hacks.
+    *        Should be fixed point, and should not make guesses about Range-Based adjustments. */
+   up_fog(u, rawpos, zcoord, tev_result);
+
    /* Flipper uses a standard 2x2 Bayer Matrix for 6 bit dithering */
    {
       struct rslc_var *dither;
@@ -1918,10 +1922,6 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
       then_s = rslc_b_end_block(sb->b);
       rslc_b_stmt(sb->b, rslc_b_if(sb->b, UP_PSU(PSU_DITHER), then_s, 0));
    }
-
-   /* FIXME: Fog is implemented the same as ShaderGen, but ShaderGen's fog is all hacks.
-    *        Should be fixed point, and should not make guesses about Range-Based adjustments. */
-   up_fog(u, rawpos, zcoord, tev_result);
 
    if (use_framebuffer_fetch)
    {

@@ -2551,6 +2551,8 @@ bool pixel_shader_build(struct shader_build *sb, const void *arg)
       PS_WRITE_DEPTH();
 #undef PS_WRITE_DEPTH
 
+   pb_fog(&p, rawpos, zcoord);
+
    /* No dithering for RGB8 mode */
    if (uid_data->dither)
    {
@@ -2570,8 +2572,6 @@ bool pixel_shader_build(struct shader_build *sb, const void *arg)
                               sb_i(sb, 2))),
                   sb_swz(sb, sb_ref(sb, dither), "y")));
    }
-
-   pb_fog(&p, rawpos, zcoord);
 
    if (uid_data->logic_op_enable)
    {
