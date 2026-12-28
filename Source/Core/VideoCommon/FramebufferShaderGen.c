@@ -521,7 +521,9 @@ bool fb_format_conversion_build(struct shader_build *sb, const void *arg)
          break;
 
       case EFB_REINTERPRET_RGBA6_TO_RGB8:
-         src = rslc_b_local(sb->b, "src6", sb->i[4], fb_scaled_int4(sb, val, 63.0), false);
+         /* the upper six bits of eight, which may all be there */
+         src = rslc_b_local(
+               sb->b, "src6", sb->i[4], fb_shr(sb, fb_scaled_int4(sb, val, 255.0), 2), false);
          dst = rslc_b_local(sb->b, "dst8", sb->i[4], 0, false);
          fb_set_c(sb, dst, "r",
                fb_or(sb, fb_shl(sb, fb_c(sb, src, "r"), 2), fb_shr(sb, fb_c(sb, src, "g"), 4)));
