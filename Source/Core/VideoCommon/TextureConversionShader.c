@@ -705,15 +705,15 @@ bool efb_encoding_shader_build(struct shader_build *sb, const void *arg)
     * adjacent pixel) */
    sb_op_set(sb, RSLC_B_MUL, ec_r(sb, e->uv0),
          sb_con(sb, sb->f[1], 1, ec_swz(sb, e->ps[EC_POSITION], "w")));
+   /* Apply the y scaling, to the lines from the rect's top on */
+   sb_op_set(sb, RSLC_B_DIV, ec_r(sb, e->uv0),
+         sb_con(sb, sb->f[2], 2, sb_i(sb, 1), ec_r(sb, e->ps[EC_Y_SCALE])));
    /* Move to copied rect */
    sb_op_set(sb, RSLC_B_ADD, ec_r(sb, e->uv0),
          sb_con(sb, sb->f[2], 1, ec_swz(sb, e->ps[EC_POSITION], "xy")));
    /* Normalize to [0:1] */
    sb_op_set(sb, RSLC_B_DIV, ec_r(sb, e->uv0),
          sb_con(sb, sb->f[2], 2, sb_i(sb, GFX_NATIVE_EFB_WIDTH), sb_i(sb, GFX_NATIVE_EFB_HEIGHT)));
-   /* Apply the y scaling */
-   sb_op_set(sb, RSLC_B_DIV, ec_r(sb, e->uv0),
-         sb_con(sb, sb->f[2], 2, sb_i(sb, 1), ec_r(sb, e->ps[EC_Y_SCALE])));
    /* OGL has to flip up and down */
    if (a->api_type == API_TYPE_OPENGL)
       sb_set(sb, ec_swz(sb, e->uv0, "y"),
