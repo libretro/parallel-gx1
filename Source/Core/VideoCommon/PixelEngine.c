@@ -146,9 +146,12 @@ static void pe_ctrl_write(core_system_t *system, uintptr_t ctx, u32 addr, u16 va
 /* The bounding box, read only: reading it turns it off. ctx is which side. */
 static u16 pe_bbox_read(core_system_t *system, uintptr_t ctx, u32 addr)
 {
+   u16 value;
    (void)addr;
+   /* before it is off: to read it draws what was gathered, which is in it */
+   value = video_bounding_box((u32)ctx);
    bounding_box_set_active(core_system_pixel_shader_manager(system), false);
-   return video_bounding_box((u32)ctx);
+   return value;
 }
 
 void pe_register_mmio(pixel_engine_t *pe, mmio_mapping_t *mmio, u32 base)

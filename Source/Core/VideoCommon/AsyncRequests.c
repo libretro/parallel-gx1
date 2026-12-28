@@ -125,6 +125,9 @@ void async_requests_push_blocking(async_request_fn fn, void *user)
 
    if (s_passthrough)
    {
+      /* what it reads has what was drawn so far in it, as in async_requests_pull */
+      if (s_before_pull)
+         s_before_pull();
       fn(user);
       return;
    }

@@ -185,10 +185,12 @@ static void flush_queries_on_gpu(void *data)
 
 u32 video_query_result(u32 type)
 {
+   core_system_t *const system = core_system_instance();
    if (!video_config_cpu_has(VIDEO_CPU_PERF_QUERIES))
       return 0;
-   fifo_sync_gpu(core_system_fifo(core_system_instance()), true);
-   if (!gfx_is_query_flushed())
+   fifo_sync_gpu(core_system_fifo(system), true);
+   /* on a single core what was gathered last may be yet to be drawn */
+   if (!gfx_is_query_flushed() || !core_system_is_dual_core(system))
       async_requests_push_blocking(flush_queries_on_gpu, NULL);
    return gfx_get_query_result(type);
 }
