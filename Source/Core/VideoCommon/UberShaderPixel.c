@@ -17,13 +17,15 @@
 #include "VideoCommon/VideoConfigC.h"
 #include "VideoCommon/XFMemory.h"
 
-void uber_pixel_shader_uid_get(struct pixel_ubershader_uid_data *uid_data)
+void uber_pixel_shader_uid_get(struct pixel_ubershader_uid_data *uid_data, bool bounding_box)
 {
    uid_data->num_texgens = xfmem.numTexGen.numTexGens;
-   uid_data->early_depth = bp_emulated_z(&bpmem) == EMULATED_Z_EARLY
-         && (g_ActiveConfig.bFastDepthCalc
-               || alpha_test_result(bpmem.alpha_test) == ALPHA_TEST_UNDETERMINED)
-         && !(bpmem.zmode.test_enable && bpmem.genMode.zfreeze);
+   uid_data->early_depth = (bp_emulated_z(&bpmem) == EMULATED_Z_EARLY
+                                  && (g_ActiveConfig.bFastDepthCalc
+                                        || alpha_test_result(bpmem.alpha_test)
+                                              == ALPHA_TEST_UNDETERMINED)
+                                  && !(bpmem.zmode.test_enable && bpmem.genMode.zfreeze))
+         || pixel_shader_tests_box_early(bounding_box);
    uid_data->per_pixel_depth = (bpmem.ztex2.op != ZTEX_OP_DISABLED
                                      && bp_emulated_z(&bpmem) == EMULATED_Z_LATE)
          || (!g_ActiveConfig.bFastDepthCalc && bpmem.zmode.test_enable && !uid_data->early_depth)

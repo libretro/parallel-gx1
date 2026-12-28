@@ -108,6 +108,9 @@ struct pixel_shader_uid_data
 /* What a draw takes now, into uid_data, zeroed before; bounding_box is whether the game has the
  * bounding box on */
 void pixel_shader_uid_get(struct pixel_shader_uid_data *uid_data, bool bounding_box);
+/* Whether a depth test after the shader comes before it instead, which gives the same picture: what
+ * fails it is not in the bounding box, which the shader writes to */
+bool pixel_shader_tests_box_early(bool bounding_box);
 /* What api_type's shaders do not differ by, out */
 void pixel_shader_uid_clear_unused(struct pixel_shader_uid_data *uid_data, api_type_t api_type,
       const ShaderHostConfig *host_config);

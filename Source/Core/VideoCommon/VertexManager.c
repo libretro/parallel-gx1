@@ -475,7 +475,7 @@ static void update_shader_uids(struct gfx_vertex_manager *vm)
    if (memcmp(&ps_uid, &uid->ps_uid, sizeof(ps_uid)))
    {
       memcpy(&uid->ps_uid, &ps_uid, sizeof(ps_uid));
-      uber_pixel_shader_uid_get(&uber->ps_uid);
+      uber_pixel_shader_uid_get(&uber->ps_uid, vm->uids_bounding_box);
       vm->pipeline_config_changed = true;
    }
 

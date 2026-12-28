@@ -36,7 +36,7 @@ struct uber_pixel_shader_args
 bool uber_pixel_shader_build(struct shader_build *sb, const void *arg);
 
 /* What a draw takes now, into uid_data, zeroed before */
-void uber_pixel_shader_uid_get(struct pixel_ubershader_uid_data *uid_data);
+void uber_pixel_shader_uid_get(struct pixel_ubershader_uid_data *uid_data, bool bounding_box);
 /* What api_type's shaders do not differ by, out */
 void uber_pixel_shader_uid_clear_unused(struct pixel_ubershader_uid_data *uid_data,
       api_type_t api_type, const ShaderHostConfig *host_config);

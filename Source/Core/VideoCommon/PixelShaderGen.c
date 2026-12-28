@@ -74,6 +74,17 @@ static void pixel_uid_set_tevindref(
    }
 }
 
+bool pixel_shader_tests_box_early(bool bounding_box)
+{
+   if (!bounding_box || !g_ActiveConfig.bBBoxEnable || !g_backend_info.bSupportsEarlyZ
+         || !g_ActiveConfig.bFastDepthCalc || bp_emulated_z(&bpmem) != EMULATED_Z_LATE
+         || bpmem.genMode.zfreeze || bpmem.ztex2.op != ZTEX_OP_DISABLED
+         || driver_has_bug(DRIVER_BUG_BROKEN_DISCARD_WITH_EARLY_Z))
+      return false;
+   /* what the alpha test fails must not write its depth */
+   return alpha_test_result(bpmem.alpha_test) == ALPHA_TEST_PASS || !bpmem.zmode.update_enable;
+}
+
 void pixel_shader_uid_get(struct pixel_shader_uid_data *uid_data, bool bounding_box)
 {
    const u32 numTexGens = bpmem.genMode.numtexgens;
@@ -103,6 +114,8 @@ void pixel_shader_uid_get(struct pixel_shader_uid_data *uid_data, bool bounding_
     * This means it's impossible for zcomploc to be emulated on a zfrozen polygon. */
    if (ztest == EMULATED_Z_EARLY && !zfreeze
          && (g_ActiveConfig.bFastDepthCalc || pretest == ALPHA_TEST_UNDETERMINED))
+      ztest = EMULATED_Z_FORCED_EARLY;
+   else if (pixel_shader_tests_box_early(uid_data->bounding_box))
       ztest = EMULATED_Z_FORCED_EARLY;
 
    uid_data->Pretest = pretest;

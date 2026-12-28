@@ -35,8 +35,11 @@ void gx_pipeline_uid_apply_driver_bugs(struct gx_pipeline_uid *uid)
    struct pixel_shader_uid_data *ps = &uid->ps_uid;
    BlendingState blend = uid->blending_state;
 
-   /* No need to force early depth test if you're not writing z */
-   if (ps->ztest == EMULATED_Z_FORCED_EARLY && !uid->depth_state.update_enable)
+   /* No need to force early depth test if you're not writing z, but for the bounding box, which
+    * the shader of what fails the test would write to */
+   if (ps->ztest == EMULATED_Z_FORCED_EARLY && !uid->depth_state.update_enable
+         && !(ps->bounding_box && g_backend_info.bSupportsEarlyZ
+               && !driver_has_bug(DRIVER_BUG_BROKEN_DISCARD_WITH_EARLY_Z)))
       ps->ztest = EMULATED_Z_EARLY;
 
    /* If framebuffer fetch is available, we can emulate logic ops in the fragment shader and don't
