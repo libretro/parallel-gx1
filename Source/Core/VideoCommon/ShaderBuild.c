@@ -280,6 +280,26 @@ uint32_t sb_rgba6(const struct shader_build *sb, uint32_t e, unsigned n)
    return sb_bin(sb, RSLC_B_DIV, sb_con(sb, sb->f[n], 1, e), sb_f(sb, 255.0));
 }
 
+uint32_t sb_divisor(const struct shader_build *sb, uint32_t e)
+{
+   /* no denormal, which could be 0 again */
+   return sb_call(sb, "max", 2, e, sb_f(sb, 1e-37));
+}
+
+bool sb_normalize(const struct shader_build *sb, const struct rslc_var *v)
+{
+   const uint32_t length2 = sb_call(sb, "dot", 2, sb_ref(sb, v), sb_ref(sb, v));
+   return sb_op_set(sb, RSLC_B_MUL, sb_ref(sb, v),
+         sb_call(sb, "inversesqrt", 1, sb_divisor(sb, length2)));
+}
+
+uint32_t sb_normalized(const struct shader_build *sb, const char *name, uint32_t e)
+{
+   struct rslc_var *const v = rslc_b_local(sb->b, name, sb->f[3], e, false);
+   sb_normalize(sb, v);
+   return sb_ref(sb, v);
+}
+
 bool sb_set(const struct shader_build *sb, uint32_t l, uint32_t r)
 {
    return rslc_b_stmt(sb->b, rslc_b_expr(sb->b, rslc_b_assign(sb->b, RSLC_B_SET, l, r)));

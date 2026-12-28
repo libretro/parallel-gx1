@@ -1663,7 +1663,9 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
       lit0 = rslc_b_local(sb->b, "lit_colors_0", sb->f[4], sb_access_ref(sb, &colors[0]), false);
       lit1 = rslc_b_local(sb->b, "lit_colors_1", sb->f[4], sb_access_ref(sb, &colors[1]), false);
       lit_normal = rslc_b_local(sb->b, "lit_normal", sb->f[3],
-            sb_call(sb, "normalize", 1, sb_swz(sb, pi_ref(&u->in, u->plain.Normal), "xyz")), false);
+            sb_normalized(sb, "scaled_normal",
+                  sb_swz(sb, pi_ref(&u->in, u->plain.Normal), "xyz")),
+            false);
       lit_pos = rslc_b_local(sb->b, "lit_pos", sb->f[3],
             sb_swz(sb, pi_ref(&u->in, u->plain.WorldPos), "xyz"), false);
       memset(&l, 0, sizeof(l));

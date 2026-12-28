@@ -2368,7 +2368,7 @@ bool pixel_shader_build(struct shader_build *sb, const void *arg)
    sb_set(sb, FI(FIN_LAYER), sb_ref(sb, layer_in));
    if (per_pixel_lighting)
    {
-      sb_set(sb, FI(FIN_NORMAL), sb_call(sb, "normalize", 1, pi_ref(&in, plain.Normal)));
+      sb_set(sb, FI(FIN_NORMAL), sb_normalized(sb, "scaled_normal", pi_ref(&in, plain.Normal)));
       sb_set(sb, FI(FIN_POSITION), pi_ref(&in, plain.WorldPos));
    }
    else

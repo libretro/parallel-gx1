@@ -48,6 +48,17 @@ static INLINE float row2(const float *row, const common_vec3_t *v)
    return row[0] * v->x + row[1] * v->y + row[2] + row[3];
 }
 
+/* A vector over what is its length; one of no length stays that */
+static INLINE common_vec3_t over_length(common_vec3_t v, float length)
+{
+   return length == 0.0f ? v : common_vec3_div(v, length);
+}
+
+static INLINE common_vec3_t unit_vector(common_vec3_t v)
+{
+   return over_length(v, common_vec3_length(v));
+}
+
 static INLINE common_vec3_t transform_normal(const float *mtx, const common_vec3_t *v)
 {
    return common_vec3_make(mtx[0] * v->x + mtx[1] * v->y + mtx[2] * v->z,
@@ -86,7 +97,7 @@ static void transform_normals(const struct sw_input_vertex *in, struct sw_vertex
       out->normal[i] = transform_normal(mtx, &in->normal[i]);
    /* The first, which lighting takes, is made unit length. The others keep the matrix's scale,
     * which says how large the effect of an emboss map is: one matrix does for both. */
-   out->normal[0] = common_vec3_normalized(out->normal[0]);
+   out->normal[0] = unit_vector(out->normal[0]);
 }
 
 /* ---- lighting */
@@ -107,13 +118,13 @@ static float light_attenuation(const struct light *light, common_vec3_t *to_ligh
          float a;
          common_vec3_t powers;
          common_vec3_t distance = light->distance_attenuation;
-         *to_light = common_vec3_normalized(*to_light);
+         *to_light = unit_vector(*to_light);
          a = common_vec3_dot(*to_light, *normal) >= 0.0f ?
                sw_max_f(0.0f, common_vec3_dot(light->direction, *normal)) :
                0.0f;
          powers = common_vec3_make(1.0f, a, a * a);
          if (channel.diffusefunc != DIFFUSE_FUNC_NONE)
-            distance = common_vec3_normalized(distance);
+            distance = unit_vector(distance);
          return safe_divide(sw_max_f(0.0f, common_vec3_dot(powers, light->cos_attenuation)),
                common_vec3_dot(powers, distance));
       }
@@ -124,14 +135,14 @@ static float light_attenuation(const struct light *light, common_vec3_t *to_ligh
          const float distance2 = common_vec3_length_squared(*to_light);
          const float distance = sqrtf(distance2);
          float a;
-         *to_light = common_vec3_div(*to_light, distance);
+         *to_light = over_length(*to_light, distance);
          a = sw_max_f(0.0f, common_vec3_dot(*to_light, light->direction));
          return safe_divide(sw_max_f(0.0f, c->x + (c->y * a) + (c->z * a * a)),
                d->x + (d->y * distance) + (d->z * distance2));
       }
       default:
          /* ATTENUATION_FUNC_NONE and ATTENUATION_FUNC_DIR */
-         *to_light = common_vec3_normalized(*to_light);
+         *to_light = unit_vector(*to_light);
          if (to_light->x == 0.0f && to_light->y == 0.0f && to_light->z == 0.0f)
             *to_light = *normal;
          return 1.0f;
@@ -292,7 +303,7 @@ static void transform_tex_coord(
    {
       const PostMtxInfo post = xfmem.postMtxInfo[index];
       const float *const post_mtx = &xfmem.postMatrices[post.index * 4];
-      const common_vec3_t before = post.normalize ? common_vec3_normalized(coord) : coord;
+      const common_vec3_t before = post.normalize ? unit_vector(coord) : coord;
       coord.x = row4(post_mtx, &before);
       coord.y = row4(post_mtx + 4, &before);
       coord.z = row4(post_mtx + 8, &before);
@@ -323,7 +334,7 @@ static void make_tex_coords(const struct sw_input_vertex *in, struct sw_vertex *
          case TEX_GEN_TYPE_EMBOSS_MAP:
          {
             const common_vec3_t *const from = &out->tex_coords[info.embosssourceshift];
-            const common_vec3_t to_light = common_vec3_normalized(
+            const common_vec3_t to_light = unit_vector(
                   common_vec3_sub(get_light(info.embosslightshift)->position, out->view_position));
             out->tex_coords[i] = common_vec3_make(
                   from->x + common_vec3_dot(to_light, out->normal[1]),

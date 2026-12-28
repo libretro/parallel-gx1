@@ -103,9 +103,9 @@ static void lb_light(const struct light_build *l, int index, int litchan_index, 
       case ATTENUATION_FUNC_NONE:
       case ATTENUATION_FUNC_DIR:
          sb_set(sb, LB(ldir),
-               sb_call(sb, "normalize", 1,
-                     sb_bin(sb, RSLC_B_SUB, sb_swz(sb, lb_light_field(l, index, LIGHT_POS), "xyz"),
-                           sb_swz(sb, LB(pos), "xyz"))));
+               sb_bin(sb, RSLC_B_SUB, sb_swz(sb, lb_light_field(l, index, LIGHT_POS), "xyz"),
+                     sb_swz(sb, LB(pos), "xyz")));
+         sb_normalize(sb, l->ldir);
          sb_set(sb, LB(attn), sb_f(sb, 1.0));
          rslc_b_stmt(sb->b,
                rslc_b_if(sb->b,
@@ -115,9 +115,9 @@ static void lb_light(const struct light_build *l, int index, int litchan_index, 
          break;
       case ATTENUATION_FUNC_SPEC:
          sb_set(sb, LB(ldir),
-               sb_call(sb, "normalize", 1,
-                     sb_bin(sb, RSLC_B_SUB, sb_swz(sb, lb_light_field(l, index, LIGHT_POS), "xyz"),
-                           sb_swz(sb, LB(pos), "xyz"))));
+               sb_bin(sb, RSLC_B_SUB, sb_swz(sb, lb_light_field(l, index, LIGHT_POS), "xyz"),
+                     sb_swz(sb, LB(pos), "xyz")));
+         sb_normalize(sb, l->ldir);
          sb_set(sb, LB(attn),
                rslc_b_select(sb->b,
                      sb_bin(sb, RSLC_B_GE, sb_call(sb, "dot", 2, LB(normal), LB(ldir)),
@@ -145,7 +145,7 @@ static void lb_light(const struct light_build *l, int index, int litchan_index, 
                      sb_swz(sb, LB(pos), "xyz")));
          sb_set(sb, LB(dist2), sb_call(sb, "dot", 2, LB(ldir), LB(ldir)));
          sb_set(sb, LB(dist), sb_call(sb, "sqrt", 1, LB(dist2)));
-         sb_set(sb, LB(ldir), sb_bin(sb, RSLC_B_DIV, LB(ldir), LB(dist)));
+         sb_set(sb, LB(ldir), sb_bin(sb, RSLC_B_DIV, LB(ldir), sb_divisor(sb, LB(dist))));
          sb_set(sb, LB(attn),
                sb_call(sb, "max", 2, sb_f(sb, 0.0),
                      sb_call(sb, "dot", 2, LB(ldir),

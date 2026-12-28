@@ -452,7 +452,7 @@ static bool vb_texcoord_transforms(struct vs_build *v)
                      false);
 
             if (info->regular.postmtx_normalize)
-               sb_set(sb, sb_ref(sb, result), sb_call(sb, "normalize", 1, sb_ref(sb, result)));
+               sb_normalize(sb, result);
 
             /* multiply by postmatrix */
             for (k = 0; k < 3; k++)
@@ -495,7 +495,7 @@ static void vb_vertex_body(const struct vs_build *v, struct rslc_var *vin, struc
                      rslc_b_call(sb->b, v->position_matrix, NULL, 0)),
                sb_f(sb, 1.0)));
    sb_set(sb, VOUT(VOUT_NORMAL),
-         sb_call(sb, "normalize", 1,
+         sb_normalized(sb, "scaled_normal",
                sb_bin(sb, RSLC_B_MUL, VIN(VIN_NORMAL),
                      rslc_b_call(sb->b, v->normal_matrix, NULL, 0))));
 
@@ -548,7 +548,7 @@ static void vb_vertex_body(const struct vs_build *v, struct rslc_var *vin, struc
             rslc_b_begin_block(sb->b);
             /* transform the light dir into tangent space */
             ldir = rslc_b_local(sb->b, "ldir", sb->f[3],
-                  sb_call(sb, "normalize", 1,
+                  sb_normalized(sb, "to_light",
                         sb_bin(sb, RSLC_B_SUB,
                               sb_swz(sb,
                                     sb_mem(sb,

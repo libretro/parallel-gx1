@@ -398,7 +398,7 @@ static void uv_texgen_body(const struct uv_build *v, struct rslc_var *texgen)
       body = rslc_b_end_block(sb->b);
       rslc_b_stmt(sb->b, rslc_b_switch(sb->b, sb_ref(sb, source), body));
       ldir = rslc_b_local(sb->b, "ldir", sb->f[3],
-            sb_call(sb, "normalize", 1,
+            sb_normalized(sb, "to_light",
                   sb_bin(sb, RSLC_B_SUB,
                         sb_swz(sb, sb_mem(sb, sb_idx(sb, uv_u(v, SU_LIGHTS), sb_ref(sb, light)), 3),
                               "xyz"),
@@ -505,7 +505,7 @@ static void uv_texgen_body(const struct uv_build *v, struct rslc_var *texgen)
                               PostMtxInfo_normalize_BITS),
                         sb_u(sb, 0u)),
                   uv_stmt_set(sb, sb_swz(sb, sb_ref(sb, output_tex), "xyz"),
-                        sb_call(sb, "normalize", 1, sb_swz(sb, sb_ref(sb, output_tex), "xyz"))),
+                        sb_normalized(sb, "from", sb_swz(sb, sb_ref(sb, output_tex), "xyz"))),
                   0));
       /* multiply by postmatrix */
       for (k = 0; k < 3; k++)
@@ -865,8 +865,8 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
     * emboss map texgens). By normalising the first transformed normal (which is used
     * by lighting calculations and needs to be unit length), the same transform matrix
     * can do double duty, scaling for emboss mapping, and not scaling for lighting. */
-   v.normal = rslc_b_local(
-         sb->b, "_normal", sb->f[3], sb_call(sb, "normalize", 1, uv_ndot(sb, n, raw_n)), false);
+   v.normal = rslc_b_local(sb->b, "_normal", sb->f[3],
+         sb_normalized(sb, "scaled_normal", uv_ndot(sb, n, raw_n)), false);
    v.tangent = rslc_b_local(sb->b, "_tangent", sb->f[3], uv_ndot(sb, n, raw_t), false);
    v.binormal = rslc_b_local(sb->b, "_binormal", sb->f[3], uv_ndot(sb, n, raw_b), false);
 

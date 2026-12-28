@@ -88,6 +88,14 @@ uint32_t sb_call(const struct shader_build *sb, const char *name, unsigned n, ..
 /* The upper 6 bits of an int of 8, or of n of them, as the EFB holds them: as 8 that repeat them,
  * out of 255. That over 63 instead is one less for some. */
 uint32_t sb_rgba6(const struct shader_build *sb, uint32_t e, unsigned n);
+/* v, a float3, made unit length, as a statement. One of no length stays that, where normalize has
+ * NaNs or what else the driver makes of it. */
+bool sb_normalize(const struct shader_build *sb, const struct rslc_var *v);
+/* The same of an expression, by a local of that name, which the open block is not to have yet: GLSL
+ * has each name once */
+uint32_t sb_normalized(const struct shader_build *sb, const char *name, uint32_t e);
+/* The float e, or what is as good as 0 to divide by where it is 0 */
+uint32_t sb_divisor(const struct shader_build *sb, uint32_t e);
 /* l = r;  l op= r; as a statement of the open block */
 bool sb_set(const struct shader_build *sb, uint32_t l, uint32_t r);
 bool sb_op_set(const struct shader_build *sb, enum rslc_b_binop op, uint32_t l, uint32_t r);
