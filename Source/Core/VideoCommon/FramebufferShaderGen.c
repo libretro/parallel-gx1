@@ -407,6 +407,12 @@ bool fb_efb_poke_vertex_build(struct shader_build *sb, const void *arg)
    sb_set(sb, fb_vary_ref(sb, &vx.out, 0), sb_ref(sb, vx.rawcolor0));
    sb_set(sb, sb_bi(sb, "gl_Position"),
          sb_con(sb, sb->f[4], 2, sb_swz(sb, sb_ref(sb, vx.rawpos), "xyz"), sb_f(sb, 1.0)));
+   /* a depth from 0 to 1 it is, which without it goes from -1 */
+   if (!g_backend_info.bSupportsClipControl)
+      sb_set(sb, sb_swz(sb, sb_bi(sb, "gl_Position"), "z"),
+            sb_bin(sb, RSLC_B_SUB,
+                  sb_bin(sb, RSLC_B_MUL, sb_swz(sb, sb_ref(sb, vx.rawpos), "z"), sb_f(sb, 2.0)),
+                  sb_f(sb, 1.0)));
    if (g_backend_info.bSupportsLargePoints)
       sb_set(sb, sb_bi(sb, "gl_PointSize"), sb_swz(sb, sb_ref(sb, vx.rawpos), "w"));
    if (g_backend_info.api_type == API_TYPE_VULKAN)
