@@ -152,11 +152,12 @@ const struct rslc_type *sb_light_struct(const struct shader_build *sb);
 u32 sb_geometry_uniforms(
       const struct shader_build *sb, const struct rslc_type **types, const char **names, u32 n);
 /* A line's float2 offset, declared and set; pos_a and pos_b are float4 positions made afresh
- * by the calls, sign a float (NULL for none) */
+ * by the calls, sign a float (NULL for none). Mirrored is whether the positions are already so for
+ * a viewport of a negative size, as they are past the vertex shader. */
 typedef uint32_t (*sb_expr_fn)(const struct shader_build *sb, const void *ctx);
 struct rslc_var *sb_line_offset(const struct shader_build *sb, struct rslc_var *clinept,
       sb_expr_fn pos_a, const void *a_ctx, sb_expr_fn pos_b, const void *b_ctx,
-      struct rslc_var *sign);
+      struct rslc_var *sign, bool mirrored);
 /* dolphin_isnan: the function Direct3D needs (NULL elsewhere), and a call of it */
 struct rslc_func *sb_isnan_function(const struct shader_build *sb, api_type_t api_type);
 uint32_t sb_isnan(const struct shader_build *sb, const struct rslc_func *isnan_fn, uint32_t e);

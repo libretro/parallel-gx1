@@ -268,7 +268,7 @@ u32 sb_geometry_uniforms(
 
 struct rslc_var *sb_line_offset(const struct shader_build *sb, struct rslc_var *clinept,
       sb_expr_fn pos_a, const void *a_ctx, sb_expr_fn pos_b, const void *b_ctx,
-      struct rslc_var *sign)
+      struct rslc_var *sign, bool mirrored)
 {
    /* GameCube/Wii's line drawing algorithm is a little quirky. It does not
     * use the correct line caps. Instead, the line caps are vertical or
@@ -277,6 +277,8 @@ struct rslc_var *sb_line_offset(const struct shader_build *sb, struct rslc_var *
    struct rslc_var *to;
    uint32_t then_s, else_s, e;
 #define LP(c) sb_swz(sb, sb_ref(sb, clinept), c)
+/* the size of the viewport, which is negative where it mirrors the picture */
+#define SIZE(c) sb_call(sb, "abs", 1, LP(c))
    to = rslc_b_local(sb->b, "to", sb->f[2],
          sb_call(sb, "abs", 1,
                sb_bin(sb, RSLC_B_SUB,
@@ -291,7 +293,7 @@ struct rslc_var *sb_line_offset(const struct shader_build *sb, struct rslc_var *
    /* Line is more tall. Extend geometry left and right.
     * Lerp LineWidth/2 from [0..VpWidth] to [-1..1] */
    e = sign ? sb_bin(sb, RSLC_B_MUL, sb_ref(sb, sign), LP("z")) : LP("z");
-   e = sb_bin(sb, RSLC_B_DIV, e, LP("x"));
+   e = sb_bin(sb, RSLC_B_DIV, e, mirrored ? SIZE("x") : LP("x"));
    sb_set(sb, sb_ref(sb, offset), sb_con(sb, sb->f[2], 2, e, sb_i(sb, 0)));
    then_s = rslc_b_end_block(sb->b);
    rslc_b_begin_block(sb->b);
@@ -300,15 +302,16 @@ struct rslc_var *sb_line_offset(const struct shader_build *sb, struct rslc_var *
    e = sb_un(sb, RSLC_B_NEG, LP("z"));
    if (sign)
       e = sb_bin(sb, RSLC_B_MUL, sb_ref(sb, sign), e);
-   e = sb_bin(sb, RSLC_B_DIV, e, LP("y"));
+   e = sb_bin(sb, RSLC_B_DIV, e, mirrored ? SIZE("y") : LP("y"));
    sb_set(sb, sb_ref(sb, offset), sb_con(sb, sb->f[2], 2, sb_i(sb, 0), e));
    else_s = rslc_b_end_block(sb->b);
    rslc_b_stmt(sb->b,
          rslc_b_if(sb->b,
                sb_bin(sb, RSLC_B_GT,
-                     sb_bin(sb, RSLC_B_MUL, LP("y"), sb_swz(sb, sb_ref(sb, to), "y")),
-                     sb_bin(sb, RSLC_B_MUL, LP("x"), sb_swz(sb, sb_ref(sb, to), "x"))),
+                     sb_bin(sb, RSLC_B_MUL, SIZE("y"), sb_swz(sb, sb_ref(sb, to), "y")),
+                     sb_bin(sb, RSLC_B_MUL, SIZE("x"), sb_swz(sb, sb_ref(sb, to), "x"))),
                then_s, else_s));
+#undef SIZE
 #undef LP
    return offset;
 }
@@ -506,7 +509,7 @@ void sb_vs_line_expansion(const struct shader_build *sb, const struct vs_expansi
    sb_set(sb, sb_ref(sb, x->other_pos), sb_con(sb, sb->f[4], 4, d[0], d[1], d[2], d[3]));
    expand_sign = rslc_b_local(
          sb->b, "expand_sign", sb->f[1], vsx_pick(sb, x->is_right, 1.0, -1.0), false);
-   offset = sb_line_offset(sb, x->clinept, vsx_o_pos, x, vsx_other_pos, x, expand_sign);
+   offset = sb_line_offset(sb, x->clinept, vsx_o_pos, x, vsx_other_pos, x, expand_sign, false);
    vsx_offset_pos(sb, x, offset);
    if (texgens > 0)
    {

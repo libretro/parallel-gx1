@@ -216,7 +216,7 @@ bool geometry_shader_build(struct shader_build *sb, const void *arg)
       pb.pos = plain.pos;
       sb_assign_vs_output(sb, &plain, &s_place, &v0, host_config);
       sb_assign_vs_output(sb, &plain, &e_place, &v1, host_config);
-      offset = sb_line_offset(sb, g.gsblock[1], gs_pos_of, &pa, gs_pos_of, &pb, NULL);
+      offset = sb_line_offset(sb, g.gsblock[1], gs_pos_of, &pa, gs_pos_of, &pb, NULL, true);
    }
    else if (primitive_type == PRIMITIVE_TYPE_POINTS)
    {
@@ -227,14 +227,17 @@ bool geometry_shader_build(struct shader_build *sb, const void *arg)
       c_place.index = -1;
       sb_assign_vs_output(sb, &plain, &c_place, &v0, host_config);
       /* Offset from center to upper right vertex
-       * Lerp PointSize/2 from [0,0..VpWidth,VpHeight] to [-1,1..1,-1] */
+       * Lerp PointSize/2 from [0,0..VpWidth,VpHeight] to [-1,1..1,-1]: the vertex shader has
+       * mirrored it for a viewport of a negative size already */
 #define LP(c) sb_swz(sb, sb_ref(sb, g.gsblock[1]), c)
+#define SIZE(c) sb_call(sb, "abs", 1, LP(c))
       offset = rslc_b_local(sb->b, "offset", sb->f[2],
             sb_bin(sb, RSLC_B_MUL,
-                  sb_con(sb, sb->f[2], 2, sb_bin(sb, RSLC_B_DIV, LP("w"), LP("x")),
-                        sb_bin(sb, RSLC_B_DIV, sb_un(sb, RSLC_B_NEG, LP("w")), LP("y"))),
+                  sb_con(sb, sb->f[2], 2, sb_bin(sb, RSLC_B_DIV, LP("w"), SIZE("x")),
+                        sb_bin(sb, RSLC_B_DIV, sb_un(sb, RSLC_B_NEG, LP("w")), SIZE("y"))),
                   sb_swz(sb, gs_member(&g, center, plain.pos), "w")),
             false);
+#undef SIZE
 #undef LP
    }
 
