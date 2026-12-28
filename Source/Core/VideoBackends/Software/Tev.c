@@ -327,10 +327,11 @@ static void indirect(u32 stage, s32 s, s32 t)
             break;
          case IND_MTX_ID_S:
          case IND_MTX_ID_T:
-            /* The coordinates are S17.7, and the elements are divided by 256.
+            /* The coordinates are S17.7, and the elements are divided by 256, rounded down as the
+             * shaders do: a scale can make whole texels of the lowest bit.
              * TODO: by 256 * 64, for they are stored as S24? */
-            offset[0] = (s32)((u32)s * (u32)in[matrix_id - IND_MTX_ID_S]) / 256;
-            offset[1] = (s32)((u32)t * (u32)in[matrix_id - IND_MTX_ID_S]) / 256;
+            offset[0] = (s32)((u32)s * (u32)in[matrix_id - IND_MTX_ID_S]) >> 8;
+            offset[1] = (s32)((u32)t * (u32)in[matrix_id - IND_MTX_ID_S]) >> 8;
             break;
          default:
             alert_invalid("indirect matrix ID", matrix_id);
