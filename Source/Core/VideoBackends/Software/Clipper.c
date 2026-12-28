@@ -175,9 +175,9 @@ static bool is_backface(
    const float normal_z = (a->x * c->w - c->x * a->w) * b->y + (c->x * a->y - a->x * c->y) * b->w
          + (c->y * a->w - a->y * c->w) * b->x;
    const bool backface = normal_z <= 0.0f;
-   /* The viewport mirrors the vertices for nearly every game, and that turns the test around where
-    * one has a positive height. */
-   return xfmem.viewport.ht > 0 ? !backface : backface;
+   /* The viewport turns the picture upside down for nearly every game, and that turns the test
+    * around where one has a positive height, or a negative width, but not both. */
+   return (xfmem.viewport.ht > 0) != (xfmem.viewport.wd < 0) ? !backface : backface;
 }
 
 /* What decides whether a triangle has to be clipped.

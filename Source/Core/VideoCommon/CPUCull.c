@@ -110,7 +110,7 @@ bool cpu_cull_all_culled(
    if (mode == CULL_MODE_ALL)
       return true;
    /* as the software renderer's Clipper.c tells the back from the front */
-   if (xfmem.viewport.ht > 0 && mode != CULL_MODE_NONE)
+   if ((xfmem.viewport.ht > 0) != (xfmem.viewport.wd < 0) && mode != CULL_MODE_NONE)
       mode = mode == CULL_MODE_BACK ? CULL_MODE_FRONT : CULL_MODE_BACK;
 
    vsm_set_projection_matrix(vsm, core_system_xf_state(system));
