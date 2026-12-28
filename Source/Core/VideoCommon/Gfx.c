@@ -651,10 +651,8 @@ static bool gfx_default_upload_texel_buffer_palette(struct gfx_vertex_manager *s
 
 static void gfx_default_scale_texture(struct gfx_device *self,
       struct gfx_framebuffer *dst_framebuffer, const struct gfx_rect *dst_rect,
-      const struct gfx_texture *src_texture, const struct gfx_rect *src_rect)
+      const struct gfx_texture *src_texture, const struct gfx_rect *src_rect, bool linear)
 {
-   /* The shader needs to know the source rectangle. */
-   const struct gfx_rect src = gfx_framebuffer_rect_native(src_rect, src_texture->config.height);
    const float rcp_width = 1.0f / src_texture->config.width;
    const float rcp_height = 1.0f / src_texture->config.height;
    float uniforms[4];
@@ -662,10 +660,12 @@ static void gfx_default_scale_texture(struct gfx_device *self,
 
    gfx_begin_utility_drawing();
 
-   uniforms[0] = src.left * rcp_width;
-   uniforms[1] = src.top * rcp_height;
-   uniforms[2] = gfx_rect_width(&src) * rcp_width;
-   uniforms[3] = gfx_rect_height(&src) * rcp_height;
+   /* The shader needs to know the source rectangle. Neither is flipped for OpenGL: a texture's
+    * first row is its top one there too, in what is drawn into it as well. */
+   uniforms[0] = src_rect->left * rcp_width;
+   uniforms[1] = src_rect->top * rcp_height;
+   uniforms[2] = gfx_rect_width(src_rect) * rcp_width;
+   uniforms[3] = gfx_rect_height(src_rect) * rcp_height;
    vertex_manager_upload_utility_uniforms(uniforms, sizeof(uniforms));
 
    /* Discard if we're overwriting the whole thing. */
@@ -675,10 +675,10 @@ static void gfx_default_scale_texture(struct gfx_device *self,
    else
       gfx_set_framebuffer(dst_framebuffer);
 
-   gfx_set_viewport_and_scissor(gfx_framebuffer_rect_native(dst_rect, dst_framebuffer->height));
+   gfx_set_viewport_and_scissor(*dst_rect);
    gfx_set_pipeline(shader_cache_copy_rgba8_pipeline(dst_framebuffer->layers > 1));
    gfx_set_texture(0, src_texture);
-   gfx_set_sampler_state(0, sampler_state_linear());
+   gfx_set_sampler_state(0, linear ? sampler_state_linear() : sampler_state_point());
    gfx_draw(0, 3);
    gfx_end_utility_drawing();
    if (dst_framebuffer->color_attachment)

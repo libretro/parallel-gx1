@@ -188,11 +188,11 @@ static INLINE void gfx_end_utility_drawing(void)
    g_gfx_ops->end_utility_drawing(g_gfx);
 }
 
-/* Draws part of a texture over part of a framebuffer, stretched to fit */
+/* Draws part of a texture over part of a framebuffer, stretched to fit, filtered or not */
 static INLINE void gfx_scale_texture(struct gfx_framebuffer *dst, const struct gfx_rect *dst_rect,
-      const struct gfx_texture *src, const struct gfx_rect *src_rect)
+      const struct gfx_texture *src, const struct gfx_rect *src_rect, bool linear)
 {
-   g_gfx_ops->scale_texture(g_gfx, dst, dst_rect, src, src_rect);
+   g_gfx_ops->scale_texture(g_gfx, dst, dst_rect, src, src_rect, linear);
 }
 
 /* rect, its origin at the top left, as a framebuffer of that height has it */

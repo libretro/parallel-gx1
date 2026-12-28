@@ -282,7 +282,7 @@ struct gfx_backend_ops
          uint32_t palette_size, uint32_t palette_format, uint32_t *out_palette_offset);
    void (*scale_texture)(struct gfx_device *self, struct gfx_framebuffer *dst_framebuffer,
          const struct gfx_rect *dst_rect, const struct gfx_texture *src_texture,
-         const struct gfx_rect *src_rect);
+         const struct gfx_rect *src_rect, bool linear);
 
    /* the frame */
    bool (*bind_backbuffer)(struct gfx_device *self, const float *clear_color);

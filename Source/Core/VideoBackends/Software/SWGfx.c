@@ -304,7 +304,7 @@ static bool rect_inside(const struct gfx_rect *rect, uint32_t width, uint32_t he
 /* The nearest texel for each */
 static void sw_scale_texture(struct gfx_device *self, struct gfx_framebuffer *dst_framebuffer,
       const struct gfx_rect *dst_rect, const struct gfx_texture *src_texture,
-      const struct gfx_rect *src_rect)
+      const struct gfx_rect *src_rect, bool linear)
 {
    const uint32_t src_width = src_texture->config.width;
    const uint32_t dst_width = dst_framebuffer->width;
@@ -316,6 +316,7 @@ static void sw_scale_texture(struct gfx_device *self, struct gfx_framebuffer *ds
    const double y_ratio = gfx_rect_height(src_rect) / (double)height;
    int x, y;
    (void)self;
+   (void)linear;
 
    if (!rect_inside(src_rect, src_width, src_texture->config.height)
          || !rect_inside(dst_rect, dst_width, dst_framebuffer->height))

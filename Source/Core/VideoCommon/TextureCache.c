@@ -1168,7 +1168,7 @@ static void scale_entry(struct tcache_entry *entry)
 
    to = gfx_texture_config_rect(&config, 0);
    from = gfx_texture_config_rect(old, 0);
-   gfx_scale_texture(framebuffer, &to, entry->texture, &from);
+   gfx_scale_texture(framebuffer, &to, entry->texture, &from, true);
    pool_texture(entry->texture, entry->framebuffer);
    entry->texture = texture;
    entry->framebuffer = framebuffer;
@@ -2175,6 +2175,36 @@ static void name_and_dump_xfb(struct tcache_entry *entry)
          entry, XFB_COPY_NAME_PREFIX, id, g_ActiveConfig.bDumpXFBTarget, &s_cache.num_dumped_xfbs);
 }
 
+/* An XFB's lines are as far apart as a copy's, or twice as far: a field of an interlaced picture is
+ * every second line of one that was copied as a whole */
+static INLINE bool has_lines_for(const struct tcache_entry *copy, u32 stride)
+{
+   return copy->memory_stride == stride || copy->memory_stride * 2 == stride;
+}
+
+/* The part of a copy that is in a field, and where, without scaling; whether there is any */
+static bool field_of_copy(const struct tcache_entry *copy, const struct tcache_entry *xfb,
+      struct gfx_rect *from, struct gfx_rect *to)
+{
+   const bool ahead = copy->addr >= xfb->addr;
+   const u32 bytes = ahead ? copy->addr - xfb->addr : xfb->addr - copy->addr;
+   const int x = (int)(bytes % copy->memory_stride / 2);
+   const int y = (int)(bytes / copy->memory_stride);
+   const int src_x = ahead ? 0 : x;
+   const int src_y = ahead ? y & 1 : y;
+   const int dst_x = ahead ? x : 0;
+   const int dst_y = ahead ? (y + 1) / 2 : 0;
+   const int width = MIN((int)copy->native_width - src_x, (int)xfb->native_width - dst_x);
+   const int height =
+         MIN(((int)copy->native_height - src_y + 1) / 2, (int)xfb->native_height - dst_y);
+   if (width <= 0 || height <= 0)
+      return false;
+   /* up to its last line and not the one after, so that no pixel's middle is between two lines */
+   *from = gfx_rect_make(src_x, src_y, src_x + width, src_y + height * 2 - 1);
+   *to = gfx_rect_make(dst_x, dst_y, dst_x + width, dst_y + height);
+   return true;
+}
+
 /* Draws the copies over an XFB into it, in the order they were made in: they can be over each
  * other, as in Rogue Leader, and so what is written over in memory is here as well. It may be
  * better to keep track of what of a copy is no longer valid, which would be less to copy. */
@@ -2189,10 +2219,7 @@ static void stitch_xfb(struct tcache_entry *xfb)
    {
       struct tcache_entry *copy = range.first->entry;
 
-      /* A copy of another stride is left out, as one of an interlaced picture is: it does not occur
-       * while the picture is forced to be progressive, and XFBs should be copied to RAM where it is
-       * not. It would take a shader that reads every second line. */
-      if (copy != xfb && tcache_entry_is_copy(copy) && copy->memory_stride == xfb->memory_stride
+      if (copy != xfb && tcache_entry_is_copy(copy) && has_lines_for(copy, xfb->memory_stride)
             && overlaps(copy, xfb->addr, xfb->size_in_bytes))
       {
          if (!memory_unchanged(copy))
@@ -2236,6 +2263,10 @@ static void stitch_xfb(struct tcache_entry *xfb)
       const int height = (int)MIN(copy->native_height - src_y, xfb->native_height - dst_y);
       struct gfx_rect from = gfx_rect_make(src_x, src_y, src_x + width, src_y + height);
       struct gfx_rect to = gfx_rect_make(dst_x, dst_y, dst_x + width, dst_y + height);
+      const bool is_field = copy->memory_stride != xfb->memory_stride;
+
+      if (is_field && !field_of_copy(copy, xfb, &from, &to))
+         continue;
 
       if (copy->native_width != copy->texture->config.width)
          from = fbm_scale_rect(&from);
@@ -2245,7 +2276,7 @@ static void stitch_xfb(struct tcache_entry *xfb)
          continue;
       if (gfx_rect_width(&from) != gfx_rect_width(&to)
             || gfx_rect_height(&from) != gfx_rect_height(&to))
-         gfx_scale_texture(xfb->framebuffer, &to, copy->texture, &from);
+         gfx_scale_texture(xfb->framebuffer, &to, copy->texture, &from, !is_field);
       else
          copy_layers(xfb, &to, copy, &from);
 
@@ -2264,7 +2295,7 @@ static bool has_copies_to_stitch(u32 address, u32 size, u32 stride)
    for (; range.first != range.last; range.first = texture_index_next(range.first))
    {
       const struct tcache_entry *entry = range.first->entry;
-      if (tcache_entry_is_copy(entry) && entry->memory_stride == stride
+      if (tcache_entry_is_copy(entry) && has_lines_for(entry, stride)
             && overlaps(entry, address, size))
          return true;
    }
