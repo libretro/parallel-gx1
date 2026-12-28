@@ -557,6 +557,55 @@ static int gpu_fifo_empties(void)
    return 0;
 }
 
+/* A display list, as a program records one: the CPU's FIFO is moved to other memory with the link
+ * off, while the GPU goes on reading. It still takes all it was sent before, and none of the list,
+ * which has to be in the memory. */
+static int gpu_fifo_records(gpu_fifo_t *fifo)
+{
+   const u32 list   = BUFFER + 0x10000u;
+   const u32 blocks = rnd(30) + 1u;
+   const u32 value  = rnd(0) | 1u;
+   u32 low, high, i;
+
+   list_length = 0;
+   cp_write(CP_CONTROL, CP_LINKED | CP_READS);
+   random_commands(fifo);
+   if (!list_run())
+      return 0;
+   list_length = 0;
+   cp_write(CP_CONTROL, CP_READS);
+   list_add(PI_BASE + PI_FIFO_START, list);
+   list_add(PI_BASE + PI_FIFO_END, list + 0x1000u);
+   list_add(PI_BASE + PI_FIFO_WRITE_POINTER, list);
+   for (i = 0; i < blocks * 8u; i++)
+      list_add(GATHER_PIPE, value + i);
+   if (!list_run())
+      return 0;
+   for (i = 0; i < 3; i++)
+      run();
+   list_length = 0;
+   low         = cp_read(CP_DISTANCE);
+   high        = cp_read(CP_DISTANCE + 2u);
+   if (!list_run())
+      return 0;
+   if (mail_get(low) || mail_get(high))
+   {
+      printf("%04x%04x bytes left after a list\n", mail_get(high), mail_get(low));
+      return 0;
+   }
+   for (i = 0; i < blocks * 8u; i++)
+   {
+      const unsigned char *const at = ram + list + i * 4u;
+      const u32 got = (u32)at[0] << 24 | (u32)at[1] << 16 | (u32)at[2] << 8 | at[3];
+      if (got == value + i)
+         continue;
+      printf("a list has %08x and not %08x at %x\n", got, value + i, i * 4u);
+      return 0;
+   }
+   fifo->is_linked = 0;
+   return 1;
+}
+
 static int fuzz_fifo(u32 rounds, int is_wii, int is_dual)
 {
    saved_state_t state;
@@ -608,6 +657,11 @@ static int fuzz_fifo(u32 rounds, int is_wii, int is_dual)
       if (fifo.is_linked && rnd(2))
       {
          if (!gpu_fifo_empties())
+         {
+            failed = 1;
+            break;
+         }
+         if (fifo.room && rnd(3) == 0 && !gpu_fifo_records(&fifo))
          {
             failed = 1;
             break;

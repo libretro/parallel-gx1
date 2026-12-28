@@ -705,6 +705,16 @@ void fifo_run_gpu(fifo_manager_t* fifo)
   }
 }
 
+void fifo_run_gpu_unlinked(fifo_manager_t* fifo)
+{
+  const cp_fifo_t* const cp_fifo = &fifo->cp->fifo;
+  if (fifo->is_dual_core && !fifo->use_deterministic_gpu_thread && !fifo_use_sync_gpu(fifo) &&
+      (!cp_distance(cp_fifo) || !cp_load_reg(&cp_fifo->bFF_GPReadEnable) ||
+       fifo_at_breakpoint(cp_fifo)))
+    return;
+  fifo_run_gpu(fifo);
+}
+
 static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
 {
   command_processor_t* const command_processor = fifo->cp;

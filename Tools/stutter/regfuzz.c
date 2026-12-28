@@ -447,8 +447,8 @@ static void estimate(void)
       define_ps1(d, f);
 }
 
-/* psq_st, psq_stu and psq_stx to the gather pipe, by any of GQR0-4, at an address that the block sets
- * or loads. The pipe's bytes end in the RAM that is compared. */
+/* psq_st, psq_stu and psq_stx to the gather pipe, by any of GQR0-4, at an address that the block
+ * sets or loads. The pipe's bytes end in the RAM that is compared. */
 static void pipe_store(void)
 {
    const u32 f   = fpr();

@@ -93,6 +93,8 @@ static void frame_data(const char *what, int frame)
    bp(0x41, 0x18); /* color and alpha are written */
    bp(0x4f, 0xff00UL | (u32)red(frame));
    bp(0x50, 0x1122);
+   bp(0x53, 21UL << 12 | 22UL << 18); /* a copy's rows as they are: weights that come to 64 */
+   bp(0x54, 21);
    copy(COPY_AT + 0x10000UL);
    if (!strcmp(what, "direct"))
    {

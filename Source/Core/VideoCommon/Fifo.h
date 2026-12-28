@@ -164,6 +164,9 @@ void fifo_run_gpu(fifo_manager_t* fifo);
 /* The CPU thread, a block of the gather pipe gone into the FIFO, which has distance bytes with it
  * (FIFO_BURST_SIGNAL_AT) */
 void fifo_run_gpu_burst(fifo_manager_t* fifo, u32 distance);
+/* The CPU thread, a block of the gather pipe gone elsewhere than into the FIFO, as those of a
+ * display list do: the GPU's thread is not woken for it where the FIFO has nothing it can take */
+void fifo_run_gpu_unlinked(fifo_manager_t* fifo);
 
 /* The CPU thread, every slice of its time */
 static INLINE void fifo_signal_burst(fifo_manager_t* fifo)

@@ -254,7 +254,7 @@ void cp_gather_pipe_bursted(command_processor_t *cp)
       if (gpu->is_dual_core && !gpu->use_deterministic_gpu_thread && pi->fifo_cpu_end == end
             && pi->fifo_cpu_base == base && cp_distance(fifo) > 0)
          fifo_flush_gpu(gpu);
-      fifo_run_gpu(gpu);
+      fifo_run_gpu_unlinked(gpu);
       return;
    }
 
