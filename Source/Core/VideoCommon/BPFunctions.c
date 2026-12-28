@@ -304,7 +304,7 @@ bool bp_clear_screen(const struct gfx_rect *rect, bool color_enable, bool alpha_
    else if (pixel_format == PIXEL_FORMAT_RGB565_Z16)
    {
       color = RGBA8ToRGB565ToRGBA8(color);
-      z = Z24ToZ16ToZ24(z);
+      z = Z24ToZ16ToZ24(z, bpmem.zcontrol.zformat);
    }
    fbm_clear(rect, color_enable, alpha_enable, z_enable, color, z, pixel_format);
    return true;

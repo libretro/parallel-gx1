@@ -66,13 +66,24 @@ static void poke_color_on_gpu(void *data)
 static void poke_depth_on_gpu(void *data)
 {
    const struct efb_access *const poke = (const struct efb_access *)data;
+   u32 z24 = poke->value.z24;
+
+   /* one of 16 bits, as it is read back */
+   if (bpmem.zcontrol.pixel_format == PIXEL_FORMAT_RGB565_Z16)
+      z24 = DecompressZ16(z24, bpmem.zcontrol.zformat);
+
    if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
    {
       vertex_manager_flush();
-      sw_poke_depth(poke->x, poke->y, poke->value.z24);
+      sw_poke_depth(poke->x, poke->y, z24);
    }
    else
-      fbm_poke_depth(poke->x, poke->y, poke->value.depth);
+   {
+      float depth = (float)z24 / 16777216.0f;
+      if (!g_backend_info.bSupportsReversedDepthRange)
+         depth = 1.0f - depth;
+      fbm_poke_depth(poke->x, poke->y, depth);
+   }
 }
 
 static bool skips_access(u16 x, u16 y)
@@ -137,7 +148,6 @@ u32 efb_peek_color(u16 x, u16 y)
 u32 efb_peek_depth(u16 x, u16 y)
 {
    struct efb_access peek;
-   float depth;
    u32 z24;
 
    if (skips_access(x, y) || g_video_backend_kind == VIDEO_BACKEND_NULL)
@@ -147,13 +157,15 @@ u32 efb_peek_depth(u16 x, u16 y)
    peek.y = y;
    async_requests_push_blocking(peek_depth_on_gpu, &peek);
    if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
-      return peek.value.z24;
-   depth = peek.value.depth;
-
-   /* The depth buffer is inverted for precision near the far plane */
-   if (!g_backend_info.bSupportsReversedDepthRange)
-      depth = 1.0f - depth;
-   z24 = MIN((u32)(depth * 16777216.0f), 0xFFFFFFu);
+      z24 = peek.value.z24;
+   else
+   {
+      float depth = peek.value.depth;
+      /* The depth buffer is inverted for precision near the far plane */
+      if (!g_backend_info.bSupportsReversedDepthRange)
+         depth = 1.0f - depth;
+      z24 = MIN((u32)(depth * 16777216.0f), 0xFFFFFFu);
+   }
 
    /* A 16-bit value then, presumably a resolved sample of the MSAA buffer. The three samples of
     * that mode are not emulated: the framebuffer has 24-bit depth, 8-bit color and the user's MSAA
@@ -182,14 +194,6 @@ void efb_poke_depth(u16 x, u16 y, u32 depth)
       return;
    poke.x = x;
    poke.y = y;
-   depth &= 0xFFFFFF;
-   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
-      poke.value.z24 = depth;
-   else
-   {
-      poke.value.depth = (float)depth / 16777216.0f;
-      if (!g_backend_info.bSupportsReversedDepthRange)
-         poke.value.depth = 1.0f - poke.value.depth;
-   }
+   poke.value.z24 = depth;
    async_requests_push(poke_depth_on_gpu, &poke, sizeof(poke));
 }

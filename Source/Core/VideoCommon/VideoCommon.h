@@ -47,11 +47,6 @@ static INLINE u32 RGBA8ToRGB565ToRGBA8(u32 src)
    return color;
 }
 
-static INLINE u32 Z24ToZ16ToZ24(u32 src)
-{
-   return (src & 0xFFFF00) | (src >> 16);
-}
-
 /* A depth of 24 bits as the EFB's 16 bit formats keep it, which adjust where the bulk of the
  * precision lies: one of the rest is a linear depth buffer with 16 bits of precision */
 static INLINE u32 CompressZ16(u32 z24depth, DepthFormat format)
@@ -98,6 +93,48 @@ static INLINE u32 CompressZ16(u32 z24depth, DepthFormat format)
 
    return (ones << mantissa_bits)
       | ((z24depth >> (top - mantissa_bits)) & ((1u << mantissa_bits) - 1));
+}
+
+/* The depth of 24 bits that one of those is. The bits it has none of are the upper ones again, for
+ * the farthest to be the farthest. */
+static INLINE u32 DecompressZ16(u32 z16depth, DepthFormat format)
+{
+   u32 max_ones, mantissa_bits, ones, shift, z24;
+
+   switch (format)
+   {
+      case DEPTH_FORMAT_ZNEAR:
+         mantissa_bits = 14;
+         max_ones = 3;
+         break;
+      case DEPTH_FORMAT_ZMID:
+         mantissa_bits = 13;
+         max_ones = 7;
+         break;
+      case DEPTH_FORMAT_ZFAR:
+         mantissa_bits = 12;
+         max_ones = 12;
+         break;
+      default:
+         z16depth &= 0xffff;
+         return z16depth << 8 | z16depth >> 8;
+   }
+
+   ones = (z16depth & 0xffff) >> mantissa_bits;
+   if (ones > max_ones)
+      ones = max_ones;
+   shift = 24 - ones - mantissa_bits;
+   if (ones < max_ones)
+      shift--; /* the zero bit */
+   z24 = (0xffffffu & ~(0xffffffu >> ones))
+      | (z16depth & ((1u << mantissa_bits) - 1)) << shift;
+   return z24 | (z24 >> 16 & ((1u << shift) - 1));
+}
+
+/* What is left of a depth in an EFB of 16 bits */
+static INLINE u32 Z24ToZ16ToZ24(u32 z24depth, DepthFormat format)
+{
+   return DecompressZ16(CompressZ16(z24depth, format), format);
 }
 
 RETRO_END_DECLS
