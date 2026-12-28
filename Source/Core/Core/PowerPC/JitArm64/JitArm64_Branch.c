@@ -145,8 +145,25 @@ void jit_arm64_bcx(jit_arm64_t *jit, UGeckoInstruction inst)
    ARM64Reg WA;
    bool needs_wa;
    ARM64Reg WB;
+   const bool conditional =
+         (inst.BO & BO_DONT_DECREMENT_FLAG) == 0 || (inst.BO & BO_DONT_CHECK_CONDITION) == 0;
 
    JIT_ARM64_DISABLE(bJITBranchOff);
+
+   if (!conditional && !js->isLastInstruction)
+   {
+      /* The block goes on where it goes to, as for bx */
+      if (inst.LK)
+      {
+         WA = arm64_rc_get_reg(gpr);
+         common_arm64_movi2r(emit, WA, js->compilerPC + 4);
+         common_arm64_str(emit, ARM64_INDEX_UNSIGNED, WA, PPC_REG, PPCSTATE_OFF_SPR(SPR_LR));
+         if (!js->op->skipLRStack)
+            jit_arm64_fake_lk_exit(jit, js->compilerPC + 4, WA);
+         arm64_rc_unlock_reg(gpr, WA);
+      }
+      return;
+   }
 
    WA = arm64_rc_get_reg(gpr);
    /* If WA isn't needed for WriteExit, it can be safely clobbered. */
@@ -182,8 +199,10 @@ void jit_arm64_bcx(jit_arm64_t *jit, UGeckoInstruction inst)
          common_arm64_str(emit, ARM64_INDEX_UNSIGNED, WA, PPC_REG, PPCSTATE_OFF_SPR(SPR_LR));
       }
 
-      arm64_gpr_flush(gpr, ARM64_FLUSH_MAINTAIN_STATE, WB);
-      arm64_fpr_flush(fpr, ARM64_FLUSH_MAINTAIN_STATE, ARM64_REG_INVALID_REG);
+      /* Nothing follows one that is always taken: the next block starts without registers */
+      arm64_gpr_flush(gpr, conditional ? ARM64_FLUSH_MAINTAIN_STATE : ARM64_FLUSH_FULL, WB);
+      arm64_fpr_flush(fpr, conditional ? ARM64_FLUSH_MAINTAIN_STATE : ARM64_FLUSH_FULL,
+            ARM64_REG_INVALID_REG);
 
       if (js->op->branchIsIdleLoop)
       {
@@ -206,7 +225,7 @@ void jit_arm64_bcx(jit_arm64_t *jit, UGeckoInstruction inst)
          common_arm64_set_jump_target(emit, pCTRDontBranch);
    }
 
-   if (!(jit->base.analyzer.options & PPC_ANALYST_CONDITIONAL_CONTINUE))
+   if (conditional && !(jit->base.analyzer.options & PPC_ANALYST_CONDITIONAL_CONTINUE))
    {
       arm64_gpr_flush(gpr, ARM64_FLUSH_FULL, WA);
       arm64_fpr_flush(fpr, ARM64_FLUSH_FULL, ARM64_REG_INVALID_REG);

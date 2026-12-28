@@ -177,7 +177,7 @@ static bool back_patch(jit64_t *jit, SContext *ctx, bool restorable)
    {
       u64 *ptr = ContextRN(ctx, info->nonAtomicSwapStoreSrc);
       if (info->accessSize == 2)
-         *ptr = common_swap16((u16)*ptr);
+         *ptr = (*ptr & ~(u64)0xffff) | common_swap16((u16)*ptr);
       else if (info->accessSize == 4)
          *ptr = common_swap32((u32)*ptr);
       else if (info->accessSize == 8)
@@ -252,7 +252,9 @@ void jit64_init(jit_base_t *base)
 
    jit->base.jo.optimizeGatherPipe = true;
    jit->base.jo.accurateSinglePrecision = true;
-   js->fastmemLoadStore = NULL;
+   js->numFastmemLoadStores = 0;
+   js->numExceptionHandlers = 0;
+   js->hasExceptionHandler = false;
    js->compilerPC = 0;
 
    routines_size = JIT64_ASM_CODE_SIZE;
@@ -837,6 +839,51 @@ void jit64_write_exception_exit(jit64_t *jit)
    common_x64_jmp(emit, jit->base.routines->dispatcher, false);
 }
 
+void jit64_write_memory_exception_handler(jit64_t *jit)
+{
+   emu_code_block_t *e = &jit->block;
+   x64_emitter_t *emit = &jit->block.m_code.emit;
+   jit_state_t *js = &jit->base.js;
+   reg_cache_t *gpr = &jit->gpr;
+   reg_cache_t *fpr = &jit->fpr;
+   rc_fork_t gpr_guard, fpr_guard;
+   u32 i;
+
+   /* If we have a fastmem loadstore, we can omit the exception check and let fastmem handle it. */
+   if (!js->numFastmemLoadStores && !js->numExceptionHandlers)
+   {
+      common_x64_test(emit, 32, PPCSTATE(Exceptions), common_x64_imm32(EXCEPTION_DSI));
+      js->exceptionHandlers[js->numExceptionHandlers++] =
+            common_x64_j_cc(emit, CC_NZ, X64_JUMP_NEAR);
+   }
+
+   jit64_switch_to_far_code(e);
+   for (i = 0; i < js->numExceptionHandlers; i++)
+      common_x64_set_jump_target(emit, js->exceptionHandlers[i]);
+   for (i = 0; i < js->numFastmemLoadStores; i++)
+   {
+      u8 **handler = exception_handlers_get(
+            &jit->block.m_exception_handler_at_loc, js->fastmemLoadStores[i]);
+      if (handler)
+         *handler = emit->code;
+   }
+
+   rc_fork(gpr, &gpr_guard);
+   rc_fork(fpr, &fpr_guard);
+
+   rc_revert(gpr);
+   rc_revert(fpr);
+   rc_flush(gpr, RC_ALL_PREGS, RC_FLUSH_FULL);
+   rc_flush(fpr, RC_ALL_PREGS, RC_FLUSH_FULL);
+
+   common_x64_mov(emit, 32, PPCSTATE(pc), common_x64_imm32(js->compilerPC));
+   jit64_write_exception_exit(jit);
+   jit64_switch_to_near_code(e);
+   rc_end_fork(&fpr_guard);
+   rc_end_fork(&gpr_guard);
+   js->hasExceptionHandler = true;
+}
+
 void jit64_write_external_exception_exit(jit64_t *jit)
 {
    x64_emitter_t *emit = &jit->block.m_code.emit;
@@ -1100,8 +1147,9 @@ static bool compile_code(jit64_t *jit, u32 em_address, jit_block_t *b, u32 nextP
       js->instructionsLeft = (jit->base.code_block.num_instructions - 1) - i;
       opinfo = op->opinfo;
       js->downcountAmount += opinfo->num_cycles;
-      js->fastmemLoadStore = NULL;
-      js->fixupExceptionHandler = false;
+      js->numFastmemLoadStores = 0;
+      js->numExceptionHandlers = 0;
+      js->hasExceptionHandler = false;
 
       if (i == (jit->base.code_block.num_instructions - 1))
       {
@@ -1277,49 +1325,9 @@ static bool compile_code(jit64_t *jit, u32 em_address, jit_block_t *b, u32 nextP
 
          js->fpr_is_store_safe = op->fprIsStoreSafeAfterInst;
 
-         if (jit->base.jo.memcheck && (opinfo->flags & FL_LOADSTORE))
-         {
-            /* If we have a fastmem loadstore, we can omit the exception check and let fastmem
-             * handle
-             * it. */
-            x64_fixup_branch_t memException;
-            rc_fork_t gpr_guard, fpr_guard;
-
-            JIT64_ASSERT(!(js->fastmemLoadStore && js->fixupExceptionHandler));
-            if (!js->fastmemLoadStore && !js->fixupExceptionHandler)
-            {
-               common_x64_test(emit, 32, PPCSTATE(Exceptions), common_x64_imm32(EXCEPTION_DSI));
-               memException = common_x64_j_cc(emit, CC_NZ, X64_JUMP_NEAR);
-            }
-
-            jit64_switch_to_far_code(e);
-            if (!js->fastmemLoadStore)
-            {
-               common_x64_set_jump_target(
-                     emit, js->fixupExceptionHandler ? js->exceptionHandler : memException);
-            }
-            else
-            {
-               u8 **handler = exception_handlers_get(
-                     &jit->block.m_exception_handler_at_loc, js->fastmemLoadStore);
-               if (handler)
-                  *handler = emit->code;
-            }
-
-            rc_fork(gpr, &gpr_guard);
-            rc_fork(fpr, &fpr_guard);
-
-            rc_revert(gpr);
-            rc_revert(fpr);
-            rc_flush(gpr, RC_ALL_PREGS, RC_FLUSH_FULL);
-            rc_flush(fpr, RC_ALL_PREGS, RC_FLUSH_FULL);
-
-            common_x64_mov(emit, 32, PPCSTATE(pc), common_x64_imm32(op->address));
-            jit64_write_exception_exit(jit);
-            jit64_switch_to_near_code(e);
-            rc_end_fork(&fpr_guard);
-            rc_end_fork(&gpr_guard);
-         }
+         if (       jit->base.jo.memcheck && (opinfo->flags & FL_LOADSTORE)
+               && !js->hasExceptionHandler)
+            jit64_write_memory_exception_handler(jit);
 
          rc_commit(gpr);
          rc_commit(fpr);

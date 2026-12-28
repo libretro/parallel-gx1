@@ -87,14 +87,13 @@ void jit64_memory_exception_check(emu_code_block_t *e)
       return;
    }
 
-   /* If memcheck (ie: MMU) mode is enabled and we haven't generated an
-    * exception handler for this instruction yet, we will generate an
-    * exception check. */
-   if (e->jit->jo.memcheck && !js->fastmemLoadStore && !js->fixupExceptionHandler)
+   /* If memcheck (ie: MMU) mode is enabled, each access has an exception check. */
+   if (       e->jit->jo.memcheck && !js->hasExceptionHandler && !js->numFastmemLoadStores
+         && js->numExceptionHandlers < JIT_MAX_ACCESSES)
    {
       common_x64_test(emit, 32, PPCSTATE(Exceptions), common_x64_imm32(EXCEPTION_DSI));
-      js->exceptionHandler      = common_x64_j_cc(emit, CC_NZ, X64_JUMP_NEAR);
-      js->fixupExceptionHandler = true;
+      js->exceptionHandlers[js->numExceptionHandlers++] =
+            common_x64_j_cc(emit, CC_NZ, X64_JUMP_NEAR);
    }
 }
 
@@ -380,6 +379,7 @@ static trampoline_info_t *note_fastmem_access(emu_code_block_t *e, u8 *start,
       const x64_mov_info_t *mov, s32 offset, int access_size, u32 registers_in_use, int flags)
 {
    x64_emitter_t *emit     = &e->m_code.emit;
+   jit_state_t *js         = &e->jit->js;
    trampoline_info_t *info = back_patch_infos_get(&e->m_back_patch_info, mov->address);
    const ptrdiff_t padding = BACKPATCH_SIZE - (common_x64_get_code_ptr(emit) - start);
 
@@ -396,7 +396,9 @@ static trampoline_info_t *note_fastmem_access(emu_code_block_t *e, u8 *start,
    info->offset                = offset;
    info->registersInUse        = registers_in_use;
    info->flags                 = (u8)flags;
-   e->jit->js.fastmemLoadStore = mov->address;
+   if (       e->jit->jo.memcheck && !js->hasExceptionHandler
+         && js->numFastmemLoadStores < JIT_MAX_ACCESSES)
+      js->fastmemLoadStores[js->numFastmemLoadStores++] = mov->address;
    return info;
 }
 
@@ -545,6 +547,9 @@ void jit64_safe_write_reg_to_reg(emu_code_block_t *e, x64_oparg_t reg_value, X64
    const size_t rsp_alignment = (flags & SAFE_LOADSTORE_NO_PROLOG) ? 8 : 0;
    const bool swap            = !(flags & SAFE_LOADSTORE_NO_SWAP);
    const bool fast_check      = uses_fast_check(e, flags);
+   /* the slow access wants all of the register: what is above a byte or a halfword is written too
+    * where the memory is not cached */
+   const x64_oparg_t whole = reg_value;
    x64_fixup_branch_t slow, exit;
    X64Reg reg;
 
@@ -559,7 +564,7 @@ void jit64_safe_write_reg_to_reg(emu_code_block_t *e, x64_oparg_t reg_value, X64
       unsafe_write_reg_to_reg(e, reg_value, reg_addr, access_size, offset, swap, &mov);
       info = note_fastmem_access(e, start, &mov, offset, access_size, registers_in_use, flags);
       info->read                 = 0;
-      info->op_arg               = reg_value;
+      info->op_arg               = whole;
       info->op_reg               = reg_addr;
       info->offsetAddedToAddress = 0;
       return;
@@ -594,7 +599,7 @@ void jit64_safe_write_reg_to_reg(emu_code_block_t *e, x64_oparg_t reg_value, X64
    if (common_x64_oparg_is_imm(reg_value))
    {
       reg = reg_addr == ABI_PARAM1 ? RSCRATCH : ABI_PARAM1;
-      common_x64_mov(emit, access_size, common_x64_r(reg), reg_value);
+      common_x64_mov(emit, access_size < 32 ? 32 : access_size, common_x64_r(reg), whole);
    }
    else
       reg = common_x64_oparg_get_simple_reg(reg_value);
@@ -658,6 +663,9 @@ bool jit64_write_to_const_address(emu_code_block_t *e, int access_size, x64_opar
    x64_emitter_t *emit = &e->m_code.emit;
    jit_base_t *jit     = e->jit;
    mmu_t *mmu          = jit->m_mmu;
+   /* as for a write to an address in a register */
+   const x64_oparg_t whole = arg;
+   const int whole_size    = access_size < 32 ? 32 : access_size;
 
    arg = fix_immediate(access_size, arg);
 
@@ -695,9 +703,11 @@ bool jit64_write_to_const_address(emu_code_block_t *e, int access_size, x64_opar
                   || (jit64_write_clobbers_reg_value(access_size, true)
                         && !common_x64_oparg_is_simple_reg_eq(arg, RSCRATCH))))
       {
-         common_x64_mov(emit, access_size, common_x64_r(RSCRATCH), arg);
+         common_x64_mov(emit, whole_size, common_x64_r(RSCRATCH), arg);
          arg = common_x64_r(RSCRATCH);
       }
+      else if (common_x64_oparg_is_imm(arg))
+         arg = whole;
       common_x64_mov(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm32(address));
       jit64_safe_write_reg_to_reg(e, arg, RSCRATCH2, access_size, 0, registers_in_use, 0);
       return true;
@@ -705,8 +715,8 @@ bool jit64_write_to_const_address(emu_code_block_t *e, int access_size, x64_opar
 
    jit64_flush_pc(e);
    common_x64_abi_push_registers_and_adjust_stack(emit, registers_in_use, 0, 0);
-   common_x64_abi_call_function_pac(emit, access_size, write_function(access_size, true), mmu, arg,
-         address);
+   common_x64_abi_call_function_pac(
+         emit, whole_size, write_function(access_size, true), mmu, whole, address);
    common_x64_abi_pop_registers_and_adjust_stack(emit, registers_in_use, 0, 0);
    return true;
 }

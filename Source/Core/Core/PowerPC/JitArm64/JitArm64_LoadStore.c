@@ -547,7 +547,6 @@ void jit_arm64_lmw(jit_arm64_t *jit, UGeckoInstruction inst)
    ARM64Reg addr_base_reg = ARM64_REG_INVALID_REG;
    u32 gprs_to_discard = 0;
    u32 gprs_to_undirty, gprs_to_flush;
-   /* TODO: This doesn't handle rollback on DSI correctly */
    const u32 flags = BACKPATCH_FLAG_LOAD | BACKPATCH_FLAG_SIZE_32;
    u32 i;
 
@@ -561,7 +560,7 @@ void jit_arm64_lmw(jit_arm64_t *jit, UGeckoInstruction inst)
       common_arm64_movi2r(emit, addr_reg, offset);
    else if (arm64_gpr_is_imm(gpr, a))
       common_arm64_movi2r(emit, addr_reg, arm64_gpr_imm(gpr, a) + offset);
-   else if (a < d && offset + (31 - d) * 4 < 0x1000)
+   else if (a < d && offset + (31 - d) * 4 < 0x1000 && !jit->base.jo.memcheck)
       a_is_addr_base_reg = true;
    else
       common_arm64_addi2r(emit, addr_reg, arm64_gpr_r(gpr, a), offset, addr_reg);
@@ -582,6 +581,34 @@ void jit_arm64_lmw(jit_arm64_t *jit, UGeckoInstruction inst)
          else if (a < d)
             arm64_rc_discard(gpr, COMMON_BIT(a));
       }
+   }
+
+   if (jit->base.jo.memcheck)
+   {
+      /* The words are in two pages at most: one of each is read before any register changes, rA
+       * included. None of the loads after that can fault. */
+      ARM64Reg first_word = arm64_rc_get_reg(gpr);
+      const u32 fprs_in_use = arm64_rc_caller_saved_used(fpr);
+      const u32 regs_in_use = arm64_rc_caller_saved_used(gpr)
+            & ~(COMMON_BIT(common_arm64_decode_reg(addr_reg))
+                  | COMMON_BIT(common_arm64_decode_reg(ARM64_REG_W0)));
+
+      jit_arm64_emit_backpatch_routine(jit, flags, ARM64_ACCESS_AUTO, first_word,
+            common_arm64_encode_reg_to_64(addr_reg), regs_in_use, fprs_in_use, false);
+      if (d != 31)
+      {
+         common_arm64_addi2r(
+               emit, addr_reg, addr_base_reg, (31 - d) * 4, ARM64_REG_INVALID_REG);
+         common_arm64_and_imm(emit, addr_reg, addr_reg,
+               common_arm64_logical_imm(~PPC_HW_PAGE_MASK, ARM64_GPR_B32));
+         /* the first one again where there is only one page */
+         common_arm64_cmp(emit, addr_reg, addr_base_reg);
+         common_arm64_csel(emit, addr_reg, addr_reg, addr_base_reg, CC_HS);
+         jit_arm64_emit_backpatch_routine(jit, flags, ARM64_ACCESS_AUTO, first_word,
+               common_arm64_encode_reg_to_64(addr_reg), regs_in_use, fprs_in_use, false);
+      }
+      common_arm64_mov(emit, addr_reg, addr_base_reg);
+      arm64_rc_unlock_reg(gpr, first_word);
    }
 
    gprs_to_undirty = ~js->op->gprWillBeWritten & (0xFFFFFFFFU << d);
@@ -666,7 +693,7 @@ void jit_arm64_stmw(jit_arm64_t *jit, UGeckoInstruction inst)
    ARM64Reg addr_base_reg = ARM64_REG_INVALID_REG;
    u32 gprs_to_discard = 0;
    u32 gprs_to_flush;
-   /* TODO: This doesn't handle rollback on DSI correctly */
+   /* What is stored before a DSI is stored again after it */
    const u32 flags = BACKPATCH_FLAG_STORE | BACKPATCH_FLAG_SIZE_32;
    u32 i;
 

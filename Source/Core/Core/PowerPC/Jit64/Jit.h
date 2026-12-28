@@ -119,6 +119,9 @@ void jit64_write_blr_exit(jit64_t *jit);
 void jit64_write_rfi_exit_dest_in_rscratch(jit64_t *jit);
 void jit64_write_idle_exit(jit64_t *jit, u32 destination);
 void jit64_write_exception_exit(jit64_t *jit);
+/* The way out for the accesses that the instruction has made so far, with memcheck: the registers
+ * are where they are now, and those that can be reverted are. */
+void jit64_write_memory_exception_handler(jit64_t *jit);
 void jit64_write_external_exception_exit(jit64_t *jit);
 /* What a call to C has to save, and the additional ones */
 u32 jit64_caller_saved_registers_in_use(const jit64_t *jit, u32 additional_registers);

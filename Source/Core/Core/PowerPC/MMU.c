@@ -1093,7 +1093,12 @@ static u64 read_across_pages(mmu_t *mmu, u32 address, u32 size, enum access acce
 {
    u64 value = 0;
    while (size--)
+   {
       value = value << 8 | read_in_page(mmu, address++, 1, access);
+      /* DAR is where the first page that is missing is */
+      if (access == ACCESS_READ && mmu->ppc_state->Exceptions & EXCEPTION_DSI)
+         break;
+   }
    return value;
 }
 
@@ -1129,6 +1134,8 @@ static void write_across_pages(mmu_t *mmu, u32 address, u32 data, u32 size, enum
    const u32 first_size  = PPC_HW_PAGE_SIZE - OFFSET_OF(address);
    const u32 second_size = size - first_size;
    write_in_page(mmu, address, rotate_right(data, second_size * 8), first_size, access);
+   if (access == ACCESS_WRITE && mmu->ppc_state->Exceptions & EXCEPTION_DSI)
+      return;
    write_in_page(mmu, address + first_size, data, second_size, access);
 }
 
@@ -1180,7 +1187,8 @@ void mmu_write_u32(mmu_t *mmu, u32 var, u32 address)
 void mmu_write_u64(mmu_t *mmu, u64 var, u32 address)
 {
    mmu_write_u32(mmu, (u32)(var >> 32), address);
-   mmu_write_u32(mmu, (u32)var, address + 4);
+   if (!(mmu->ppc_state->Exceptions & EXCEPTION_DSI))
+      mmu_write_u32(mmu, (u32)var, address + 4);
 }
 
 void mmu_write_u16_swap(mmu_t *mmu, u32 var, u32 address)

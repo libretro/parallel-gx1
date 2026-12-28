@@ -454,6 +454,7 @@ void interp_lmw(interpreter_t *interpreter, UGeckoInstruction inst)
 {
    ppc_state_t *state = interpreter->ppc_state;
    u32 address        = get_ea(state, inst);
+   u32 values[32];
    u32 i;
 
    if ((address & 3) != 0 || state->msr.LE)
@@ -464,18 +465,19 @@ void interp_lmw(interpreter_t *interpreter, UGeckoInstruction inst)
 
    for (i = inst.RD; i <= 31; i++, address += 4)
    {
-      const u32 value = mmu_read_u32(interpreter->mmu, address);
+      values[i] = mmu_read_u32(interpreter->mmu, address);
       if (state->Exceptions & EXCEPTION_DSI)
       {
          common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_POWERPC, __FILE__, __LINE__,
                "DSI exception in lmw");
          return;
       }
-      state->gpr[i] = value;
    }
+   /* none before all are there: rA can be one of them, and it runs again after a DSI */
+   memcpy(&state->gpr[inst.RD], &values[inst.RD], (32 - inst.RD) * sizeof(u32));
 }
 
-/* FIXME: stmw should do a total rollback if a DSI occurs */
+/* What is stored before a DSI is stored again after it */
 void interp_stmw(interpreter_t *interpreter, UGeckoInstruction inst)
 {
    ppc_state_t *state = interpreter->ppc_state;
@@ -500,26 +502,25 @@ void interp_stmw(interpreter_t *interpreter, UGeckoInstruction inst)
    }
 }
 
-/* The bytes from address into the registers from reg on, which wrap around; false at a DSI.
- * FIXME: Should rollback if a DSI occurs */
+/* The bytes from address into the registers from reg on, which wrap around; false at a DSI, where
+ * no register changes */
 static bool load_string(interpreter_t *interpreter, u32 address, u32 size, u32 reg)
 {
    ppc_state_t *state = interpreter->ppc_state;
+   u32 values[32];
    u32 n;
 
    for (n = 0; n < size; n++)
    {
-      const u32 r = (reg + (n >> 2)) & 0x1f;
-      u32 value;
-
-      if ((n & 3) == 0)
-         state->gpr[r] = 0;
-
-      value = mmu_read_u8(interpreter->mmu, address + n) << (24 - ((n & 3) << 3));
+      const u32 value = mmu_read_u8(interpreter->mmu, address + n) << (24 - ((n & 3) << 3));
       if (state->Exceptions & EXCEPTION_DSI)
          return false;
-      state->gpr[r] |= value;
+      if ((n & 3) == 0)
+         values[n >> 2] = 0;
+      values[n >> 2] |= value;
    }
+   for (n = 0; n < (size + 3) >> 2; n++)
+      state->gpr[(reg + n) & 0x1f] = values[n];
    return true;
 }
 

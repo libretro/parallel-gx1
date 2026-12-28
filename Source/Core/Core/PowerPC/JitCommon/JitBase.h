@@ -80,6 +80,9 @@ typedef struct jit_options
    bool div_by_zero_exceptions;
 } jit_options_t;
 
+/* The most accesses to memory that one instruction is compiled to: stmw's */
+#define JIT_MAX_ACCESSES 32
+
 typedef struct jit_state
 {
    u32 compilerPC;
@@ -88,13 +91,16 @@ typedef struct jit_state
    u32 downcountAmount;
    u32 numLoadStoreInst;
    u32 numFloatingPointInst;
-   /* If this is set, we need to generate an exception handler for the fastmem load. */
-   u8 *fastmemLoadStore;
-   /* If this is set, a load or store already prepared a jump to the exception handler for us,
-    * so just fixup that branch instead of testing for a DSI again. */
-   bool fixupExceptionHandler;
 #if defined(_M_X86_64)
-   x64_fixup_branch_t exceptionHandler;
+   /* With memcheck, the fastmem accesses of the instruction, each of which needs the exception
+    * handler, and the jumps to it that the others already prepared, so that no DSI is tested for
+    * again. The registers are in the same places at all of them. */
+   u8 *fastmemLoadStores[JIT_MAX_ACCESSES];
+   u32 numFastmemLoadStores;
+   x64_fixup_branch_t exceptionHandlers[JIT_MAX_ACCESSES];
+   u32 numExceptionHandlers;
+   /* the instruction wrote its handler itself */
+   bool hasExceptionHandler;
 #endif
 
    bool assumeNoPairedQuantize;

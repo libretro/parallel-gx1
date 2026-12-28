@@ -718,7 +718,6 @@ void jit64_lmw(jit64_t *jit, UGeckoInstruction inst)
 
    JIT64_DISABLE(bJITLoadStoreOff);
 
-   /* TODO: This doesn't handle rollback on DSI correctly */
    {
       rc_reg_t Ra = a ? rc_use(gpr, a, RC_READ) : rc_imm(0);
 
@@ -726,6 +725,24 @@ void jit64_lmw(jit64_t *jit, UGeckoInstruction inst)
       common_x64_mov_sum(
             emit, 32, RSCRATCH2, rc_arg(&Ra), common_x64_imm32((u32)(s32)inst.SIMM_16));
       rc_unlock(&Ra);
+   }
+   if (jit->base.jo.memcheck)
+   {
+      /* The words are in two pages at most: one of each is read before any register changes, rA
+       * included, which games have among those to load. None of the loads after that can fault. */
+      const u32 in_use = jit64_caller_saved_registers_in_use(jit, 0) | COMMON_BIT(RSCRATCH2);
+
+      jit64_safe_load_to_reg(e, RSCRATCH, common_x64_r(RSCRATCH2), 32, 0, in_use, false, 0);
+      if (d != 31)
+      {
+         common_x64_lea(emit, 32, RSCRATCH, common_x64_mdisp(RSCRATCH2, (31 - d) * 4));
+         common_x64_and(emit, 32, common_x64_r(RSCRATCH), common_x64_imm32(~PPC_HW_PAGE_MASK));
+         /* the first one again where there is only one page */
+         common_x64_cmp(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
+         common_x64_cmovcc(emit, 32, RSCRATCH, common_x64_r(RSCRATCH2), CC_B);
+         jit64_safe_load_to_reg(e, RSCRATCH, common_x64_r(RSCRATCH), 32, 0, in_use, false, 0);
+      }
+      jit64_write_memory_exception_handler(jit);
    }
    for (i = d; i < 32; i++)
    {
@@ -751,7 +768,7 @@ void jit64_stmw(jit64_t *jit, UGeckoInstruction inst)
 
    JIT64_DISABLE(bJITLoadStoreOff);
 
-   /* TODO: This doesn't handle rollback on DSI correctly */
+   /* What is stored before a DSI is stored again after it */
    for (i = d; i < 32; i++)
    {
       rc_reg_t Ra = a ? rc_use(gpr, a, RC_READ) : rc_imm(0);

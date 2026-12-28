@@ -14,8 +14,10 @@
  *    regfuzz -c <ram a> <ram b>
  *
  * With faults, there are loads and stores that have no translation too, which
- * is for a core whose MMU is on. A handler saves all registers at each of
- * them, at each trap and at each instruction that floating point is off for.
+ * is for a core whose MMU is on, some of which the handler maps a page for and
+ * runs again; the pages, their page table and its bits are compared too. A
+ * handler saves all registers at each of them, at each trap and at each
+ * instruction that floating point is off for.
  *
  * The second form compares the logs of two runs and names the registers
  * that differ in the first case that does. regfuzz.sh runs the program on the recompiler
@@ -50,7 +52,8 @@ typedef unsigned int u32;
 #define GPRS 0x2000u    /* what the cases load: 16 sets of r0-r29 */
 #define FPRS 0x2800u    /* and of f0-f31, as doubles: 4 sets */
 #define TIES 0x2c00u    /* operands of the additions in tie(): 64 of 3 pairs of singles */
-#define DATA_SIZE 0x3200u
+#define PTES 0x3200u    /* 64 of 4 words, by page: where its entry is, both its words, what to do */
+#define DATA_SIZE 0x3600u
 
 /* What the handler of the exceptions saves for each: r0-r31, the vector, SRR0, SRR1, CR, XER, CTR,
  * LR, DAR, DSISR, then f0-f31 as doubles */
@@ -68,6 +71,17 @@ typedef unsigned int u32;
 #define SAVED_DEC_R1 0x70u
 
 #define FAULTS 0x30000000u /* nothing is mapped here where the MMU is on */
+
+/* The segment that a page table maps, once the handler has put a page's entry there: 32 pages of
+ * integers, 16 of singles and 16 of doubles, over half as many frames */
+#define PAGED 0x20000000u
+#define PAGES 64u
+#define PAGE_SIZE 0x1000u
+#define FRAMES 32u
+#define FRAMES_ADDRESS 0x807a0000u
+#define TABLE_ADDRESS 0x807c0000u
+#define VSID 0x2a0c5u
+
 #define TICKS 100u         /* from one interrupt of the decrementer to the next */
 
 #define MMIO_REVISION 0xcc00302cu /* reads as a constant */
@@ -77,6 +91,7 @@ typedef unsigned int u32;
 static u32 code[0x80000];
 static u32 ncode;
 static u32 data[DATA_SIZE / 4u];
+static u32 frames[FRAMES * PAGE_SIZE / 4u];
 static u32 state;
 static int faults; /* loads and stores that have no translation as well */
 
@@ -144,6 +159,7 @@ static void li32(u32 rd, u32 v)
 #define XER 1u
 #define LR 8u
 #define DEC 22u
+#define SDR1 25u
 #define CTR 9u
 #define GQR0 912u
 #define HID2 920u
@@ -802,6 +818,32 @@ static void change_code(void)
    }
 }
 
+/* A store to the integers where they are not cached, at an address that the recompiler knows or
+ * not: one of a byte or a halfword writes more of the register too */
+static void uncached(void)
+{
+   static const u32 d_forms[] = {36, 38, 44};
+   static const u32 x_forms[] = {151, 215, 407, 662, 918};
+   const u32 a      = base();
+   const u32 b      = gpr_but(a, a);
+   const u32 offset = rnd(0x800);
+   const u32 update = rnd(2);
+   li32(a, (DATA_ADDRESS + 0x40000000u) + INTS + rnd(0x7f0));
+   if (rnd(2))
+   {
+      emit(d_form(36, a, 31, ADDRS + 16u));
+      emit(d_form(32, a, 31, ADDRS + 16u));
+   }
+   if (rnd(2))
+      emit(d_form(d_forms[rnd(3)] + update, gpr_but(a, a), a, offset));
+   else
+   {
+      const u32 xo = x_forms[rnd(5)];
+      emit(d_form(14, b, 0, offset));
+      emit(x_form(31, gpr_but(a, b), a, b, xo + (xo < 500 ? update * 32u : 0), 0));
+   }
+}
+
 /* tw, twi: the handler goes on at the next */
 static void trap(void)
 {
@@ -889,6 +931,256 @@ static void fault(void)
       break;
    }
    }
+}
+
+/* The frame of a page, or any other for what it holds */
+static u32 frame_of(u32 page)
+{
+   if (page < 32)
+      return page & 15u;
+   return 16u + (page - 32u) / 16u * 8u + (page & 7u);
+}
+
+static u32 any_frame(u32 page)
+{
+   return page < 32 ? rnd(16) : 16u + (page - 32u) / 16u * 8u + rnd(8);
+}
+
+/* The second word of a page's entry, neither referenced nor changed. One page in eight is not
+ * cached. */
+static u32 pte_low(u32 page, u32 frame)
+{
+   return (FRAMES_ADDRESS & 0x01ffffffu) + frame * PAGE_SIZE + ((page & 7u) == 7u ? 0x2au : 0x12u);
+}
+
+static void fill_page_table(void)
+{
+   u32 page;
+   for (page = 0; page < PAGES; page++)
+   {
+      u32 *const at       = &data[PTES / 4u + page * 4u];
+      const u32 secondary = rnd(3) == 0;
+      const u32 hash      = (VSID ^ page) ^ (secondary ? 0x3ffu : 0u);
+      /* each page has a place of its own in its group */
+      at[0] = (TABLE_ADDRESS & 0x01ffffffu) + (hash & 0x3ffu) * 64u + (page & 7u) * 8u;
+      at[1] = 0x80000000u | (VSID << 7) | (secondary << 6);
+      at[2] = pte_low(page, frame_of(page)) | (rnd(4) ? 0u : 0x180u);
+      at[3] = rnd(2); /* whether the handler has a tlbie */
+   }
+}
+
+static void tlbie(u32 r)
+{
+   emit(x_form(31, 0, 0, 0, 598, 0));
+   emit(x_form(31, 0, 0, r, 306, 0));
+   emit(x_form(31, 0, 0, 0, 566, 0)); /* tlbsync */
+   emit(x_form(31, 0, 0, 0, 598, 0));
+}
+
+/* Takes a page away, gives it another frame, or has its entry neither referenced nor changed, and
+ * at times reads what the entry was */
+static void change_page(void)
+{
+   const u32 page  = rnd(PAGES);
+   const u32 a     = base();
+   const u32 b     = gpr_but(a, 0);
+   const u32 c     = gpr_but(a, b);
+   const u32 kind  = rnd(6);
+   const u32 frame = any_frame(page);
+
+   if (kind == 5)
+   {
+      emit(x_form(31, a, PAGED >> 28, 0, 595, 0)); /* the same segment again */
+      emit(x_form(31, a, PAGED >> 28, 0, 210, 0));
+      return;
+   }
+   li32(b ? b : c, 0x80000000u + data[PTES / 4u + page * 4u]);
+   if (rnd(2))
+      emit(d_form(32, gpr_but(a, b ? b : c), b ? b : c, 4));
+   if (kind < 2)
+      emit(d_form(14, a, 0, 0));
+   else
+      li32(a, pte_low(page, kind == 2 ? frame : frame_of(page)));
+   if (kind < 4)
+      emit(d_form(36, a, b ? b : c, kind < 2 ? 0 : 4));
+   li32(a, PAGED + page * PAGE_SIZE + rnd(PAGE_SIZE));
+   tlbie(a);
+}
+
+/* An address in the pages: known to the recompiler or not. Returns what is left for a displacement
+ * or an index. */
+static u32 page_address(u32 a, u32 address)
+{
+   const u32 offset = rnd(0x200) * 4u;
+   li32(a, address - offset);
+   if (rnd(2))
+   {
+      emit(d_form(36, a, 31, ADDRS + 16u));
+      emit(d_form(32, a, 31, ADDRS + 16u));
+   }
+   return offset;
+}
+
+/* One instruction of a kind on an address in the pages, near the end of one at times, so the next
+ * page may be missing, or both */
+static u32 pick_address(u32 first, u32 count, u32 align, u32 size)
+{
+   const u32 page = first + rnd(count);
+   u32 offset     = rnd(PAGE_SIZE / align) * align;
+   if (rnd(3) == 0 && page != first + count - 1u)
+      offset = PAGE_SIZE - rnd(size / align + 1u) * align;
+   if (page == first + count - 1u && offset + size > PAGE_SIZE)
+      offset = PAGE_SIZE - size;
+   return PAGED + page * PAGE_SIZE + offset;
+}
+
+static void paged_integer(void)
+{
+   static const u32 d_forms[] = {32, 34, 40, 42, 36, 38, 44};
+   static const u32 x_forms[] = {23, 87, 279, 343, 151, 215, 407};
+   static const u32 others[]  = {534, 790, 662, 918};
+   const u32 a      = base();
+   const u32 b      = gpr_but(a, a);
+   const u32 d      = gpr_but(a, b);
+   const u32 kind   = rnd(5);
+   const u32 update = rnd(2);
+   const u32 offset = page_address(a, pick_address(0, 32, 1, 4));
+   if (kind < 2)
+      emit(d_form(d_forms[rnd(7)] + update, d, a, offset));
+   else
+   {
+      emit(d_form(14, b, 0, offset));
+      if (kind < 4)
+         emit(x_form(31, d, a, b, x_forms[rnd(7)] + update * 32u, 0));
+      else
+         emit(x_form(31, d, a, b, others[rnd(4)], 0));
+   }
+}
+
+/* Several registers, or a line of the cache */
+static void paged_many(void)
+{
+   const u32 kind = rnd(4);
+   const u32 a    = base();
+   u32 offset;
+   if (kind == 0)
+   {
+      /* rA can be one of them */
+      const u32 first = rnd(4) ? a + 1u + rnd(29u - a) : 1u + rnd(a);
+      const u32 to    = pick_address(0, 32, 4, 128);
+      offset = page_address(a, to);
+      emit(d_form(47, first, a, offset)); /* stmw, lmw: r30 and r31 have to be the same */
+      if (rnd(2))
+         emit(d_form(46, first, a, offset));
+   }
+   else if (kind < 3)
+   {
+      const u32 count = 1u + rnd(32);
+      const u32 regs  = (count + 3u) / 4u;
+      const u32 first = rnd(31u - regs);
+      u32 at          = base();
+      const u32 to    = pick_address(0, 32, 1, 32);
+      while (at >= first && at < first + regs)
+         at = 1u + at % 28u;
+      li32(at, to);
+      emit(x_form(31, first, at, count & 31u, kind == 1 ? 597 : 725, 0)); /* lswi, stswi */
+   }
+   else
+   {
+      u32 page = rnd(32);
+      if ((page & 7u) == 7u)
+         page--;
+      offset = page_address(a, PAGED + page * PAGE_SIZE + rnd(PAGE_SIZE));
+      emit(d_form(14, a, a, offset));
+      emit(x_form(31, 0, 0, a, 1014, 0)); /* dcbz */
+   }
+}
+
+static void paged_floating(void)
+{
+   const u32 kind   = rnd(7);
+   const u32 f      = fpr();
+   const u32 a      = base();
+   const u32 b      = gpr_but(a, a);
+   const u32 store  = rnd(2);
+   const u32 update = rnd(2);
+   u32 offset;
+
+   if (kind < 2) /* singles */
+   {
+      offset = page_address(a, pick_address(32, 16, 4, 4));
+      if (kind == 0)
+         emit(d_form(48u + store * 4u + update, f, a, offset));
+      else
+      {
+         emit(d_form(14, b, 0, offset));
+         emit(x_form(31, f, a, b, 535u + store * 128u + update * 32u, 0));
+      }
+   }
+   else if (kind < 4)
+   {
+      /* doubles where they are; and anything as a double, from one place of the integers to
+       * another, over two pages at times */
+      const u32 to = kind == 3;
+      offset = page_address(a, to ? pick_address(0, 32, 4, 8) : pick_address(48, 16, 8, 8));
+      if (to)
+      {
+         emit(d_form(50, f, a, offset));
+         offset = page_address(a, pick_address(0, 32, 4, 8));
+         emit(d_form(14, b, 0, offset));
+         emit(x_form(31, f, a, b, 727u + update * 32u, 0));
+         emit(d_form(50, f, 31, DOUBLES + rnd(0x80) * 8u));
+      }
+      else
+         emit(d_form(50u + store * 4u + update, f, a, offset));
+      if (to || !store)
+         define_ps1(f, fpr());
+   }
+   else if (kind == 4) /* stfiwx */
+   {
+      offset = page_address(a, pick_address(0, 32, 4, 4));
+      emit(d_form(14, b, 0, offset));
+      emit(x_form(31, f, a, b, 983, 0));
+   }
+   else
+   {
+      const u32 one = rnd(2);
+      const u32 gqr = kind == 5 ? 0 : 1u + rnd(4);
+      u32 to        = gqr ? pick_address(0, 32, 1, 4) : pick_address(32, 16, 4, 8);
+      /* what else a store of a byte or a halfword to a page that is not cached writes is only known
+       * for the integer ones */
+      if (store && gqr && (to >> 12 & 7u) >= 6u)
+         to -= 2u * PAGE_SIZE;
+      if (store && !gqr)
+      {
+         emit(x_form(63, f, 0, f, 12, 0));
+         define_ps1(f, f);
+      }
+      if (rnd(2))
+         rewrite_gqr(gqr, b);
+      offset = page_address(a, to);
+      if (rnd(2))
+         emit(d_form(56u + store * 4u + update, f, a, (one << 15) | (gqr << 12) | offset));
+      else
+      {
+         emit(d_form(14, b, 0, offset));
+         emit((4u << 26) | (f << 21) | (a << 16) | (b << 11) | (one << 10) | (gqr << 7) |
+              ((6u + store + update * 32u) << 1));
+      }
+   }
+}
+
+static void paged(void)
+{
+   const u32 kind = rnd(12);
+   if (kind < 4)
+      paged_integer();
+   else if (kind < 5)
+      paged_many();
+   else if (kind < 9)
+      paged_floating();
+   else
+      change_page();
 }
 
 /* The compares of either half */
@@ -1034,7 +1326,9 @@ static void floating_memory(void)
 static void instruction(int in_branch)
 {
    const u32 kind = rnd(100);
-   if (kind < 17)
+   if (faults && rnd(8) == 0)
+      paged();
+   else if (kind < 17)
       integer();
    else if (kind < 19)
       trap();
@@ -1042,6 +1336,8 @@ static void instruction(int in_branch)
    {
       if (faults && rnd(4))
          fault();
+      else if (rnd(2))
+         uncached();
       else
          float_unavailable();
    }
@@ -1156,12 +1452,14 @@ static u32 rnd_single(void)
 }
 
 /* a double that a single holds exactly */
-static void put_double(u32 offset, u32 single)
+static void to_double(u32 single, u32 *to)
 {
    const u32 exponent = ((single >> 23) & 0xffu) + 896u;
-   data[offset / 4u]      = (single & 0x80000000u) | (exponent << 20) | ((single >> 3) & 0xfffffu);
-   data[offset / 4u + 1u] = single << 29;
+   to[0] = (single & 0x80000000u) | (exponent << 20) | ((single >> 3) & 0xfffffu);
+   to[1] = single << 29;
 }
+
+static void put_double(u32 offset, u32 single) { to_double(single, &data[offset / 4u]); }
 
 /* The operands of tie(): (1 + 2^-k) * (1 - 2^-k) is 1 but for its last bits, here times half of
  * what the last bit of the addend is worth. Or it is 1, which is a tie. */
@@ -1202,6 +1500,20 @@ static void fill_data(void)
       put_double(FPRS + i * 8u, rnd_single());
    for (i = 0; i < 64; i++)
       put_ties(&data[TIES / 4u + i * 6u]);
+   if (!faults)
+      return;
+   fill_page_table();
+   for (i = 0; i < FRAMES * PAGE_SIZE / 4u; i++)
+   {
+      if (i < 16u * PAGE_SIZE / 4u)
+         frames[i] = rnd32();
+      else if (i < 24u * PAGE_SIZE / 4u)
+         frames[i] = rnd_single();
+      else if (i & 1u)
+         continue;
+      else
+         to_double(rnd_single(), &frames[i]);
+   }
 }
 
 static void put32(FILE *f, u32 v)
@@ -1215,11 +1527,14 @@ static void put32(FILE *f, u32 v)
 }
 
 /* Writes what an exception interrupts, with the MMU off, and goes on: past a trap or a fault, or at
- * the instruction that floating point was off for. r1 holds the vector. */
+ * the instruction that floating point was off for or that a page was missing for. r1 holds the
+ * vector. */
 static void handler(void)
 {
    static const u32 sprs[] = {26, 27, 0, XER, CTR, LR, 19, 18};
-   u32 i;
+   u32 to_next[2];
+   u32 to_end[3];
+   u32 to_float, i;
    emit(d_form(36, 2, 0, SAVED_R2));
    emit((31u << 26) | (2u << 21) | (19u << 1)); /* mfcr */
    emit(d_form(36, 2, 0, SAVED_CR));
@@ -1248,16 +1563,57 @@ static void handler(void)
    emit(d_form(14, 3, 2, TRACE_ENTRY));
    emit(d_form(36, 3, 0, TRACE_NEXT));
    emit(d_form(11, 0, 1, 0x800)); /* cmpwi */
-   emit((16u << 26) | (12u << 21) | (2u << 16) | 20u); /* beq */
+   to_float = ncode;
+   emit(0);
+
+   /* a page that can be mapped is, and the instruction runs again */
+   emit(d_form(11, 0, 1, 0x300));
+   to_next[0] = ncode;
+   emit(0);
+   mfspr(3, 19);
+   emit((21u << 26) | (3u << 21) | (4u << 16) | (4u << 11) | (28u << 6) | (31u << 1));
+   emit(d_form(11, 0, 4, PAGED >> 28));
+   to_next[1] = ncode;
+   emit(0);
+   emit((21u << 26) | (3u << 21) | (3u << 16) | (24u << 11) | (22u << 6) | (27u << 1));
+   li32(4, (DATA_ADDRESS & 0x01ffffffu) + PTES);
+   emit(x_form(31, 3, 3, 4, 266, 0));
+   emit(d_form(32, 4, 3, 0));
+   emit(d_form(32, 5, 3, 8));
+   emit(d_form(36, 5, 4, 4));
+   emit(x_form(31, 0, 0, 0, 854, 0)); /* eieio */
+   emit(d_form(32, 5, 3, 4));
+   emit(d_form(36, 5, 4, 0));
+   emit(x_form(31, 0, 0, 0, 598, 0));
+   emit(d_form(32, 5, 3, 12));
+   emit(d_form(11, 0, 5, 0));
+   to_end[0] = ncode;
+   emit(0);
+   mfspr(3, 19);
+   tlbie(3);
+   to_end[1] = ncode;
+   emit(0);
+
+   for (i = 0; i < 2; i++)
+      code[to_next[i]] = (16u << 26) | (4u << 21) | (2u << 16) | /* bne */
+                         ((ncode - to_next[i]) * 4u);
    mfspr(3, 26);
    emit(d_form(14, 3, 3, 4));
    mtspr(26, 3);
-   emit((18u << 26) | 16u);
+   to_end[2] = ncode;
+   emit(0);
+
+   code[to_float] = (16u << 26) | (12u << 21) | (2u << 16) | ((ncode - to_float) * 4u); /* beq */
    mfspr(3, 27);
    emit(d_form(24, 3, 3, 0x2000));
    mtspr(27, 3);
+
+   code[to_end[0]] = (16u << 26) | (12u << 21) | (2u << 16) | ((ncode - to_end[0]) * 4u);
+   for (i = 1; i < 3; i++)
+      code[to_end[i]] = (18u << 26) | ((ncode - to_end[i]) * 4u);
    emit(d_form(32, 3, 0, SAVED_CR));
    emit((31u << 26) | (3u << 21) | (255u << 12) | (144u << 1));
+   emit(d_form(32, 5, 2, 20));
    emit(d_form(32, 4, 2, 16));
    emit(d_form(32, 3, 2, 12));
    emit(d_form(32, 1, 0, SAVED_R1));
@@ -1297,6 +1653,13 @@ static void vectors(u32 to)
    vector_word(0, TRACE_ADDRESS & 0x01ffffffu);
    li32(3, 0x123456u);
    emit(x_form(31, 3, FAULTS >> 28, 0, 210, 0)); /* mtsr */
+   if (faults)
+   {
+      li32(3, VSID);
+      emit(x_form(31, 3, PAGED >> 28, 0, 210, 0));
+      li32(3, TABLE_ADDRESS & 0x01ffffffu); /* of 64 KiB, which start as zeros */
+      mtspr(SDR1, 3);
+   }
    li32(3, TICKS);
    mtspr(DEC, 3);
 }
@@ -1376,12 +1739,20 @@ static int write_program(const char *path)
    header[36]     = ncode * 4u;
    header[36 + 7] = DATA_SIZE;
    header[56]     = LOAD_ADDRESS;
+   if (faults)
+   {
+      header[8]      = header[7] + DATA_SIZE;
+      header[18 + 8] = FRAMES_ADDRESS;
+      header[36 + 8] = sizeof(frames);
+   }
    for (i = 0; i < 64; i++)
       put32(f, header[i]);
    for (i = 0; i < ncode; i++)
       put32(f, code[i]);
    for (i = 0; i < DATA_SIZE / 4u; i++)
       put32(f, data[i]);
+   for (i = 0; faults && i < FRAMES * PAGE_SIZE / 4u; i++)
+      put32(f, frames[i]);
    fclose(f);
    printf("%u instructions, %u cases\n", (unsigned)ncode, (unsigned)CASES);
    return 0;

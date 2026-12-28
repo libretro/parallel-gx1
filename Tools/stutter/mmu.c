@@ -558,7 +558,12 @@ static void check_access(void)
       return;
    if ((ppc.ppc_state.Exceptions != 0) != (!is_host && fault != address + size))
       fail("exception", address);
-   if (!is_write && value != expected)
+   /* where the first page that is missing is, and what for */
+   if (       !is_host && fault != address + size
+         && (ppc.ppc_state.spr[SPR_DAR] != fault
+               || ppc.ppc_state.spr[SPR_DSISR] != (is_write ? 0x42000000u : 0x40000000u)))
+      fail("DAR or DSISR", address);
+   if (!is_write && (is_host || fault == address + size) && value != expected)
       fail(is_host ? "host read" : "read", address);
    if (is_write && fault == address + size && !wi)
    {
