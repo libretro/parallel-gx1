@@ -62,12 +62,10 @@ enum
    CLIP_NEG_Z = 1 << 5
 };
 
-/* What x, y, z and w count for in how far inside of each is: CLIP_POS_X and so on. That of a
- * triangle's CLIP_POS_Z is another than a line's. */
-static const common_vec4_t s_triangle_planes[6] = {{{-1, 0, 0, 1}}, {{1, 0, 0, 1}}, {{0, -1, 0, 1}},
-      {{0, 1, 0, 1}}, {{0, 0, 0, 1}}, {{0, 0, 1, 1}}};
-static const common_vec4_t s_line_planes[6] = {{{-1, 0, 0, 1}}, {{1, 0, 0, 1}}, {{0, -1, 0, 1}},
-      {{0, 1, 0, 1}}, {{0, 0, -1, 1}}, {{0, 0, 1, 1}}};
+/* What x, y, z and w count for in how far inside of each is: CLIP_POS_X and so on. Depths go from
+ * -w to 0. */
+static const common_vec4_t s_planes[6] = {{{-1, 0, 0, 1}}, {{1, 0, 0, 1}}, {{0, -1, 0, 1}},
+      {{0, 1, 0, 1}}, {{0, 0, -1, 0}}, {{0, 0, 1, 1}}};
 
 /* The vertices made along the edges */
 static struct sw_vertex s_new_vertices[MAX_NEW_VERTICES];
@@ -84,7 +82,7 @@ static INLINE int clip_mask(const struct sw_vertex *vertex)
       mask |= CLIP_POS_Y;
    if (pos.y + pos.w < 0)
       mask |= CLIP_NEG_Y;
-   if (pos.w * pos.z > 0)
+   if (pos.z > 0)
       mask |= CLIP_POS_Z;
    if (pos.z + pos.w < 0)
       mask |= CLIP_NEG_Z;
@@ -233,7 +231,7 @@ void sw_clip_triangle(struct sw_vertex *v0, struct sw_vertex *v1, struct sw_vert
          struct sw_vertex **const from = polygon;
          if (!((mask0 | mask1 | mask2) & (1 << i)))
             continue;
-         count = clip_polygon(clipped, polygon, count, &s_triangle_planes[i], &num_new);
+         count = clip_polygon(clipped, polygon, count, &s_planes[i], &num_new);
          if (count < 3)
             return;
          polygon = clipped;
@@ -297,8 +295,8 @@ void sw_clip_line(struct sw_vertex *v0, struct sw_vertex *v1)
       float distance0, distance1;
       if (!((mask0 | mask1) & (1 << i)))
          continue;
-      distance0 = plane_distance(v0, &s_line_planes[i]);
-      distance1 = plane_distance(v1, &s_line_planes[i]);
+      distance0 = plane_distance(v0, &s_planes[i]);
+      distance1 = plane_distance(v1, &s_planes[i]);
       if (distance0 < 0 && distance1 < 0)
          return;
       if (distance1 < 0)
@@ -370,7 +368,9 @@ static void point_vertex(
 void sw_clip_point(struct sw_vertex *center)
 {
    struct sw_vertex corners[4];
-   /* TODO: nothing is clipped */
+   /* One nearer or farther than what is seen isn't drawn. TODO: is one past the sides? */
+   if ((clip_mask(center) & (CLIP_POS_Z | CLIP_NEG_Z)) || center->projected.w <= 0)
+      return;
    perspective_divide(center);
    point_vertex(&corners[0], center, false, false);
    point_vertex(&corners[1], center, true, false);
