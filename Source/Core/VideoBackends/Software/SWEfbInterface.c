@@ -500,4 +500,5 @@ uint32_t sw_query_result(uint32_t type)
 void sw_reset_queries(void)
 {
    memset(s_queries, 0, sizeof(s_queries));
+   memset(s_quad_pixels, 0, sizeof(s_quad_pixels));
 }
