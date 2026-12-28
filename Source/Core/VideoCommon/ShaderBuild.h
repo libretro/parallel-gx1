@@ -88,6 +88,10 @@ uint32_t sb_call(const struct shader_build *sb, const char *name, unsigned n, ..
 /* The upper 6 bits of an int of 8, or of n of them, as the EFB holds them: as 8 that repeat them,
  * out of 255. That over 63 instead is one less for some. */
 uint32_t sb_rgba6(const struct shader_build *sb, uint32_t e, unsigned n);
+/* Dithers the red, green and blue of color, an int4 of bytes, for them to be cut off to 6 bits, by
+ * where the pixel is: rawpos is gl_FragCoord. In a block of its own, for the name it declares. */
+void sb_dither(
+      const struct shader_build *sb, const struct rslc_var *rawpos, const struct rslc_var *color);
 /* v, a float3, made unit length, as a statement. One of no length stays that, where normalize has
  * NaNs or what else the driver makes of it. */
 bool sb_normalize(const struct shader_build *sb, const struct rslc_var *v);

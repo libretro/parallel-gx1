@@ -1900,28 +1900,10 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
     *        Should be fixed point, and should not make guesses about Range-Based adjustments. */
    up_fog(u, rawpos, zcoord, tev_result);
 
-   /* Flipper uses a standard 2x2 Bayer Matrix for 6 bit dithering */
-   {
-      struct rslc_var *dither;
-      rslc_b_begin_block(sb->b);
-      dither = rslc_b_local(sb->b, "dither", sb->i[2],
-            sb_bin(sb, RSLC_B_BAND, sb_con(sb, sb->i[2], 1, sb_swz(sb, up_r(sb, rawpos), "xy")),
-                  sb_i(sb, 1)),
-            false);
-      sb_set(sb, sb_swz(sb, up_r(sb, tev_result), "rgb"),
-            sb_bin(sb, RSLC_B_ADD,
-                  sb_bin(sb, RSLC_B_ADD,
-                        sb_bin(sb, RSLC_B_SUB, sb_swz(sb, up_r(sb, tev_result), "rgb"),
-                              sb_bin(sb, RSLC_B_SHR, sb_swz(sb, up_r(sb, tev_result), "rgb"),
-                                    sb_i(sb, 6))),
-                        sb_bin(sb, RSLC_B_MUL,
-                              sb_bin(sb, RSLC_B_BXOR, sb_swz(sb, up_r(sb, dither), "x"),
-                                    sb_swz(sb, up_r(sb, dither), "y")),
-                              sb_i(sb, 2))),
-                  sb_swz(sb, up_r(sb, dither), "y")));
-      then_s = rslc_b_end_block(sb->b);
-      rslc_b_stmt(sb->b, rslc_b_if(sb->b, UP_PSU(PSU_DITHER), then_s, 0));
-   }
+   rslc_b_begin_block(sb->b);
+   sb_dither(sb, rawpos, tev_result);
+   then_s = rslc_b_end_block(sb->b);
+   rslc_b_stmt(sb->b, rslc_b_if(sb->b, UP_PSU(PSU_DITHER), then_s, 0));
 
    if (use_framebuffer_fetch)
    {

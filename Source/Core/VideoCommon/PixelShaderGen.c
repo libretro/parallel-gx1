@@ -2555,23 +2555,7 @@ bool pixel_shader_build(struct shader_build *sb, const void *arg)
 
    /* No dithering for RGB8 mode */
    if (uid_data->dither)
-   {
-      /* Flipper uses a standard 2x2 Bayer Matrix for 6 bit dithering */
-      struct rslc_var *dither = rslc_b_local(sb->b, "dither", sb->i[2],
-            sb_bin(sb, RSLC_B_BAND, sb_con(sb, sb->i[2], 1, sb_swz(sb, sb_ref(sb, rawpos), "xy")),
-                  sb_i(sb, 1)),
-            false);
-      sb_set(sb, pb_swz(&p, p.prev, "rgb"),
-            sb_bin(sb, RSLC_B_ADD,
-                  sb_bin(sb, RSLC_B_ADD,
-                        sb_bin(sb, RSLC_B_SUB, pb_swz(&p, p.prev, "rgb"),
-                              sb_bin(sb, RSLC_B_SHR, pb_swz(&p, p.prev, "rgb"), sb_i(sb, 6))),
-                        sb_bin(sb, RSLC_B_MUL,
-                              sb_bin(sb, RSLC_B_BXOR, sb_swz(sb, sb_ref(sb, dither), "x"),
-                                    sb_swz(sb, sb_ref(sb, dither), "y")),
-                              sb_i(sb, 2))),
-                  sb_swz(sb, sb_ref(sb, dither), "y")));
-   }
+      sb_dither(sb, rawpos, p.prev);
 
    if (uid_data->logic_op_enable)
    {

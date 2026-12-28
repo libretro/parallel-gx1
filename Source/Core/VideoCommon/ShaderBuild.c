@@ -280,6 +280,30 @@ uint32_t sb_rgba6(const struct shader_build *sb, uint32_t e, unsigned n)
    return sb_bin(sb, RSLC_B_DIV, sb_con(sb, sb->f[n], 1, e), sb_f(sb, 255.0));
 }
 
+void sb_dither(
+      const struct shader_build *sb, const struct rslc_var *rawpos, const struct rslc_var *color)
+{
+#define RGB() sb_swz(sb, sb_ref(sb, color), "rgb")
+#define AT(axis) sb_swz(sb, sb_ref(sb, dither), axis)
+   /* Flipper uses a standard 2x2 Bayer Matrix for 6 bit dithering */
+   struct rslc_var *dither;
+   uint32_t at = sb_con(sb, sb->i[2], 1, sb_swz(sb, sb_ref(sb, rawpos), "xy"));
+   /* OpenGL's rows are counted from the bottom, and the EFB has an even number of them */
+   if (sb->api == SHADER_BUILD_OPENGL)
+      at = sb_bin(sb, RSLC_B_BXOR, at, sb_con(sb, sb->i[2], 2, sb_i(sb, 0), sb_i(sb, 1)));
+   dither = rslc_b_local(
+         sb->b, "dither", sb->i[2], sb_bin(sb, RSLC_B_BAND, at, sb_i(sb, 1)), false);
+   sb_set(sb, RGB(),
+         sb_bin(sb, RSLC_B_ADD,
+               sb_bin(sb, RSLC_B_ADD,
+                     sb_bin(sb, RSLC_B_SUB, RGB(), sb_bin(sb, RSLC_B_SHR, RGB(), sb_i(sb, 6))),
+                     sb_bin(sb, RSLC_B_MUL, sb_bin(sb, RSLC_B_BXOR, AT("x"), AT("y")),
+                           sb_i(sb, 2))),
+               AT("y")));
+#undef AT
+#undef RGB
+}
+
 uint32_t sb_divisor(const struct shader_build *sb, uint32_t e)
 {
    /* no denormal, which could be 0 again */
