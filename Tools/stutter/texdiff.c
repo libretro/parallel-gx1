@@ -39,18 +39,27 @@ static int load(const char *dir, int n, int swapped, unsigned char *luma)
    char path[4096];
    FILE *file;
    size_t size;
-   int i, number = 0;
+   int i, number = 0, rows = 1;
 
    if (strlen(dir) > sizeof(path) - 64)
       return -1;
    sprintf(path, "%s/%05d-%dx%d.rgba", dir, n, WIDTH, HEIGHT);
    file = fopen(path, "rb");
    if (!file)
+   {
+      /* a field of the software renderer's, which stretches nothing */
+      sprintf(path, "%s/%05d-%dx%d.rgba", dir, n, WIDTH, HEIGHT / 2);
+      file = fopen(path, "rb");
+      rows = 2;
+   }
+   if (!file)
       return -1;
-   size = fread(s_picture, 1, SIZE, file);
+   size = fread(s_picture, 1, SIZE / rows, file);
    fclose(file);
-   if (size != SIZE)
+   if (size != (size_t)(SIZE / rows))
       return -1;
+   for (i = HEIGHT - 1; rows == 2 && i > 0; i--)
+      memmove(s_picture + i * WIDTH * 4, s_picture + i / 2 * WIDTH * 4, WIDTH * 4);
    for (i = 0; i < WIDTH * HEIGHT; i++)
    {
       const unsigned char *p = s_picture + i * 4;

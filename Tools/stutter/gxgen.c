@@ -3,7 +3,7 @@
  *
  *    gxgen <out.dff> [passes]
  *       [motion | (random | textures | copies | vertices | tev | pixels |
- *       shapes | xfb) [seed]]
+ *       shapes | xfb | fields) [seed]]
  *
  * Each frame draws two quads in one combination of the GX state that
  * decides which pipeline a draw needs, copied from the EFB to the XFB:
@@ -71,6 +71,8 @@
  * copied to the XFB: how many lines of the EFB, from which on, the vertical
  * scale, the filter, the gamma and the clamping. Some are copied to another
  * place first and drawn as a texture, which is what is in RAM of them.
+ * With "fields" each line of a frame has a shade of its own, set by chance,
+ * for an interlaced picture to show which lines its fields are of.
  *
  * C89, no dependencies: builds with any C compiler on Linux and Windows. */
 #include <stdio.h>
@@ -910,6 +912,8 @@ static int pixels;
 static int shapes;
 /* or how a picture is copied to the XFB */
 static int xfbs;
+/* or which lines of it a field has */
+static int fields;
 
 /* apart from what ram_texture_draw writes; four frames' beside each other */
 #define DRAW_TEX_ADDR(k, d) (0x00a00000u + ((k) % 4 * TEXTURE_DRAWS + (d)) * 0x10000u)
@@ -2491,6 +2495,32 @@ static void xfb_frame(u32 k)
    xfb_copy(bp[0x4b] << 5, top, lines, scale, weights, control);
 }
 
+/* A shade for each line, for it to show which of them a field has: alike enough for one that is
+ * stretched over two lines, and filtered, to be near it still */
+static void fields_frame(u32 k)
+{
+   static const u32 as_is[7] = {0, 0, 21, 22, 21, 0, 0};
+   u32 line, i;
+
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   bpw(0x43, 0);
+   frame_number(k);
+   put8(0x82);
+   be16(4 * 464);
+   for (line = 16; line < 480; line++)
+   {
+      const u32 shade = 90 + below(75);
+      for (i = 0; i < 4; i++)
+      {
+         be32(f32(i == 1 || i == 2 ? 1.0f : -1.0f));
+         be32(f32(1.0f - (float)(line + (i >= 2)) / 240.0f));
+         be32(f32(0.0f));
+         be32((shade << 24) | (shade << 16) | (shade << 8) | 0xff);
+      }
+   }
+   xfb_copy(bp[0x4b] << 5, 0, XFB_LINES, 256, as_is, 3);
+}
+
 static void frame(u32 k, u32 combos)
 {
    static const u32 xf_viewport_n = 6, xf_proj_n = 7;
@@ -2526,6 +2556,11 @@ static void frame(u32 k, u32 combos)
    if (xfbs)
    {
       xfb_frame(k);
+      return;
+   }
+   if (fields)
+   {
+      fields_frame(k);
       return;
    }
    if (textures)
@@ -2620,7 +2655,7 @@ int main(int argc, char **argv)
    {
       fprintf(stderr, "usage: gxgen <out.dff> [passes]"
                       " [motion | (random | textures | copies | vertices | tev | pixels |"
-                      " shapes | xfb) [seed]]\n");
+                      " shapes | xfb | fields) [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
@@ -2633,8 +2668,9 @@ int main(int argc, char **argv)
    tevs = argc > 3 && !strcmp(argv[3], "tev");
    pixels = argc > 3 && !strcmp(argv[3], "pixels");
    xfbs = argc > 3 && !strcmp(argv[3], "xfb");
+   fields = argc > 3 && !strcmp(argv[3], "fields");
    shapes = argc > 3 && !strcmp(argv[3], "shapes");
-   textures = copies || vertices || tevs || pixels || shapes || xfbs
+   textures = copies || vertices || tevs || pixels || shapes || xfbs || fields
          || (argc > 3 && !strcmp(argv[3], "textures"));
    if (random_draws || textures)
    {

@@ -8,7 +8,8 @@
 # with cells whose TEV stages, indirect textures, depth textures, fog and tests
 # are, with cells over one another whose blending is, with primitives whose
 # viewport, scissor, culling and widths are, and with copies to the XFB whose
-# scale, filter and gamma are, shown or read back from RAM.
+# scale, filter and gamma are, shown or read back from RAM. Last, which lines
+# the fields of an interlaced picture are of.
 #
 #    Tools/stutter/textures.sh <core>
 #
@@ -20,9 +21,9 @@
 #
 # Exits 0 and prints PASS when every rectangle is the same, 1 and a FAIL line
 # for each run where one is not. STREAMS (textures copies vertices tev pixels
-# shapes xfb) are what is drawn, and SEEDS (1 7) the runs of chance. Each time it
-# runs it makes a directory of its own in OUT, and leaves it there: some 2000 MB
-# of pictures a seed. Vulkan needs a driver, for which Mesa's lavapipe will do.
+# shapes xfb fields) are what is drawn, and SEEDS (1 7) the runs of chance. Each
+# time it runs it makes a directory of its own in OUT, and leaves it there: some
+# 2200 MB of pictures a seed. Vulkan needs a driver, for which Mesa's lavapipe will do.
 # By hand, for any change to the texture cache, to the texture decoders, to how
 # the shaders sample or to what they do with vertices, lights, lines and points,
 # the TEV's stages and what is in the EFB. The dither's steps are too small for
@@ -34,7 +35,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CORE=$1
 SEEDS=${SEEDS:-1 7}
-STREAMS=${STREAMS:-textures copies vertices tev pixels shapes xfb}
+STREAMS=${STREAMS:-textures copies vertices tev pixels shapes xfb fields}
 BACKEND=${BACKEND:-vulkan}
 OUT=${OUT:-$PWD/stutter-out}
 CC=${CC:-cc}
@@ -104,10 +105,13 @@ begin() {
 
 for seed in $SEEDS; do
    for what in $STREAMS; do
-      filter=
-      # which the software renderer has an option for too
-      [ "$what" != xfb ] || filter="--opt dolphin_disable_copy_filter=disabled"
-      begin "$what" $filter
+      # what the software renderer has an option for too
+      case "$what" in
+         xfb) both="--opt dolphin_disable_copy_filter=disabled" ;;
+         fields) both="--opt dolphin_force_progressive=disabled" ;;
+         *) both= ;;
+      esac
+      begin "$what" $both
       case "$stream" in
          textures)
             same cpu --opt dolphin_gpu_texture_decoding=disabled
@@ -124,7 +128,11 @@ for seed in $SEEDS; do
             same uber --opt dolphin_shader_compilation_mode=1
             ;;
          xfb)
-            same ram $filter --opt dolphin_xfb_to_texture_enable=disabled
+            same ram $both --opt dolphin_xfb_to_texture_enable=disabled
+            ;;
+         fields)
+            same kept $both
+            same ram $both --opt dolphin_xfb_to_texture_enable=disabled
             ;;
       esac
    done
