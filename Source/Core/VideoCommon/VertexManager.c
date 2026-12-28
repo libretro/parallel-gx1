@@ -388,6 +388,7 @@ static void calculate_zslope(struct gfx_vertex_manager *vm, const vertex_shader_
       const struct gfx_vertex_decl *decl)
 {
    float out[12];
+   u32 outside = 0x3f;
    const float view_x = xfmem.viewport.xOrig - bpmem.scissorOffset.x * 2;
    const float view_y = xfmem.viewport.yOrig - bpmem.scissorOffset.y * 2;
    u32 mtx_idx = g_main_cp_state.matrix_index_a.PosNormalMtxIdx;
@@ -412,6 +413,8 @@ static void calculate_zslope(struct gfx_vertex_manager *vm, const vertex_shader_
          position[2] = 0;
 
       vsm_transform_to_clip_space(vsm, position, to, mtx_idx);
+      outside &= (u32)(to[0] > to[3]) | (u32)(to[0] < -to[3]) << 1 | (u32)(to[1] > to[3]) << 2
+            | (u32)(to[1] < -to[3]) << 3 | (u32)(to[2] > 0.0f) << 4 | (u32)(to[2] < -to[3]) << 5;
 
       /* to the screen */
       inv_w = 1.0f / to[3];
@@ -419,6 +422,12 @@ static void calculate_zslope(struct gfx_vertex_manager *vm, const vertex_shader_
       to[1] = to[1] * inv_w * xfmem.viewport.ht + view_y;
       to[2] = to[2] * inv_w * xfmem.viewport.zRange + xfmem.viewport.farZ;
    }
+
+   /* One all of which is past the same side of what is seen is dropped before it gets a slope, as
+    * in the software renderer. After others of the batch the last one of them that is seen has it
+    * then, which isn't kept: this one is likelier to lie as that does than an earlier batch. */
+   if (outside && index_generator_num_verts(&vm->indices) == 3)
+      return;
 
    {
       const float dx31 = out[8] - out[0];
