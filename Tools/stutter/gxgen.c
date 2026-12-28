@@ -2,8 +2,8 @@
  * core's FIFO player replays (.dff).
  *
  *    gxgen <out.dff> [passes]
- *       [motion | (random | textures | copies | vertices | tev | pixels | shapes)
- *       [seed]]
+ *       [motion | (random | textures | copies | vertices | tev | pixels |
+ *       shapes | xfb) [seed]]
  *
  * Each frame draws two quads in one combination of the GX state that
  * decides which pipeline a draw needs, copied from the EFB to the XFB:
@@ -67,6 +67,10 @@
  * go: the viewport, which can mirror them, the scissor and its offset, the
  * perspective, the culling, the widths and a point's texture offset, and
  * zfreeze.
+ * With "xfb" a frame is of cells, and what is set by chance is how it is
+ * copied to the XFB: how many lines of the EFB, from which on, the vertical
+ * scale, the filter, the gamma and the clamping. Some are copied to another
+ * place first and drawn as a texture, which is what is in RAM of them.
  *
  * C89, no dependencies: builds with any C compiler on Linux and Windows. */
 #include <stdio.h>
@@ -904,6 +908,8 @@ static int tevs;
 static int pixels;
 /* or which pixels primitives are of */
 static int shapes;
+/* or how a picture is copied to the XFB */
+static int xfbs;
 
 /* apart from what ram_texture_draw writes; four frames' beside each other */
 #define DRAW_TEX_ADDR(k, d) (0x00a00000u + ((k) % 4 * TEXTURE_DRAWS + (d)) * 0x10000u)
@@ -1107,10 +1113,11 @@ static void textures_frame(u32 k)
 #define CELLS_ACROSS (640 / CELL)
 #define CELLS_DOWN (480 / CELL)
 
-static void copy_source(void)
+static void copy_source(u32 size)
 {
    /* the vertices' z as it is */
    static const float proj_z[2] = {1.0f, 0.0f};
+   const u32 across = 640 / size, down = 480 / size;
    u32 z[2], cell, i;
 
    z[0] = f32(proj_z[0]);
@@ -1125,18 +1132,18 @@ static void copy_source(void)
    bpw(0xf3, (7 << 16) | (7 << 19));
    cpw(0x72, 1 | (4 << 1) | (1 << 13) | (5 << 14) | (1u << 30));
    put8(0x82);
-   be16(4 * CELLS_ACROSS * CELLS_DOWN);
-   for (cell = 0; cell < CELLS_ACROSS * CELLS_DOWN; cell++)
+   be16(4 * across * down);
+   for (cell = 0; cell < across * down; cell++)
    {
       const u32 color = below(0x10000) | (below(0x10000) << 16);
       /* in the middle of 16, for no renderer's rounding to change more than the lowest bits */
       const u32 depth = f32((float)(below(1u << 20) * 16 + 8) / 16777215.0f - 1.0f);
       for (i = 0; i < 4; i++)
       {
-         const u32 x = cell % CELLS_ACROSS + (i == 1 || i == 2);
-         const u32 y = cell / CELLS_ACROSS + (i >= 2);
-         be32(f32((float)(x * CELL) / 320.0f - 1.0f));
-         be32(f32(1.0f - (float)(y * CELL) / 240.0f));
+         const u32 x = cell % across + (i == 1 || i == 2);
+         const u32 y = cell / across + (i >= 2);
+         be32(f32((float)(x * size) / 320.0f - 1.0f));
+         be32(f32(1.0f - (float)(y * size) / 240.0f));
          be32(depth);
          be32(color);
       }
@@ -1293,7 +1300,7 @@ static void copies_frame(u32 k)
    random_state = random_seed * 100003 + k * 7919 + 1;
    pixel_format = below(2);
    bpw(0x43, pixel_format);
-   copy_source();
+   copy_source(CELL);
    for (d = 0; d < TEXTURE_DRAWS; d++)
       copy_texture(k, d, pixel_format, &copied[d]);
    textures_begin();
@@ -2380,6 +2387,110 @@ static void copy_to_xfb(const u32 *copy_regs, u32 gamma)
    bpw(0x52, (1 << 14) | (1 << 11) | (gamma << 7) | 3);
 }
 
+/* ---- the copy to the XFB */
+
+/* Lines of the EFB and a scale, as its register has it, that make XFB_LINES lines */
+#define XFB_LINES 528
+static void random_scale(u32 *lines, u32 *scale)
+{
+   do
+   {
+      *lines = below(4) ? XFB_LINES / 2 + below(XFB_LINES / 2 + 1) : XFB_LINES;
+      *scale = 128 + below(129);
+   } while ((u32)(1.0f + (float)(*lines - 1) * (256.0f / (float)*scale)) != XFB_LINES);
+}
+
+/* The filter's seven weights, of 64 altogether for a picture as bright as it was. The frame's
+ * number is to be read after: neither so little that white is dark, nor what white is dark of for
+ * the ninth bit being cut off. */
+static void random_filter(u32 weights[7])
+{
+   u32 sum, i;
+   do
+   {
+      const u32 most = below(3) ? 20 : 64;
+      for (i = 0, sum = 0; i < 7; i++)
+         sum += weights[i] = below(most);
+   } while (sum < 40 || (sum > 126 && sum < 165) || sum > 189);
+}
+
+/* The copy itself, from the EFB's line top on */
+static void xfb_copy(u32 address, u32 top, u32 lines, u32 scale, const u32 weights[7], u32 control)
+{
+   u32 i;
+   bpw(0x49, top << 10);
+   bpw(0x4a, 639 | ((lines - 1) << 10));
+   bpw(0x4b, address >> 5);
+   bpw(0x4d, bp[0x4d]);
+   bpw(0x4e, scale);
+   for (i = 0x4f; i < 0x52; i++)
+      bpw(i, bp[i]);
+   bpw(0x53, weights[0] | (weights[1] << 6) | (weights[2] << 12) | (weights[3] << 18));
+   bpw(0x54, weights[4] | (weights[5] << 6) | (weights[6] << 12));
+   while ((len + 5) % 32)
+      put8(0);
+   bpw(0x52, (1 << 14) | (1 << 11) | (1 << 10) | control);
+}
+
+#define OTHER_XFB_ADDR 0x00f00000u
+
+/* What is in RAM of the copy is drawn as a texture: two bytes a pixel are IA8's alpha, which is
+ * shown, and intensity. Its blocks of 4 by 4 have 16 pixels of a line each. */
+static void draw_xfb(void)
+{
+   u32 i;
+   textures_begin();
+   texture_state(0, 0, 0, 3, 640, XFB_LINES, OTHER_XFB_ADDR, 1);
+   put8(0x81);
+   be16(4);
+   for (i = 0; i < 4; i++)
+   {
+      const u32 right = i == 1 || i == 2, bottom = i >= 2;
+      be32(f32(right ? 1.0f : -1.0f));
+      be32(f32(bottom ? -1.0f : 1.0f));
+      be32(f32(0.0f));
+      be32(0xffffffffu);
+      be32(f32(right ? 1.0f : 0.0f));
+      be32(f32(bottom ? 480.0f / (float)XFB_LINES : 0.0f));
+   }
+   textures_end();
+   bpw(0xf6, 0 | (1 << 2));
+   bpw(0xf7, 2 | (3 << 2));
+}
+
+static void xfb_frame(u32 k)
+{
+   static const u32 as_is[7] = {0, 0, 21, 22, 21, 0, 0};
+   u32 viewport[6], weights[7], lines, scale, top, control;
+
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   bpw(0x43, below(2));
+   /* red, green, blue and alpha */
+   bpw(0xf6, 0 | (1 << 2));
+   bpw(0xf7, 2 | (3 << 2));
+   copy_source(40);
+   random_scale(&lines, &scale);
+   random_filter(weights);
+   top = below(XFB_LINES - lines + 1);
+   /* the gamma, and whether the lines beyond the copy's are the filter's */
+   control = (below(4) << 7) | below(4);
+
+   if (below(2))
+   {
+      xfb_copy(OTHER_XFB_ADDR, top, lines, scale, weights, control);
+      draw_xfb();
+      frame_number(k);
+      xfb_copy(bp[0x4b] << 5, 0, XFB_LINES, 256, as_is, 3);
+      return;
+   }
+   /* the frame's number where the copy starts */
+   memcpy(viewport, &xfregs[0x1a], sizeof(viewport));
+   viewport[4] = f32(342.0f + 240.0f + (float)top);
+   xfw(0x101a, viewport, 6);
+   frame_number(k);
+   xfb_copy(bp[0x4b] << 5, top, lines, scale, weights, control);
+}
+
 static void frame(u32 k, u32 combos)
 {
    static const u32 xf_viewport_n = 6, xf_proj_n = 7;
@@ -2412,6 +2523,11 @@ static void frame(u32 k, u32 combos)
    bpw(0x43, (k / 3) & 1);
    bpw(0x44, bp[0x44]);
 
+   if (xfbs)
+   {
+      xfb_frame(k);
+      return;
+   }
    if (textures)
    {
       if (shapes)
@@ -2504,7 +2620,7 @@ int main(int argc, char **argv)
    {
       fprintf(stderr, "usage: gxgen <out.dff> [passes]"
                       " [motion | (random | textures | copies | vertices | tev | pixels |"
-                      " shapes) [seed]]\n");
+                      " shapes | xfb) [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
@@ -2516,8 +2632,9 @@ int main(int argc, char **argv)
    vertices = argc > 3 && !strcmp(argv[3], "vertices");
    tevs = argc > 3 && !strcmp(argv[3], "tev");
    pixels = argc > 3 && !strcmp(argv[3], "pixels");
+   xfbs = argc > 3 && !strcmp(argv[3], "xfb");
    shapes = argc > 3 && !strcmp(argv[3], "shapes");
-   textures = copies || vertices || tevs || pixels || shapes
+   textures = copies || vertices || tevs || pixels || shapes || xfbs
          || (argc > 3 && !strcmp(argv[3], "textures"));
    if (random_draws || textures)
    {
