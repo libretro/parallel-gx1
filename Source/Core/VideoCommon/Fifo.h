@@ -37,9 +37,10 @@ struct memory_manager;
 /* The CPU thread signals the GPU loop once this much of the FIFO waits for it, not for each
  * block: a loop that keeps up would run dry after every one, park, and be woken by the next, a
  * system call on the CPU thread each time, hundreds in a field. Less than that is signalled by
- * what waits for the GPU or asks it something (they all signal), and every FIFO_BURST_SLICES-th
- * slice of the CPU's time at the latest. */
-#define FIFO_BURST_SIGNAL_AT 0x400
+ * what waits for the GPU or asks it something (they all signal), by a FIFO above its high
+ * watermark, and every FIFO_BURST_SLICES-th slice of the CPU's time at the latest: a busy scene
+ * writes about as much in those as is waited for here. */
+#define FIFO_BURST_SIGNAL_AT 0x4000
 #define FIFO_BURST_SLICES 16
 
 /* What fifo_run_gpu_loop returns */

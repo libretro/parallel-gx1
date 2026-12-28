@@ -399,12 +399,14 @@ static void clear_efb(fifo_player_t *fp)
 {
    const u32 *const regs = fp->file->bp_mem;
    gp_fifo_t *const pipe = core_system_gp_fifo(fp->system);
-   X10Y10 corner         = bpmem.copyTexSrcXY;
-   X10Y10 size           = bpmem.copyTexSrcWH;
-   UPE_Copy copy         = bpmem.triggerEFBCopy;
+   X10Y10 corner, size;
+   UPE_Copy copy;
 
-   corner.x = 0;
-   corner.y = 0;
+   /* not from bpmem, which the GPU's thread is loading */
+   corner.hex = 0;
+   size.hex   = 0;
+   copy.Hex   = 0;
+
    size.x   = EFB_WIDTH - 1;
    size.y   = EFB_HEIGHT - 1;
    load_bp_reg(pipe, BPMEM_EFB_TL, corner.hex);

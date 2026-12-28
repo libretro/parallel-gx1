@@ -673,7 +673,8 @@ void fifo_run_gpu_burst(fifo_manager_t* fifo, u32 distance)
 {
   fifo->burst_bytes += GATHER_PIPE_SIZE;
   if (fifo->is_dual_core && !fifo->use_deterministic_gpu_thread && !fifo_use_sync_gpu(fifo) &&
-      (distance < FIFO_BURST_SIGNAL_AT || fifo->burst_bytes < FIFO_BURST_SIGNAL_AT))
+      (distance < FIFO_BURST_SIGNAL_AT || fifo->burst_bytes < FIFO_BURST_SIGNAL_AT) &&
+      !cp_load_reg(&fifo->cp->fifo.bFF_HiWatermark))
   {
     if (!fifo->burst_waits)
     {
