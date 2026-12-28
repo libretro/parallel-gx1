@@ -1,12 +1,13 @@
 /* regfuzz: writes a GameCube program (.dol) of random straight-line cases,
  * to check which registers the recompiler keeps, flushes, discards and
  * saves around calls. Each case loads every register, runs a few dozen
- * random instructions over them (integer, carry, condition register,
- * floating point, sums that are ties but for what a double leaves out,
- * estimates, paired single, quantized, multiple and string loads and
- * stores, hardware registers at known and at unknown addresses, the gather
- * pipe, short forward branches, system calls), and saves every register to
- * a log in RAM.
+ * random instructions over them (integer, carry, overflow, condition
+ * register, floating point in each rounding mode, sums that are ties but
+ * for what a double leaves out, divisions, conversions, estimates, paired
+ * single, quantized, multiple and string loads and stores, reservations,
+ * hardware registers at known and at unknown addresses, the gather pipe,
+ * short forward branches, jumps to LR and CTR, system calls), and saves
+ * every register to a log in RAM.
  *
  *    regfuzz <out.dol> [seed]
  *    regfuzz -c <ram a> <ram b>
@@ -195,6 +196,42 @@ static void integer(void)
    }
 }
 
+/* Those that set the overflow, some of whose results are not defined but the same on both. Its
+ * copy in CR0 is left out by read_cr, and XER is read or moved to a field at times. */
+static void overflow(void)
+{
+   static const u32 two[]    = {778, 522, 650, 1003, 971, 747, 552, 520, 648};
+   static const u32 single[] = {746, 714, 616, 744, 712};
+   const u32 x = rnd(0x100);
+   if (x & 3u)
+      emit(x_form(31, gpr(), gpr(), gpr(), two[rnd(9)], x >> 7));
+   else
+      emit(x_form(31, gpr(), gpr(), 0, single[rnd(5)], x >> 7));
+   if ((x & 0x1cu) == 0)
+      mfspr(gpr(), XER);
+   else if ((x & 0x1cu) == 4u)
+      emit(x_form(31, rnd(8) << 2, 0, 0, 512, 0)); /* mcrxr */
+}
+
+/* blr and bctr, over an instruction, on a bit or on the count at times */
+static void jump(void)
+{
+   const u32 a      = base();
+   const u32 x      = rnd(0x100);
+   const u32 by_ctr = x & 1u;
+   u32 bo           = 20u;
+   if (x & 2u)
+      bo = x & 4u ? 12u : 4u;
+   else if (!by_ctr && (x & 8u))
+      bo = x & 4u ? 16u : 18u; /* CTR less 1, not 0 or 0 */
+   emit(0x429f0005u); /* bcl 20,31,$+4 */
+   mfspr(a, LR);
+   emit(d_form(14, a, a, 20));
+   mtspr(by_ctr ? CTR : LR, a);
+   emit((19u << 26) | (bo << 21) | (crbit() << 16) | ((by_ctr ? 528u : 16u) << 1) | (x >> 4 & 1u));
+   integer();
+}
+
 static void condition(void)
 {
    static const u32 xo_cr[] = {257, 129, 289, 225, 33, 449, 417, 193};
@@ -290,6 +327,33 @@ static void memory(void)
       break;
    }
    }
+}
+
+static void index_into(u32 r, u32 offset) { emit(d_form(14, r, 0, offset)); }
+
+/* lwarx and stwcx., to one address or to two, and what does nothing to memory here */
+static void reserve_and_cache(void)
+{
+   static const u32 cache[] = {54, 86, 246, 278, 598, 854};
+   const u32 a = base();
+   const u32 b = gpr_but(a, a);
+   if (rnd(3) == 0)
+   {
+      index_into(a, INTS + rnd(0x400) * 4u);
+      emit(x_form(31, 0, 31, a, cache[rnd(4)], 0));
+      emit(x_form(31, 0, 0, 0, cache[4u + rnd(2)], 0)); /* sync, eieio */
+      return;
+   }
+   index_into(a, INTS + rnd(0x400) * 4u);
+   emit(x_form(31, b, 31, a, 20, 0));
+   if (rnd(2))
+      integer();
+   if (rnd(4) == 0)
+      emit((17u << 26) | 2u); /* rfi clears the reservation, or not: the same on both */
+   index_into(a, INTS + rnd(0x400) * 4u);
+   emit(x_form(31, gpr(), 31, a, 150, 1));
+   if (rnd(4) == 0) /* a second has no reservation */
+      emit(x_form(31, gpr(), 31, a, 150, 1));
 }
 
 /* The string instructions, over registers that often hold what the recompiler knows. r30 and r31
@@ -447,6 +511,132 @@ static void estimate(void)
       define_ps1(d, f);
 }
 
+/* fdiv, fdivs and ps_div by numbers that are not 0 */
+static void divide(void)
+{
+   static const u32 ops[] = {63, 59, 4};
+   const u32 op = ops[rnd(3)];
+   const u32 b  = fpr();
+   const u32 d  = fpr();
+   const u32 a  = base();
+   emit(d_form(14, a, 31, TIES + rnd(64) * 24u));
+   emit(d_form(56, b, a, rnd(3) * 8u));
+   emit(a_form(op, d, fpr(), b, 0, 18));
+   if (op == 63)
+      define_ps1(d, b);
+}
+
+/* fctiw and fctiwz, whose result is stored by its lower half, and is no number for the rest */
+static void convert(void)
+{
+   const u32 f = fpr();
+   const u32 a = base();
+   if (rnd(2)) /* from a single, or it is what the register has */
+      emit(d_form(48, f, 31, SINGLES + rnd(0x100) * 4u));
+   emit(x_form(63, f, 0, f, 14u + rnd(2), 0));
+   if (rnd(2))
+      emit((17u << 26) | 2u);
+   index_into(a, INTS + rnd(0x400) * 4u);
+   emit(x_form(31, f, 31, a, 983, 0)); /* stfiwx */
+   emit(d_form(48, f, 31, SINGLES + rnd(0x100) * 4u));
+}
+
+/* Another rounding for the next few, by each of the instructions that set it, and back */
+static void rounding(void)
+{
+   const u32 mode = 1u + rnd(3);
+   u32 i;
+   if (rnd(2))
+      emit((63u << 26) | (7u << 23) | (mode << 12) | (134u << 1)); /* mtfsfi */
+   else
+      emit((63u << 26) | ((mode & 1u ? 31u : 30u) << 21) | (38u << 1)); /* mtfsb1 */
+   for (i = 1u + rnd(3); i; i--)
+   {
+      const u32 kind = rnd(6);
+      if (kind == 0)
+         tie();
+      else if (kind == 1)
+         divide();
+      else if (kind == 2)
+         convert();
+      else if (kind == 3)
+         emit(x_form(63, 1, 0, 1, 12, 0)); /* frsp */
+      else
+      {
+         const u32 d = fpr();
+         const u32 b = fpr();
+         emit(a_form(rnd(2) ? 59 : 4, d, fpr(), b, 0, 20u + rnd(2)));
+      }
+   }
+   if (rnd(2))
+      emit((63u << 26) | (7u << 23) | (134u << 1));
+   else
+   {
+      emit((63u << 26) | (31u << 21) | (70u << 1)); /* mtfsb0 */
+      emit((63u << 26) | (30u << 21) | (70u << 1));
+   }
+}
+
+/* The compares of either half */
+static void compare_halves(void)
+{
+   static const u32 xo[] = {0, 32, 64, 96};
+   emit(x_form(4, rnd(8) << 2, fpr(), fpr(), xo[rnd(4)], 0));
+}
+
+/* The loads and stores of floating point that floating_memory has not: with an update, or an index,
+ * or both */
+static void floating_indexed(void)
+{
+   const u32 kind = rnd(5);
+   const u32 load = rnd(2);
+   const u32 f    = fpr();
+   const u32 a    = base();
+   const u32 b    = gpr_but(a, 0);
+   const u32 slot = rnd(0x40);
+   const u32 one  = rnd(2);
+   const u32 gqr  = rnd(5);
+   const u32 update = rnd(2);
+
+   switch (kind)
+   {
+   case 0: /* lfsu, stfsu */
+      emit(d_form(14, a, 31, SINGLES + 0x100u));
+      emit(d_form(load ? 49 : 53, f, a, slot * 4u - 0x80u));
+      break;
+   case 1: /* lfsux, stfsux */
+      emit(d_form(14, a, 31, SINGLES + 0x100u));
+      index_into(b, slot * 4u - 0x80u);
+      emit(x_form(31, f, a, b, load ? 567 : 695, 0));
+      break;
+   case 2: /* lfdx, lfdux, stfdx, stfdux */
+      emit(d_form(14, a, 31, DOUBLES + 0x100u));
+      index_into(b, slot * 8u - 0x100u);
+      emit(x_form(31, f, a, b, (load ? 599u : 727u) + update * 32u, 0));
+      if (load)
+         define_ps1(f, fpr());
+      break;
+   case 3: /* psq_lu, psq_stu */
+   default: /* psq_lx, psq_lux, psq_stx, psq_stux */
+      if (!load && !gqr)
+      {
+         emit(x_form(63, f, 0, f, 12, 0)); /* frsp */
+         define_ps1(f, f);
+      }
+      emit(d_form(14, a, 31, (gqr ? QUANTS : SINGLES) + 0x100u));
+      if (kind == 3)
+      {
+         emit(d_form(load ? 57 : 61, f, a,
+                     (one << 15) | (gqr << 12) | ((slot * 4u - 0x80u) & 0xfffu)));
+         break;
+      }
+      index_into(b, slot * 4u - 0x80u);
+      emit((4u << 26) | (f << 21) | (a << 16) | (b << 11) | (one << 10) | (gqr << 7) |
+           (((load ? 6u : 7u) + update * 32u) << 1));
+      break;
+   }
+}
+
 /* psq_st, psq_stu and psq_stx to the gather pipe, by any of GQR0-4, at an address that the block
  * sets or loads. The pipe's bytes end in the RAM that is compared. */
 static void pipe_store(void)
@@ -528,8 +718,22 @@ static void floating_memory(void)
 static void instruction(int in_branch)
 {
    const u32 kind = rnd(100);
-   if (kind < 34)
+   if (kind < 25)
       integer();
+   else if (kind < 28)
+      overflow();
+   else if (kind < 30)
+      jump();
+   else if (kind < 31)
+      reserve_and_cache();
+   else if (kind < 32)
+      divide();
+   else if (kind < 33)
+      convert();
+   else if (kind < 34)
+      rounding();
+   else if (kind < 35)
+      compare_halves();
    else if (kind < 47)
       condition();
    else if (kind < 60)
@@ -546,8 +750,10 @@ static void instruction(int in_branch)
       estimate();
    else if (kind < 82)
       floating();
-   else if (kind < 93)
+   else if (kind < 90)
       floating_memory();
+   else if (kind < 93)
+      floating_indexed();
    else if (kind < 95)
       emit((17u << 26) | 2u); /* sc: ends the block */
    else if (!in_branch)

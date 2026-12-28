@@ -81,6 +81,14 @@ static void pick_nans(
    common_arm64_fp_bif(emit, result, input, temp);
 }
 
+/* Two doubles to single precision, still as doubles */
+static void round_pair(arm64_emitter_t *emit, ARM64Reg reg)
+{
+   const ARM64Reg low = common_arm64_encode_reg_to_double(reg);
+   common_arm64_fp_fcvtn(emit, 32, low, low);
+   common_arm64_fp_fcvtl(emit, 64, low, low);
+}
+
 void jit_arm64_ps_arith(jit_arm64_t *jit, UGeckoInstruction inst)
 {
    arm64_emitter_t *emit = &jit->code.emit;
@@ -450,6 +458,8 @@ void jit_arm64_ps_arith(jit_arm64_t *jit, UGeckoInstruction inst)
 
          common_arm64_fp_fadd_v(emit, size, quiet_nan_reg, result_reg, result_reg);
          common_arm64_fp_fcmeq(emit, size, nan_temp_reg_paired, result_reg, result_reg);
+         if (negate_result && !single)
+            round_pair(emit, result_reg);
          if (negate_result)
             common_arm64_fp_fneg_v(emit, size, result_reg, result_reg);
          if (VD == result_reg)
@@ -464,7 +474,10 @@ void jit_arm64_ps_arith(jit_arm64_t *jit, UGeckoInstruction inst)
       }
 
       /* PowerPC's nmadd/nmsub perform rounding before the final negation, which is not the case
-       * for any of AArch64's FMA instructions, so we negate using a separate instruction. */
+       * for any of AArch64's FMA instructions, so we negate using a separate instruction. A result
+       * that is still a pair of doubles is rounded first. */
+      if (negate_result && !single)
+         round_pair(emit, result_reg);
       if (negate_result)
          common_arm64_fp_fneg_v(emit, size, VD, result_reg);
       else if (result_reg != VD)

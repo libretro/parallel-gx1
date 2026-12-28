@@ -46,8 +46,11 @@ static void set_fprf_if_needed(jit64_t *jit, x64_oparg_t input, bool single)
    jit64_set_fprf(e, xmm, single);
 }
 
-void jit64_finalize_single_result(
-      jit64_t *jit, X64Reg output, x64_oparg_t input, bool packed, bool duplicate)
+static const PPC_ALIGNED(16) u32 singleSignBits[4] = {0x80000000, 0x80000000, 0, 0};
+
+/* negate: once it is rounded */
+static void finalize_single_result(jit64_t *jit, X64Reg output, x64_oparg_t input, bool packed,
+      bool duplicate, bool negate)
 {
    x64_emitter_t *emit = &jit->block.m_code.emit;
    /* Most games don't need these. Zelda requires it though - some platforms get stuck without
@@ -57,6 +60,8 @@ void jit64_finalize_single_result(
       if (packed)
       {
          common_x64_cvtpd2ps(emit, output, input);
+         if (negate)
+            common_x64_xorps(emit, output, JIT64_MCONST(&jit->block, singleSignBits));
          set_fprf_if_needed(jit, common_x64_r(output), true);
          common_x64_cvtps2pd(emit, output, common_x64_r(output));
       }
@@ -65,6 +70,8 @@ void jit64_finalize_single_result(
          /* not of input into output, which would wait for what was in output */
          jit64_avx_op(&jit->block, 0xF2, 0x5A /* CVTSD2SS */, output, input, input, false, false,
                output);
+         if (negate)
+            common_x64_xorps(emit, output, JIT64_MCONST(&jit->block, singleSignBits));
          set_fprf_if_needed(jit, common_x64_r(output), true);
          common_x64_cvtss2sd(emit, output, common_x64_r(output));
          if (duplicate)
@@ -83,6 +90,12 @@ void jit64_finalize_single_result(
 
       set_fprf_if_needed(jit, input, false);
    }
+}
+
+void jit64_finalize_single_result(
+      jit64_t *jit, X64Reg output, x64_oparg_t input, bool packed, bool duplicate)
+{
+   finalize_single_result(jit, output, input, packed, duplicate, false);
 }
 
 static void finalize_double_result(jit64_t *jit, X64Reg output, x64_oparg_t input)
@@ -453,6 +466,7 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
    rc_reg_t xmm2_guard, xmm3_guard, Ra, Rb, Rc, Rd, result_xmm_guard, Rc_duplicated_guard;
    x64_fixup_branch_t handled_nans, even_tie, rounded;
    bool have_handled_nans = false;
+   bool negate_single;
 
    JIT64_DISABLE(bJITFloatingPointOff);
    JIT64_FALLBACK_IF(inst.Rc);
@@ -930,8 +944,25 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
    /* Using x64's nmadd/nmsub would require us to swap the sign of the addend
     * (i.e. PPC nmadd maps to x64 nmsub), which can cause problems with signed zeroes.
     * Also, PowerPC's nmadd/nmsub round before the final negation unlike x64's nmadd/nmsub.
-    * So, negate using a separate instruction instead of using x64's nmadd/nmsub. */
-   if (negate)
+    * So, negate using a separate instruction instead of using x64's nmadd/nmsub, for a single one
+    * after it is converted to it. */
+   negate_single = negate && single && jit->base.jo.accurateSinglePrecision;
+   if (negate_single && jit->base.m_accurate_nans)
+   {
+      /* A NaN is not negated, so it is done before those are looked at, and the rounding too */
+      if (packed)
+      {
+         common_x64_cvtpd2ps(emit, result_xmm, common_x64_r(result_xmm));
+         common_x64_cvtps2pd(emit, result_xmm, common_x64_r(result_xmm));
+      }
+      else
+      {
+         common_x64_cvtsd2ss(emit, result_xmm, common_x64_r(result_xmm));
+         common_x64_cvtss2sd(emit, result_xmm, common_x64_r(result_xmm));
+      }
+      negate_single = false;
+   }
+   if (negate && !negate_single)
       common_x64_xorpd(emit, result_xmm,
             (packed ? JIT64_MCONST(e, psSignBits2) : JIT64_MCONST(e, psSignBits)));
 
@@ -954,7 +985,8 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
       common_x64_set_jump_target(emit, handled_nans);
 
    if (single)
-      jit64_finalize_single_result(jit, rc_reg(&Rd), common_x64_r(result_xmm), packed, true);
+      finalize_single_result(
+            jit, rc_reg(&Rd), common_x64_r(result_xmm), packed, true, negate_single);
    else
       finalize_double_result(jit, rc_reg(&Rd), common_x64_r(result_xmm));
    rc_unlock5(&xmm2_guard, &xmm3_guard, &Ra, &Rb, &Rc);

@@ -344,7 +344,15 @@ void jit_arm64_fp_arith(jit_arm64_t *jit, UGeckoInstruction inst)
          common_arm64_set_jump_target(emit, nan_early_fixup);
 
       /* PowerPC's nmadd/nmsub perform rounding before the final negation, which is not the case
-       * for any of AArch64's FMA instructions, so we negate using a separate instruction. */
+       * for any of AArch64's FMA instructions, so we negate using a separate instruction. A single
+       * result that is still a double is rounded first. */
+      if (negate_result && output_is_single && !single)
+      {
+         common_arm64_fp_fcvt(emit, 32, 64, common_arm64_encode_reg_to_double(result_reg),
+               common_arm64_encode_reg_to_double(result_reg));
+         common_arm64_fp_fcvt(emit, 64, 32, common_arm64_encode_reg_to_double(result_reg),
+               common_arm64_encode_reg_to_double(result_reg));
+      }
       if (negate_result)
          common_arm64_fp_fneg(emit, VD, result_reg);
       else if (result_reg != VD)
