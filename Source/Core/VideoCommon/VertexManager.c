@@ -264,9 +264,6 @@ void vertex_manager_default_draw_current_batch(struct gfx_vertex_manager *self, 
       uint32_t num_indices, uint32_t base_vertex)
 {
    (void)self;
-   /* What the game wrote to the bounding box goes first */
-   if (g_bounding_box->active && g_ActiveConfig.bBBoxEnable && g_backend_info.bSupportsBBox)
-      bounding_box_flush();
    gfx_draw_indexed(base_index, num_indices, base_vertex);
 }
 
@@ -678,6 +675,11 @@ static void draw_with_pipeline(struct gfx_vertex_manager *vm, core_system_t *sys
          && (vm->primitive_type == PRIMITIVE_TYPE_POINTS
                || vm->primitive_type == PRIMITIVE_TYPE_LINES))
       base_vertex <<= 2;
+
+   /* What the game wrote to the bounding box goes first, and before a query is open: it is no part
+    * of a render pass, which the query is within */
+   if (g_bounding_box->active && g_ActiveConfig.bBBoxEnable && g_backend_info.bSupportsBBox)
+      bounding_box_flush();
 
    if (g_ActiveConfig.bPerfQueriesEnable)
    {
