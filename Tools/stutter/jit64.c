@@ -218,7 +218,7 @@ bool mmu_peek_instruction(mmu_t *mmu, u32 address, u32 *hex, u32 *in_memory)
    return true;
 }
 
-mmu_translation_t mmu_jit_cache_translate_address(mmu_t *mmu, u32 address)
+mmu_translation_t mmu_jit_cache_translate_address(mmu_t *mmu, u32 address, bool is_fetch)
 {
    mmu_translation_t result;
    memset(&result, 0, sizeof(result));
@@ -226,6 +226,9 @@ mmu_translation_t mmu_jit_cache_translate_address(mmu_t *mmu, u32 address)
    result.address = address;
    return result;
 }
+
+bool mmu_is_code_in_bat(const mmu_t *mmu, u32 address) { return true; }
+bool mmu_is_code_page(mmu_t *mmu, u32 address, u32 physical_address) { return true; }
 
 bool mmu_host_is_instruction_ram_address(u32 address)
 {

@@ -502,12 +502,20 @@ static bool read_block(const ppc_analyzer_t *analyzer, u32 *address, ppc_code_bl
    u32 followed        = 0;
    u32 i;
 
+   block->in_page = !mmu_is_code_in_bat(mmu, *address);
    for (i = 0; i < block_size; i++)
    {
-      const mmu_read_instruction_t read = mmu_try_read_instruction(mmu, *address);
-      ppc_code_op_t *const op           = &ops[i];
-      bool follow                       = false;
+      mmu_read_instruction_t read;
+      ppc_code_op_t *const op = &ops[i];
+      bool follow             = false;
       bool is_conditional;
+
+      /* a page can go, or come to be another, without the rest of the block, and one that is not
+       * reached is not to be fetched from */
+      if (block->in_page ? (*address ^ block->address) & ~PPC_HW_PAGE_MASK
+            : !mmu_is_code_in_bat(mmu, *address))
+         return false;
+      read = mmu_try_read_instruction(mmu, *address);
 
       if (!read.valid)
       {

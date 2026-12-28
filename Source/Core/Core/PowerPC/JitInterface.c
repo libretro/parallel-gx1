@@ -158,6 +158,18 @@ void jiti_clear_safe(jit_interface_t *jiti)
       jit_blocks_clear(&jiti->jit->blocks);
 }
 
+void jiti_code_page_changed(jit_interface_t *jiti, u32 address)
+{
+   if (jiti->jit)
+      jit_blocks_check_code_page(&jiti->jit->blocks, address);
+}
+
+void jiti_code_pages_changed(jit_interface_t *jiti)
+{
+   if (jiti->jit)
+      jit_blocks_check_code_pages(&jiti->jit->blocks);
+}
+
 void jiti_suspend_all(jit_interface_t *jiti)
 {
    /* As on a loaded state: each block is taken back where the fetches of its code give what it

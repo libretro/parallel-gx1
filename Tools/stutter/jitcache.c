@@ -128,15 +128,28 @@ void cached_interp_write_destroyed(const jit_block_t *block)
    (void)block;
 }
 
-mmu_translation_t mmu_jit_cache_translate_address(mmu_t *mmu, u32 address)
+mmu_translation_t mmu_jit_cache_translate_address(mmu_t *mmu, u32 address, bool is_fetch)
 {
    mmu_translation_t result;
-   (void)mmu;
+   (void)mmu; (void)is_fetch;
    result.valid      = true;
    result.translated = false;
    result.from_bat   = false;
    result.address    = address;
    return result;
+}
+
+/* no page table: regfuzz.sh has one */
+bool mmu_is_code_in_bat(const mmu_t *mmu, u32 address)
+{
+   (void)mmu; (void)address;
+   return true;
+}
+
+bool mmu_is_code_page(mmu_t *mmu, u32 address, u32 physical_address)
+{
+   (void)mmu; (void)address; (void)physical_address;
+   return true;
 }
 
 bool mmu_peek_instruction(mmu_t *mmu, u32 address, u32 *hex, u32 *in_memory)

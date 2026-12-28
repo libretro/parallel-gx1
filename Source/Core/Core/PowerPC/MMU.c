@@ -78,6 +78,7 @@ enum translation_result
 {
    TRANSLATED_BAT,
    TRANSLATED_PAGE,
+   UNREFERENCED_PAGE, /* one that the host asks for, whose entry has no R */
    DIRECT_STORE_SEGMENT,
    PAGE_FAULT
 };
@@ -89,7 +90,7 @@ typedef struct translation
    bool wi;   /* the memory is either write-through or cache-inhibited */
 } translation_t;
 
-#define IS_TRANSLATED(translation) ((translation).result <= TRANSLATED_PAGE)
+#define IS_TRANSLATED(translation) ((translation).result <= UNREFERENCED_PAGE)
 
 /* The parts of an effective address */
 #define SEGMENT_OF(address) ((address) >> 28)
@@ -522,6 +523,7 @@ void mmu_sdr_updated(mmu_t *mmu)
    mmu->ppc_state->pagetable_mask = htabmask << 16 | 0xffc0;
 
    mmu_page_table_updated(mmu);
+   jiti_code_pages_changed(core_system_jit_interface(mmu->system));
 }
 
 void mmu_sr_updated(mmu_t *mmu)
@@ -530,6 +532,7 @@ void mmu_sr_updated(mmu_t *mmu)
     * existing mappings and then reparse the whole page table. */
    mem_remove_all_page_table_mappings(mmu->memory);
    reload_page_table(mmu);
+   jiti_code_pages_changed(core_system_jit_interface(mmu->system));
 }
 
 void mmu_invalidate_tlb_entry(mmu_t *mmu, u32 address)
@@ -544,6 +547,7 @@ void mmu_invalidate_tlb_entry(mmu_t *mmu, u32 address)
       mmu_page_table_updated(mmu);
    else
       mmu->ppc_state->pagetable_update_pending = true;
+   jiti_code_page_changed(core_system_jit_interface(mmu->system), address);
 }
 
 void mmu_reset(mmu_t *mmu)
@@ -976,7 +980,7 @@ static translation_t search_page_table(mmu_t *mmu, enum access access, u32 addre
             }
          }
          translation.address = (u32)pte2.RPN << 12 | OFFSET_OF(address);
-         translation.result  = TRANSLATED_PAGE;
+         translation.result  = pte2.R ? TRANSLATED_PAGE : UNREFERENCED_PAGE;
          translation.wi      = IS_WI(pte2.WIMG);
          return translation;
       }
@@ -1275,7 +1279,7 @@ bool mmu_peek_instruction(mmu_t *mmu, u32 address, u32 *hex, u32 *in_memory)
    return true;
 }
 
-mmu_translation_t mmu_jit_cache_translate_address(mmu_t *mmu, u32 address)
+mmu_translation_t mmu_jit_cache_translate_address(mmu_t *mmu, u32 address, bool is_fetch)
 {
    mmu_translation_t result;
 
@@ -1285,14 +1289,26 @@ mmu_translation_t mmu_jit_cache_translate_address(mmu_t *mmu, u32 address)
    result.address    = address;
    if (mmu->ppc_state->msr.IR)
    {
-      /* TODO: We shouldn't use ACCESS_OPCODE if the caller is the debugger. */
-      const translation_t translation = translate(mmu, ACCESS_OPCODE, address);
+      const translation_t translation = is_fetch ? translate(mmu, ACCESS_OPCODE, address)
+         : translate(mmu, ACCESS_HOST_OPCODE, address);
       result.valid      = IS_TRANSLATED(translation);
       result.translated = result.valid;
       result.from_bat   = translation.result == TRANSLATED_BAT;
       result.address    = result.valid ? translation.address : 0;
    }
    return result;
+}
+
+bool mmu_is_code_in_bat(const mmu_t *mmu, u32 address)
+{
+   return !mmu->ppc_state->msr.IR
+      || (mmu->ibat_table[address >> PPC_BAT_INDEX_SHIFT] & PPC_BAT_MAPPED_BIT);
+}
+
+bool mmu_is_code_page(mmu_t *mmu, u32 address, u32 physical_address)
+{
+   const translation_t translation = translate_page(mmu, ACCESS_HOST_OPCODE, address);
+   return translation.result == TRANSLATED_PAGE && translation.address == physical_address;
 }
 
 /* ---- The host's */

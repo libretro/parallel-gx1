@@ -446,14 +446,15 @@ static void leave_lookup(jit_block_cache_t *cache, const jit_block_t *block)
       cache->fallback[block->fast_index] = NULL;
 }
 
-/* The physical address the code at the effective address is at, false when it does not translate */
+/* The physical address the code at the effective address is at, false when it does not translate.
+ * Only what is about to run is fetched, which the page table and the TLB show. */
 static bool translate_code_address(const jit_block_cache_t *cache, u32 address, u32 feature_flags,
-      u32 *physical_address)
+      bool is_fetch, u32 *physical_address)
 {
    if (feature_flags & FEATURE_FLAG_MSR_IR)
    {
       const mmu_translation_t translated =
-         mmu_jit_cache_translate_address(cache->jit->m_mmu, address);
+         mmu_jit_cache_translate_address(cache->jit->m_mmu, address, is_fetch);
       if (!translated.valid)
          return false;
       *physical_address = translated.address;
@@ -484,7 +485,7 @@ static jit_block_t *find_block_from_start(const jit_block_cache_t *cache, u32 ad
       u32 feature_flags)
 {
    u32 physical_address;
-   if (!translate_code_address(cache, address, feature_flags, &physical_address))
+   if (!translate_code_address(cache, address, feature_flags, false, &physical_address))
       return NULL;
    return find_block(cache, address, physical_address, feature_flags);
 }
@@ -649,6 +650,72 @@ static void enter_running(jit_block_cache_t *cache, jit_block_t *block)
    add_newest(&cache->running, block);
 }
 
+/* ---- The pages of code that the page table has */
+
+static jit_code_page_t **get_code_page_set(jit_block_cache_t *cache, u32 address)
+{
+   return &cache->code_page_sets[address >> PPC_HW_PAGE_INDEX_SHIFT & (JIT_CODE_PAGE_SETS - 1)];
+}
+
+static void leave_code_page(jit_block_cache_t *cache, jit_block_t *block)
+{
+   jit_code_page_t *page = block->code_page;
+   jit_code_page_t **from;
+   if (!page)
+      return;
+   if (block->prev_in_page)
+      block->prev_in_page->next_in_page = block->next_in_page;
+   else
+      page->blocks = block->next_in_page;
+   if (block->next_in_page)
+      block->next_in_page->prev_in_page = block->prev_in_page;
+   block->code_page = NULL;
+   if (page->blocks)
+      return;
+
+   from = get_code_page_set(cache, page->address);
+   while (*from != page)
+      from = &(*from)->next;
+   *from                  = page->next;
+   page->next             = cache->free_code_pages;
+   cache->free_code_pages = page;
+}
+
+/* The block runs from here on: with its page, if it is from one, to stop when the game changes
+ * that. False where there is no room for another page. */
+static bool enter_code_page(jit_block_cache_t *cache, jit_block_t *block)
+{
+   const u32 address          = block->effective_address & ~PAGE_OFFSET_MASK;
+   const u32 physical_address = block->physical_address & ~PAGE_OFFSET_MASK;
+   jit_code_page_t **set      = get_code_page_set(cache, address);
+   jit_code_page_t *page      = *set;
+
+   if (       !block->in_page || !(block->feature_flags & FEATURE_FLAG_MSR_IR)
+         || mmu_is_code_in_bat(cache->jit->m_mmu, address))
+      return true;
+   while (page && (page->address != address || page->physical_address != physical_address))
+      page = page->next;
+   if (!page)
+   {
+      page = cache->free_code_pages;
+      if (!page)
+         return false;
+      cache->free_code_pages = page->next;
+      page->blocks           = NULL;
+      page->address          = address;
+      page->physical_address = physical_address;
+      page->next             = *set;
+      *set                   = page;
+   }
+   block->code_page    = page;
+   block->prev_in_page = NULL;
+   block->next_in_page = page->blocks;
+   if (page->blocks)
+      page->blocks->prev_in_page = block;
+   page->blocks = block;
+   return true;
+}
+
 /* ---- The lists of suspended blocks */
 
 static void add_suspended(jit_block_t **head, jit_block_t *block)
@@ -711,6 +778,7 @@ static bool suspend_block(jit_block_cache_t *cache, jit_block_t *block)
    add_suspended(head, block);
 
    take_out(&cache->running, block);
+   leave_code_page(cache, block);
    add_newest(&cache->all_suspended, block);
    cache->num_suspended++;
    return true;
@@ -747,7 +815,10 @@ static void destroy_block(jit_block_cache_t *cache, jit_block_t *block)
    if (block->suspended)
       leave_suspended(cache, block);
    else
+   {
       take_out(&cache->running, block);
+      leave_code_page(cache, block);
+   }
    leave_lookup(cache, block);
 
    /* some were linked to another block there, which links them again when it is taken back; a
@@ -902,7 +973,8 @@ static void find_second_page(const jit_block_cache_t *cache, jit_block_t *block,
       else if (page != first_ea)
          return;
    }
-   if (!other || !translate_code_address(cache, second_ea, block->feature_flags, &second_pa))
+   if (!other || !translate_code_address(cache, second_ea, block->feature_flags, false,
+            &second_pa))
       return;
    second_pa &= ~PAGE_OFFSET_MASK;
    if (second_pa == first_pa)
@@ -1096,6 +1168,61 @@ static void fetch_again(jit_block_cache_t *cache, const jit_block_t *block)
 
 /* ---- Suspended blocks taken back */
 
+static void suspend_or_erase(jit_block_cache_t *cache, jit_block_t *block)
+{
+   if (!block->code_hash || !suspend_block(cache, block))
+      erase_listed_block(cache, block);
+}
+
+/* The page is given back with the last of its blocks */
+static void suspend_code_page(jit_block_cache_t *cache, jit_code_page_t *page)
+{
+   jit_block_t *block = page->blocks;
+   while (block)
+   {
+      jit_block_t *next = block->next_in_page;
+      suspend_or_erase(cache, block);
+      block = next;
+   }
+}
+
+static void run_in_code_page(jit_block_cache_t *cache, jit_block_t *block)
+{
+   u32 i;
+   if (enter_code_page(cache, block))
+      return;
+   /* more pages than there is room for: they start over */
+   for (i = 0; i < JIT_CODE_PAGE_SETS; i++)
+   {
+      while (cache->code_page_sets[i])
+         suspend_code_page(cache, cache->code_page_sets[i]);
+   }
+   enter_code_page(cache, block);
+}
+
+static void check_code_page_set(jit_block_cache_t *cache, jit_code_page_t *page)
+{
+   while (page)
+   {
+      jit_code_page_t *next = page->next;
+      if (!mmu_is_code_page(cache->jit->m_mmu, page->address, page->physical_address))
+         suspend_code_page(cache, page);
+      page = next;
+   }
+}
+
+void jit_blocks_check_code_page(jit_block_cache_t *cache, u32 address)
+{
+   check_code_page_set(cache, *get_code_page_set(cache, address));
+}
+
+void jit_blocks_check_code_pages(jit_block_cache_t *cache)
+{
+   u32 i;
+   for (i = 0; i < JIT_CODE_PAGE_SETS; i++)
+      check_code_page_set(cache, cache->code_page_sets[i]);
+}
+
 /* Back in the cache's lists by physical address, with its pages at first_page and second_page,
  * where its code is in RAM now. The code's hash is keyed by offset within its pages, so
  * code_hash, found there, stays as it is. */
@@ -1142,6 +1269,8 @@ static jit_block_t *resume_suspended_block(jit_block_cache_t *cache, u32 address
    u32 second_ea            = 0;
    u32 second_pa            = 0;
    bool second_valid        = false;
+   const bool is_in_page    = (feature_flags & FEATURE_FLAG_MSR_IR)
+      && !mmu_is_code_in_bat(cache->jit->m_mmu, address);
    jit_block_t *b;
    if (!head || !*head)
       return NULL;
@@ -1150,14 +1279,16 @@ static jit_block_t *resume_suspended_block(jit_block_cache_t *cache, u32 address
    {
       u32 second_page = b->second_page_pa;
       u64 hash;
-      if (b->feature_flags != feature_flags)
+      /* one of more than one page, from when a BAT had them */
+      if (b->feature_flags != feature_flags || (is_in_page && !b->in_page))
          continue;
       if (b->two_pages)
       {
          if (b->second_page_ea != second_ea)
          {
             second_ea    = b->second_page_ea;
-            second_valid = translate_code_address(cache, second_ea, feature_flags, &second_pa);
+            second_valid = translate_code_address(cache, second_ea, feature_flags, false,
+                  &second_pa);
             second_pa   &= ~PAGE_OFFSET_MASK;
          }
          second_page = second_pa;
@@ -1172,6 +1303,7 @@ static jit_block_t *resume_suspended_block(jit_block_cache_t *cache, u32 address
          if (b->entry_closed)
             write_open_entry(cache, b);
          place_block(cache, b, first_page, second_page);
+         run_in_code_page(cache, b);
          valid_lines_set_block(&cache->valid_lines, b);
          if (cache->jit->jo.enableBlocklink)
          {
@@ -1207,7 +1339,7 @@ static jit_block_t *move_block_into_lookup(jit_block_cache_t *cache, u32 address
 {
    jit_block_t *block;
    u32 physical_address;
-   if (!translate_code_address(cache, address, feature_flags, &physical_address))
+   if (!translate_code_address(cache, address, feature_flags, true, &physical_address))
       return NULL;
    block = find_block(cache, address, physical_address, feature_flags);
    if (!block)
@@ -1260,6 +1392,11 @@ void jit_blocks_construct(jit_block_cache_t *cache, struct jit_base *jit)
          calloc(BLOCK_CHUNKS_START * BLOCK_CHUNK, sizeof(jit_block_t)));
    cache->block_chunks     = (jit_block_t**)check(
          malloc(cache->block_chunks_cap * sizeof(jit_block_t*)));
+   for (i = JIT_CODE_PAGES; i-- > 0;)
+   {
+      cache->code_pages[i].next = cache->free_code_pages;
+      cache->free_code_pages    = &cache->code_pages[i];
+   }
    for (i = 0; i < BLOCK_CHUNKS_START; i++)
       cache->block_chunks[i] = cache->block_start + i * BLOCK_CHUNK;
 
@@ -1379,9 +1516,10 @@ static void suspend_from(jit_block_cache_t *cache, jit_block_t *block, bool forg
    {
       jit_block_t *newer = block->newer;
       /* one compiled with what profiling found is not what a compile makes with that forgotten */
-      if (     !block->code_hash || (forget_learned && block->learned_fifo)
-            || !suspend_block(cache, block))
+      if (forget_learned && block->learned_fifo)
          erase_listed_block(cache, block);
+      else
+         suspend_or_erase(cache, block);
       block = newer;
    }
 }
@@ -1427,7 +1565,7 @@ jit_block_t *jit_blocks_allocate(jit_block_cache_t *cache, u32 em_address)
    block->far_end           = NULL;
    block->normal_entry      = NULL;
    block->effective_address = em_address;
-   block->physical_address  = mmu_jit_cache_translate_address(jit->m_mmu, em_address).address;
+   block->physical_address  = mmu_jit_cache_translate_address(jit->m_mmu, em_address, true).address;
    block->feature_flags     = jit->m_ppc_state->feature_flags;
    block->original_size     = 0;
    block->fast_index        = 0;
@@ -1440,6 +1578,8 @@ jit_block_t *jit_blocks_allocate(jit_block_cache_t *cache, u32 em_address)
    block->second_page_ea    = 0;
    block->second_page_pa    = 0;
    block->two_pages         = false;
+   block->in_page           = false;
+   block->code_page         = NULL;
    block->suspended         = false;
    block->entry_closed      = false;
    block->incoming_unlinked = false;
@@ -1457,6 +1597,8 @@ void jit_blocks_finalize(jit_block_cache_t *cache, jit_block_t *block, bool bloc
    enter_running(cache, block);
    enter_lookup(cache, block);
 
+   block->in_page            = code_block->in_page;
+   run_in_code_page(cache, block);
    block->physical_addresses = code_block->physical_addresses;
    find_second_page(cache, block, code_block, code_buffer);
    note_fetches(block, code_block, code_buffer);
@@ -1632,7 +1774,7 @@ void jit_blocks_invalidate_icache_line(jit_block_cache_t *cache, u32 address)
 {
    const u32 line                     = address & ~0x1fu;
    const mmu_translation_t translated =
-      mmu_jit_cache_translate_address(cache->jit->m_mmu, line);
+      mmu_jit_cache_translate_address(cache->jit->m_mmu, line, false);
    if (translated.valid)
       invalidate_physical_range(cache, translated.address, line, 32, false);
 }
@@ -1642,7 +1784,7 @@ void jit_blocks_invalidate_icache(jit_block_cache_t *cache, u32 address, u32 len
    while (length > 0)
    {
       const mmu_translation_t translated =
-         mmu_jit_cache_translate_address(cache->jit->m_mmu, address);
+         mmu_jit_cache_translate_address(cache->jit->m_mmu, address, false);
       const bool from_bat     = translated.valid && translated.translated && translated.from_bat;
       const int shift         = from_bat ? PPC_BAT_INDEX_SHIFT : PPC_HW_PAGE_INDEX_SHIFT;
       const u32 mask          = ~((1u << shift) - 1u);

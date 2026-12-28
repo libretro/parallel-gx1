@@ -97,6 +97,9 @@ typedef struct ppc_code_block
    /* Did we have a memory exception? */
    bool memory_exception;
 
+   /* Code that the page table has, not a BAT: all of it is in one page */
+   bool in_page;
+
    /* Which GQRs this block uses, if any. */
    u8 gqr_used;
 

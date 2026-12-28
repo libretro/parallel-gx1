@@ -190,6 +190,8 @@ bool jiti_wants_page_table_mappings(const jit_interface_t *jiti)
 void jiti_restore_fastmem_accesses(jit_interface_t *jiti) { (void)jiti; }
 void jiti_clear_safe(jit_interface_t *jiti) { (void)jiti; }
 void jiti_suspend_all(jit_interface_t *jiti) { (void)jiti; }
+void jiti_code_pages_changed(jit_interface_t *jiti) { (void)jiti; }
+void jiti_code_page_changed(jit_interface_t *jiti, u32 address) { (void)jiti; (void)address; }
 void jiti_invalidate_icache_line(jit_interface_t *jiti, u32 address)
 {
    (void)jiti; (void)address;

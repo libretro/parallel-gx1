@@ -50,6 +50,11 @@ void jiti_clear_safe(jit_interface_t *jiti);
 /* The emulated instruction cache was emptied: the code is fetched again, and what is fetched can
  * differ from what the blocks were made from. Okay to run from inside a JIT'ed block. */
 void jiti_suspend_all(jit_interface_t *jiti);
+/* The game changed the page table's entry for the address and dropped its TLB entry, or changed
+ * what all pages are looked up by: the blocks of code pages that are not where they were stop
+ * running */
+void jiti_code_page_changed(jit_interface_t *jiti, u32 address);
+void jiti_code_pages_changed(jit_interface_t *jiti);
 
 void jiti_invalidate_icache_line(jit_interface_t *jiti, u32 address);
 void jiti_invalidate_icache_lines(jit_interface_t *jiti, u32 address, u32 count);

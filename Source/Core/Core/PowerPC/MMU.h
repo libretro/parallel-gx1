@@ -163,7 +163,12 @@ bool mmu_is_optimizable_ram_address(const mmu_t *mmu, u32 address, u32 access_si
 u32 mmu_is_optimizable_mmio_access(const mmu_t *mmu, u32 address, u32 access_size);
 bool mmu_is_optimizable_gather_pipe_write(const mmu_t *mmu, u32 address);
 
-mmu_translation_t mmu_jit_cache_translate_address(mmu_t *mmu, u32 address);
+mmu_translation_t mmu_jit_cache_translate_address(mmu_t *mmu, u32 address, bool is_fetch);
+/* Whether code at the address is where a BAT has it, or not translated */
+bool mmu_is_code_in_bat(const mmu_t *mmu, u32 address);
+/* Whether the page table still has the page of code at that physical one, and it has been
+ * referenced since the game last cleared that: another fetch from it would change nothing */
+bool mmu_is_code_page(mmu_t *mmu, u32 address, u32 physical_address);
 
 RETRO_END_DECLS
 

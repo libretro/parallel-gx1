@@ -177,6 +177,12 @@ typedef struct jit_block
    u32 second_page_ea;
    u32 second_page_pa;
    bool two_pages;
+   /* Made from code that the page table had, all of it in one page. While it runs from there it is
+    * in that page's list. */
+   bool in_page;
+   struct jit_code_page *code_page;
+   struct jit_block *next_in_page;
+   struct jit_block *prev_in_page;
    bool suspended;
    bool in_use;
    /* Suspended with its entry sending whatever comes in to the dispatcher, links kept: the first
@@ -211,6 +217,18 @@ typedef struct jit_valid_lines
 #define JIT_FALLBACK_ELEMENTS 0x10000u
 #define JIT_FALLBACK_MASK (JIT_FALLBACK_ELEMENTS - 1)
 
+/* A page of code that the page table has, with blocks that run: in the list of those that share
+ * its TLB entry, which is what a tlbie drops */
+#define JIT_CODE_PAGES 4096
+#define JIT_CODE_PAGE_SETS 64u
+typedef struct jit_code_page
+{
+   jit_block_t *blocks;
+   struct jit_code_page *next;
+   u32 address;
+   u32 physical_address;
+} jit_code_page_t;
+
 typedef struct jit_block_order
 {
    jit_block_t *oldest;
@@ -231,6 +249,9 @@ typedef struct jit_block_cache
    jit_block_order_t running;
    jit_block_order_t all_suspended;
    u32 num_suspended;
+   jit_code_page_t code_pages[JIT_CODE_PAGES];
+   jit_code_page_t *free_code_pages;
+   jit_code_page_t *code_page_sets[JIT_CODE_PAGE_SETS];
    /* The era in which profiling last found something of the code */
    u64 learned_in;
    bool clearing;
@@ -321,6 +342,11 @@ const u8 *jit_blocks_dispatch(jit_block_cache_t *cache);
 /* The block suspended at the address whose code is there again, back in the lookups and
  * linked: what a JIT tries before it compiles */
 bool jit_blocks_resume(jit_block_cache_t *cache, u32 em_address, u32 feature_flags);
+
+/* The page table's entry for the address may have changed, or all of them: the blocks of the code
+ * pages that are elsewhere now, or not there, are suspended */
+void jit_blocks_check_code_page(jit_block_cache_t *cache, u32 address);
+void jit_blocks_check_code_pages(jit_block_cache_t *cache);
 
 void jit_blocks_invalidate_icache(jit_block_cache_t *cache, u32 address, u32 length, bool forced);
 void jit_blocks_invalidate_icache_line(jit_block_cache_t *cache, u32 address);

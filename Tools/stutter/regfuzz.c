@@ -15,7 +15,8 @@
  *
  * With faults, there are loads and stores that have no translation too, which
  * is for a core whose MMU is on, some of which the handler maps a page for and
- * runs again; the pages, their page table and its bits are compared too. A
+ * runs again; the pages, their page table and its bits are compared too.
+ * There are calls to code in such pages, which come and go and change. A
  * handler saves all registers at each of them, at each trap and at each
  * instruction that floating point is off for.
  *
@@ -52,8 +53,8 @@ typedef unsigned int u32;
 #define GPRS 0x2000u    /* what the cases load: 16 sets of r0-r29 */
 #define FPRS 0x2800u    /* and of f0-f31, as doubles: 4 sets */
 #define TIES 0x2c00u    /* operands of the additions in tie(): 64 of 3 pairs of singles */
-#define PTES 0x3200u    /* 64 of 4 words, by page: where its entry is, both its words, what to do */
-#define DATA_SIZE 0x3600u
+#define PTES 0x3200u    /* by page: where its entry is, both its words, and what to do */
+#define DATA_SIZE 0x3a00u
 
 /* What the handler of the exceptions saves for each: r0-r31, the vector, SRR0, SRR1, CR, XER, CTR,
  * LR, DAR, DSISR, then f0-f31 as doubles */
@@ -73,12 +74,14 @@ typedef unsigned int u32;
 #define FAULTS 0x30000000u /* nothing is mapped here where the MMU is on */
 
 /* The segment that a page table maps, once the handler has put a page's entry there: 32 pages of
- * integers, 16 of singles and 16 of doubles, over half as many frames */
+ * integers, 16 of singles and 16 of doubles, over half as many frames, and 33 of code, over 16 */
 #define PAGED 0x20000000u
-#define PAGES 64u
+#define PAGES 97u
+#define CODE_PAGES 64u /* the first */
 #define PAGE_SIZE 0x1000u
-#define FRAMES 32u
-#define FRAMES_ADDRESS 0x807a0000u
+#define FRAMES 48u
+#define CODE_FRAMES 32u
+#define FRAMES_ADDRESS 0x80790000u
 #define TABLE_ADDRESS 0x807c0000u
 #define VSID 0x2a0c5u
 
@@ -938,19 +941,24 @@ static u32 frame_of(u32 page)
 {
    if (page < 32)
       return page & 15u;
+   if (page >= CODE_PAGES)
+      return CODE_FRAMES + (page & 15u);
    return 16u + (page - 32u) / 16u * 8u + (page & 7u);
 }
 
 static u32 any_frame(u32 page)
 {
+   if (page >= CODE_PAGES)
+      return CODE_FRAMES + rnd(16);
    return page < 32 ? rnd(16) : 16u + (page - 32u) / 16u * 8u + rnd(8);
 }
 
 /* The second word of a page's entry, neither referenced nor changed. One page in eight is not
- * cached. */
+ * cached, but for those of code. */
 static u32 pte_low(u32 page, u32 frame)
 {
-   return (FRAMES_ADDRESS & 0x01ffffffu) + frame * PAGE_SIZE + ((page & 7u) == 7u ? 0x2au : 0x12u);
+   return (FRAMES_ADDRESS & 0x01ffffffu) + frame * PAGE_SIZE +
+          (page < CODE_PAGES && (page & 7u) == 7u ? 0x2au : 0x12u);
 }
 
 static void fill_page_table(void)
@@ -981,7 +989,7 @@ static void tlbie(u32 r)
  * at times reads what the entry was */
 static void change_page(void)
 {
-   const u32 page  = rnd(PAGES);
+   const u32 page  = rnd(3) ? rnd(PAGES) : CODE_PAGES + rnd(PAGES - CODE_PAGES);
    const u32 a     = base();
    const u32 b     = gpr_but(a, 0);
    const u32 c     = gpr_but(a, b);
@@ -1003,8 +1011,68 @@ static void change_page(void)
       li32(a, pte_low(page, kind == 2 ? frame : frame_of(page)));
    if (kind < 4)
       emit(d_form(36, a, b ? b : c, kind < 2 ? 0 : 4));
-   li32(a, PAGED + page * PAGE_SIZE + rnd(PAGE_SIZE));
+   /* by its own address, or another's that has the same place in the TLB */
+   li32(a, PAGED + page * PAGE_SIZE + rnd(PAGE_SIZE) + rnd(4) * 0x40000u);
    tlbie(a);
+}
+
+/* A place in a frame of code: routines again, and past the first 16, which end in the page, some
+ * that go on in the next one by a branch, and traps. The last runs on into the next page. */
+#define LAST_ROUTINE (PAGE_SIZE / 4u / ROUTINE_SIZE - 1u)
+static u32 page_word(u32 at)
+{
+   const u32 routine = at / ROUTINE_SIZE;
+   const u32 kind    = rnd(12);
+   u32 word;
+   if (routine >= ROUTINES && routine < LAST_ROUTINE)
+   {
+      if (kind == 0)
+         return (18u << 26) |
+                (PAGE_SIZE + rnd(ROUTINES) * ROUTINE_SIZE * 4u - at * 4u);
+      if (kind == 1)
+         return x_form(31, rnd(32), rnd(30), rnd(30), 4, 0); /* tw */
+   }
+   if (routine < LAST_ROUTINE)
+      return routine_word(routine, at % ROUTINE_SIZE);
+   do
+      word = routine_word(routine, 0);
+   while (word >> 26 == 16 || word >> 26 == 18 || word >> 26 == 19);
+   return word;
+}
+
+/* Calls code in a page, of which the page or the one after it can be missing, or has other code
+ * than when it last ran */
+static void call_page(void)
+{
+   const u32 a       = base();
+   const u32 page    = CODE_PAGES + rnd(PAGES - CODE_PAGES - 1u);
+   const u32 kind    = rnd(4);
+   const u32 routine = kind == 0 ? LAST_ROUTINE : kind == 1 ? rnd(ROUTINES) : rnd(LAST_ROUTINE);
+   li32(a, PAGED + page * PAGE_SIZE + routine * ROUTINE_SIZE * 4u);
+   if (rnd(2))
+   {
+      mtspr(CTR, a);
+      emit((19u << 26) | (20u << 21) | (528u << 1) | 1u); /* bctrl */
+   }
+   else
+   {
+      mtspr(LR, a);
+      emit((19u << 26) | (20u << 21) | (16u << 1) | 1u); /* blrl */
+   }
+}
+
+/* Other code in a page, written where it is or where its frame is */
+static void change_page_code(void)
+{
+   const u32 a     = base();
+   const u32 b     = 1u + (a + rnd(27)) % 28u;
+   const u32 at    = rnd(PAGE_SIZE / 4u);
+   const u32 where = rnd(2) ? PAGED + (CODE_PAGES + rnd(PAGES - CODE_PAGES)) * PAGE_SIZE
+                            : FRAMES_ADDRESS + (CODE_FRAMES + rnd(16)) * PAGE_SIZE;
+   li32(b, where + at * 4u);
+   li32(a, page_word(at));
+   emit(d_form(36, a, b, 0));
+   sync_code(b);
 }
 
 /* An address in the pages: known to the recompiler or not. Returns what is left for a displacement
@@ -1172,15 +1240,19 @@ static void paged_floating(void)
 
 static void paged(void)
 {
-   const u32 kind = rnd(12);
+   const u32 kind = rnd(18);
    if (kind < 4)
       paged_integer();
    else if (kind < 5)
       paged_many();
    else if (kind < 9)
       paged_floating();
-   else
+   else if (kind < 12)
       change_page();
+   else if (kind < 17)
+      call_page();
+   else
+      change_page_code();
 }
 
 /* The compares of either half */
@@ -1509,6 +1581,8 @@ static void fill_data(void)
          frames[i] = rnd32();
       else if (i < 24u * PAGE_SIZE / 4u)
          frames[i] = rnd_single();
+      else if (i >= CODE_FRAMES * PAGE_SIZE / 4u)
+         frames[i] = page_word(i % (PAGE_SIZE / 4u));
       else if (i & 1u)
          continue;
       else
@@ -1566,16 +1640,21 @@ static void handler(void)
    to_float = ncode;
    emit(0);
 
-   /* a page that can be mapped is, and the instruction runs again */
-   emit(d_form(11, 0, 1, 0x300));
+   /* a page that can be mapped is, and the instruction runs again: that of DAR, or of SRR0 where
+    * there is no code */
+   emit(d_form(11, 0, 1, 0x700));
    to_next[0] = ncode;
    emit(0);
+   emit(d_form(11, 0, 1, 0x400));
    mfspr(3, 19);
+   emit((16u << 26) | (4u << 21) | (2u << 16) | 8u); /* bne */
+   mfspr(3, 26);
+   emit(d_form(14, 6, 3, 0));
    emit((21u << 26) | (3u << 21) | (4u << 16) | (4u << 11) | (28u << 6) | (31u << 1));
    emit(d_form(11, 0, 4, PAGED >> 28));
    to_next[1] = ncode;
    emit(0);
-   emit((21u << 26) | (3u << 21) | (3u << 16) | (24u << 11) | (22u << 6) | (27u << 1));
+   emit((21u << 26) | (3u << 21) | (3u << 16) | (24u << 11) | (21u << 6) | (27u << 1));
    li32(4, (DATA_ADDRESS & 0x01ffffffu) + PTES);
    emit(x_form(31, 3, 3, 4, 266, 0));
    emit(d_form(32, 4, 3, 0));
@@ -1589,14 +1668,12 @@ static void handler(void)
    emit(d_form(11, 0, 5, 0));
    to_end[0] = ncode;
    emit(0);
-   mfspr(3, 19);
-   tlbie(3);
+   tlbie(6);
    to_end[1] = ncode;
    emit(0);
 
-   for (i = 0; i < 2; i++)
-      code[to_next[i]] = (16u << 26) | (4u << 21) | (2u << 16) | /* bne */
-                         ((ncode - to_next[i]) * 4u);
+   code[to_next[0]] = (16u << 26) | (12u << 21) | (2u << 16) | ((ncode - to_next[0]) * 4u);
+   code[to_next[1]] = (16u << 26) | (4u << 21) | (2u << 16) | ((ncode - to_next[1]) * 4u);
    mfspr(3, 26);
    emit(d_form(14, 3, 3, 4));
    mtspr(26, 3);
@@ -1613,6 +1690,7 @@ static void handler(void)
       code[to_end[i]] = (18u << 26) | ((ncode - to_end[i]) * 4u);
    emit(d_form(32, 3, 0, SAVED_CR));
    emit((31u << 26) | (3u << 21) | (255u << 12) | (144u << 1));
+   emit(d_form(32, 6, 2, 24));
    emit(d_form(32, 5, 2, 20));
    emit(d_form(32, 4, 2, 16));
    emit(d_form(32, 3, 2, 12));
@@ -1632,9 +1710,9 @@ static void vector_word(u32 at, u32 word)
  * which leaves everything as it is */
 static void vectors(u32 to)
 {
-   static const u32 exceptions[] = {0x300, 0x700, 0x800};
+   static const u32 exceptions[] = {0x300, 0x400, 0x700, 0x800};
    u32 i;
-   for (i = 0; i < 3; i++)
+   for (i = 0; i < 4; i++)
    {
       li32(3, 0x80000000u + exceptions[i]);
       vector_word(0, d_form(36, 1, 0, SAVED_R1));
