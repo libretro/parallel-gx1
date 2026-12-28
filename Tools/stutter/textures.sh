@@ -3,21 +3,24 @@
 # frames of rectangles with a texture each, set by chance (the formats, the
 # palettes, the sizes, the wrap modes, the filters, the levels), stutter.c
 # plays them on it and on Vulkan, and texdiff.c compares the pictures. Then
-# the same with textures that are copies of parts of the EFB.
+# the same with textures that are copies of parts of the EFB, and with meshes
+# whose vertices, matrices, lights and texture coordinates are set by chance.
 #
 #    Tools/stutter/textures.sh <core>
 #
 # On Vulkan it is with the textures decoded on the CPU, on the GPU and with
 # the shaders sampling them by themselves; the copies stay on the GPU, or go
-# through RAM. With BACKEND=gl it is on OpenGL, on a context of EGL's with no
+# through RAM; the meshes go through each draw's own shaders and through the
+# ubershaders. With BACKEND=gl it is on OpenGL, on a context of EGL's with no
 # window.
 #
 # Exits 0 and prints PASS when every rectangle is the same, 1 and a FAIL line
-# for each run where one is not. SEEDS (1 7) are the runs of chance. Each time
-# it runs it makes a directory of its own in OUT, and leaves it there: some
-# 600 MB of pictures a seed. Vulkan needs a driver, for which Mesa's lavapipe
-# will do. By hand, for any change to the texture cache, to the texture
-# decoders or to how the shaders sample.
+# for each run where one is not. STREAMS (textures copies vertices) are what
+# is drawn, and SEEDS (1 7) the runs of chance. Each time it runs it makes a
+# directory of its own in OUT, and leaves it there: some 900 MB of pictures a
+# seed. Vulkan needs a driver, for which Mesa's lavapipe will do. By hand, for
+# any change to the texture cache, to the texture decoders, to how the shaders
+# sample or to what they do with vertices and lights.
 
 set -e
 
@@ -25,6 +28,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CORE=$1
 SEEDS=${SEEDS:-1 7}
+STREAMS=${STREAMS:-textures copies vertices}
 BACKEND=${BACKEND:-vulkan}
 OUT=${OUT:-$PWD/stutter-out}
 CC=${CC:-cc}
@@ -65,8 +69,8 @@ play() {
    shift 2
    mkdir -p "$run" "$run-save"
    timeout 600 "$OUT/textures$EXE" "$CORE" "$DIR/$seed-$stream.dff" --backend "$backend" \
-      --frames 70 --system "$DIR/system" --save "$run-save" --check --pictures "$run" "$@" \
-      --opt dolphin_main_cpu_thread=disabled --opt dolphin_shader_compilation_mode=0 \
+      --frames 70 --system "$DIR/system" --save "$run-save" --check --pictures "$run" \
+      --opt dolphin_main_cpu_thread=disabled --opt dolphin_shader_compilation_mode=0 "$@" \
       > "$run.txt" 2> "$run.log" || echo "the core stopped" >> "$run.log"
 }
 
@@ -92,14 +96,25 @@ begin() {
 }
 
 for seed in $SEEDS; do
-   begin textures
-   same cpu --opt dolphin_gpu_texture_decoding=disabled
-   same gpu --opt dolphin_gpu_texture_decoding=enabled
-   same sampled --opt dolphin_fast_texture_sampling=disabled
-   begin copies
-   same kept --opt dolphin_disable_copy_filter=disabled
-   same ram --opt dolphin_disable_copy_filter=disabled --opt dolphin_efb_to_texture=disabled \
-      --opt dolphin_defer_efb_copies=disabled
+   for what in $STREAMS; do
+      begin "$what"
+      case "$stream" in
+         textures)
+            same cpu --opt dolphin_gpu_texture_decoding=disabled
+            same gpu --opt dolphin_gpu_texture_decoding=enabled
+            same sampled --opt dolphin_fast_texture_sampling=disabled
+            ;;
+         copies)
+            same kept --opt dolphin_disable_copy_filter=disabled
+            same ram --opt dolphin_disable_copy_filter=disabled \
+               --opt dolphin_efb_to_texture=disabled --opt dolphin_defer_efb_copies=disabled
+            ;;
+         vertices)
+            same own
+            same uber --opt dolphin_shader_compilation_mode=1
+            ;;
+      esac
+   done
 done
 
 [ $status -eq 0 ] && echo "textures: PASS"

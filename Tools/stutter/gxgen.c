@@ -1,7 +1,8 @@
 /* gxgen: writes the stutter harness's synthetic corpus, FIFO logs the
  * core's FIFO player replays (.dff).
  *
- *    gxgen <out.dff> [passes] [motion | random [seed] | textures [seed]]
+ *    gxgen <out.dff> [passes]
+ *       [motion | (random | textures | copies | vertices) [seed]]
  *
  * Each frame draws two quads in one combination of the GX state that
  * decides which pipeline a draw needs, copied from the EFB to the XFB:
@@ -47,6 +48,11 @@
  * be that of indices into a palette, the size, the filter, the gamma, half
  * the size, the clear, and whether it is alone or a part of a texture in
  * RAM.
+ * With "vertices" the rectangles are of cells, each with vertices of its
+ * own, and what is set by chance is what XF works on: the vertices'
+ * attributes, their formats, whether they are indexed and through which
+ * matrices they go, the projection, the lights, the colour channels and the
+ * texture coordinates. Each shows a colour, an alpha or a coordinate.
  *
  * C89, no dependencies: builds with any C compiler on Linux and Windows. */
 #include <stdio.h>
@@ -876,6 +882,8 @@ static void random_frame(u32 k)
 static int textures;
 /* the textures are copies */
 static int copies;
+/* or meshes instead */
+static int vertices;
 
 /* apart from what ram_texture_draw writes; four frames' beside each other */
 #define DRAW_TEX_ADDR(k, d) (0x00a00000u + ((k) % 4 * TEXTURE_DRAWS + (d)) * 0x10000u)
@@ -1288,6 +1296,498 @@ static void copies_frame(u32 k)
    textures_end();
 }
 
+/* ---- vertices */
+
+/* The attributes, in the order a vertex has them after its matrix indices */
+enum
+{
+   ATTR_POSITION,
+   ATTR_NORMAL,
+   ATTR_COLOR,
+   ATTR_TEX = ATTR_COLOR + 2,
+   ATTRS = ATTR_TEX + 8
+};
+
+/* A rectangle's cells, of 20 by 20 pixels */
+#define MESH_ACROSS 8
+#define MESH_DOWN 6
+#define MESH_CELLS (MESH_ACROSS * MESH_DOWN)
+#define MESH_POINTS ((MESH_ACROSS + 1) * (MESH_DOWN + 1))
+#define MESH_RAM 0x2000u
+/* the ramp the texture coordinates are shown with */
+#define RAMP_ADDR 0x00f80000u
+#define RAMP_SIZE 64
+#define RAMP_BYTES (RAMP_SIZE * RAMP_SIZE * 2)
+
+/* How a rectangle's vertices have an attribute */
+struct attribute
+{
+   u32 kind;   /* 0 not at all, 1 direct, 2 and 3 by an index of 8 or 16 bits */
+   u32 count;  /* its elements */
+   u32 format; /* 0 to 4: u8, s8, u16, s16 and float; a colour's own */
+   u32 frac;   /* the bits below the point */
+   u32 size;   /* bytes */
+   u32 index3; /* a normal, a tangent and a binormal by an index each */
+   u32 first;  /* the index of its first */
+   u8 *data;   /* what is indexed, or is put in the vertices: cell after cell, or point */
+};
+
+static u32 element_size(u32 format)
+{
+   return format < 2 ? 1 : format < 4 ? 2 : 4;
+}
+
+static void store_element(u8 *p, u32 format, u32 v)
+{
+   const u32 size = element_size(format);
+   u32 i;
+   for (i = 0; i < size; i++)
+      p[i] = (u8)(v >> (8 * (size - 1 - i)));
+}
+
+static float random_float(float limit)
+{
+   return ((float)below(2001) / 1000.0f - 1.0f) * limit;
+}
+
+static void random_row(u32 row, float x, float y, float z, float w)
+{
+   u32 v[4];
+   v[0] = f32(x);
+   v[1] = f32(y);
+   v[2] = f32(z);
+   v[3] = f32(w);
+   xfw(row * 4, v, 4);
+}
+
+/* A row that makes a coordinate, and one that makes what it is divided by: nowhere near 0, or 0,
+ * which is a case of its own */
+static void random_coordinate_row(u32 row)
+{
+   random_row(row, random_float(1.0f), random_float(1.0f), random_float(1.0f), random_float(1.0f));
+}
+
+static void random_divisor_row(u32 row)
+{
+   if (below(8))
+      random_row(row, random_float(0.1f), random_float(0.1f), random_float(0.1f), 3.0f);
+   else
+      random_row(row, 0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+static void random_attribute(struct attribute *a, u32 attribute, u32 present)
+{
+   memset(a, 0, sizeof(*a));
+   if (!present)
+      return;
+   a->kind = 1 + below(3);
+   if (attribute == ATTR_COLOR || attribute == ATTR_COLOR + 1)
+   {
+      static const u32 sizes[6] = {2, 3, 4, 2, 3, 4};
+      a->format = below(6);
+      a->size = sizes[a->format];
+      a->count = a->format >= 3;
+   }
+   else
+   {
+      static const u32 normal_formats[3] = {1, 3, 4};
+      a->format = attribute == ATTR_NORMAL ? normal_formats[below(3)] : below(5);
+      if (attribute == ATTR_POSITION)
+      {
+         a->count = 2 + below(2);
+         a->frac = a->format < 2 ? below(4) : below(9);
+      }
+      else if (attribute == ATTR_NORMAL)
+      {
+         a->count = below(2) ? 9 : 3;
+         a->frac = a->format == 1 ? 6 : 14;
+         a->index3 = a->count == 9 && a->kind > 1 && below(2);
+      }
+      else
+      {
+         a->count = 1 + below(2);
+         a->frac = (a->format < 2 ? 6 : 14) + below(3);
+      }
+      a->size = a->count * element_size(a->format);
+   }
+   a->first = a->kind == 1 ? 0 : a->kind == 2 ? below(60) : below(1000);
+}
+
+/* What the cells or points have of it: the position is the point's of the grid, all else is set by
+ * chance */
+static void attribute_data(struct attribute *a, u32 attribute, u32 no_length)
+{
+   const u32 n = attribute == ATTR_POSITION ? MESH_POINTS : MESH_CELLS;
+   u32 i, e;
+   if (!a->kind)
+      return;
+   a->data = (u8 *)calloc(n, a->size);
+   if (!a->data)
+   {
+      fprintf(stderr, "gxgen: out of memory\n");
+      exit(1);
+   }
+   for (i = 0; i < n; i++)
+   {
+      u8 *p = a->data + i * a->size;
+      if (no_length && attribute == ATTR_NORMAL && below(3) == 0)
+         continue;
+      if (attribute == ATTR_COLOR || attribute == ATTR_COLOR + 1)
+      {
+         for (e = 0; e < a->size; e++)
+            p[e] = (u8)below(256);
+         continue;
+      }
+      for (e = 0; e < a->count; e++, p += element_size(a->format))
+      {
+         float value;
+         u32 whole;
+         if (attribute == ATTR_POSITION)
+            value = (float)(e == 0 ? i % (MESH_ACROSS + 1) : e == 1 ? i / (MESH_ACROSS + 1) :
+                                                                      below(8));
+         else if (attribute == ATTR_NORMAL)
+            /* of some length */
+            value = e % 4 == 0 ? (below(2) ? 0.5f : -0.5f) : random_float(1.0f);
+         else
+            value = random_float(1.0f) * 2.0f;
+         if (a->format == 0 || a->format == 2)
+            value = value < 0.0f ? -value : value;
+         if (a->format == 4)
+            whole = f32(value);
+         else
+         {
+            const float limit = a->format == 0 ? 255.0f : a->format == 1 ? 127.0f :
+                  a->format == 2 ? 65535.0f : 32767.0f;
+            value *= (float)(1u << a->frac);
+            value = value > limit ? limit : value < -limit ? -limit : value;
+            whole = (u32)(int)value;
+         }
+         store_element(p, a->format, whole);
+      }
+   }
+}
+
+/* One of a vertex's attributes, or its index */
+static void put_attribute(const struct attribute *a, u32 i)
+{
+   u32 n;
+   if (a->kind == 1)
+      put(a->data + i * a->size, a->size);
+   else if (a->kind)
+   {
+      for (n = 0; n < (a->index3 ? 3u : 1u); n++)
+      {
+         if (a->kind == 2)
+            put8(a->first + i);
+         else
+            be16(a->first + i);
+      }
+   }
+}
+
+static void random_light(u32 i)
+{
+   /* A direction is of length 1, as games have it: the GPU renderers make it that, and the software
+    * one takes it as it is. */
+   static const float directions[5][4] = {{2.0f, 3.0f, 6.0f, 7.0f}, {1.0f, 4.0f, 8.0f, 9.0f},
+      {4.0f, 4.0f, 7.0f, 9.0f}, {2.0f, 6.0f, 9.0f, 11.0f}, {6.0f, 6.0f, 7.0f, 11.0f}};
+   const float *direction = directions[below(5)];
+   const u32 turn = below(3);
+   u32 v[13], n;
+   v[0] = below(0x10000) | (below(0x10000) << 16);
+   for (n = 1; n < 4; n++)
+      v[n] = f32(random_float(1.0f));
+   /* what the light is divided by: not near 0 */
+   v[4] = f32(1.0f + random_float(0.5f));
+   v[5] = f32((float)below(100) / 100.0f);
+   v[6] = f32((float)below(100) / 100.0f);
+   for (n = 7; n < 10; n++)
+      v[n] = f32(random_float(4.0f));
+   for (n = 10; n < 13; n++)
+   {
+      const float part = direction[(n + turn) % 3] / direction[3];
+      v[n] = f32(below(2) ? part : -part);
+   }
+   xfw(0x603 + 16 * i, v, 13);
+}
+
+/* A rectangle of cells whose vertices have all their attributes, formats and matrices set by
+ * chance, and which shows one thing XF makes of them */
+static void mesh(u32 k, u32 d)
+{
+   struct attribute attrs[ATTRS];
+   u32 lights = below(3) ? below(256) : 1u << below(8);
+   u32 matrices[3], tex_matrices[8], cell_matrix[MESH_CELLS], cell_tex_matrix[8][MESH_CELLS];
+   u32 index_bits = 0, vcd_lo, vcd_hi = 0, normals, texgens, shown, vat, i, n, c;
+   u32 colors, channels, ram = 0, group[3], index_a, index_b;
+   /* With normals of no length, and the lights on the points at the top: there no vector has a
+    * direction. The numbers are such that the points are where the lights are to the last bit. */
+   const u32 no_length = below(6) == 0;
+   const u32 perspective = no_length || below(3) == 0, base = below(4);
+   const u32 dual = below(3) == 0, triangles = below(3) == 0;
+   struct ram_write *write = &frame_writes[2 * d][k];
+   u32 v[7];
+
+   /* the vertex */
+   for (i = 0; i < ATTRS; i++)
+      random_attribute(&attrs[i], i,
+            i == ATTR_POSITION || (i < ATTR_TEX ? below(4) != 0 : below(2) == 0));
+   /* the second colour is only what it is with the first */
+   if (!attrs[ATTR_COLOR].kind)
+      attrs[ATTR_COLOR + 1].kind = 0;
+   for (i = 0; i < ATTRS; i++)
+      attribute_data(&attrs[i], i, no_length);
+   normals = attrs[ATTR_NORMAL].kind ? (attrs[ATTR_NORMAL].count == 9 ? 2 : 1) : 0;
+   if (below(2))
+      index_bits |= 1;
+   for (i = 0; i < 8; i++)
+      index_bits |= (u32)(below(4) == 0) << (1 + i);
+
+   /* the matrices: three for the positions, whose normal ones are the same of 32, and three rows
+    * after each one for the coordinates */
+   for (i = 0; i < 3; i++)
+   {
+      const float left = (float)(d % 4 * 160) / 320.0f - 1.0f;
+      const float top = 1.0f - (float)(d / 4 * 120) / 240.0f;
+      const float away = no_length ? 1.5f : perspective ? 1.0f + (float)below(100) / 100.0f : 1.0f;
+      matrices[i] = base + 10 * i + 32 * below(2);
+      random_row(matrices[i], 20.0f / 320.0f * away, 0.0f, 0.0f, left * away);
+      random_row(matrices[i] + 1, 0.0f, -20.0f / 240.0f * away, 0.0f, top * away);
+      if (perspective)
+         random_row(matrices[i] + 2, 0.0f, 0.0f, 0.0f, -away);
+      else
+         random_row(matrices[i] + 2, random_float(0.2f), random_float(0.2f), random_float(0.2f),
+               random_float(1.0f));
+      random_coordinate_row(matrices[i] + 3);
+      random_coordinate_row(matrices[i] + 4);
+      random_divisor_row(matrices[i] + 5);
+      for (n = 0; n < 3; n++)
+      {
+         for (c = 0; c < 3; c++)
+            v[c] = f32((n == c ? 1.0f : 0.0f) + random_float(0.4f));
+         xfw(0x400 + 3 * ((matrices[i] & 31) + n), v, 3);
+      }
+   }
+   for (i = 0; i < 8; i++)
+      tex_matrices[i] = matrices[below(3)] + 3;
+   for (c = 0; c < MESH_CELLS; c++)
+   {
+      cell_matrix[c] = matrices[below(3)];
+      for (i = 0; i < 8; i++)
+         cell_tex_matrix[i][c] = matrices[below(3)] + 3;
+   }
+   index_a = matrices[0] | (tex_matrices[0] << 6) | (tex_matrices[1] << 12)
+         | (tex_matrices[2] << 18) | (tex_matrices[3] << 24);
+   index_b = tex_matrices[4] | (tex_matrices[5] << 6) | (tex_matrices[6] << 12)
+         | (tex_matrices[7] << 18);
+   cpw(0x30, index_a);
+   cpw(0x40, index_b);
+   xf1(0x1018, index_a);
+   xf1(0x1019, index_b);
+   memset(v, 0, sizeof(v));
+   v[0] = v[2] = f32(1.0f);
+   v[5] = f32(-0.5f);
+   v[6] = !perspective;
+   xfw(0x1020, v, 7);
+
+   /* the lights and the colours */
+   for (i = 0; i < 8; i++)
+   {
+      random_light(i);
+      if (no_length)
+      {
+         v[0] = f32(((float)(d % 4 * 160 + i * 20) / 320.0f - 1.0f) * 1.5f);
+         v[1] = f32((1.0f - (float)(d / 4 * 120) / 240.0f) * 1.5f);
+         v[2] = f32(-1.5f);
+         xfw(0x60a + 16 * i, v, 3);
+      }
+   }
+   for (i = 0; i < 4; i++)
+      xf1(0x100a + i, below(0x10000) | (below(0x10000) << 16));
+   for (i = 0; i < 4; i++)
+   {
+      const u32 lit = below(4) != 0;
+      if (!below(3))
+         lights = below(256);
+      xf1(0x100e + i, below(2) | (lit << 1) | ((lights & 15) << 2) | (below(2) << 6)
+            | (below(3) << 7) | (below(4) << 9) | ((lights >> 4) << 11));
+   }
+   channels = 1 + below(2);
+   xf1(0x1009, channels);
+
+   /* the texture coordinates */
+   texgens = below(3) ? 1 + below(8) : 0;
+   for (i = 0; i < texgens; i++)
+   {
+      u32 info = (below(2) << 1) | (below(2) << 2), source, type = 0;
+      source = below(8);
+      /* mostly one the vertices have */
+      for (n = 0; n < 8 && !attrs[ATTR_TEX + source].kind && below(16); n++)
+         source = (source + 1) % 8;
+      source = below(6) == 0 ? 0 : 5 + source;
+      if (normals && below(6) == 0)
+         source = normals == 2 && below(2) ? 3 + below(2) : 1;
+      if (!below(5))
+      {
+         type = normals == 2 && i ? 1 + below(3) : 2 + below(2);
+         source = type == 1 ? 5 : 2;
+         if (type == 1)
+            info |= (below(i) << 12) | (below(8) << 15);
+      }
+      xf1(0x1040 + i, info | (type << 4) | (source << 7));
+      xf1(0x1050 + i, below(4) * 3 | ((u32)!below(3) << 8));
+   }
+   xf1(0x103f, texgens);
+   xf1(0x1012, dual);
+   for (i = 0; i < 4; i++)
+   {
+      random_coordinate_row(0x140 + 3 * i);
+      random_coordinate_row(0x141 + 3 * i);
+      random_divisor_row(0x142 + 3 * i);
+   }
+
+   /* and what is shown: a colour, its alpha or a texture coordinate */
+   shown = texgens && below(2) ? 2 + below(texgens) : below(channels);
+   texture_state(0, 2 | (2 << 2) | (1 << 4) | (4 << 5), 0, 4, RAMP_SIZE, RAMP_SIZE, RAMP_ADDR,
+         shown < 2 && below(2));
+   bpw(0x00, texgens | (channels << 4));
+   if (shown < 2)
+   {
+      bpw(0x28, (shown << 7) | (7 << 19));
+      bpw(0xc0, 0xfffa);
+      bpw(0xc1, 0xffd0);
+   }
+   else
+   {
+      shown -= 2;
+      bpw(0x30 + 2 * shown, RAMP_SIZE - 1);
+      bpw(0x31 + 2 * shown, RAMP_SIZE - 1);
+      bpw(0x28, (shown << 3) | (1 << 6) | (7 << 19));
+   }
+
+   /* its format */
+   colors = (attrs[ATTR_COLOR].kind != 0) + (attrs[ATTR_COLOR + 1].kind != 0);
+   vcd_lo = index_bits | (attrs[ATTR_POSITION].kind << 9) | (attrs[ATTR_NORMAL].kind << 11)
+         | (attrs[ATTR_COLOR].kind << 13) | (attrs[ATTR_COLOR + 1].kind << 15);
+   for (i = 0, n = 0; i < 8; i++)
+   {
+      vcd_hi |= attrs[ATTR_TEX + i].kind << (2 * i);
+      n += attrs[ATTR_TEX + i].kind != 0;
+   }
+   cpw(0x50, vcd_lo);
+   cpw(0x60, vcd_hi);
+   xf1(0x1008, colors | (normals << 2) | (n << 4));
+   vat = (attrs[ATTR_POSITION].count == 3) | (attrs[ATTR_POSITION].format << 1)
+         | (attrs[ATTR_POSITION].frac << 4) | ((u32)(attrs[ATTR_NORMAL].count == 9) << 9)
+         | (attrs[ATTR_NORMAL].format << 10) | (attrs[ATTR_COLOR].count << 13)
+         | (attrs[ATTR_COLOR].format << 14) | (attrs[ATTR_COLOR + 1].count << 17)
+         | (attrs[ATTR_COLOR + 1].format << 18) | (1u << 30)
+         | (attrs[ATTR_NORMAL].index3 << 31);
+   group[0] = vat;
+   group[1] = 1u << 31;
+   group[2] = 0;
+   for (i = 0; i < 8; i++)
+   {
+      /* where the elements, format and fraction of each are; the fifth's is in two registers */
+      static const u32 place[8][2] = {{0, 21}, {1, 0}, {1, 9}, {1, 18}, {1, 27}, {2, 5}, {2, 14},
+         {2, 23}};
+      const struct attribute *a = &attrs[ATTR_TEX + i];
+      const u32 bits = (a->count == 2) | (a->format << 1);
+      group[place[i][0]] |= bits << place[i][1];
+      if (i == 4)
+         group[2] |= a->frac;
+      else
+         group[place[i][0]] |= a->frac << (place[i][1] + 4);
+   }
+   for (i = 0; i < 3; i++)
+      cpw(0x72 + 0x10 * i, group[i]);
+
+   /* the arrays */
+   write->address = DRAW_TEX_ADDR(k, d);
+   write->data = random_bytes(MESH_RAM, below(0x10000000));
+   write->size = MESH_RAM;
+   frame_nwrites[k]++;
+   for (i = 0; i < ATTRS; i++)
+   {
+      const u32 bytes = attrs[i].size * (i == ATTR_POSITION ? MESH_POINTS : MESH_CELLS);
+      if (attrs[i].kind < 2)
+         continue;
+      memcpy(write->data + ram, attrs[i].data, bytes);
+      cpw(0xa0 + i, write->address + ram - attrs[i].first * attrs[i].size);
+      cpw(0xb0 + i, attrs[i].size);
+      ram = (ram + bytes + 31) & ~31u;
+   }
+
+   put8((triangles ? 0x90 : 0x80) | 2);
+   be16(MESH_CELLS * (triangles ? 6 : 4));
+   for (c = 0; c < MESH_CELLS; c++)
+   {
+      static const u32 corners[2][6] = {{0, 1, 2, 3, 0, 0}, {0, 1, 2, 0, 2, 3}};
+      for (n = 0; n < (triangles ? 6u : 4u); n++)
+      {
+         const u32 corner = corners[triangles][n];
+         const u32 x = c % MESH_ACROSS + (corner == 1 || corner == 2);
+         const u32 y = c / MESH_ACROSS + (corner >= 2);
+         if (index_bits & 1)
+            put8(cell_matrix[c]);
+         for (i = 0; i < 8; i++)
+         {
+            if (index_bits & (2u << i))
+               put8(cell_tex_matrix[i][c]);
+         }
+         put_attribute(&attrs[ATTR_POSITION], y * (MESH_ACROSS + 1) + x);
+         for (i = 1; i < ATTRS; i++)
+            put_attribute(&attrs[i], c);
+      }
+   }
+   for (i = 0; i < ATTRS; i++)
+      free(attrs[i].data);
+}
+
+static void vertices_frame(u32 k)
+{
+   struct ram_write *write = &frame_writes[1][k];
+   u32 d, i;
+
+   random_state = random_seed * 100003 + k * 7919 + 1;
+   /* the ramp: brighter to the right, and half as much to the bottom */
+   write->address = RAMP_ADDR;
+   write->data = random_bytes(RAMP_BYTES, 1);
+   write->size = RAMP_BYTES;
+   frame_nwrites[k]++;
+   for (i = 0; i < RAMP_SIZE * RAMP_SIZE; i++)
+   {
+      /* RGB565, in blocks of four by four */
+      const u32 x = i / 16 % (RAMP_SIZE / 4) * 4 + i % 4;
+      const u32 y = i / 16 / (RAMP_SIZE / 4) * 4 + i / 4 % 4;
+      const u32 v = (x * 2 + y) * 63 / ((RAMP_SIZE - 1) * 3);
+      const u32 texel = ((v >> 1) << 11) | (v << 5) | (v >> 1);
+      write->data[i * 2] = (u8)(texel >> 8);
+      write->data[i * 2 + 1] = (u8)texel;
+   }
+   bpw(0x40, 0);
+   bpw(0x41, 0x18);
+   bpw(0xf3, (7 << 16) | (7 << 19));
+   for (d = 0; d < TEXTURE_DRAWS; d++)
+      mesh(k, d);
+
+   /* and all of it back for the frame's number */
+   cpw(0x50, cp[0x50]);
+   cpw(0x30, 0);
+   cpw(0x40, 0);
+   xf1(0x1009, 1);
+   xf1(0x100e, 1);
+   xf1(0x100f, 1);
+   xf1(0x1010, 1);
+   xf1(0x1011, 1);
+   xf1(0x1012, 0);
+   xf1(0x1018, 0);
+   xf1(0x1019, 0);
+   xfw(0x1020, &xfregs[0x20], 7);
+   xfw(0x0000, xfmem, 12);
+   textures_end();
+}
+
 static void copy_to_xfb(const u32 *copy_regs, u32 gamma)
 {
    u32 i;
@@ -1334,7 +1834,9 @@ static void frame(u32 k, u32 combos)
 
    if (textures)
    {
-      if (copies)
+      if (vertices)
+         vertices_frame(k);
+      else if (copies)
          copies_frame(k);
       else
          textures_frame(k);
@@ -1415,7 +1917,7 @@ int main(int argc, char **argv)
    if (argc < 2 || !passes)
    {
       fprintf(stderr, "usage: gxgen <out.dff> [passes]"
-                      " [motion | random [seed] | textures [seed] | copies [seed]]\n");
+                      " [motion | (random | textures | copies | vertices) [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
@@ -1424,7 +1926,8 @@ int main(int argc, char **argv)
    nframes = combos * passes;
    random_draws = argc > 3 && !strcmp(argv[3], "random");
    copies = argc > 3 && !strcmp(argv[3], "copies");
-   textures = copies || (argc > 3 && !strcmp(argv[3], "textures"));
+   vertices = argc > 3 && !strcmp(argv[3], "vertices");
+   textures = copies || vertices || (argc > 3 && !strcmp(argv[3], "textures"));
    if (random_draws || textures)
    {
       nframes = textures ? TEXTURE_FRAMES : RANDOM_FRAMES;
