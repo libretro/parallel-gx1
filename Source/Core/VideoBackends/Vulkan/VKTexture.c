@@ -192,6 +192,7 @@ vulkan_texture_t *vulkan_texture_create(const struct gfx_texture_config *config,
    texture->layout      = VK_IMAGE_LAYOUT_UNDEFINED;
    texture->compute_use = VULKAN_COMPUTE_NONE;
    texture->drawn_to    = false;
+   texture->copied      = gfx_rect_make(0, 0, 0, 0);
    if (!image_create(config, &info, &texture->image, &texture->alloc))
    {
       object_pool_free(texture);
@@ -324,6 +325,7 @@ void vulkan_texture_transition(vulkan_texture_t *texture, VkCommandBuffer comman
    texture->layout      = layout;
    texture->compute_use = VULKAN_COMPUTE_NONE;
    texture->drawn_to    = false;
+   texture->copied      = gfx_rect_make(0, 0, 0, 0);
 }
 
 void vulkan_texture_transition_compute(vulkan_texture_t *texture, VkCommandBuffer command_buffer,
@@ -408,6 +410,32 @@ static bool rect_same_size(const struct gfx_rect *a, const struct gfx_rect *b)
    return gfx_rect_width(a) == gfx_rect_width(b) && gfx_rect_height(a) == gfx_rect_height(b);
 }
 
+/* Before a copy into a rectangle of a texture that is in the layout for it: copies are done in any
+ * order where nothing is between them, so one over another needs a barrier. Those beside each
+ * other do not. */
+static void texture_before_copy(vulkan_texture_t *texture, VkCommandBuffer command_buffer,
+      const struct gfx_rect *rect)
+{
+   struct gfx_rect *const copied = &texture->copied;
+   if (copied->right <= copied->left)
+      *copied = *rect;
+   else if (rect->left < copied->right && copied->left < rect->right
+         && rect->top < copied->bottom && copied->top < rect->bottom)
+   {
+      texture_barrier(texture, command_buffer, texture->layout, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT);
+      *copied = *rect;
+   }
+   else
+   {
+      copied->left   = MIN(copied->left, rect->left);
+      copied->top    = MIN(copied->top, rect->top);
+      copied->right  = MAX(copied->right, rect->right);
+      copied->bottom = MAX(copied->bottom, rect->bottom);
+   }
+}
+
 static void vk_texture_copy_rectangle(struct gfx_texture *base, const struct gfx_texture *src_base,
       const struct gfx_rect *src_rect, uint32_t src_layer, uint32_t src_level,
       const struct gfx_rect *dst_rect, uint32_t dst_layer, uint32_t dst_level)
@@ -434,6 +462,7 @@ static void vk_texture_copy_rectangle(struct gfx_texture *base, const struct gfx
    command_buffer = vulkan_command_buffer();
    vulkan_texture_transition(src, command_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
    vulkan_texture_transition(texture, command_buffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+   texture_before_copy(texture, command_buffer, dst_rect);
    vkCmdCopyImage(command_buffer, src->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
          texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
    /* this one is put back by texture_finished_rendering */

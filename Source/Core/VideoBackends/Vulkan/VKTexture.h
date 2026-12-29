@@ -41,6 +41,8 @@ typedef struct vulkan_texture
    VkImageLayout layout;
    enum vulkan_compute_use compute_use;
    bool drawn_to; /* since the layout last changed */
+   /* around all that was copied into it since a barrier: a copy into any of that is after it */
+   struct gfx_rect copied;
    vk_heap_alloc_t alloc;
 } vulkan_texture_t;
 
