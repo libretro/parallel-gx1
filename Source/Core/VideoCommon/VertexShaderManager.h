@@ -26,7 +26,7 @@ typedef struct vertex_shader_manager
    VertexShaderConstants constants;
    bool dirty;
 
-   /* the projection last loaded, before the headset's view: for vsm_transform_to_clip_space */
+   /* the projection last loaded, before the headset's view: for the depth slope zfreeze takes */
    float projection_matrix[16];
    /* whether a graphics mod changed the projection last loaded */
    bool projection_graphics_mod_change;
@@ -39,11 +39,6 @@ void vsm_do_state(vertex_shader_manager_t *vsm, struct pointer_wrap *p);
 void vsm_set_projection_matrix(vertex_shader_manager_t *vsm, xf_state_t *xf_state);
 void vsm_set_constants(vertex_shader_manager_t *vsm, const char *const *textures, u32 num_textures,
       xf_state_t *xf_state);
-
-/* @data: a vertex's x, y and z; @out: its clip space x, y, z and w, by the position matrix
- * @mtx_idx and the projection vsm_set_constants last loaded */
-void vsm_transform_to_clip_space(
-      const vertex_shader_manager_t *vsm, const float *data, float *out, u32 mtx_idx);
 
 /* Whether the vertex shader works out the depth range, which the backend cannot */
 bool vsm_use_vertex_depth_range(void);

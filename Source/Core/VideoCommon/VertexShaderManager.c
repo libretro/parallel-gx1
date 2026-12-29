@@ -527,27 +527,6 @@ void vsm_set_constants(vertex_shader_manager_t *vsm, const char *const *textures
    }
 }
 
-/* A row of a matrix by a position */
-static float transform_row(const float *row, float x, float y, float z)
-{
-   return x * row[0] + y * row[1] + z * row[2] + row[3];
-}
-
-void vsm_transform_to_clip_space(const vertex_shader_manager_t *vsm, const float *data,
-      float *out, u32 mtx_idx)
-{
-   const float *world = &xfmem.posMatrices[(mtx_idx & 0x3f) * 4];
-   const float *projection = vsm->projection_matrix;
-   const float x = transform_row(world, data[0], data[1], data[2]);
-   const float y = transform_row(world + 4, data[0], data[1], data[2]);
-   const float z = transform_row(world + 8, data[0], data[1], data[2]);
-
-   out[0] = transform_row(projection, x, y, z);
-   out[1] = transform_row(projection + 4, x, y, z);
-   out[2] = transform_row(projection + 8, x, y, z);
-   out[3] = transform_row(projection + 12, x, y, z);
-}
-
 /* Savestates carry a free look camera after the projection: written as one
  * at rest, its six-axis kind, and read past whichever kind was saved. */
 static void vsm_do_camera_state(struct pointer_wrap *p)

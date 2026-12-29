@@ -6,6 +6,12 @@
 #include <math.h>
 #include <string.h>
 
+#if defined(_M_X86_64)
+#include <xmmintrin.h>
+#elif defined(_M_ARM_64)
+#include <arm_neon.h>
+#endif
+
 #include <compat/intrinsics.h>
 #include <retro_miscellaneous.h>
 
@@ -361,10 +367,12 @@ static void count_projection(struct gfx_vertex_manager *vm)
 /* A vector the vertices lack goes to the vertex shader as the last there was */
 static void use_cached_vector(vertex_shader_manager_t *vsm, float *constant, float *cached)
 {
-   cached[3] = 0.0f;
-   if (memcmp(constant, cached, 4 * sizeof(float)))
+   /* of 3 floats: what the loader stored with them is not looked at, nor written to before the
+    * vector is read, which would be waited for */
+   if (memcmp(constant, cached, 3 * sizeof(float)) || constant[3] != 0.0f)
    {
-      memcpy(constant, cached, 4 * sizeof(float));
+      memcpy(constant, cached, 3 * sizeof(float));
+      constant[3] = 0.0f;
       vsm->dirty = true;
    }
 }
@@ -379,61 +387,178 @@ static void use_cached_normals(vertex_shader_manager_t *vsm, const struct gfx_ve
       use_cached_vector(vsm, vsm->constants.cached_normal, vlm_normal_cache);
 }
 
+/* A value of each of a triangle's vertices */
+#if defined(_M_X86_64)
+typedef __m128 lanes_t;
+/* the last one twice, for the fourth lane to have nothing that the others do not */
+#define LANES_SET(a, b, c) _mm_setr_ps(a, b, c, c)
+#define LANES_SPLAT(a)     _mm_set1_ps(a)
+#define LANES_ADD(a, b)    _mm_add_ps(a, b)
+#define LANES_SUB(a, b)    _mm_sub_ps(a, b)
+#define LANES_MUL(a, b)    _mm_mul_ps(a, b)
+#define LANES_DIV(a, b)    _mm_div_ps(a, b)
+/* whether each of a is more than that of b */
+#define LANES_OVER(a, b)   (_mm_movemask_ps(_mm_cmpgt_ps(a, b)) == 15)
+#define LANES_STORE(to, a) _mm_storeu_ps(to, a)
+#elif defined(_M_ARM_64)
+typedef float32x4_t lanes_t;
+static INLINE lanes_t lanes_set(float a, float b, float c)
+{
+   lanes_t lanes = vdupq_n_f32(c);
+   lanes = vsetq_lane_f32(a, lanes, 0);
+   return vsetq_lane_f32(b, lanes, 1);
+}
+#define LANES_SET(a, b, c) lanes_set(a, b, c)
+#define LANES_SPLAT(a)     vdupq_n_f32(a)
+#define LANES_ADD(a, b)    vaddq_f32(a, b)
+#define LANES_SUB(a, b)    vsubq_f32(a, b)
+#define LANES_MUL(a, b)    vmulq_f32(a, b)
+#define LANES_DIV(a, b)    vdivq_f32(a, b)
+#define LANES_OVER(a, b)   (vminvq_u32(vcgtq_f32(a, b)) != 0)
+#define LANES_STORE(to, a) vst1q_f32(to, a)
+#else
+typedef struct
+{
+   float v[3];
+} lanes_t;
+static INLINE lanes_t lanes_set(float a, float b, float c)
+{
+   lanes_t lanes;
+   lanes.v[0] = a;
+   lanes.v[1] = b;
+   lanes.v[2] = c;
+   return lanes;
+}
+#define LANES_OPERATION(name, op) \
+   static INLINE lanes_t name(lanes_t a, lanes_t b) \
+   { \
+      return lanes_set(a.v[0] op b.v[0], a.v[1] op b.v[1], a.v[2] op b.v[2]); \
+   }
+LANES_OPERATION(lanes_add, +)
+LANES_OPERATION(lanes_sub, -)
+LANES_OPERATION(lanes_mul, *)
+LANES_OPERATION(lanes_div, /)
+static INLINE bool lanes_over(lanes_t a, lanes_t b)
+{
+   return a.v[0] > b.v[0] && a.v[1] > b.v[1] && a.v[2] > b.v[2];
+}
+#define LANES_SET(a, b, c) lanes_set(a, b, c)
+#define LANES_SPLAT(a)     lanes_set(a, a, a)
+#define LANES_ADD(a, b)    lanes_add(a, b)
+#define LANES_SUB(a, b)    lanes_sub(a, b)
+#define LANES_MUL(a, b)    lanes_mul(a, b)
+#define LANES_DIV(a, b)    lanes_div(a, b)
+#define LANES_OVER(a, b)   lanes_over(a, b)
+#define LANES_STORE(to, a) memcpy(to, (a).v, sizeof((a).v))
+#endif
+
+/* A row of a matrix by the positions: @row has a value for each vertex */
+static INLINE lanes_t transform_row(const lanes_t *position, const lanes_t *row)
+{
+   return LANES_ADD(LANES_ADD(LANES_ADD(LANES_MUL(position[0], row[0]),
+         LANES_MUL(position[1], row[1])), LANES_MUL(position[2], row[2])), row[3]);
+}
+
+/* The last triangle's x, y, z and w in clip space, by the projection vsm_set_constants last
+ * loaded */
+static INLINE void transform_last_triangle(
+      const vertex_shader_manager_t *vsm, const struct gfx_vertex_decl *decl, lanes_t *clip)
+{
+   const float *const v0 = vlm_position_cache[2];
+   const float *const v1 = vlm_position_cache[1];
+   const float *const v2 = vlm_position_cache[0];
+   lanes_t position[3], world[3], row[4];
+   u32 i, j;
+
+   position[0] = LANES_SET(v0[0], v1[0], v2[0]);
+   position[1] = LANES_SET(v0[1], v1[1], v2[1]);
+   position[2] = decl->position.components == 2 ? LANES_SPLAT(0.0f)
+                                                : LANES_SET(v0[2], v1[2], v2[2]);
+
+   if (decl->posmtx.enable)
+   {
+      const float *const m0 = &xfmem.posMatrices[(vlm_position_matrix_index_cache[2] & 0x3f) * 4];
+      const float *const m1 = &xfmem.posMatrices[(vlm_position_matrix_index_cache[1] & 0x3f) * 4];
+      const float *const m2 = &xfmem.posMatrices[(vlm_position_matrix_index_cache[0] & 0x3f) * 4];
+      for (i = 0; i < 3; i++)
+      {
+         for (j = 0; j < 4; j++)
+            row[j] = LANES_SET(m0[i * 4 + j], m1[i * 4 + j], m2[i * 4 + j]);
+         world[i] = transform_row(position, row);
+      }
+   }
+   else
+   {
+      const u32 index = g_main_cp_state.matrix_index_a.PosNormalMtxIdx;
+      const float *const matrix = &xfmem.posMatrices[(index & 0x3f) * 4];
+      for (i = 0; i < 3; i++)
+      {
+         for (j = 0; j < 4; j++)
+            row[j] = LANES_SPLAT(matrix[i * 4 + j]);
+         world[i] = transform_row(position, row);
+      }
+   }
+
+   for (i = 0; i < 4; i++)
+   {
+      for (j = 0; j < 4; j++)
+         row[j] = LANES_SPLAT(vsm->projection_matrix[i * 4 + j]);
+      clip[i] = transform_row(world, row);
+   }
+}
+
 /* The depth slope of the last triangle, for a batch after this one with zfreeze: its vertices
  * transformed here */
 static void calculate_zslope(struct gfx_vertex_manager *vm, const vertex_shader_manager_t *vsm,
       const struct gfx_vertex_decl *decl)
 {
-   float out[12];
-   u32 outside = 0x3f;
    const float view_x = xfmem.viewport.xOrig - bpmem.scissorOffset.x * 2;
    const float view_y = xfmem.viewport.yOrig - bpmem.scissorOffset.y * 2;
-   u32 mtx_idx = g_main_cp_state.matrix_index_a.PosNormalMtxIdx;
-   u32 i;
+   const u32 vertices = index_generator_num_verts(&vm->indices);
+   lanes_t clip[4];
+   lanes_t inv_w;
+   float x[4], y[4], z[4];
 
    if (vm->primitive_type != PRIMITIVE_TYPE_TRIANGLES
          && vm->primitive_type != PRIMITIVE_TYPE_TRIANGLE_STRIP)
       return;
 
    /* a triangle, at least: the buffers start before the batch */
-   if (index_generator_num_verts(&vm->indices) < 3)
+   if (vertices < 3)
       return;
 
-   for (i = 0; i < 3; i++)
-   {
-      float *const position = vlm_position_cache[2 - i];
-      float *const to = &out[i * 4];
-      float inv_w;
-      if (decl->posmtx.enable)
-         mtx_idx = vlm_position_matrix_index_cache[2 - i];
-      if (decl->position.components == 2)
-         position[2] = 0;
-
-      vsm_transform_to_clip_space(vsm, position, to, mtx_idx);
-      outside &= (u32)(to[0] > to[3]) | (u32)(to[0] < -to[3]) << 1 | (u32)(to[1] > to[3]) << 2
-            | (u32)(to[1] < -to[3]) << 3 | (u32)(to[2] > 0.0f) << 4 | (u32)(to[2] < -to[3]) << 5;
-
-      /* to the screen */
-      inv_w = 1.0f / to[3];
-      to[0] = to[0] * inv_w * xfmem.viewport.wd + view_x;
-      to[1] = to[1] * inv_w * xfmem.viewport.ht + view_y;
-      to[2] = to[2] * inv_w * xfmem.viewport.zRange + xfmem.viewport.farZ;
-   }
+   transform_last_triangle(vsm, decl, clip);
 
    /* One all of which is past the same side of what is seen is dropped before it gets a slope, as
     * in the software renderer. After others of the batch the last one of them that is seen has it
     * then, which isn't kept: this one is likelier to lie as that does than an earlier batch. */
-   if (outside && index_generator_num_verts(&vm->indices) == 3)
-      return;
+   if (vertices == 3)
+   {
+      const lanes_t zero = LANES_SPLAT(0.0f);
+      const lanes_t minus_w = LANES_SUB(zero, clip[3]);
+      if (LANES_OVER(clip[0], clip[3]) || LANES_OVER(minus_w, clip[0])
+            || LANES_OVER(clip[1], clip[3]) || LANES_OVER(minus_w, clip[1])
+            || LANES_OVER(clip[2], zero) || LANES_OVER(minus_w, clip[2]))
+         return;
+   }
+
+   /* to the screen */
+   inv_w = LANES_DIV(LANES_SPLAT(1.0f), clip[3]);
+   LANES_STORE(x, LANES_ADD(LANES_MUL(LANES_MUL(clip[0], inv_w), LANES_SPLAT(xfmem.viewport.wd)),
+         LANES_SPLAT(view_x)));
+   LANES_STORE(y, LANES_ADD(LANES_MUL(LANES_MUL(clip[1], inv_w), LANES_SPLAT(xfmem.viewport.ht)),
+         LANES_SPLAT(view_y)));
+   LANES_STORE(z, LANES_ADD(LANES_MUL(LANES_MUL(clip[2], inv_w),
+         LANES_SPLAT(xfmem.viewport.zRange)), LANES_SPLAT(xfmem.viewport.farZ)));
 
    {
-      const float dx31 = out[8] - out[0];
-      const float dx12 = out[0] - out[4];
-      const float dy12 = out[1] - out[5];
-      const float dy31 = out[9] - out[1];
+      const float dx31 = x[2] - x[0];
+      const float dx12 = x[0] - x[1];
+      const float dy12 = y[0] - y[1];
+      const float dy31 = y[2] - y[0];
 
-      const float df31 = out[10] - out[2];
-      const float df21 = out[6] - out[2];
+      const float df31 = z[2] - z[0];
+      const float df21 = z[1] - z[0];
       const float a = df31 * -dy12 - df21 * dy31;
       const float b = dx31 * df21 + dx12 * df31;
       const float c = -dx12 * dy31 - dx31 * -dy12;
@@ -444,7 +569,7 @@ static void calculate_zslope(struct gfx_vertex_manager *vm, const vertex_shader_
 
       vm->zslope.dfdx = -a / c;
       vm->zslope.dfdy = -b / c;
-      vm->zslope.f0 = out[2] - (out[0] * vm->zslope.dfdx + out[1] * vm->zslope.dfdy);
+      vm->zslope.f0 = z[0] - (x[0] * vm->zslope.dfdx + y[0] * vm->zslope.dfdy);
       vm->zslope.dirty = true;
    }
 }
