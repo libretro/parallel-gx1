@@ -352,6 +352,7 @@ void vulkan_fill_backend_info_features(const vulkan_device_info_t *info)
    backend->bSupportsGeometryShaders           =
          f->geometryShader && f->shaderTessellationAndGeometryPointSize;
    backend->bSupportsGSInstancing              = backend->bSupportsGeometryShaders;
+   backend->bSupportsGLLayerInFS               = backend->bSupportsGeometryShaders;
 
    /* The temporal upscaler's motion vectors: a second target, written apart from the colour's
     * blending, the varyings through the geometry shaders' block */
