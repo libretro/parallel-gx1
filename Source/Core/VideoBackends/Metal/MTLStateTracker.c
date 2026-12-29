@@ -114,6 +114,8 @@ struct draw_state
    const struct mtl_pipeline       *pipeline;
    const struct mtl_compute_shader *compute;
    mtl_texture_t                    textures[MAX_TEXTURES];
+   /* whose those are, NULL for the dummy */
+   struct mtl_texture              *bound[MAX_TEXTURES];
    mtl_sampler_t                    samplers[MAX_SAMPLERS];
    float                            min_lod[MAX_SAMPLERS];
    float                            max_lod[MAX_SAMPLERS];
@@ -679,6 +681,8 @@ static void begin_pass(MTLLoadAction load_action)
 
    mtl_state_end_pass();
    mtl_framebuffer_set_load_action(framebuffer, load_action);
+   mtl_state_texture_used((struct mtl_texture*)framebuffer->base.color_attachment);
+   mtl_state_texture_used((struct mtl_texture*)framebuffer->base.depth_attachment);
    desc = framebuffer->pass;
    if (s_state.query)
       msg_set_visibility_buffer(desc, s_state.query->buffer);
@@ -840,28 +844,45 @@ void mtl_state_set_viewport(const MTLViewport *viewport)
    check_viewport();
 }
 
-void mtl_state_set_texture(uint32_t index, mtl_texture_t texture)
+void mtl_state_texture_used(struct mtl_texture *texture)
 {
-   if (index >= MAX_TEXTURES)
-      return;
-   if (!texture)
-      texture = s_state.dummy_texture;
-   if (s_state.next.textures[index] == texture)
-      return;
-   s_state.next.textures[index] = texture;
-   s_state.dirty_textures |= 1u << index;
+   if (texture)
+      texture->used = s_state.draw;
 }
 
-void mtl_state_set_image(uint32_t index, mtl_texture_t texture)
+bool mtl_state_is_texture_used(const struct mtl_texture *texture)
+{
+   uint32_t i;
+   if (texture->used == s_state.draw)
+      return true;
+   for (i = 0; i < MAX_TEXTURES; i++)
+      if (s_state.next.bound[i] == texture)
+         return true;
+   return false;
+}
+
+void mtl_state_set_texture(uint32_t index, struct mtl_texture *texture)
+{
+   const mtl_texture_t object = texture ? texture->texture : s_state.dummy_texture;
+   if (index >= MAX_TEXTURES || s_state.next.textures[index] == object)
+      return;
+   /* the one it takes the place of was drawn with until now */
+   mtl_state_texture_used(s_state.next.bound[index]);
+   s_state.next.bound[index]    = texture;
+   s_state.next.textures[index] = object;
+   s_state.dirty_textures      |= 1u << index;
+}
+
+void mtl_state_set_image(uint32_t index, struct mtl_texture *texture)
 {
    mtl_state_set_texture(COMPUTE_SAMPLERS + index, texture);
 }
 
-void mtl_state_unbind_texture(mtl_texture_t texture)
+void mtl_state_unbind_texture(const struct mtl_texture *texture)
 {
    uint32_t i;
    for (i = 0; i < MAX_TEXTURES; i++)
-      if (s_state.next.textures[i] == texture)
+      if (s_state.next.bound[i] == texture)
          mtl_state_set_texture(i, NULL);
 }
 

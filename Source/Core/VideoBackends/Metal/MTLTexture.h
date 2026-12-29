@@ -4,6 +4,8 @@
 #ifndef METAL_MTL_TEXTURE_H
 #define METAL_MTL_TEXTURE_H
 
+#include <stdint.h>
+
 #include <boolean.h>
 #include <retro_inline.h>
 
@@ -16,6 +18,9 @@ struct mtl_texture
    mtl_texture_t      texture;
    /* its first layer and level as a 2D texture, made when it is first asked for */
    mtl_texture_t      picture;
+   /* the last command buffer that has it, by its number: what fills it goes ahead of the draws
+    * only in a later one */
+   int64_t            used;
 };
 
 struct mtl_framebuffer

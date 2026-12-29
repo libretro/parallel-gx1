@@ -19,6 +19,7 @@
 struct mtl_compute_shader;
 struct mtl_framebuffer;
 struct mtl_pipeline;
+struct mtl_texture;
 
 enum mtl_upload_buffer
 {
@@ -56,7 +57,7 @@ void mtl_state_begin_discard_pass(void);
 void mtl_state_end_pass(void);
 
 /* The one draws are recorded in, for blits after them; and one ahead of all of it, for textures
- * that are filled before they are drawn with */
+ * that are filled before any of it has them */
 mtl_cmdbuf_t mtl_state_command_buffer(void);
 mtl_blit_t mtl_state_texture_upload_encoder(void);
 
@@ -84,10 +85,14 @@ void mtl_state_set_pipeline(const struct mtl_pipeline *pipeline);
 void mtl_state_set_compute_shader(const struct mtl_compute_shader *shader);
 void mtl_state_set_scissor(const struct gfx_rect *rect);
 void mtl_state_set_viewport(const MTLViewport *viewport);
-void mtl_state_set_texture(uint32_t index, mtl_texture_t texture);
+void mtl_state_set_texture(uint32_t index, struct mtl_texture *texture);
 /* A compute shader's writable image */
-void mtl_state_set_image(uint32_t index, mtl_texture_t texture);
-void mtl_state_unbind_texture(mtl_texture_t texture);
+void mtl_state_set_image(uint32_t index, struct mtl_texture *texture);
+void mtl_state_unbind_texture(const struct mtl_texture *texture);
+/* What is recorded in the command buffer has it, for whatever is no draw or dispatch; and whether
+ * any of it has, or the next draw may */
+void mtl_state_texture_used(struct mtl_texture *texture);
+bool mtl_state_is_texture_used(const struct mtl_texture *texture);
 void mtl_state_set_sampler(uint32_t index, const struct gfx_sampler_state *state);
 /* They were all made again */
 void mtl_state_reload_samplers(void);

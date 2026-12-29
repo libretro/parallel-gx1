@@ -115,7 +115,7 @@ static void mtl_texture_delete(struct gfx_texture *base)
    struct mtl_texture *const texture = (struct mtl_texture*)base;
    if (!texture)
       return;
-   mtl_state_unbind_texture(texture->texture);
+   mtl_state_unbind_texture(texture);
    msg_release(texture->picture);
    msg_release(texture->texture);
    free(texture);
@@ -151,6 +151,8 @@ static void mtl_texture_copy_rectangle(struct gfx_texture *texture, const struct
    void *const pool = objc_autoreleasePoolPush();
    mtl_blit_t blit;
    mtl_state_end_pass();
+   mtl_state_texture_used((struct mtl_texture*)src);
+   mtl_state_texture_used((struct mtl_texture*)texture);
    blit = msg_blit_encoder(mtl_state_command_buffer());
    msg_set_label(blit, g_mtl_api.str.texture_copy);
    msg_copy_texture(blit, mtl_texture_of(src), src_layer, src_level, rect_origin(src_rect),
@@ -167,6 +169,8 @@ static void mtl_texture_resolve(struct gfx_texture *texture, const struct gfx_te
    (void)rect;
    {
       void *const pool = objc_autoreleasePoolPush();
+      mtl_state_texture_used((struct mtl_texture*)src);
+      mtl_state_texture_used((struct mtl_texture*)texture);
       mtl_state_resolve(mtl_texture_of(src), mtl_texture_of(texture), layer, level);
       objc_autoreleasePoolPop(pool);
    }
@@ -196,14 +200,29 @@ static bool load_begin(struct load *load, const struct gfx_texture *texture, uin
    return load->map.cpu != NULL;
 }
 
-/* What was written there goes to the texture, ahead of the draws there are so far */
+/* What was written there goes to the texture: ahead of the draws there are so far, which ends no
+ * pass, unless one of those has it as it was */
 static void load_end(struct load *load, struct gfx_texture *texture)
 {
    {
-      void *const pool = objc_autoreleasePoolPush();
-      msg_copy_buffer_to_texture(mtl_state_texture_upload_encoder(), load->map.buffer,
-            load->map.offset, load->stride, load->size, MTLSizeMake(load->width, load->height, 1),
-            mtl_texture_of(texture), load->layer, load->level, MTLOriginMake(0, 0, 0));
+      struct mtl_texture *const to = (struct mtl_texture*)texture;
+      void *const pool             = objc_autoreleasePoolPush();
+      const bool is_used           = mtl_state_is_texture_used(to);
+      mtl_blit_t blit;
+      if (is_used)
+      {
+         mtl_state_end_pass();
+         mtl_state_texture_used(to);
+         blit = msg_blit_encoder(mtl_state_command_buffer());
+         msg_set_label(blit, g_mtl_api.str.texture_upload);
+      }
+      else
+         blit = mtl_state_texture_upload_encoder();
+      msg_copy_buffer_to_texture(blit, load->map.buffer, load->map.offset, load->stride,
+            load->size, MTLSizeMake(load->width, load->height, 1), to->texture, load->layer,
+            load->level, MTLOriginMake(0, 0, 0));
+      if (is_used)
+         msg_end_encoding(blit);
       objc_autoreleasePoolPop(pool);
    }
    /* the command buffer has it */
@@ -316,6 +335,7 @@ static void mtl_staging_copy_from_texture(struct gfx_staging_texture *staging,
    const mtl_blit_t blit = staging_encoder(
          (struct mtl_staging*)staging, g_mtl_api.str.texture_download);
    const MTLSize size = rect_size(src_rect);
+   mtl_state_texture_used((struct mtl_texture*)src);
    msg_copy_texture_to_buffer(blit, mtl_texture_of(src), src_layer, src_level,
          rect_origin(src_rect), size, ((struct mtl_staging*)staging)->buffer,
          staging_offset(staging, dst_rect), staging->map_stride,
@@ -332,6 +352,7 @@ static void mtl_staging_copy_to_texture(struct gfx_staging_texture *staging,
    const mtl_blit_t blit = staging_encoder(
          (struct mtl_staging*)staging, g_mtl_api.str.texture_upload);
    const MTLSize size = rect_size(src_rect);
+   mtl_state_texture_used((struct mtl_texture*)dst);
    msg_copy_buffer_to_texture(blit, ((struct mtl_staging*)staging)->buffer,
          staging_offset(staging, src_rect), staging->map_stride,
          staging->map_stride * size.height, size, mtl_texture_of(dst), dst_layer, dst_level,

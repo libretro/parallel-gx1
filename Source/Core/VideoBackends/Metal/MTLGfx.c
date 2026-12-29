@@ -56,7 +56,7 @@ static void mtl_set_texture(struct gfx_device *self, uint32_t index,
       const struct gfx_texture *texture)
 {
    (void)self;
-   mtl_state_set_texture(index, mtl_texture_of(texture));
+   mtl_state_set_texture(index, (struct mtl_texture*)texture);
 }
 
 static void mtl_set_sampler_state(struct gfx_device *self, uint32_t index,
@@ -72,14 +72,14 @@ static void mtl_set_compute_image_texture(struct gfx_device *self, uint32_t inde
    (void)self;
    (void)read;
    (void)write;
-   mtl_state_set_image(index, mtl_texture_of(texture));
+   mtl_state_set_image(index, (struct mtl_texture*)texture);
 }
 
 static void mtl_unbind_texture(struct gfx_device *self, const struct gfx_texture *texture)
 {
    (void)self;
    if (texture)
-      mtl_state_unbind_texture(mtl_texture_of(texture));
+      mtl_state_unbind_texture((const struct mtl_texture*)texture);
 }
 
 static void mtl_set_viewport(struct gfx_device *self, float x, float y, float width, float height,
@@ -106,9 +106,9 @@ static void mtl_set_framebuffer(struct gfx_device *self, struct gfx_framebuffer 
 {
    /* what is drawn to is not read */
    if (framebuffer->color_attachment)
-      mtl_state_unbind_texture(mtl_texture_of(framebuffer->color_attachment));
+      mtl_state_unbind_texture((const struct mtl_texture*)framebuffer->color_attachment);
    if (framebuffer->depth_attachment)
-      mtl_state_unbind_texture(mtl_texture_of(framebuffer->depth_attachment));
+      mtl_state_unbind_texture((const struct mtl_texture*)framebuffer->depth_attachment);
    *gfx_device_framebuffer(self) = framebuffer;
    mtl_state_set_framebuffer((struct mtl_framebuffer*)framebuffer);
 }
