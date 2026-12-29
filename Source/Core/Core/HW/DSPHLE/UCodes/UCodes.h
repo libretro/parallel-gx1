@@ -222,6 +222,15 @@ static INLINE s32 dsp_saturate_s16(s64 sample)
    return sample < -0x8000 ? -0x8000 : sample > 0x7FFF ? 0x7FFF : (s32)sample;
 }
 
+/* The same, but a branch, for what the next sample needs: it does not wait for one that is told
+ * right, and hardly any is out of range */
+static INLINE s32 dsp_saturate_s16_likely(s64 sample)
+{
+   if ((u64)(sample + 0x8000) > 0xFFFF)
+      return sample > 0 ? 0x7FFF : -0x8000;
+   return (s32)sample;
+}
+
 RETRO_END_DECLS
 
 #endif

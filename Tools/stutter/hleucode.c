@@ -44,6 +44,10 @@
 #define dsp_hle_axgc_sample_read_end voice_sample_read_end
 #include "Core/HW/DSPHLE/UCodes/AXVoice.h"
 #undef dsp_hle_axgc_sample_read_end
+/* the whole of this one, with its own functions of the names the programs below have */
+#define zelda_setup ucode_zelda_setup
+#include "Core/HW/DSPHLE/UCodes/Zelda.c"
+#undef zelda_setup
 
 #define RAM_SIZE  0x100000
 #define ARAM_SIZE 0x100000
@@ -1639,6 +1643,53 @@ static void voice_cases(void)
    }
 }
 
+static void zelda_voice_cases(void)
+{
+   s16 coeffs[0x100];
+   s16 input[((0xFFFF + FRAME_SAMPLES * 0x3FFF) >> 12) + 4];
+   s16 output[FRAME_SAMPLES];
+   s16 before[FRAME_SAMPLES];
+   u32 k;
+   for (k = 0; k < 10000; k++)
+   {
+      const u32 ratio  = below(0x4000);
+      const u32 pos    = below(0x10000);
+      const u32 volume = (u32)edge() << 16 | (below(2) ? any() & 0xffff : 0);
+      const u32 step   = below(4) ? (u32)((s16)edge() * 0x10000 / FRAME_SAMPLES) : any();
+      u32 after, i;
+
+      for (i = 0; i < COUNT(coeffs); i++)
+         coeffs[i] = (s16)edge();
+      for (i = 0; i < COUNT(input); i++)
+         input[i] = (s16)edge();
+
+      resample_4_taps(output, input, pos, ratio, coeffs);
+      for (i = 0; i < FRAME_SAMPLES; i++)
+      {
+         const u32 at        = pos + i * ratio;
+         const s16 *const c  = &coeffs[((at & 0xfff) >> 6) * 4];
+         const s16 *const in = &input[at >> 12];
+         const s64 sum       =
+            (s64)in[0] * c[0] + (s64)in[1] * c[1] + (s64)in[2] * c[2] + (s64)in[3] * c[3];
+         if (output[i] != clamped(round_as_dsp(2 * sum, 16)))
+            break;
+      }
+      if (i < FRAME_SAMPLES)
+         fail("a Zelda voice's samples of another rate are not the same many at a time", k);
+
+      for (i = 0; i < FRAME_SAMPLES; i++)
+         before[i] = output[i] = (s16)edge();
+      after = (u32)add_buffers_with_ramp(output, input, (s32)volume, (s32)step);
+      for (i = 0; i < FRAME_SAMPLES && (volume | step); i++)
+         if (output[i] != (s16)(before[i]
+                  + (((s16)((volume + i * step) >> 16) * input[i]) >> 16)))
+            break;
+      if (     ((volume | step) && i < FRAME_SAMPLES)
+            || after != volume + FRAME_SAMPLES * step)
+         fail("a Zelda voice is not mixed the same many samples at a time", k);
+   }
+}
+
 int main(int argc, char **argv)
 {
    const u32 rounds = argc > 1 ? (u32)strtoul(argv[1], NULL, 0) : 10;
@@ -1687,6 +1738,7 @@ int main(int argc, char **argv)
    boundary_cases();
    accelerator_cases(seed);
    voice_cases();
+   zelda_voice_cases();
 
    dsp_hle_delete(s_hle);
    free(s_ram);

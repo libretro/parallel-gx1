@@ -517,15 +517,6 @@ static void ax_mix_add(
    *dpop      = (s16)ax_scale(input[count - 1], volume + (count - 1) * delta);
 }
 
-/* As dsp_saturate_s16, but a branch, for what the next sample needs: it does not wait for one that
- * is told right, and hardly any is out of range */
-static INLINE s32 ax_saturate_likely(s64 sample)
-{
-   if ((u64)(sample + 0x8000) > 0xFFFF)
-      return sample > 0 ? 0x7FFF : -0x8000;
-   return (s32)sample;
-}
-
 /* Execute a low pass filter on the samples using one history value. */
 static void ax_low_pass_filter(s16 *samples, u32 count, ax_pb_low_pass_filter_t *f)
 {
@@ -533,7 +524,7 @@ static void ax_low_pass_filter(s16 *samples, u32 count, ax_pb_low_pass_filter_t 
    u32 i;
    for (i = 0; i < count; i++)
    {
-      yn1        = ax_saturate_likely(((s64)f->a0 * samples[i] + (s64)f->b0 * yn1) >> 15);
+      yn1        = dsp_saturate_s16_likely(((s64)f->a0 * samples[i] + (s64)f->b0 * yn1) >> 15);
       samples[i] = (s16)yn1;
    }
    f->yn1 = (s16)yn1;
@@ -558,7 +549,7 @@ static void ax_biquad_filter(s16 *samples, u32 count, ax_pb_biquad_filter_t *f)
       xn2        = xn1;
       yn2        = yn1;
       xn1        = xn0;
-      yn1        = ax_saturate_likely(tmp >> 16);
+      yn1        = dsp_saturate_s16_likely(tmp >> 16);
       samples[i] = (s16)yn1;
    }
    f->xn1 = (s16)xn1;

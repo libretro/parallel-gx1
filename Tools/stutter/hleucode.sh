@@ -37,7 +37,7 @@ $CC -std=gnu89 -O2 -g $ARCH_FLAGS -D_ARCH_64 $CFLAGS -I"$SRC" \
    -isystem "$ROOT/Externals/libretro-common/include" -o "$OUT/hleucode$EXE" \
    "$HERE/hleucode.c" "$HLE/DSPHLE.c" "$HLE/MailHandler.c" "$HLE/UCodes/UCodes.c" \
    "$HLE/UCodes/GBA.c" "$HLE/UCodes/AX.c" "$HLE/UCodes/AXWii.c" "$HLE/UCodes/ASnd.c" \
-   "$HLE/UCodes/AESnd.c" "$HLE/UCodes/Zelda.c" "$SRC/Core/DSP/DSPAccelerator.c" \
+   "$HLE/UCodes/AESnd.c" "$SRC/Core/DSP/DSPAccelerator.c" \
    "$SRC/Common/PointerWrap.c" "$SRC/Common/ParallelFor.c" \
    "$ROOT/Externals/libretro-common/features/features_cpu.c" \
    "$ROOT/Externals/libretro-common/time/rtime.c" \

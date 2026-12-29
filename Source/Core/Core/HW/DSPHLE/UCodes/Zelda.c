@@ -586,20 +586,51 @@ static void apply_volume(s16 *buf, u16 volume, int integer_bits)
  * we can do better here with very low risk. Why not? :) */
 static s32 add_buffers_with_ramp(s16 *dst, const s16 *src, s32 volume, s32 step)
 {
-   s16 volumes[FRAME_SAMPLES];
-   u32 v = (u32)volume;
+   const u32 start = (u32)volume;
+   const u32 delta = (u32)step;
    u32 i;
    if (!volume && !step)
       return volume;
-   for (i = 0; i < FRAME_SAMPLES; i++)
+#if defined(_M_X86_64)
    {
-      volumes[i] = (s16)(v >> 16);
-      v += (u32)step;
+      const __m128i four = _mm_set1_epi32((int)(4 * delta));
+      __m128i v          = _mm_setr_epi32((int)start, (int)(start + delta),
+            (int)(start + 2 * delta), (int)(start + 3 * delta));
+      for (i = 0; i < FRAME_SAMPLES; i += 8)
+      {
+         __m128i *const to     = (__m128i*)(dst + i);
+         const __m128i next    = _mm_add_epi32(v, four);
+         const __m128i volumes =
+            _mm_packs_epi32(_mm_srai_epi32(v, 16), _mm_srai_epi32(next, 16));
+         const __m128i add     =
+            _mm_mulhi_epi16(volumes, _mm_loadu_si128((const __m128i*)(src + i)));
+         _mm_storeu_si128(to, _mm_add_epi16(_mm_loadu_si128(to), add));
+         v = _mm_add_epi32(next, four);
+      }
    }
-   /* a loop of its own takes the 16-bit multiplies of vector units */
+#elif defined(_M_ARM_64)
+   {
+      static const u32 places[4] = { 0, 1, 2, 3 };
+      const uint32x4_t four      = vdupq_n_u32(4 * delta);
+      uint32x4_t v               = vmlaq_n_u32(vdupq_n_u32(start), vld1q_u32(places), delta);
+      for (i = 0; i < FRAME_SAMPLES; i += 8)
+      {
+         const uint32x4_t next   = vaddq_u32(v, four);
+         const int16x8_t volumes = vuzp2q_s16(vreinterpretq_s16_u32(v),
+               vreinterpretq_s16_u32(next));
+         const int16x8_t in      = vld1q_s16(src + i);
+         const int16x8_t add     = vuzp2q_s16(
+               vreinterpretq_s16_s32(vmull_s16(vget_low_s16(volumes), vget_low_s16(in))),
+               vreinterpretq_s16_s32(vmull_high_s16(volumes, in)));
+         vst1q_s16(dst + i, vaddq_s16(vld1q_s16(dst + i), add));
+         v = vaddq_u32(next, four);
+      }
+   }
+#else
    for (i = 0; i < FRAME_SAMPLES; i++)
-      dst[i] = (s16)(dst[i] + ((volumes[i] * src[i]) >> 16));
-   return (s32)v;
+      dst[i] = (s16)(dst[i] + (((s16)((start + i * delta) >> 16) * src[i]) >> 16));
+#endif
+   return (s32)(start + FRAME_SAMPLES * delta);
 }
 
 #if defined(_M_X86_64) || defined(_M_ARM_64)
@@ -993,11 +1024,11 @@ static void zelda_decode_afc(zelda_ucode_t *zelda, zelda_vpb_t *vpb, s16 *dst, u
          for (; left; left--)
          {
             const s32 nibble = (s32)(word & mask) >> 17;
-            const s64 sample =
-                  (s64)delta * nibble + (s64)yn1 * coeffs[0] + (s64)yn2 * coeffs[1];
+            /* the last sample, which is waited for, is added last */
+            const s64 rest   = (s64)delta * nibble + (s64)yn2 * coeffs[1];
             word <<= bits;
             yn2    = yn1;
-            yn1    = dsp_saturate_s16(sample >> 11);
+            yn1    = dsp_saturate_s16_likely((rest + (s64)yn1 * coeffs[0]) >> 11);
             *dst++ = (s16)yn1;
          }
       }
@@ -1154,24 +1185,81 @@ static void zelda_read_raw(zelda_ucode_t *zelda, s16 *dst, zelda_vpb_t *vpb, u32
    }
 }
 
-/* The sum of four products of 16-bit numbers, which takes 33 bits */
-static INLINE s64 sum_of_products_4(const s16 *a, const s16 *b)
+/* Resamples to 0x50 samples from where @pos, in 20.12 format, is in @src on. Of the coefficients,
+ * the top 6 bits of the position's fraction tell which 4 are for the sample there and the 3 behind
+ * it. The products are summed exactly, which takes 33 bits, and rounded as round_as_dsp does. */
+static void resample_4_taps(s16 *dst, const s16 *src, u32 pos, u32 ratio, const s16 *coeffs)
 {
+   u32 i;
+#define COEFFS_AT(at) (&coeffs[(((at) & 0xFFF) >> 6) * 4])
+#if defined(_M_X86_64) || defined(_M_ARM_64)
+   for (i = 0; i < FRAME_SAMPLES; i += 4)
+   {
+      const u32 pos1 = pos + ratio;
+      const u32 pos2 = pos1 + ratio;
+      const u32 pos3 = pos2 + ratio;
+      /* The sums of two products are from -2^31 + 2^16 to 2^31: one less, they fit in 32 bits.
+       * What is over 0x8000 and what is left of it are summed apart. */
 #if defined(_M_X86_64)
-   /* Each pair's sum is from -2^31 + 2^16 to 2^31: one less, it fits in 32 bits. */
-   const __m128i pairs =
-         _mm_madd_epi16(_mm_loadl_epi64((const __m128i*)a), _mm_loadl_epi64((const __m128i*)b));
-   const s64 both = _mm_cvtsi128_si64(_mm_add_epi32(pairs, _mm_set1_epi32(-1)));
-   return (s64)(s32)both + (both >> 32) + 2;
-#elif defined(_M_ARM_64)
-   return vaddlvq_s32(vmull_s16(vld1_s16(a), vld1_s16(b)));
+#define LOAD_4(from) _mm_loadl_epi64((const __m128i*)(from))
+#define SUMS_AT(a, b) \
+      _mm_add_epi32(_mm_madd_epi16( \
+            _mm_unpacklo_epi64(LOAD_4(src + ((a) >> 12)), LOAD_4(src + ((b) >> 12))), \
+            _mm_unpacklo_epi64(LOAD_4(COEFFS_AT(a)), LOAD_4(COEFFS_AT(b)))), minus_1)
+      const __m128i minus_1  = _mm_set1_epi32(-1);
+      const __m128i low      = _mm_set1_epi32(0x7FFF);
+      const __m128 a         = _mm_castsi128_ps(SUMS_AT(pos, pos1));
+      const __m128 b         = _mm_castsi128_ps(SUMS_AT(pos2, pos3));
+      const __m128i first    = _mm_castps_si128(_mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0)));
+      const __m128i second   = _mm_castps_si128(_mm_shuffle_ps(a, b, _MM_SHUFFLE(3, 1, 3, 1)));
+      const __m128i left     = _mm_add_epi32(_mm_set1_epi32(2),
+            _mm_add_epi32(_mm_and_si128(first, low), _mm_and_si128(second, low)));
+      const __m128i whole    = _mm_add_epi32(_mm_srli_epi32(left, 15),
+            _mm_add_epi32(_mm_srai_epi32(first, 15), _mm_srai_epi32(second, 15)));
+      const __m128i rest     = _mm_slli_epi32(_mm_and_si128(left, low), 1);
+      /* 0x7FFF and the whole part's lowest bit */
+      const __m128i half     =
+         _mm_add_epi32(low, _mm_and_si128(whole, _mm_set1_epi32(1)));
+      const __m128i rounded  =
+         _mm_add_epi32(whole, _mm_srli_epi32(_mm_add_epi32(rest, half), 16));
+      _mm_storel_epi64((__m128i*)(dst + i), _mm_packs_epi32(rounded, rounded));
+#undef SUMS_AT
+#undef LOAD_4
 #else
-   s64 sum = 0;
-   int i;
-   for (i = 0; i < 4; i++)
-      sum += (s64)a[i] * b[i];
-   return sum;
+#define PRODUCTS_AT(at) vmull_s16(vld1_s16(src + ((at) >> 12)), vld1_s16(COEFFS_AT(at)))
+      const int32x4_t minus_1 = vdupq_n_s32(-1);
+      const int32x4_t low     = vdupq_n_s32(0x7FFF);
+      const int32x4_t a       =
+         vaddq_s32(vpaddq_s32(PRODUCTS_AT(pos), PRODUCTS_AT(pos1)), minus_1);
+      const int32x4_t b       =
+         vaddq_s32(vpaddq_s32(PRODUCTS_AT(pos2), PRODUCTS_AT(pos3)), minus_1);
+      const int32x4_t first   = vuzp1q_s32(a, b);
+      const int32x4_t second  = vuzp2q_s32(a, b);
+      const int32x4_t left    = vaddq_s32(vdupq_n_s32(2),
+            vaddq_s32(vandq_s32(first, low), vandq_s32(second, low)));
+      const int32x4_t whole   = vaddq_s32(vshrq_n_s32(left, 15),
+            vaddq_s32(vshrq_n_s32(first, 15), vshrq_n_s32(second, 15)));
+      const int32x4_t rest    = vshlq_n_s32(vandq_s32(left, low), 1);
+      /* 0x7FFF and the whole part's lowest bit */
+      const int32x4_t half    = vaddq_s32(low, vandq_s32(whole, vdupq_n_s32(1)));
+      vst1_s16(dst + i,
+            vqmovn_s32(vaddq_s32(whole, vshrq_n_s32(vaddq_s32(rest, half), 16))));
+#undef PRODUCTS_AT
 #endif
+      pos = pos3 + ratio;
+   }
+#else
+   for (i = 0; i < FRAME_SAMPLES; i++)
+   {
+      const s16 *const from = src + (pos >> 12);
+      const s16 *const c    = COEFFS_AT(pos);
+      const s64 sum         = (s64)from[0] * c[0] + (s64)from[1] * c[1]
+         + (s64)from[2] * c[2] + (s64)from[3] * c[3];
+      dst[i] = (s16)dsp_saturate_s16(round_as_dsp(2 * sum, 16));
+      pos   += ratio;
+   }
+#endif
+#undef COEFFS_AT
 }
 
 /* Resamples raw samples to 0x50 input samples, using the resampling ratio
@@ -1180,29 +1268,18 @@ static void zelda_resample(zelda_ucode_t *zelda, zelda_vpb_t *vpb, const s16 *sr
 {
    /* Both in 20.12 format. */
    const u32 ratio = vpb->resampling_ratio;
-   u32 pos         = vpb->current_pos_frac;
+   const u32 start = vpb->current_pos_frac;
+   const u32 pos   = start + FRAME_SAMPLES * ratio;
    u32 i;
 
-   for (i = 0; i < FRAME_SAMPLES; i++)
+   /* If the resampling ratio is more than 4:1, interpolation is not worth it. */
+   if ((ratio >> 12) >= 4)
    {
-      /* If the resampling ratio is more than 4:1, interpolation is not worth it. */
-      if ((ratio >> 12) >= 4)
-      {
-         pos += ratio;
-         dst[i] = src[pos >> 12];
-      }
-      else
-      {
-         /* We have 0x40 * 4 coeffs that need to be selected based on the
-          * most significant bits of the fractional part of the position. 12
-          * bits >> 6 = 6 bits = 0x40. Multiply by 4 since there are 4
-          * consecutive coeffs. */
-         const s16 *const coeffs = &zelda->resampling_coeffs[((pos & 0xFFF) >> 6) * 4];
-         dst[i] = (s16)dsp_saturate_s16(
-               round_as_dsp(2 * sum_of_products_4(coeffs, &src[pos >> 12]), 16));
-         pos += ratio;
-      }
+      for (i = 0; i < FRAME_SAMPLES; i++)
+         dst[i] = src[(start + (i + 1) * ratio) >> 12];
    }
+   else
+      resample_4_taps(dst, src, start, ratio, zelda->resampling_coeffs);
 
    memcpy(vpb->resample_buffer, src + (pos >> 12), sizeof(vpb->resample_buffer));
    vpb->constant_sample  = dst[FRAME_SAMPLES - 1];
@@ -1330,7 +1407,7 @@ static void zelda_low_pass_filter(s16 *buf, zelda_vpb_t *vpb)
    {
       const s32 xn0 = buf[i];
       /* 9.7 format I think. */
-      yn1    = dsp_saturate_s16((((s64)(xn0 - xn1) * vpb->low_pass_coeff) >> 7) + yn1);
+      yn1    = dsp_saturate_s16_likely((((s64)(xn0 - xn1) * vpb->low_pass_coeff) >> 7) + yn1);
       buf[i] = (s16)yn1;
       xn1    = xn0;
    }
@@ -1344,15 +1421,20 @@ static void zelda_biquad_filter(s16 *buf, zelda_vpb_t *vpb)
    s32 xn2 = vpb->biquad_xn2;
    s32 yn1 = vpb->biquad_yn1;
    s32 yn2 = vpb->biquad_yn2;
+   const s64 bn1 = vpb->biquad_bn1;
+   const s64 bn2 = vpb->biquad_bn2;
+   const s64 an1 = vpb->biquad_an1;
+   const s64 an2 = vpb->biquad_an2;
    u32 i;
    for (i = 0; i < FRAME_SAMPLES; i++)
    {
-      const s64 sum = (s64)vpb->biquad_bn1 * xn1 + (s64)vpb->biquad_bn2 * xn2 +
-            (s64)vpb->biquad_an1 * yn1 + (s64)vpb->biquad_an2 * yn2;
+      /* the last output, which is waited for, is added last */
+      const s64 rest = bn1 * xn1 + bn2 * xn2 + an2 * yn2;
+      const s64 sum  = rest + an1 * yn1;
       xn2    = xn1;
       xn1    = buf[i];
       yn2    = yn1;
-      yn1    = dsp_saturate_s16(sum >> 15);
+      yn1    = dsp_saturate_s16_likely(sum >> 15);
       buf[i] = (s16)yn1;
    }
    vpb->biquad_xn1 = (s16)xn1;
