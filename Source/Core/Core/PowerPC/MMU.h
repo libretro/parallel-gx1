@@ -142,6 +142,12 @@ void mmu_write_u16(mmu_t *mmu, u32 var, u32 address);
 void mmu_write_u32(mmu_t *mmu, u32 var, u32 address);
 void mmu_write_u64(mmu_t *mmu, u64 var, u32 address);
 
+/* The low size bytes of data, 1 to 4 of them, for the string instructions */
+void mmu_write_string(mmu_t *mmu, u32 data, u32 address, u32 size);
+void mmu_write_string_u8(mmu_t *mmu, u32 var, u32 address);
+void mmu_write_string_u16(mmu_t *mmu, u32 var, u32 address);
+void mmu_write_string_u32(mmu_t *mmu, u32 var, u32 address);
+
 void mmu_write_u16_swap(mmu_t *mmu, u32 var, u32 address);
 void mmu_write_u32_swap(mmu_t *mmu, u32 var, u32 address);
 void mmu_write_u64_swap(mmu_t *mmu, u64 var, u32 address);

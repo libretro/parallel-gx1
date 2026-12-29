@@ -573,63 +573,20 @@ void interp_stswx(interpreter_t *interpreter, UGeckoInstruction inst)
       interp_helper_store_string(interpreter, ea, state->xer_stringctrl & 0xff, inst.RS);
 }
 
-/* Helper for stswi/stswx, the oddball store string instructions.
- *
- * If we ask the MMU code to write to uncached memory and the start or end address isn't divisible
- * by 4, it results in surrounding bytes getting overwritten. stswi/stswx should never trigger
- * this behavior, so we need to be careful to only use 32-bit writes with proper alignment here.
- *
- * TODO: How should DSI exceptions in the middle of the instruction be handled? */
+/* The bytes of the registers from r on, which wrap around, for stswi and stswx. Those before a DSI
+ * are stored again after it. */
 void interp_helper_store_string(interpreter_t *interpreter, u32 ea, u32 n, u32 r)
 {
-   ppc_state_t *state           = interpreter->ppc_state;
-   const u32 misalignment_bytes = ea & 3;
-   const u32 misalignment_bits  = misalignment_bytes * 8;
-   const u64 high_mask          = UINT64_C(0xffffffff00000000);
-   u32 current_address          = ea & ~3u;
-   u64 current_value            = 0;
-
-   if (misalignment_bytes != 0)
+   const ppc_state_t *state = interpreter->ppc_state;
+   while (n)
    {
-      /* Handle misalignment at start */
-      current_value = mmu_read_u32(interpreter->mmu, current_address);
+      const u32 size = n < 4 ? n : 4;
+      mmu_write_string(interpreter->mmu, state->gpr[r] >> (32 - size * 8), ea, size);
       if (state->Exceptions & EXCEPTION_DSI)
          return;
-      current_value  = (current_value << misalignment_bits) & high_mask;
-      n             += misalignment_bytes;
-   }
-
-   while (n >= 4)
-   {
-      current_value |= state->gpr[r];
-      mmu_write_u32(interpreter->mmu, (u32)(current_value >> misalignment_bits), current_address);
-      if (state->Exceptions & EXCEPTION_DSI)
-         return;
-
-      current_value  <<= 32;
-      current_address += 4;
-      n               -= 4;
-      r                = (r + 1) & 0x1f; /* wrap */
-   }
-
-   if (n != 0)
-   {
-      u32 kept;
-
-      /* Handle misalignment at end */
-      if (n > misalignment_bytes)
-      {
-         current_value  |= state->gpr[r];
-         current_value <<= (n - misalignment_bytes) * 8;
-      }
-      else
-         current_value >>= (misalignment_bytes - n) * 8;
-
-      kept = mmu_read_u32(interpreter->mmu, current_address) << (n * 8);
-      if (state->Exceptions & EXCEPTION_DSI)
-         return;
-      current_value = (current_value & high_mask) | kept;
-      mmu_write_u32(interpreter->mmu, (u32)(current_value >> (n * 8)), current_address);
+      ea += size;
+      n  -= size;
+      r   = (r + 1) & 0x1f;
    }
 }
 

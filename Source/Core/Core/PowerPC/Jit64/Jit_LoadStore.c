@@ -460,8 +460,6 @@ void jit64_dcbz(jit64_t *jit, UGeckoInstruction inst)
    int a = inst.RA;
    int b = inst.RB;
    x64_fixup_branch_t end_dcbz_hack;
-   bool emit_fast_path;
-   u32 registersInUse;
 
    JIT64_DISABLE(bJITLoadStoreOff);
 
@@ -483,55 +481,7 @@ void jit64_dcbz(jit64_t *jit, UGeckoInstruction inst)
       end_dcbz_hack = common_x64_j_cc(emit, CC_L, X64_JUMP_SHORT);
    }
 
-   emit_fast_path = (jit->base.m_ppc_state->feature_flags & FEATURE_FLAG_MSR_DR)
-                    && jit->base.jo.fastmem_arena && !jit->base.m_accurate_cpu_cache_enabled;
-
-   if (emit_fast_path)
-   {
-      x64_fixup_branch_t slow;
-
-      /* Perform lookup to see if we can use fast path. */
-      common_x64_mov(
-            emit, 64, common_x64_r(RSCRATCH2), common_x64_imm_ptr(jit->base.m_mmu->dbat_table));
-      common_x64_push_r(emit, RSCRATCH);
-      common_x64_shr(emit, 32, common_x64_r(RSCRATCH), common_x64_imm8(PPC_BAT_INDEX_SHIFT));
-      common_x64_test(emit, 32, common_x64_mcomplex(RSCRATCH2, RSCRATCH, SCALE_4, 0),
-            common_x64_imm32(PPC_BAT_PHYSICAL_BIT));
-      common_x64_pop_r(emit, RSCRATCH);
-      slow = common_x64_j_cc(emit, CC_Z, X64_JUMP_NEAR);
-
-      /* Fast path: compute full address, then zero out 32 bytes of memory. */
-      if (cpu_info.bAVX)
-      {
-         common_x64_vxorps(emit, XMM0, XMM0, common_x64_r(XMM0));
-         common_x64_vmovaps(emit, common_x64_mcomplex(RMEM, RSCRATCH, SCALE_1, 0), YMM0);
-         common_x64_vzeroupper(emit);
-      }
-      else
-      {
-         common_x64_xorps(emit, XMM0, common_x64_r(XMM0));
-         common_x64_movaps_mr(emit, common_x64_mcomplex(RMEM, RSCRATCH, SCALE_1, 0), XMM0);
-         common_x64_movaps_mr(emit, common_x64_mcomplex(RMEM, RSCRATCH, SCALE_1, 16), XMM0);
-      }
-
-      /* Slow path: call the general-case code. */
-      jit64_switch_to_far_code(e);
-      common_x64_set_jump_target(emit, slow);
-   }
-   jit64_flush_pc(e);
-   registersInUse = jit64_caller_saved_registers_in_use(jit, 0);
-   common_x64_abi_push_registers_and_adjust_stack(emit, registersInUse, 0, 0);
-   common_x64_abi_call_function_pr(
-         emit, (const void *)mmu_clear_dcache_line, jit->base.m_mmu, RSCRATCH);
-   common_x64_abi_pop_registers_and_adjust_stack(emit, registersInUse, 0, 0);
-
-   if (emit_fast_path)
-   {
-      x64_fixup_branch_t end_far_code = common_x64_j(emit, X64_JUMP_NEAR);
-
-      jit64_switch_to_near_code(e);
-      common_x64_set_jump_target(emit, end_far_code);
-   }
+   jit64_clear_line(e, RSCRATCH, jit64_caller_saved_registers_in_use(jit, 0), 0);
 
    if (jit->base.m_low_dcbz_hack)
       common_x64_set_jump_target(emit, end_dcbz_hack);
@@ -706,6 +656,20 @@ void jit64_stxx(jit64_t *jit, UGeckoInstruction inst)
    rc_unlock3(&Ra, &Rb, &Rs);
 }
 
+/* Reads from the page that the last of what is at the address in RSCRATCH2 is in, for its
+ * exception: where that is the page of the first, from there. Clobbers RSCRATCH. */
+static void read_second_page(jit64_t *jit, s32 to_last, int access_size)
+{
+   x64_emitter_t *emit = &jit->block.m_code.emit;
+
+   common_x64_lea(emit, 32, RSCRATCH, common_x64_mdisp(RSCRATCH2, to_last));
+   common_x64_and(emit, 32, common_x64_r(RSCRATCH), common_x64_imm32(~PPC_HW_PAGE_MASK));
+   common_x64_cmp(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
+   common_x64_cmovcc(emit, 32, RSCRATCH, common_x64_r(RSCRATCH2), CC_B);
+   jit64_safe_load_to_reg(&jit->block, RSCRATCH, common_x64_r(RSCRATCH), access_size, 0,
+         jit64_caller_saved_registers_in_use(jit, 0) | COMMON_BIT(RSCRATCH2), false, 0);
+}
+
 /* A few games use these heavily in video codecs. */
 void jit64_lmw(jit64_t *jit, UGeckoInstruction inst)
 {
@@ -739,15 +703,7 @@ void jit64_lmw(jit64_t *jit, UGeckoInstruction inst)
             jit64_caller_saved_registers_in_use(jit, 0) | COMMON_BIT(RSCRATCH2), false, 0);
       common_x64_mov(emit, 32, rc_arg(&Rd), common_x64_r(RSCRATCH));
       if (d != 31)
-      {
-         common_x64_lea(emit, 32, RSCRATCH, common_x64_mdisp(RSCRATCH2, (31 - d) * 4));
-         common_x64_and(emit, 32, common_x64_r(RSCRATCH), common_x64_imm32(~PPC_HW_PAGE_MASK));
-         /* the first one again where there is only one page */
-         common_x64_cmp(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
-         common_x64_cmovcc(emit, 32, RSCRATCH, common_x64_r(RSCRATCH2), CC_B);
-         jit64_safe_load_to_reg(e, RSCRATCH, common_x64_r(RSCRATCH), 32, 0,
-               jit64_caller_saved_registers_in_use(jit, 0) | COMMON_BIT(RSCRATCH2), false, 0);
-      }
+         read_second_page(jit, (31 - d) * 4, 32);
       rc_unlock(&Rd);
       jit64_write_memory_exception_handler(jit);
       rc_commit(gpr);
@@ -813,13 +769,22 @@ void jit64_lswi(jit64_t *jit, UGeckoInstruction inst)
    int at;
 
    JIT64_DISABLE(bJITLoadStoreOff);
-   JIT64_FALLBACK_IF(jit->base.jo.memcheck || !jit->base.jo.fastmem);
+   JIT64_FALLBACK_IF(!jit->base.jo.fastmem);
 
    {
       rc_reg_t Ra = a ? rc_use(gpr, a, RC_READ) : rc_imm(0);
       rc_realize(&Ra);
       common_x64_mov(emit, 32, common_x64_r(RSCRATCH2), rc_arg(&Ra));
       rc_unlock(&Ra);
+   }
+   if (jit->base.jo.memcheck)
+   {
+      /* as for lmw: no register changes before both pages are known to be there */
+      jit64_safe_load_to_reg(e, RSCRATCH, common_x64_r(RSCRATCH2), 8, 0,
+            jit64_caller_saved_registers_in_use(jit, 0) | COMMON_BIT(RSCRATCH2), false, 0);
+      if (count > 1)
+         read_second_page(jit, count - 1, 8);
+      jit64_write_memory_exception_handler(jit);
    }
    for (at = 0; at < count; at += 4)
    {
@@ -856,7 +821,7 @@ void jit64_stswi(jit64_t *jit, UGeckoInstruction inst)
    int at, size;
 
    JIT64_DISABLE(bJITLoadStoreOff);
-   JIT64_FALLBACK_IF(jit->base.jo.memcheck || !jit->base.jo.fastmem);
+   JIT64_FALLBACK_IF(!jit->base.jo.fastmem);
 
    for (at = 0; at < count; at += size)
    {
@@ -874,7 +839,7 @@ void jit64_stswi(jit64_t *jit, UGeckoInstruction inst)
          common_x64_shr(
                emit, 32, common_x64_r(RSCRATCH2), common_x64_imm8((u8)(32 - bits - size * 8)));
       jit64_safe_write_reg_to_reg(e, common_x64_r(RSCRATCH2), RSCRATCH, size * 8, at,
-            jit64_caller_saved_registers_in_use(jit, 0), 0);
+            jit64_caller_saved_registers_in_use(jit, 0), SAFE_LOADSTORE_STRING);
       rc_unlock2(&Ra, &Rs);
    }
 }

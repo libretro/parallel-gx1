@@ -223,8 +223,16 @@ void jiti_compile_exception_check(jit_interface_t *jiti, enum jiti_exception_typ
    }
 
    pc = jit->m_ppc_state->pc;
-   if (pc == 0 || address_set_contains(addresses, pc))
+   if (pc == 0)
       return;
+   if (address_set_contains(addresses, pc))
+   {
+      /* A block that starts with a guess known to be wrong is from before that was known, and was
+       * suspended then: it goes too, as it would only come back here */
+      if (type != JITI_EXCEPTION_FIFO_WRITE)
+         jit_blocks_invalidate_icache(&jit->blocks, pc, 4, true);
+      return;
+   }
 
    if (type == JITI_EXCEPTION_FIFO_WRITE)
    {

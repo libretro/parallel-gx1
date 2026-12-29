@@ -837,7 +837,13 @@ static void uncached(void)
       emit(d_form(36, a, 31, ADDRS + 16u));
       emit(d_form(32, a, 31, ADDRS + 16u));
    }
-   if (rnd(2))
+   if (rnd(4) == 0)
+   {
+      /* stswi, which writes only what it stores */
+      const u32 count = 1u + rnd(32);
+      emit(x_form(31, rnd(31u - (count + 3u) / 4u), a, count & 31u, 725, 0));
+   }
+   else if (rnd(2))
       emit(d_form(d_forms[rnd(3)] + update, gpr_but(a, a), a, offset));
    else
    {

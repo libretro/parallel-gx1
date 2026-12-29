@@ -810,11 +810,26 @@ void jit_arm64_lswi(jit_arm64_t *jit, UGeckoInstruction inst)
    u32 at;
 
    JIT_ARM64_DISABLE(bJITLoadStoreOff);
-   JIT_ARM64_FALLBACK_IF(jit->base.jo.memcheck || !jit->base.jo.fastmem);
+   JIT_ARM64_FALLBACK_IF(!jit->base.jo.fastmem);
 
    arm64_rc_lock(gpr, COMMON_BIT(1) | COMMON_BIT(30));
    base     = string_address(jit, inst.RA);
    rest_reg = arm64_rc_get_reg(gpr);
+   if (jit->base.jo.memcheck)
+   {
+      /* as for lmw: no register changes before both pages are known to be there */
+      string_access(jit, BACKPATCH_FLAG_LOAD, rest_reg, base, ARM64_REG_W1, 0, 1);
+      if (count > 1)
+      {
+         common_arm64_addi2r(emit, ARM64_REG_W1, base, count - 1, ARM64_REG_INVALID_REG);
+         common_arm64_and_imm(emit, ARM64_REG_W1, ARM64_REG_W1,
+               common_arm64_logical_imm(~PPC_HW_PAGE_MASK, ARM64_GPR_B32));
+         /* the first one again where there is only one page */
+         common_arm64_cmp(emit, ARM64_REG_W1, base);
+         common_arm64_csel(emit, ARM64_REG_W1, ARM64_REG_W1, base, CC_HS);
+         string_access(jit, BACKPATCH_FLAG_LOAD, rest_reg, ARM64_REG_W1, ARM64_REG_W1, 0, 1);
+      }
+   }
    for (at = 0; at < count; at += 4)
    {
       const u32 left = count - at;
@@ -848,7 +863,7 @@ void jit_arm64_stswi(jit_arm64_t *jit, UGeckoInstruction inst)
    u32 at, size;
 
    JIT_ARM64_DISABLE(bJITLoadStoreOff);
-   JIT_ARM64_FALLBACK_IF(jit->base.jo.memcheck || !jit->base.jo.fastmem);
+   JIT_ARM64_FALLBACK_IF(!jit->base.jo.fastmem);
 
    arm64_rc_lock(gpr, COMMON_BIT(1) | COMMON_BIT(2) | COMMON_BIT(30));
    base     = string_address(jit, inst.RA);
@@ -861,8 +876,8 @@ void jit_arm64_stswi(jit_arm64_t *jit, UGeckoInstruction inst)
       size = left >= 4 ? 4 : left >= 2 ? 2 : 1;
       if (size != 4)
          common_arm64_lsr(emit, rest_reg, reg, 32 - at % 4 * 8 - size * 8);
-      string_access(jit, BACKPATCH_FLAG_STORE, size == 4 ? reg : rest_reg, base, ARM64_REG_W2, at,
-            size);
+      string_access(jit, BACKPATCH_FLAG_STORE | BACKPATCH_FLAG_STRING,
+            size == 4 ? reg : rest_reg, base, ARM64_REG_W2, at, size);
    }
    arm64_rc_unlock_reg(gpr, base);
    arm64_rc_unlock_reg(gpr, rest_reg);

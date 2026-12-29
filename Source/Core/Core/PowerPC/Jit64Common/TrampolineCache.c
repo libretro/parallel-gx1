@@ -19,7 +19,9 @@ const u8 *jit64_generate_trampoline(emu_code_block_t *e, const trampoline_info_t
 
    /* Don't treat FIFO writes specially for now because they require a burst
     * check anyway. */
-   if (info->read)
+   if (info->clear)
+      jit64_clear_line(e, info->op_reg, info->registersInUse, flags);
+   else if (info->read)
       jit64_safe_load_to_reg(e, info->op_reg, info->op_arg, access, info->offset,
             info->registersInUse, info->signExtend, flags);
    else

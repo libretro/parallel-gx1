@@ -42,7 +42,9 @@ enum
    SAFE_LOADSTORE_FORCE_SLOW_ACCESS = 16,
    SAFE_LOADSTORE_DR_ON = 32,
    /* Generated from a context that doesn't have the PC of the instruction that caused it */
-   SAFE_LOADSTORE_NO_UPDATE_PC = 64
+   SAFE_LOADSTORE_NO_UPDATE_PC = 64,
+   /* A string instruction's store (mmu_write_string) */
+   SAFE_LOADSTORE_STRING = 128
 };
 
 /* Code being generated for a JIT, with what accesses to the guest's memory need: the blocks, the
@@ -108,6 +110,10 @@ void jit64_safe_load_to_reg(emu_code_block_t *e, X64Reg reg_value, x64_oparg_t o
  * Works with immediate inputs and simple registers only. */
 void jit64_safe_write_reg_to_reg(emu_code_block_t *e, x64_oparg_t reg_value, X64Reg reg_addr,
       int access_size, s32 offset, u32 registers_in_use, int flags);
+
+/* Clears the 32 bytes at reg_addr, which is aligned to that. Clobbers XMM0, and RSCRATCH2 where
+ * fastmem is off. */
+void jit64_clear_line(emu_code_block_t *e, X64Reg reg_addr, u32 registers_in_use, int flags);
 
 /* Whether a store leaves the register it stores swapped */
 bool jit64_write_clobbers_reg_value(int access_size, bool swap);

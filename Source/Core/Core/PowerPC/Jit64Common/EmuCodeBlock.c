@@ -122,6 +122,12 @@ void jit64_flush_pc(emu_code_block_t *e)
    common_x64_mov(&e->m_code.emit, 32, PPCSTATE(pc), common_x64_imm32(e->jit->js.compilerPC));
 }
 
+static const void *write_string_function(int access_size)
+{
+   return access_size == 32 ? (const void *)mmu_write_string_u32
+      : access_size == 16 ? (const void *)mmu_write_string_u16 : (const void *)mmu_write_string_u8;
+}
+
 /* The jump to code that a block puts in its far code, or a routine after its own */
 static x64_fixup_branch_t jump_to_far(emu_code_block_t *e, CCFlags condition)
 {
@@ -393,6 +399,7 @@ static trampoline_info_t *note_fastmem_access(emu_code_block_t *e, u8 *start,
    info->len                   = (u16)(common_x64_get_code_ptr(emit) - start);
    info->trampoline            = NULL;
    info->accessSize            = (u8)(access_size >> 3);
+   info->clear                 = 0;
    info->offset                = offset;
    info->registersInUse        = registers_in_use;
    info->flags                 = (u8)flags;
@@ -604,12 +611,85 @@ void jit64_safe_write_reg_to_reg(emu_code_block_t *e, x64_oparg_t reg_value, X64
    else
       reg = common_x64_oparg_get_simple_reg(reg_value);
 
-   common_x64_abi_call_function_prr(emit, write_function(access_size, swap), e->jit->m_mmu, reg,
-         reg_addr);
+   common_x64_abi_call_function_prr(emit,
+         flags & SAFE_LOADSTORE_STRING ? write_string_function(access_size)
+            : write_function(access_size, swap), e->jit->m_mmu, reg, reg_addr);
    common_x64_abi_pop_registers_and_adjust_stack(emit, registers_in_use, rsp_alignment, 0);
 
    jit64_memory_exception_check(e);
 
+   if (fast_check)
+      end_slow_access(e, &exit);
+}
+
+static void clear_line_in_ram(x64_emitter_t *emit, X64Reg reg_addr)
+{
+   if (cpu_info.bAVX)
+      common_x64_vmovaps(emit, common_x64_mcomplex(RMEM, reg_addr, SCALE_1, 0), YMM0);
+   else
+   {
+      common_x64_movaps_mr(emit, common_x64_mcomplex(RMEM, reg_addr, SCALE_1, 0), XMM0);
+      common_x64_movaps_mr(emit, common_x64_mcomplex(RMEM, reg_addr, SCALE_1, 16), XMM0);
+   }
+}
+
+void jit64_clear_line(emu_code_block_t *e, X64Reg reg_addr, u32 registers_in_use, int flags)
+{
+   x64_emitter_t *emit   = &e->m_code.emit;
+   const bool fastmem    = uses_fastmem(e, flags);
+   const bool fast_check = !fastmem && !(flags & SAFE_LOADSTORE_FORCE_SLOW_ACCESS)
+         && (e->jit->m_ppc_state->feature_flags & FEATURE_FLAG_MSR_DR) && e->jit->jo.fastmem_arena
+         && !e->jit->m_accurate_cpu_cache_enabled;
+   x64_fixup_branch_t slow, exit;
+
+   if (fast_check)
+   {
+      common_x64_mov(
+            emit, 64, common_x64_r(RSCRATCH2), common_x64_imm_ptr(e->jit->m_mmu->dbat_table));
+      common_x64_push_r(emit, reg_addr);
+      common_x64_shr(emit, 32, common_x64_r(reg_addr), common_x64_imm8(PPC_BAT_INDEX_SHIFT));
+      common_x64_test(emit, 32, common_x64_mcomplex(RSCRATCH2, reg_addr, SCALE_4, 0),
+            common_x64_imm32(PPC_BAT_PHYSICAL_BIT));
+      common_x64_pop_r(emit, reg_addr);
+      slow = common_x64_j_cc(emit, CC_Z, X64_JUMP_NEAR);
+   }
+   if (fastmem || fast_check)
+   {
+      /* the upper half goes to zero with the rest */
+      if (cpu_info.bAVX)
+         common_x64_vxorps(emit, XMM0, XMM0, common_x64_r(XMM0));
+      else
+         common_x64_xorps(emit, XMM0, common_x64_r(XMM0));
+   }
+   if (fastmem)
+   {
+      trampoline_info_t *info;
+      x64_mov_info_t mov;
+      mov.address                   = emit->code;
+      mov.non_atomic_swap_store     = false;
+      mov.non_atomic_swap_store_src = INVALID_REG;
+      clear_line_in_ram(emit, reg_addr);
+      info = note_fastmem_access(e, mov.address, &mov, 0, 32, registers_in_use, flags);
+      info->read                 = 0;
+      info->clear                = 1;
+      info->op_reg               = reg_addr;
+      info->offsetAddedToAddress = 0;
+   }
+   else if (fast_check)
+      clear_line_in_ram(emit, reg_addr);
+   if ((fastmem || fast_check) && cpu_info.bAVX)
+      common_x64_vzeroupper(emit);
+   if (fastmem)
+      return;
+
+   if (fast_check)
+      begin_slow_access(e, &slow, &exit);
+   jit64_flush_pc(e);
+   common_x64_abi_push_registers_and_adjust_stack(emit, registers_in_use, 0, 0);
+   common_x64_abi_call_function_pr(
+         emit, (const void *)mmu_clear_dcache_line, e->jit->m_mmu, reg_addr);
+   common_x64_abi_pop_registers_and_adjust_stack(emit, registers_in_use, 0, 0);
+   jit64_memory_exception_check(e);
    if (fast_check)
       end_slow_access(e, &exit);
 }

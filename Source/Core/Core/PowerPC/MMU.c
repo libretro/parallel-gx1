@@ -1278,6 +1278,73 @@ void mmu_write_u32(mmu_t *mmu, u32 var, u32 address)
    write_memory(mmu, address, var, 4, ACCESS_WRITE);
 }
 
+/* What the string instructions store, which leaves the bytes around it as they are in uncached
+ * memory too: aligned words go there, with what is around kept */
+static void write_string_in_page(mmu_t *mmu, u32 address, u32 data, u32 size)
+{
+   bool wi  = false;
+   u32 word = 0;
+   u32 i;
+
+   if (mmu->ppc_state->msr.DR)
+   {
+      const translation_t translation = translate(mmu, ACCESS_WRITE, address);
+      if (!IS_TRANSLATED(translation))
+      {
+         generate_dsi_exception(mmu, address, true);
+         return;
+      }
+      address = translation.address;
+      wi      = translation.wi;
+   }
+   if (!wi || !(size & 3 || address & 3))
+   {
+      write_physical(mmu, address, data, size, ACCESS_WRITE, wi);
+      return;
+   }
+   for (i = 0; i < size; i++, address++)
+   {
+      const u32 shift = (3 - (address & 3)) * 8;
+      const u32 byte  = data >> ((size - 1 - i) * 8) & 0xff;
+      if (!i || !(address & 3))
+         word = (u32)read_physical(mmu, address & ~3u, 4, ACCESS_READ, true);
+      word = (word & ~(0xffu << shift)) | byte << shift;
+      if (i + 1 == size || (address & 3) == 3)
+         write_physical(mmu, address & ~3u, word, 4, ACCESS_WRITE, true);
+   }
+}
+
+void mmu_write_string(mmu_t *mmu, u32 data, u32 address, u32 size)
+{
+   const u32 left        = PPC_HW_PAGE_SIZE - OFFSET_OF(address);
+   const u32 second_size = size > left ? size - left : 0;
+
+   if (second_size)
+   {
+      write_string_in_page(mmu, address, data >> (second_size * 8), left);
+      if (mmu->ppc_state->Exceptions & EXCEPTION_DSI)
+         return;
+      address += left;
+      size     = second_size;
+   }
+   write_string_in_page(mmu, address, data, size);
+}
+
+void mmu_write_string_u8(mmu_t *mmu, u32 var, u32 address)
+{
+   mmu_write_string(mmu, var, address, 1);
+}
+
+void mmu_write_string_u16(mmu_t *mmu, u32 var, u32 address)
+{
+   mmu_write_string(mmu, var, address, 2);
+}
+
+void mmu_write_string_u32(mmu_t *mmu, u32 var, u32 address)
+{
+   mmu_write_string(mmu, var, address, 4);
+}
+
 void mmu_write_u64(mmu_t *mmu, u64 var, u32 address)
 {
    mmu_write_u32(mmu, (u32)(var >> 32), address);

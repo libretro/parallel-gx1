@@ -100,6 +100,19 @@ WRITER(mmu_write_u64, u64, 8)
 WRITER(mmu_write_u16_swap, u32, 2)
 WRITER(mmu_write_u32_swap, u32, 4)
 
+bool mmu_is_code_in_bat(const mmu_t *mmu, u32 address)
+{
+   (void)mmu;
+   (void)address;
+   return true;
+}
+
+void mmu_write_string(mmu_t *mmu, u32 data, u32 address, u32 size)
+{
+   (void)mmu;
+   access_memory(address, size, data, true);
+}
+
 #define TAKER(type, name) \
    void name(type *unused, u32 address) \
    { \

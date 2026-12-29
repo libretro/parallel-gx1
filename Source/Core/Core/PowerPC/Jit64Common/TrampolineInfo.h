@@ -31,6 +31,9 @@ typedef struct trampoline_info
    /* true if this is a read op vs a write */
    u8 read : 1;
 
+   /* true if this clears a line of the cache (jit64_clear_line) */
+   u8 clear : 1;
+
    /* for read operations, true if needs sign-extension after load */
    u8 signExtend : 1;
 

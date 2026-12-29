@@ -21,7 +21,8 @@ enum
    BACKPATCH_FLAG_PAIR     = 1 << 7,
    BACKPATCH_FLAG_REVERSE  = 1 << 8,
    BACKPATCH_FLAG_EXTEND   = 1 << 9,
-   BACKPATCH_FLAG_ZERO_256 = 1 << 10
+   BACKPATCH_FLAG_ZERO_256 = 1 << 10,
+   BACKPATCH_FLAG_STRING   = 1 << 11 /* a string instruction's store (mmu_write_string) */
 };
 
 /* Its size in bits */

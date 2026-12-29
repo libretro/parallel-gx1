@@ -205,7 +205,15 @@ void jit_arm64_emit_backpatch_routine(jit_arm64_t *jit, u32 flags, enum arm64_ac
             src_reg = dst_reg;
          }
 
-         if (access_size == 64)
+         if (flags & BACKPATCH_FLAG_STRING)
+         {
+            const void *write = access_size == 32 ? (const void *)&mmu_write_string_u32
+               : access_size == 16 ? (const void *)&mmu_write_string_u16
+               : (const void *)&mmu_write_string_u8;
+            common_arm64_abi_call_function3(emit, write, common_arm64_arg_ptr(jit->base.m_mmu),
+                  common_arm64_arg_reg(src_reg), common_arm64_arg_reg(ARM64_REG_W2));
+         }
+         else if (access_size == 64)
          {
             common_arm64_abi_call_function3(emit,
                   (const void *)(reverse ? &mmu_write_u64_swap : &mmu_write_u64),

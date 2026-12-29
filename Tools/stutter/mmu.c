@@ -473,6 +473,19 @@ static void check_uncached_write(u32 physical, u32 data, u32 size)
    }
 }
 
+/* What is around a string instruction's bytes stays as it is, uncached too. around is of the 16
+ * bytes at the physical address's 8, kept before it. */
+static void check_around_string(u32 physical, u32 size, const u8 *around)
+{
+   const u32 from = physical & ~7u;
+   u32 i;
+   for (i = 0; i < 16; i++)
+   {
+      if (from + i - physical >= size && *physical_memory(from + i) != around[i])
+         fail("bytes around a string", from + i);
+   }
+}
+
 static u32 random_address(void)
 {
    const u32 page = random_page();
@@ -491,10 +504,13 @@ static void check_access(void)
 {
    static const u32 sizes[4] = { 1, 2, 4, 8 };
    const u32 address         = random_address();
-   const u32 size            = sizes[rnd(4)];
-   const bool is_write       = rnd(2) != 0;
-   const bool is_host        = rnd(3) == 0;
+   const bool is_string      = rnd(6) == 0;
+   const u32 size            = is_string ? 1 + rnd(4) : sizes[rnd(4)];
+   const bool is_write       = is_string || rnd(2) != 0;
+   const bool is_host        = !is_string && rnd(3) == 0;
    const u64 written         = (u64)rnd(0) << 32 | rnd(0);
+   u32 string_at             = 0;
+   u8 around[16];
    u64 expected, value       = 0;
    u32 fault;
    bool wi, known;
@@ -503,7 +519,18 @@ static void check_access(void)
    if (!known && !trace)
       return;
    ppc.ppc_state.Exceptions = 0;
-   if (is_write)
+   if (is_string && known && fault == address + size && (address & 0xff8) != 0xff8)
+   {
+      expected_t page;
+      u32 i;
+      expect(address, false, &page);
+      string_at = page.physical;
+      for (i = 0; i < 16; i++)
+         around[i] = *physical_memory((string_at & ~7u) + i);
+   }
+   if (is_string)
+      mmu_write_string(&mmu, (u32)written, address, size);
+   else if (is_write)
    {
       switch (size)
       {
@@ -566,7 +593,9 @@ static void check_access(void)
       fail("DAR or DSISR", address);
    if (!is_write && (is_host || fault == address + size) && value != expected)
       fail(is_host ? "host read" : "read", address);
-   if (is_write && fault == address + size && !wi)
+   if (string_at)
+      check_around_string(string_at, size, around);
+   if (is_write && fault == address + size && (!wi || is_string))
    {
       const u64 mask = size == 8 ? ~(u64)0 : ((u64)1 << size * 8) - 1;
       expect_value(address, size, &expected, &fault, &wi);
@@ -577,7 +606,7 @@ static void check_access(void)
    {
       expected_t page;
       expect(address, false, &page);
-      if (is_write && size <= 4 && page.wi && (address & 0xfff) + size <= 0x1000)
+      if (is_write && !is_string && size <= 4 && page.wi && (address & 0xfff) + size <= 0x1000)
          check_uncached_write(page.physical, (u32)written, size);
       if (page.pte)
       {
