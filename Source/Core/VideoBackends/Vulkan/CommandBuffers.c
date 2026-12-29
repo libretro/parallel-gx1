@@ -15,6 +15,10 @@
 
 #define DESCRIPTOR_SETS_PER_POOL 1024
 
+/* A frame that took so many sets ends with the next submission, picture or not: a game that draws
+ * without showing any, while it loads, would never have them back until it does */
+#define DESCRIPTOR_SETS_PER_FRAME (8 * DESCRIPTOR_SETS_PER_POOL)
+
 /* A command buffer's first room for what is destroyed after it. A savestate's load destroys the
  * textures it replaces, some forty objects in one command buffer: from 16 the list was grown
  * three times, in each command buffer, in play. */
@@ -64,6 +68,7 @@ typedef struct frame
    uint32_t num_pools;
    uint32_t pools_capacity;
    uint32_t current_pool;
+   uint32_t num_sets; /* taken of them */
 } frame_t;
 
 vulkan_commands_t g_vulkan_commands;
@@ -251,6 +256,7 @@ VkDescriptorSet vulkan_allocate_descriptor_set(VkDescriptorSetLayout layout)
    info.pNext              = NULL;
    info.descriptorSetCount = 1;
    info.pSetLayouts        = &layout;
+   frame->num_sets++;
 
    /* A pool that is full is not looked at again this frame. */
    while (frame->current_pool < frame->num_pools)
@@ -425,6 +431,7 @@ static void advance_frame(void)
    s_commands.current_frame = index;
    frame                    = &s_commands.frames[index];
    frame->current_pool      = 0;
+   frame->num_sets          = 0;
 
    if (frame->num_pools == 1)
    {
@@ -552,7 +559,8 @@ void vulkan_submit(bool on_thread, bool wait_for_completion, bool advance_to_nex
          wait_for_command_buffer(s_commands.current);
    }
 
-   if (advance_to_next_frame)
+   if (advance_to_next_frame
+         || s_commands.frames[s_commands.current_frame].num_sets >= DESCRIPTOR_SETS_PER_FRAME)
       advance_frame();
    begin_command_buffer();
 }
