@@ -391,7 +391,6 @@ void common_file_set_sys_directory(const char *path)
 {
    const size_t len = strlen(path);
 
-   common_log(FILE_LOG(COMMON_LOG_LINFO), "Setting Sys directory to %s", path);
 #ifdef ANDROID
    if (s_sys_directory[0])
       common_log(FILE_LOG(COMMON_LOG_LERROR), "Sys directory already set to %s",
@@ -401,6 +400,7 @@ void common_file_set_sys_directory(const char *path)
       return;
    memcpy(s_sys_directory, path, len);
    memcpy(s_sys_directory + len, DIR_SEP, sizeof(DIR_SEP));
+   common_log(FILE_LOG(COMMON_LOG_LINFO), "Sys directory set to %s", s_sys_directory);
 }
 
 /* The path at to is the one at from with suffix after it */

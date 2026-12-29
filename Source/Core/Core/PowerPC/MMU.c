@@ -106,6 +106,9 @@ typedef struct translation
    ((u32)(rpn) << 12 | ((host) ? MAPPING_HOST : 0) | (priority))
 #define PRIORITY_OF(offset, h) (((offset) % PTEG_SIZE) / PTE_SIZE | (u32)(h) << 3)
 
+/* All of the TLB's sets, or all groups of the page table */
+#define ALL_SETS (~UINT64_C(0))
+
 /* Of WIMG, W and I */
 #define IS_WI(wimg) (((wimg) & 0xcu) != 0)
 
@@ -378,21 +381,66 @@ static void update_group(mmu_t *mmu, const u8 *new_table, u32 group, bool is_pas
    }
 }
 
-static void update_groups(mmu_t *mmu, const u8 *new_table, u32 size, bool is_pass_2,
+/* The groups that the pages of those sets of the TLB can have entries in, by the low six bits of
+ * their numbers. A group's number is the hash of its pages' numbers with their segment's VSID, or
+ * the complement of that. */
+static u64 get_groups_of_sets(const mmu_t *mmu, u64 sets)
+{
+   u64 groups = 0;
+   u32 i, set;
+
+   if (sets == ALL_SETS)
+      return ALL_SETS;
+   for (set = 0; set < 64; set++)
+   {
+      if (!(sets >> set & 1))
+         continue;
+      for (i = 0; i < ARRAY_SIZE(mmu->ppc_state->sr); i++)
+      {
+         UReg_SR sr;
+         sr.Hex = mmu->ppc_state->sr[i];
+         if (sr.T || (mmu->dbat_segments >> i & 1))
+            continue;
+         groups |= UINT64_C(1) << ((sr.VSID ^ set) & 63);
+         groups |= UINT64_C(1) << (~(sr.VSID ^ set) & 63);
+      }
+      if (groups == ALL_SETS)
+         break;
+   }
+   return groups;
+}
+
+/* The groups of each part of the table that are in groups (get_groups_of_sets) */
+static void update_groups(mmu_t *mmu, const u8 *new_table, u32 size, u64 groups, bool is_pass_2,
       bool *run_pass_2)
 {
    const u32 mask = mmu->ppc_state->pagetable_mask;
    const u32 base = mmu->ppc_state->pagetable_base;
-   u32 part, group;
+   u32 part, group, first;
 
    for (part = 0; part < size; part += PAGE_TABLE_MIN_SIZE)
    {
       if ((part & mask) != part || (part & base) != 0)
          continue;
-      for (group = part; group < part + PAGE_TABLE_MIN_SIZE; group += PTEG_SIZE)
+      if (groups == ALL_SETS)
       {
-         if (!is_pteg_same(mmu->page_table.data + group, new_table + group))
-            update_group(mmu, new_table, group, is_pass_2, run_pass_2);
+         for (group = part; group < part + PAGE_TABLE_MIN_SIZE; group += PTEG_SIZE)
+         {
+            if (!is_pteg_same(mmu->page_table.data + group, new_table + group))
+               update_group(mmu, new_table, group, is_pass_2, run_pass_2);
+         }
+         continue;
+      }
+      for (first = 0; first < 64; first++)
+      {
+         if (!(groups >> first & 1))
+            continue;
+         for (group = part + first * PTEG_SIZE; group < part + PAGE_TABLE_MIN_SIZE;
+               group += 64 * PTEG_SIZE)
+         {
+            if (!is_pteg_same(mmu->page_table.data + group, new_table + group))
+               update_group(mmu, new_table, group, is_pass_2, run_pass_2);
+         }
       }
    }
 }
@@ -420,9 +468,10 @@ static void clear_page_table(mmu_t *mmu)
  * naturally from a linear scan of the page table. But the primary PTEG that has priority over a
  * given secondary PTEG is in the other half of the page table, so secondary mappings take a pass
  * of their own. Most of the time, there are none. */
-static void update_page_table(mmu_t *mmu, const u8 *new_table, u32 size)
+static void update_page_table(mmu_t *mmu, const u8 *new_table, u32 size, u64 sets)
 {
    bool run_pass_2 = false;
+   u64 groups;
 
    if (size % PAGE_TABLE_MIN_SIZE != 0)
    {
@@ -443,11 +492,13 @@ static void update_page_table(mmu_t *mmu, const u8 *new_table, u32 size)
          common_msg_alert(ALERT, "Out of memory for a page table of %u bytes", (unsigned)size);
          return;
       }
+      sets = ALL_SETS;
    }
 
-   update_groups(mmu, new_table, size, false, &run_pass_2);
+   groups = get_groups_of_sets(mmu, sets);
+   update_groups(mmu, new_table, size, groups, false, &run_pass_2);
    if (run_pass_2)
-      update_groups(mmu, new_table, size, true, &run_pass_2);
+      update_groups(mmu, new_table, size, groups, true, &run_pass_2);
    apply_removed_mappings(mmu);
 }
 
@@ -464,7 +515,7 @@ static void reload_page_table(mmu_t *mmu)
    mmu->temp_page_table = old_table;
 
    if (jiti_wants_page_table_mappings(core_system_jit_interface(mmu->system)))
-      update_page_table(mmu, mmu->temp_page_table.data, mmu->temp_page_table.size);
+      update_page_table(mmu, mmu->temp_page_table.data, mmu->temp_page_table.size, ALL_SETS);
    else
       mem_remove_all_page_table_mappings(mmu->memory);
 }
@@ -476,9 +527,12 @@ void mmu_page_table_updated(mmu_t *mmu)
    const u32 base             = state->pagetable_base;
    const u32 end              = common_align_up_u32(base | state->pagetable_mask,
          PAGE_TABLE_MIN_SIZE);
+   const u64 sets             = state->pagetable_update_pending && mmu->pending_sets
+      ? mmu->pending_sets : ALL_SETS;
    const u8 *table;
 
    state->pagetable_update_pending = false;
+   mmu->pending_sets               = 0;
    jiti_restore_fastmem_accesses(jit);
 
    if (!jiti_wants_page_table_mappings(jit))
@@ -496,7 +550,7 @@ void mmu_page_table_updated(mmu_t *mmu)
       clear_page_table(mmu);
       return;
    }
-   update_page_table(mmu, table, end - base);
+   update_page_table(mmu, table, end - base, sets);
 }
 
 void mmu_sdr_updated(mmu_t *mmu)
@@ -522,6 +576,7 @@ void mmu_sdr_updated(mmu_t *mmu)
    mmu->ppc_state->pagetable_base = htaborg << 16;
    mmu->ppc_state->pagetable_mask = htabmask << 16 | 0xffc0;
 
+   mmu->pending_sets = 0;
    mmu_page_table_updated(mmu);
    jiti_code_pages_changed(core_system_jit_interface(mmu->system));
 }
@@ -543,10 +598,14 @@ void mmu_invalidate_tlb_entry(mmu_t *mmu, u32 address)
    for (i = 0; i < PPC_NUM_TLBS; i++)
       memset(mmu->ppc_state->tlb[i][entry].tag, 0xff, sizeof(mmu->ppc_state->tlb[i][entry].tag));
 
+   /* Only the pages of that set can have changed, for now: those of others are looked at at their
+    * own tlbie, or where there was none before and an access faults. An update that is pending for
+    * unknown ones, from a savestate, stays so. */
+   if (!mmu->ppc_state->pagetable_update_pending || mmu->pending_sets)
+      mmu->pending_sets |= UINT64_C(1) << entry;
+   mmu->ppc_state->pagetable_update_pending = true;
    if (mmu->ppc_state->msr.DR)
       mmu_page_table_updated(mmu);
-   else
-      mmu->ppc_state->pagetable_update_pending = true;
    jiti_code_page_changed(core_system_jit_interface(mmu->system), address);
 }
 
@@ -567,6 +626,9 @@ static void do_page_table(pointer_wrap_t *p, mmu_page_table_t *table)
 
 void mmu_do_state(mmu_t *mmu, pointer_wrap_t *p, bool sr_changed)
 {
+   if (pointer_wrap_is_read(p))
+      mmu->pending_sets = 0;
+
    /* Instead of storing the page table in savestates, we *could* refetch it from memory
     * here, but this could lead to us getting a more up-to-date set of page mappings
     * than we had when the savestate was created, which could be a problem for TAS determinism. */
@@ -588,7 +650,7 @@ void mmu_do_state(mmu_t *mmu, pointer_wrap_t *p, bool sr_changed)
    {
       /* Incremental update of page table mappings. */
       do_page_table(p, &mmu->temp_page_table);
-      update_page_table(mmu, mmu->temp_page_table.data, mmu->temp_page_table.size);
+      update_page_table(mmu, mmu->temp_page_table.data, mmu->temp_page_table.size, ALL_SETS);
    }
 }
 
@@ -1571,6 +1633,22 @@ static bool is_changed_in_tlb(const mmu_t *mmu, u32 address)
    return false;
 }
 
+/* A page can come without a tlbie, or with that of another's set: looked for where an access
+ * faults. False where the table is not to be mapped. */
+static bool update_set(mmu_t *mmu, u32 address)
+{
+   const u32 base  = mmu->ppc_state->pagetable_base;
+   const u32 end   = common_align_up_u32(base | mmu->ppc_state->pagetable_mask,
+         PAGE_TABLE_MIN_SIZE);
+   const u8 *table = mem_get_pointer_for_range(mmu->memory, base, end - base);
+
+   if (!table || mmu->page_table.size != end - base)
+      return false;
+   update_page_table(mmu, table, end - base,
+         UINT64_C(1) << (address >> PPC_HW_PAGE_INDEX_SHIFT & PPC_HW_PAGE_INDEX_MASK));
+   return true;
+}
+
 /* A fastmem access faulted at the effective address. A page the page table maps, and may have a
  * host mapping, gets it here, the first time fastmem needs it: as a read there leaves it, R set,
  * to write through if C is set too; one read only, as a write does, C set. True, the access can
@@ -1590,6 +1668,8 @@ bool mmu_map_page_for_fastmem_fault(mmu_t *mmu, u32 address, bool *missing)
          || (mmu->dbat_table[address >> PPC_BAT_INDEX_SHIFT] & PPC_BAT_MAPPED_BIT))
       return false;
    mapping = address_map_find(&mmu->page_mappings, page);
+   if (!mapping && update_set(mmu, address))
+      mapping = address_map_find(&mmu->page_mappings, page);
    if (!mapping)
    {
       *missing = true;
@@ -1704,7 +1784,15 @@ static void update_bat_table(const mmu_t *mmu, u32 *bat_table, u32 spr, u32 exte
 
 void mmu_dbat_updated(mmu_t *mmu, bool flush)
 {
+   u32 i;
+
    update_bat_table(mmu, mmu->dbat_table, SPR_DBAT0U, SPR_DBAT4U);
+   mmu->dbat_segments = 0xffff;
+   for (i = 0; i < PPC_BAT_PAGE_COUNT; i++)
+   {
+      if (!(mmu->dbat_table[i] & PPC_BAT_MAPPED_BIT))
+         mmu->dbat_segments &= ~(1u << (i >> (28 - PPC_BAT_INDEX_SHIFT)));
+   }
 
 #ifndef _ARCH_32
    mem_update_dbat_mappings(mmu->memory, mmu->dbat_table);

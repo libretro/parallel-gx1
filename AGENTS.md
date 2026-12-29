@@ -168,6 +168,10 @@ maps one from the JIT's fault handler, the access then run again as it
 is, not backpatched. A game that swaps pages in and out pays the host a
 mapping only for those its code reads or writes through fastmem; each
 one is two or more system calls, and far more on Windows than on Linux.
+A `tlbie` compares only the groups of the page table that the pages of
+its set of the TLB can have entries in, not all of the table. What the
+game changed for other pages is found at their own `tlbie`, or, for a
+page that came without one, where an access to it faults.
 On Windows a single page unmapped keeps its placeholder split
 (`MemArenaWin.c`): mapping there again is one call, unmapping one, and
 the placeholders are joined only when something larger is mapped over

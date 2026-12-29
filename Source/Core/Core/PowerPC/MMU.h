@@ -70,6 +70,12 @@ typedef struct mmu
    u32 num_removed_mappings;
    u32 removed_mappings_capacity;
 
+   /* What a pending update of the page table is for: a bit for each of the TLB's sets, whose pages
+    * a tlbie was for */
+   u64 pending_sets;
+   /* A bit for each segment that DBATs have all of, which no page of data is in */
+   u32 dbat_segments;
+
    u32 ibat_table[PPC_BAT_PAGE_COUNT]; /* 128 KiB each */
    u32 dbat_table[PPC_BAT_PAGE_COUNT];
 } mmu_t;

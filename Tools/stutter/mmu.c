@@ -723,15 +723,18 @@ static void check_state(void)
    mmu_do_state(&mmu, &p, rnd(2) != 0);
 }
 
-/* A valid entry in the place of one that matches nothing */
+/* A valid entry in the place of one that matches nothing. A game that only adds one needs no tlbie:
+ * the host maps the page all the same where an access faults. */
 static void check_garbage(void)
 {
    u32 address;
    change_entry(true);
    invalidate_tlb();
    address = change_entry(false);
-   invalidate_tlb();
+   if (rnd(2))
+      invalidate_tlb();
    check_fault(address, true);
+   invalidate_tlb();
 }
 
 static void start(unsigned round)

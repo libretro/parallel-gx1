@@ -18,18 +18,6 @@ static void load_singles(jit64_t *jit, const rc_reg_t *Rs, bool one)
       common_x64_cvtpd2ps(&jit->block.m_code.emit, XMM0, source);
 }
 
-/* The address, which is updated before the exceptions are checked where a routine does the access:
- * the update is undone then */
-static rc_reg_t bind_address(jit64_t *jit, int a, bool update)
-{
-   reg_cache_t *gpr = &jit->gpr;
-   if (!update)
-      return rc_bind(gpr, a, RC_READ);
-   if (jit->base.jo.memcheck)
-      return rc_revertable_bind(gpr, a, RC_READWRITE);
-   return rc_bind(gpr, a, RC_READWRITE);
-}
-
 /* The big problem is likely instructions that set the quantizers in the same block.
  * We will have to break block after quantizers are written to. */
 void jit64_psq_stxx(jit64_t *jit, UGeckoInstruction inst)
@@ -81,7 +69,7 @@ void jit64_psq_stxx(jit64_t *jit, UGeckoInstruction inst)
    }
 
    scratch_guard = rc_scratch_xreg(gpr, RSCRATCH_EXTRA);
-   Ra = update ? bind_address(jit, a, true) : rc_use(gpr, a, RC_READ);
+   Ra = update ? rc_bind(gpr, a, RC_READWRITE) : rc_use(gpr, a, RC_READ);
    Rb = indexed ? rc_use(gpr, b, RC_READ) : rc_imm((u32)offset);
    Rs = rc_use(fpr, s, RC_READ);
    rc_realize4(&scratch_guard, &Ra, &Rb, &Rs);
@@ -118,6 +106,7 @@ void jit64_psq_stxx(jit64_t *jit, UGeckoInstruction inst)
       common_x64_or(emit, 8, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
       common_x64_shl(emit, 8, common_x64_r(RSCRATCH), common_x64_imm8(3));
       common_x64_callptr(emit, common_x64_mat_r(RSCRATCH));
+      jit64_memory_exception_check(e);
    }
 
    if (update && jit->base.jo.memcheck)
@@ -153,9 +142,9 @@ void jit64_psq_lxx(jit64_t *jit, UGeckoInstruction inst)
    JIT64_FALLBACK_IF(!a);
 
    scratch_guard = rc_scratch_xreg(gpr, RSCRATCH_EXTRA);
-   Ra = bind_address(jit, a, update);
+   Ra = rc_bind(gpr, a, update ? RC_READWRITE : RC_READ);
    Rb = indexed ? rc_use(gpr, b, RC_READ) : rc_imm((u32)offset);
-   /* undone like the address */
+   /* at an exception it is what it was */
    Rs = jit->base.jo.memcheck ? rc_revertable_bind(fpr, s, RC_WRITE) : rc_bind(fpr, s, RC_WRITE);
    rc_realize4(&scratch_guard, &Ra, &Rb, &Rs);
 
@@ -193,6 +182,7 @@ void jit64_psq_lxx(jit64_t *jit, UGeckoInstruction inst)
       common_x64_or(emit, 8, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
       common_x64_shl(emit, 8, common_x64_r(RSCRATCH), common_x64_imm8(3));
       common_x64_callptr(emit, common_x64_mat_r(RSCRATCH));
+      jit64_memory_exception_check(e);
    }
 
    common_x64_cvtps2pd(emit, rc_reg(&Rs), common_x64_r(XMM0));

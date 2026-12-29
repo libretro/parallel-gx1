@@ -241,13 +241,22 @@ void interp_mfsrin(interpreter_t *interpreter, UGeckoInstruction inst)
       state->gpr[inst.RD] = state->sr[state->gpr[inst.RB] >> 28];
 }
 
+/* A game can set all of them each time it switches threads, to what they are */
+static void set_sr(interpreter_t *interpreter, u32 index, u32 value)
+{
+   ppc_state_t *state = interpreter->ppc_state;
+   if (state->sr[index] == value)
+      return;
+   state->sr[index] = value;
+   mmu_sr_updated(interpreter->mmu);
+}
+
 void interp_mtsr(interpreter_t *interpreter, UGeckoInstruction inst)
 {
    ppc_state_t *state = interpreter->ppc_state;
    if (!is_privileged(state))
       return;
-   state->sr[inst.SR] = state->gpr[inst.RS];
-   mmu_sr_updated(interpreter->mmu);
+   set_sr(interpreter, inst.SR, state->gpr[inst.RS]);
 }
 
 void interp_mtsrin(interpreter_t *interpreter, UGeckoInstruction inst)
@@ -255,8 +264,7 @@ void interp_mtsrin(interpreter_t *interpreter, UGeckoInstruction inst)
    ppc_state_t *state = interpreter->ppc_state;
    if (!is_privileged(state))
       return;
-   state->sr[state->gpr[inst.RB] >> 28] = state->gpr[inst.RS];
-   mmu_sr_updated(interpreter->mmu);
+   set_sr(interpreter, state->gpr[inst.RB] >> 28, state->gpr[inst.RS]);
 }
 
 void interp_isync(interpreter_t *interpreter, UGeckoInstruction inst)
