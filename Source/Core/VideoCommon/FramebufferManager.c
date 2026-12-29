@@ -623,6 +623,12 @@ static bool compile_clear_pipelines(void)
    return made;
 }
 
+/* A point a poke, or two triangles: the geometry shader that draws to both eyes takes triangles */
+static bool pokes_are_points(void)
+{
+   return g_backend_info.bSupportsLargePoints && fbm_layers() == 1;
+}
+
 static bool compile_poke_pipelines(void)
 {
    struct gfx_pipeline_config config = utility_config(fbm_framebuffer_state());
@@ -652,7 +658,7 @@ static bool compile_poke_pipelines(void)
    config.vertex_shader = vertex_shader;
    config.geometry_shader = color_geometry_shader();
    config.pixel_shader = shader_cache_color_pixel_shader();
-   if (g_backend_info.bSupportsLargePoints)
+   if (pokes_are_points())
       config.rasterization = rasterization_state_no_cull(PRIMITIVE_TYPE_POINTS).hex;
    g_fbm.color_pokes.pipeline = gfx_create_pipeline(&config, NULL, 0);
 
@@ -1020,7 +1026,7 @@ static void add_poke(struct fbm_pokes *pokes, u32 x, u32 y, float z, u32 color)
    }
    out = pokes->vertices + pokes->count;
 
-   if (g_backend_info.bSupportsLargePoints)
+   if (pokes_are_points())
    {
       /* GPU will expand the point to a quad. */
       set_poke_vertex(out, ((float)x + 0.5f) * width - 1.0f, 1.0f - ((float)y + 0.5f) * height, z,
