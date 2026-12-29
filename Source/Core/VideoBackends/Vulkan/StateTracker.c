@@ -15,6 +15,20 @@
 #define NUM_GX_SETS 3
 #define NUM_UTILITY_SETS 2
 
+/* A set of textures and samplers that was drawn with in the command buffer with this fence. No view
+ * or sampler is destroyed before the GPU is done with that, so in it the same handles are the same
+ * textures and samplers. */
+typedef struct sampler_set
+{
+   uint64_t fence; /* 0 for none */
+   VkDescriptorSet set;
+   VkDescriptorImageInfo textures[NUM_PIXEL_SAMPLERS];
+} sampler_set_t;
+
+/* by a hash of the handles, the last one with each: a power of two */
+#define SAMPLER_SETS_LOG2 7
+#define SAMPLER_SETS (1 << SAMPLER_SETS_LOG2)
+
 enum
 {
    DIRTY_GX_UBOS         = 1 << 0,
@@ -85,6 +99,8 @@ static struct
    VkDescriptorSet gx_sets[NUM_GX_SETS];
    VkDescriptorSet utility_sets[NUM_UTILITY_SETS];
    VkDescriptorSet compute_set;
+
+   sampler_set_t sampler_sets[SAMPLER_SETS];
 
    vulkan_texture_t *dummy_texture;
    vulkan_texture_t *dummy_image;
@@ -474,6 +490,24 @@ static VkDescriptorSet new_set(enum vulkan_descriptor_set_layout layout)
    return vulkan_allocate_descriptor_set(g_vulkan_objects.set_layouts[layout]);
 }
 
+/* Where a set with the bound textures and samplers is, or is to be */
+static sampler_set_t *sampler_set_slot(void)
+{
+   /* an odd number of its own for each place, as games swap two textures around */
+   uint64_t factor = 0x9E3779B97F4A7C15;
+   uint64_t hash   = 0;
+   uint32_t i;
+   for (i = 0; i < NUM_PIXEL_SAMPLERS; i++)
+   {
+      const VkDescriptorImageInfo *texture = &s_state.textures[i];
+      hash   += (uint64_t)texture->imageView * factor;
+      hash   += (uint64_t)texture->sampler * (factor ^ 0x5A5A5A5A);
+      factor += 0x632BE59BD9B4E01A;
+   }
+   hash ^= hash >> 32;
+   return &s_state.sampler_sets[(hash * 0x9E3779B97F4A7C15) >> (64 - SAMPLER_SETS_LOG2)];
+}
+
 static void bind_sets(uint32_t count, const VkDescriptorSet *sets, uint32_t num_offsets,
       const uint32_t *offsets)
 {
@@ -512,9 +546,17 @@ static void update_gx_sets(void)
 
    if ((s_state.dirty & DIRTY_GX_SAMPLERS) || sets[1] == VK_NULL_HANDLE)
    {
-      sets[1] = new_set(DESCRIPTOR_SET_LAYOUT_STANDARD_SAMPLERS);
-      write_images(&writes[num_writes++], sets[1], 0, NUM_PIXEL_SAMPLERS,
-            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, s_state.textures);
+      sampler_set_t *const slot = sampler_set_slot();
+      if (slot->fence != vulkan_current_fence()
+            || memcmp(slot->textures, s_state.textures, sizeof(slot->textures)) != 0)
+      {
+         slot->set   = new_set(DESCRIPTOR_SET_LAYOUT_STANDARD_SAMPLERS);
+         slot->fence = slot->set == VK_NULL_HANDLE ? 0 : vulkan_current_fence();
+         memcpy(slot->textures, s_state.textures, sizeof(slot->textures));
+         write_images(&writes[num_writes++], slot->set, 0, NUM_PIXEL_SAMPLERS,
+               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, s_state.textures);
+      }
+      sets[1]       = slot->set;
       s_state.dirty = (s_state.dirty & ~DIRTY_GX_SAMPLERS) | DIRTY_SETS;
    }
 
