@@ -775,14 +775,18 @@ void jit64_write_rfi_exit_dest_in_rscratch(jit64_t *jit)
 {
    x64_emitter_t *emit = &jit->block.m_code.emit;
    jit_state_t *js = &jit->base.js;
+   x64_fixup_branch_t no_exceptions;
    common_x64_mov(emit, 32, PPCSTATE(pc), common_x64_r(RSCRATCH));
    common_x64_mov(emit, 32, PPCSTATE(npc), common_x64_r(RSCRATCH));
    cleanup(jit);
+   common_x64_cmp(emit, 32, PPCSTATE(Exceptions), common_x64_imm8(0));
+   no_exceptions = common_x64_j_cc(emit, CC_Z, X64_JUMP_SHORT);
    common_x64_abi_push_registers_and_adjust_stack(emit, 0, 0, 0);
    common_x64_abi_call_function_p(
          emit, (const void *)ppc_check_exceptions, core_system_ppc(jit->base.m_system));
    common_x64_abi_pop_registers_and_adjust_stack(emit, 0, 0, 0);
    emit_update_membase(jit);
+   common_x64_set_jump_target(emit, no_exceptions);
    common_x64_sub(emit, 32, PPCSTATE(downcount), common_x64_imm32(js->downcountAmount));
    common_x64_jmp(emit, jit->base.routines->dispatcher, false);
 }

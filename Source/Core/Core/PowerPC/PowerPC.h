@@ -68,6 +68,12 @@ enum
    EXCEPTION_FAKE_MEMCHECK_HIT = 0x00000200
 };
 
+/* The MSR bits an exception keeps in SRR1, and those it clears. Clearing 0x04FF36 also clears ME
+ * (only for machine check exception). */
+#define EXCEPTION_SRR1_MASK 0x87c0ffffu
+#define EXCEPTION_MSR_CLEARED 0x04ef36u
+#define EXCEPTION_SYSCALL_VECTOR 0xc00u
+
 /* TLB cache: one of the data's translations and one of the instructions' */
 #define PPC_TLB_SIZE 128
 #define PPC_TLB_WAYS 2

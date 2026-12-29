@@ -68,6 +68,7 @@ typedef unsigned int u32;
 #define SAVED_R1 0x60u
 #define SAVED_R2 0x64u
 #define SAVED_CR 0x68u
+#define SYSCALL_MSR 0x74u /* and SRR0 and SRR1 */
 #define TRACE_NEXT 0x6cu
 #define SAVED_DEC_R1 0x70u
 
@@ -393,7 +394,12 @@ static void reserve_and_cache(void)
    if (rnd(2))
       integer();
    if (rnd(4) == 0)
+   {
       emit((17u << 26) | 2u); /* rfi clears the reservation, or not: the same on both */
+      /* the MSR, SRR0 or SRR1 its handler had */
+      li32(a, 0x80000000u + SYSCALL_MSR + rnd(3) * 4u);
+      emit(d_form(32, gpr(), a, 0));
+   }
    index_into(a, INTS + rnd(0x400) * 4u);
    emit(x_form(31, gpr(), 31, a, 150, 1));
    if (rnd(4) == 0) /* a second has no reservation */
@@ -1762,6 +1768,35 @@ static void vectors(u32 to)
    mtspr(DEC, 3);
 }
 
+static void system_call_vector(void)
+{
+   u32 handler[9];
+   const u32 at = ncode;
+   u32 i;
+
+   mtspr(274, 4);                               /* SPRG2 */
+   emit((31u << 26) | (4u << 21) | (83u << 1)); /* mfmsr */
+   emit(d_form(36, 4, 0, SYSCALL_MSR));
+   mfspr(4, 26);
+   emit(d_form(36, 4, 0, SYSCALL_MSR + 4u));
+   mfspr(4, 27);
+   emit(d_form(36, 4, 0, SYSCALL_MSR + 8u));
+   mfspr(4, 274);
+   emit(0x4c000064u);                           /* rfi */
+   memcpy(handler, &code[at], sizeof(handler));
+   ncode = at;
+
+   li32(3, 0x80000c00u);
+   for (i = 0; i < 9; i++)
+   {
+      li32(4, handler[i]);
+      emit(d_form(36, 4, 3, i * 4u));
+   }
+   emit(x_form(31, 0, 0, 3, 982, 0));           /* icbi */
+   li32(4, 32);
+   emit(x_form(31, 0, 4, 3, 982, 0));
+}
+
 static int write_program(const char *path)
 {
    /* GQR1-4: u8, u16, s8 and s16, each with a scale */
@@ -1797,11 +1832,8 @@ static int write_program(const char *path)
       mtspr(GQR0 + 1u + i, 3);
    }
 
-   /* the system call vector returns to the next instruction */
-   li32(3, 0x80000c00u);
-   li32(4, 0x4c000064u);                         /* rfi */
-   emit(d_form(36, 4, 3, 0));
-   emit((31u << 26) | (3u << 16) | (982u << 1)); /* icbi */
+   /* the system call's handler keeps what the exception set and returns to the next instruction */
+   system_call_vector();
    emit((19u << 26) | (150u << 1));              /* isync */
 
    /* where the gather pipe writes: 64 KiB of its own */

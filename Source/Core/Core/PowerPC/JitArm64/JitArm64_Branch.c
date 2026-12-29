@@ -11,22 +11,36 @@ void jit_arm64_sc(jit_arm64_t *jit, UGeckoInstruction inst)
    jit_state_t *js = &jit->base.js;
    arm64_reg_cache_t *gpr = &jit->gpr;
    arm64_reg_cache_t *fpr = &jit->fpr;
+   ARM64Reg WA, WB, WC;
+
    JIT_ARM64_DISABLE(bJITBranchOff);
 
    arm64_gpr_flush(gpr, ARM64_FLUSH_FULL, ARM64_REG_INVALID_REG);
    arm64_fpr_flush(fpr, ARM64_FLUSH_FULL, ARM64_REG_INVALID_REG);
 
-   {
-      ARM64Reg WA = arm64_rc_get_reg(gpr);
+   /* The exception as ppc_check_exceptions would take it: interrupts are off from here on, so
+    * none of those that wait come first */
+   WA = arm64_rc_get_reg(gpr);
+   WB = arm64_rc_get_reg(gpr);
+   WC = arm64_rc_get_reg(gpr);
 
-      common_arm64_ldr(emit, ARM64_INDEX_UNSIGNED, WA, PPC_REG, PPCSTATE_OFF(Exceptions));
-      common_arm64_orr_imm(
-            emit, WA, WA, common_arm64_logical_imm(EXCEPTION_SYSCALL, ARM64_GPR_B32));
-      common_arm64_str(emit, ARM64_INDEX_UNSIGNED, WA, PPC_REG, PPCSTATE_OFF(Exceptions));
-      arm64_rc_unlock_reg(gpr, WA);
-   }
+   common_arm64_movi2r(emit, WA, js->compilerPC + 4);
+   common_arm64_str(emit, ARM64_INDEX_UNSIGNED, WA, PPC_REG, PPCSTATE_OFF_SPR(SPR_SRR0));
+   common_arm64_ldr(emit, ARM64_INDEX_UNSIGNED, WA, PPC_REG, PPCSTATE_OFF(msr));
+   common_arm64_andi2r(emit, WB, WA, EXCEPTION_SRR1_MASK, WC);
+   common_arm64_str(emit, ARM64_INDEX_UNSIGNED, WB, PPC_REG, PPCSTATE_OFF_SPR(SPR_SRR1));
+   /* MSR.LE = MSR.ILE */
+   common_arm64_andi2r(emit, WB, WA, ~EXCEPTION_MSR_CLEARED, WC);
+   common_arm64_lsr(emit, WA, WA, MSR_ILE_SHIFT);
+   common_arm64_bfi(emit, WB, WA, 0, 1);
+   common_arm64_str(emit, ARM64_INDEX_UNSIGNED, WB, PPC_REG, PPCSTATE_OFF(msr));
+   jit_arm64_msr_updated_imm(jit, 0);
 
-   jit_arm64_write_exception_exit(jit, js->compilerPC + 4, false, true);
+   common_arm64_movi2r(emit, WA, EXCEPTION_SYSCALL_VECTOR);
+   jit_arm64_write_exit_reg(jit, WA, false, 0, ARM64_REG_INVALID_REG);
+   arm64_rc_unlock_reg(gpr, WA);
+   arm64_rc_unlock_reg(gpr, WB);
+   arm64_rc_unlock_reg(gpr, WC);
 }
 
 void jit_arm64_rfi(jit_arm64_t *jit, UGeckoInstruction inst)

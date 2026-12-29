@@ -27,10 +27,25 @@ void jit64_sc(jit64_t *jit, UGeckoInstruction inst)
 
    rc_flush(gpr, RC_ALL_PREGS, RC_FLUSH_FULL);
    rc_flush(fpr, RC_ALL_PREGS, RC_FLUSH_FULL);
-   common_x64_mov(emit, 32, PPCSTATE(pc), common_x64_imm32(js->compilerPC + 4));
-   common_x64_lock(emit);
-   common_x64_or(emit, 32, PPCSTATE(Exceptions), common_x64_imm32(EXCEPTION_SYSCALL));
-   jit64_write_exception_exit(jit);
+
+   /* The exception as ppc_check_exceptions would take it: interrupts are off from here on, so
+    * none of those that wait come first */
+   common_x64_mov(emit, 32, PPCSTATE_SRR0, common_x64_imm32(js->compilerPC + 4));
+   common_x64_mov(emit, 32, common_x64_r(RSCRATCH), PPCSTATE(msr));
+   common_x64_mov(emit, 32, common_x64_r(RSCRATCH2), common_x64_r(RSCRATCH));
+   common_x64_and(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm32(EXCEPTION_SRR1_MASK));
+   common_x64_mov(emit, 32, PPCSTATE_SRR1, common_x64_r(RSCRATCH2));
+   /* MSR.LE = MSR.ILE */
+   common_x64_mov(emit, 32, common_x64_r(RSCRATCH2), common_x64_r(RSCRATCH));
+   common_x64_shr(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm8(MSR_ILE_SHIFT));
+   common_x64_and(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm8(1));
+   common_x64_and(emit, 32, common_x64_r(RSCRATCH), common_x64_imm32(~(EXCEPTION_MSR_CLEARED | 1)));
+   common_x64_or(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
+   common_x64_mov(emit, 32, PPCSTATE(msr), common_x64_r(RSCRATCH));
+   jit64_msr_updated(jit, common_x64_imm32(0), RSCRATCH2);
+
+   common_x64_mov(emit, 32, common_x64_r(RSCRATCH), common_x64_imm32(EXCEPTION_SYSCALL_VECTOR));
+   jit64_write_exit_dest_in_rscratch(jit, false, 0);
 }
 
 void jit64_rfi(jit64_t *jit, UGeckoInstruction inst)

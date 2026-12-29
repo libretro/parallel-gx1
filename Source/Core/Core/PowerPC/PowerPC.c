@@ -27,11 +27,6 @@ typedef char ppc_state_top_fits[
    offsetof(ppc_state_t, above_fits_in_first_0x100) <= 0x100 ? 1 : -1];
 #endif
 
-/* The MSR bits an exception keeps in SRR1, and those it clears. Clearing 0x04FF36 also clears ME
- * (only for machine check exception). */
-#define EXCEPTION_SRR1_MASK 0x87c0ffffu
-#define EXCEPTION_MSR_CLEARED 0x04ef36u
-
 #define CR_VALUE(so, eq, gt, lt) \
    (UINT64_C(0x100000000) | (u64)(so) << PPC_CR_EMU_SO_BIT | (u64)!(eq) | (u64)!(gt) << 63 \
       | (u64)(lt) << PPC_CR_EMU_LT_BIT)
@@ -481,7 +476,7 @@ void ppc_check_exceptions(power_pc_t *ppc)
    else if (exceptions & EXCEPTION_PROGRAM) /* SRR1 was partially set where it was generated */
       enter_exception(ppc, EXCEPTION_PROGRAM, 0x700, state->pc, SRR1(*state));
    else if (exceptions & EXCEPTION_SYSCALL)
-      enter_exception(ppc, EXCEPTION_SYSCALL, 0xc00, state->npc, 0);
+      enter_exception(ppc, EXCEPTION_SYSCALL, EXCEPTION_SYSCALL_VECTOR, state->npc, 0);
    else if (exceptions & EXCEPTION_FPU_UNAVAILABLE)
    {
       /* This happens a lot - GameCube OS uses deferred FPU context switching.

@@ -363,6 +363,7 @@ typedef union UReg_XER
 
 #define MSR_DR_SHIFT 4
 #define MSR_IR_SHIFT 5
+#define MSR_ILE_SHIFT 16
 /* Machine State Register */
 typedef union UReg_MSR
 {
