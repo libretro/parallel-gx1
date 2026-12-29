@@ -177,7 +177,7 @@ static void dx12_accumulate_queries(struct gfx_perf_query *self, uint32_t count)
    D3D12_RANGE read_range;
    D3D12_RANGE write_range;
    uint32_t efb_width, efb_height;
-   uint8_t *mapped;
+   uint8_t *mapped = NULL;
    uint32_t i;
    HRESULT hr;
    read_range.Begin = s_pq.readback_pos * sizeof(uint64_t);
@@ -185,19 +185,21 @@ static void dx12_accumulate_queries(struct gfx_perf_query *self, uint32_t count)
    hr = s_pq.readback->lpVtbl->Map(s_pq.readback, 0, &read_range, (void**)&mapped);
    if (FAILED(hr))
    {
+      /* they count as none, not to be waited for again and again */
       dx12_queries_failed("Mapping the query readback buffer", hr);
-      return;
+      mapped = NULL;
    }
    dx12_efb_size(&efb_width, &efb_height);
    for (i = 0; i < count; i++)
    {
       const uint32_t index  = (s_pq.readback_pos + i) % DX12_QUERIES;
       struct dx12_query *q = &s_pq.queries[index];
-      uint64_t result;
+      uint64_t result = 0;
       q->fence_value = 0;
       q->resolved    = false;
       q->has_value   = false;
-      memcpy(&result, mapped + index * sizeof(uint64_t), sizeof(result));
+      if (mapped)
+         memcpy(&result, mapped + index * sizeof(uint64_t), sizeof(result));
       result = gfx_query_native_count(result, efb_width, efb_height);
       if (g_ActiveConfig.iMultisamples > 1)
          result /= g_ActiveConfig.iMultisamples;
@@ -205,7 +207,8 @@ static void dx12_accumulate_queries(struct gfx_perf_query *self, uint32_t count)
    }
    write_range.Begin = 0;
    write_range.End   = 0;
-   s_pq.readback->lpVtbl->Unmap(s_pq.readback, 0, &write_range);
+   if (mapped)
+      s_pq.readback->lpVtbl->Unmap(s_pq.readback, 0, &write_range);
    s_pq.readback_pos = (s_pq.readback_pos + count) % DX12_QUERIES;
    retro_atomic_fetch_sub_int(&self->query_count, (int)count);
 }
