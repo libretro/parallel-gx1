@@ -38,7 +38,6 @@ static const char *const s_uniform_block[] = {
    "  int hdr_output;\n"
    "  float hdr_paper_white_nits;\n",
    "  float hdr_sdr_white_nits;\n"
-   "};\n"
 };
 
 static const char *const s_pixel_header[] = {
@@ -271,6 +270,18 @@ static const char *const s_vertex_main[] = {
    "  v_tex0 = float3(src_rect.xy + (src_rect.zw * v_tex0.xy), float(src_layer));\n"
 };
 
+/* The triangle goes past the source on each side by as much again: the warp brings what is past
+ * its edges into view */
+static const char *const s_warped_vertex_main[] = {
+   "void main() {\n"
+   "  v_tex0 = float3(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2), 0.0f);\n"
+   "  v_tex0.xy = v_tex0.xy * 3.0f - 1.0f;\n"
+   "  float3 place = float3(v_tex0.xy * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 1.0f);\n"
+   "  gl_Position = float4(dot(warp_x.xyz, place), dot(warp_y.xyz, place), 0.0f,\n"
+   "                       dot(warp_w.xyz, place));\n"
+   "  v_tex0 = float3(src_rect.xy + (src_rect.zw * v_tex0.xy), float(src_layer));\n"
+};
+
 /* The shaders' uniform block, whose bools are s32 */
 struct post_uniforms
 {
@@ -294,6 +305,13 @@ struct post_uniforms
    float hdr_paper_white_nits;
    float hdr_sdr_white_nits;
 };
+/* With a warp's rows after them */
+struct post_warped_uniforms
+{
+   struct post_uniforms uniforms;
+   float pad[2];
+   float warp[3][4];
+};
 typedef char post_uniforms_size[sizeof(struct post_uniforms) == 136 ? 1 : -1];
 
 static struct
@@ -306,6 +324,9 @@ static struct
    struct gfx_pipeline *copy_pipeline;
    struct gfx_pipeline *correction_pipeline;
    struct gfx_pipeline *screen_pipeline; /* leaves the alpha */
+   /* For a warp, made the first time there is one; by whether it corrects */
+   bool warp_tried[2];
+   struct gfx_pipeline *warped_pipelines[2];
 } s_post;
 
 static void put_pieces(struct shader_text *text, const char *const *pieces, size_t count)
@@ -316,10 +337,13 @@ static void put_pieces(struct shader_text *text, const char *const *pieces, size
 }
 
 /* What both stages start with: the uniforms, and the coordinate that goes from one to the other */
-static void begin_shader(struct shader_text *text, const char *direction)
+static void begin_shader(struct shader_text *text, const char *direction, bool warped)
 {
    shader_text_init(text, SHADER_TEXT_FIRST_CAP);
    put_pieces(text, s_uniform_block, ARRAY_SIZE(s_uniform_block));
+   if (warped)
+      shader_text_puts(text, "  float4 warp_x;\n  float4 warp_y;\n  float4 warp_w;\n");
+   shader_text_puts(text, "};\n");
    shader_text_puts(text, "VARYING_LOCATION(0) ");
    shader_text_puts(text, direction);
    shader_text_puts(text, g_backend_info.bSupportsGeometryShaders ?
@@ -327,11 +351,11 @@ static void begin_shader(struct shader_text *text, const char *direction)
 }
 
 static struct gfx_shader *create_pixel_shader(
-      const char *const *pieces, size_t count, const char *name)
+      const char *const *pieces, size_t count, bool warped, const char *name)
 {
    struct gfx_shader *shader;
    struct shader_text text;
-   begin_shader(&text, "in");
+   begin_shader(&text, "in", warped);
    put_pieces(&text, s_pixel_header, ARRAY_SIZE(s_pixel_header));
    put_pieces(&text, pieces, count);
    shader = gfx_create_shader_from_source(GFX_STAGE_PIXEL, &text, name);
@@ -339,17 +363,21 @@ static struct gfx_shader *create_pixel_shader(
    return shader;
 }
 
-static struct gfx_shader *create_vertex_shader(void)
+static struct gfx_shader *create_vertex_shader(bool warped)
 {
    struct gfx_shader *shader;
    struct shader_text text;
-   begin_shader(&text, "out");
-   put_pieces(&text, s_vertex_main, ARRAY_SIZE(s_vertex_main));
+   begin_shader(&text, "out", warped);
+   if (warped)
+      put_pieces(&text, s_warped_vertex_main, ARRAY_SIZE(s_warped_vertex_main));
+   else
+      put_pieces(&text, s_vertex_main, ARRAY_SIZE(s_vertex_main));
    /* Vulkan's Y axis points down */
    if (g_backend_info.api_type == API_TYPE_VULKAN)
       shader_text_puts(&text, "  gl_Position.y = -gl_Position.y;\n");
    shader_text_puts(&text, "}\n");
-   shader = gfx_create_shader_from_source(GFX_STAGE_VERTEX, &text, "Present vertex shader");
+   shader = gfx_create_shader_from_source(GFX_STAGE_VERTEX, &text,
+         warped ? "Present warped vertex shader" : "Present vertex shader");
    shader_text_free(&text);
    return shader;
 }
@@ -366,17 +394,37 @@ static void create_correction_shader(void)
    s_post.correction_shader_tried = true;
    /* where it fails, the output is copied uncorrected */
    s_post.correction_shader = create_pixel_shader(s_correction_pixel_shader,
-         ARRAY_SIZE(s_correction_pixel_shader), "Present correction pixel shader");
+         ARRAY_SIZE(s_correction_pixel_shader), false, "Present correction pixel shader");
 }
 
 static void delete_pipelines(void)
 {
+   int i;
+   for (i = 0; i < 2; i++)
+   {
+      gfx_pipeline_delete(s_post.warped_pipelines[i]);
+      s_post.warped_pipelines[i] = NULL;
+      s_post.warp_tried[i] = false;
+   }
    gfx_pipeline_delete(s_post.copy_pipeline);
    gfx_pipeline_delete(s_post.correction_pipeline);
    gfx_pipeline_delete(s_post.screen_pipeline);
    s_post.copy_pipeline = NULL;
    s_post.correction_pipeline = NULL;
    s_post.screen_pipeline = NULL;
+}
+
+/* All but the pixel shader */
+static void begin_config(struct gfx_pipeline_config *config,
+      const struct gfx_shader *vertex_shader, BlendingState blending)
+{
+   memset(config, 0, sizeof(*config));
+   config->vertex_shader = vertex_shader;
+   config->rasterization = rasterization_state_no_cull(PRIMITIVE_TYPE_TRIANGLES).hex;
+   config->depth = depth_state_no_test().hex;
+   config->blending = blending.hex;
+   config->framebuffer = framebuffer_state_color(s_post.framebuffer_format).hex;
+   config->usage = GFX_PIPELINE_UTILITY;
 }
 
 static bool create_pipelines(void)
@@ -388,13 +436,7 @@ static bool create_pipelines(void)
    if (s_post.framebuffer_format == GFX_TEXFMT_UNDEFINED)
       return true;
 
-   memset(&config, 0, sizeof(config));
-   config.vertex_shader = s_post.vertex_shader;
-   config.rasterization = rasterization_state_no_cull(PRIMITIVE_TYPE_TRIANGLES).hex;
-   config.depth = depth_state_no_test().hex;
-   config.blending = blending.hex;
-   config.framebuffer = framebuffer_state_color(s_post.framebuffer_format).hex;
-   config.usage = GFX_PIPELINE_UTILITY;
+   begin_config(&config, s_post.vertex_shader, blending);
 
    if (s_post.correction_shader)
    {
@@ -411,6 +453,33 @@ static bool create_pipelines(void)
    return s_post.copy_pipeline != NULL;
 }
 
+/* NULL where it can't be made, which is tried once */
+static const struct gfx_pipeline *warped_pipeline(bool corrects)
+{
+   struct gfx_pipeline_config config;
+   struct gfx_shader *vertex_shader;
+   struct gfx_shader *pixel_shader;
+   if (s_post.warp_tried[corrects])
+      return s_post.warped_pipelines[corrects];
+   s_post.warp_tried[corrects] = true;
+
+   vertex_shader = create_vertex_shader(true);
+   pixel_shader = corrects ?
+         create_pixel_shader(s_correction_pixel_shader, ARRAY_SIZE(s_correction_pixel_shader), true,
+               "Present warped correction pixel shader") :
+         create_pixel_shader(s_copy_pixel_shader, ARRAY_SIZE(s_copy_pixel_shader), true,
+               "Present warped copy pixel shader");
+   if (vertex_shader && pixel_shader)
+   {
+      begin_config(&config, vertex_shader, blending_state_no_blend());
+      config.pixel_shader = pixel_shader;
+      s_post.warped_pipelines[corrects] = gfx_create_pipeline(&config, NULL, 0);
+   }
+   gfx_shader_delete(pixel_shader);
+   gfx_shader_delete(vertex_shader);
+   return s_post.warped_pipelines[corrects];
+}
+
 void post_processing_recompile(void)
 {
    delete_pipelines();
@@ -421,9 +490,9 @@ bool post_processing_init(u32 format)
 {
    post_processing_free();
    s_post.framebuffer_format = format;
-   s_post.vertex_shader = create_vertex_shader();
+   s_post.vertex_shader = create_vertex_shader(false);
    s_post.copy_shader = create_pixel_shader(
-         s_copy_pixel_shader, ARRAY_SIZE(s_copy_pixel_shader), "Present copy pixel shader");
+         s_copy_pixel_shader, ARRAY_SIZE(s_copy_pixel_shader), false, "Present copy pixel shader");
    /* Most sessions never use it */
    if (needs_correction())
       create_correction_shader();
@@ -460,11 +529,13 @@ static void set_resolution(float *out, float width, float height)
 }
 
 static void upload_uniforms(const struct gfx_rect *src, const struct gfx_texture *src_tex,
-      int src_layer, const struct gfx_rect *dst, const struct gfx_rect *window)
+      int src_layer, const struct gfx_rect *dst, const struct gfx_rect *window,
+      const float warp[3][4])
 {
    const float rcp_src_width = 1.0f / src_tex->config.width;
    const float rcp_src_height = 1.0f / src_tex->config.height;
    const bool hdr = s_post.framebuffer_format == GFX_TEXFMT_RGBA16F;
+   struct post_warped_uniforms w;
    struct post_uniforms u;
 
    memset(&u, 0, sizeof(u));
@@ -489,7 +560,15 @@ static void upload_uniforms(const struct gfx_rect *src, const struct gfx_texture
    u.hdr_paper_white_nits = g_ActiveConfig.color_correction.fHDRPaperWhiteNits;
    /* 1.0 is about 80 nits in HDR */
    u.hdr_sdr_white_nits = 80.f;
-   vertex_manager_upload_utility_uniforms(&u, sizeof(u));
+   if (!warp)
+   {
+      vertex_manager_upload_utility_uniforms(&u, sizeof(u));
+      return;
+   }
+   w.uniforms = u;
+   w.pad[0] = w.pad[1] = 0.0f;
+   memcpy(w.warp, warp, sizeof(w.warp));
+   vertex_manager_upload_utility_uniforms(&w, sizeof(w));
 }
 
 /* The pipelines are for the format that is drawn into */
@@ -508,16 +587,32 @@ static void draw_to(const struct gfx_rect *dst, const struct gfx_pipeline *pipel
    gfx_draw(0, 3);
 }
 
+/* The bilinear sampler does the scaling; color correction or HDR takes the correction shader */
+static void blit(const struct gfx_rect *dst, const struct gfx_rect *src,
+      const struct gfx_texture *src_tex, int src_layer, const struct gfx_rect *window,
+      const struct gfx_pipeline *pipeline, const float warp[3][4])
+{
+   const struct gfx_rect target = gfx_framebuffer_rect(g_gfx->framebuffer);
+   if (!pipeline)
+      return;
+
+   gfx_set_sampler_state(0, sampler_state_linear());
+   gfx_set_sampler_state(1, sampler_state_point());
+   gfx_set_texture(0, src_tex);
+   gfx_set_texture(1, src_tex);
+
+   upload_uniforms(src, src_tex, src_layer, &target, window, warp);
+   draw_to(dst, pipeline);
+}
+
 void post_processing_blit(const struct gfx_rect *dst, const struct gfx_rect *src,
       const struct gfx_texture *src_tex, int src_layer, const struct gfx_rect *window)
 {
-   struct gfx_rect target;
    const struct gfx_pipeline *pipeline;
 
    follow_framebuffer_format();
 
-   /* The bilinear sampler does the scaling; color correction or HDR takes the correction shader,
-    * built the first time either is turned on */
+   /* built the first time either is turned on */
    if (needs_correction())
    {
       if (!s_post.correction_shader_tried)
@@ -529,17 +624,21 @@ void post_processing_blit(const struct gfx_rect *dst, const struct gfx_rect *src
    }
    else
       pipeline = s_post.copy_pipeline;
-   if (!pipeline)
-      return;
+   blit(dst, src, src_tex, src_layer, window, pipeline, NULL);
+}
 
-   gfx_set_sampler_state(0, sampler_state_linear());
-   gfx_set_sampler_state(1, sampler_state_point());
-   gfx_set_texture(0, src_tex);
-   gfx_set_texture(1, src_tex);
+void post_processing_blit_warped(const struct gfx_rect *dst, const struct gfx_rect *src,
+      const struct gfx_texture *src_tex, int src_layer, const struct gfx_rect *window,
+      const float warp[3][4])
+{
+   const struct gfx_pipeline *pipeline;
 
-   target = gfx_framebuffer_rect(g_gfx->framebuffer);
-   upload_uniforms(src, src_tex, src_layer, &target, window);
-   draw_to(dst, pipeline);
+   follow_framebuffer_format();
+   pipeline = warped_pipeline(needs_correction());
+   if (pipeline)
+      blit(dst, src, src_tex, src_layer, window, pipeline, warp);
+   else
+      post_processing_blit(dst, src, src_tex, src_layer, window);
 }
 
 void post_processing_blit_screen(const struct gfx_rect *dst, const struct gfx_rect *src,
@@ -551,6 +650,6 @@ void post_processing_blit_screen(const struct gfx_rect *dst, const struct gfx_re
 
    gfx_set_sampler_state(0, sampler_state_point());
    gfx_set_texture(0, src_tex);
-   upload_uniforms(src, src_tex, 0, dst, dst);
+   upload_uniforms(src, src_tex, 0, dst, dst, NULL);
    draw_to(dst, s_post.screen_pipeline);
 }

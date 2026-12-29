@@ -431,6 +431,7 @@ DOLPHIN_SOURCES_C += \
 	$(CORE_DIR)/Source/Core/VideoCommon/Present.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/VideoBackend.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/VertexShaderManager.c \
+	$(CORE_DIR)/Source/Core/VideoCommon/VRCamera.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/VideoState.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/XFStateManager.c \
 	$(CORE_DIR)/Source/Core/VideoCommon/XFStructs.c \

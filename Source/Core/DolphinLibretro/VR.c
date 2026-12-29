@@ -21,6 +21,11 @@
 #include "VideoCommon/VideoConfigC.h"
 
 static bool s_views_sent;
+/* The map last sent, with the headset's camera on: whether it is of what the camera drew is known
+ * after the field */
+static struct retro_video_view s_views[2];
+static struct retro_video_views s_map;
+static bool s_map_has_camera;
 /* heading that counts as straight ahead for the game camera */
 static bool s_have_forward;
 /* The identity: x, y, z and w */
@@ -100,11 +105,8 @@ static void vr_disable_camera(void)
 {
    /* Take a new forward heading when the camera is next used */
    s_have_forward = false;
-   if (g_libretro_vr_camera.enabled)
-   {
-      g_libretro_vr_camera.enabled = false;
-      g_libretro_vr_camera.dirty = true;
-   }
+   s_map_has_camera = false;
+   vr_camera_disable();
 }
 
 static void vr_clear_views(void)
@@ -129,7 +131,7 @@ static bool vr_update_camera(const struct retro_vr_frame_state *state)
 {
    const float *left = state->eyes[RETRO_VR_EYE_LEFT].fov_tan;
    const float *right = state->eyes[RETRO_VR_EYE_RIGHT].fov_tan;
-   libretro_vr_camera_t *const camera = &g_libretro_vr_camera;
+   libretro_vr_pose_t pose;
    float left_offset_x;
    float right_offset_x;
    common_quat_t head;
@@ -146,11 +148,11 @@ static bool vr_update_camera(const struct retro_vr_frame_state *state)
    left_offset_x = vr_offset(left[0], left[1]);
    right_offset_x = vr_offset(right[0], right[1]);
 
-   camera->scale_x = 4.0f / (left[0] + left[1] + right[0] + right[1]);
-   camera->offset_x = (left_offset_x + right_offset_x) * 0.5f;
-   camera->eye_offset_x = (right_offset_x - left_offset_x) * 0.5f;
-   camera->scale_y = 4.0f / (left[2] + left[3] + right[2] + right[3]);
-   camera->offset_y = (vr_offset(left[3], left[2]) + vr_offset(right[3], right[2])) * 0.5f;
+   pose.scale_x = 4.0f / (left[0] + left[1] + right[0] + right[1]);
+   pose.offset_x = (left_offset_x + right_offset_x) * 0.5f;
+   pose.eye_offset_x = (right_offset_x - left_offset_x) * 0.5f;
+   pose.scale_y = 4.0f / (left[2] + left[3] + right[2] + right[3]);
+   pose.offset_y = (vr_offset(left[3], left[2]) + vr_offset(right[3], right[2])) * 0.5f;
 
    head = vr_to_quaternion(state->eyes[RETRO_VR_EYE_LEFT].orientation);
 
@@ -162,10 +164,9 @@ static bool vr_update_camera(const struct retro_vr_frame_state *state)
    from_forward = common_quat_conjugate(&s_forward);
    relative = common_quat_mul(&from_forward, &head);
    to_relative = common_quat_conjugate(&relative);
-   camera->view = common_mat44_from_quat(&to_relative);
+   pose.view = common_mat44_from_quat(&to_relative);
 
-   camera->enabled = true;
-   camera->dirty = true;
+   vr_camera_set_pose(&pose);
    return true;
 }
 
@@ -362,12 +363,29 @@ void libretro_vr_update(float eye_aspect_ratio)
        (status & RETRO_VIDEO_VIEWS_STATUS_HMD) &&
        libretro_environ_cb(RETRO_ENVIRONMENT_GET_VR_FRAME_STATE, &frame_state) &&
        vr_update_camera(&frame_state))
-      map.flags = RETRO_VIDEO_VIEWS_FLAG_TRACKED;
+   {
+      /* as the last picture was: the frontend sets the headset up for a change */
+      map.flags = vr_camera_is_shown() ? RETRO_VIDEO_VIEWS_FLAG_TRACKED : 0;
+      s_views[0] = views[0];
+      s_views[1] = views[1];
+      s_map = map;
+      s_map.views = s_views;
+      s_map_has_camera = true;
+   }
    else
       vr_disable_camera();
 
    libretro_environ_cb(RETRO_ENVIRONMENT_SET_VIDEO_VIEWS, &map);
    s_views_sent = true;
+}
+
+void libretro_vr_finish_field(void)
+{
+   const unsigned flags = vr_camera_is_shown() ? RETRO_VIDEO_VIEWS_FLAG_TRACKED : 0;
+   if (!s_map_has_camera || s_map.flags == flags)
+      return;
+   s_map.flags = flags;
+   libretro_environ_cb(RETRO_ENVIRONMENT_SET_VIDEO_VIEWS, &s_map);
 }
 
 void libretro_vr_shutdown(void)

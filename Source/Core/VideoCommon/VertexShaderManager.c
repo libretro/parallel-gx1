@@ -23,12 +23,6 @@
 #include "VideoCommon/XFMemory.h"
 #include "VideoCommon/XFStateManager.h"
 
-libretro_vr_camera_t g_libretro_vr_camera = {false, false, false, false,
-      {{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-            1.0f}},
-      1.0f, 0.0f, 1.0f, 0.0f, /* the scales and offsets */
-      0.0f, 0.0f, 0.0f, 4.0f / 3.0f, false, false};
-
 /* The headset only replaces what is drawn to the screen. Render-to-texture passes such as shadows
  * and reflections draw into smaller viewports and keep the game's projection. */
 static bool vr_screen_viewport(void)
@@ -163,10 +157,10 @@ static void vsm_load_projection(vertex_shader_manager_t *vsm, common_mat44_t *ou
       vr->game_tan_x = 1.0f / fabsf(proj[0]);
       vr->game_tan_y = 1.0f / fabsf(proj[5]);
 
-      proj[0] = vr->scale_x * sign_x;
-      proj[2] = vr->offset_x * sign_x;
-      proj[5] = vr->scale_y * sign_y;
-      proj[6] = vr->offset_y * sign_y;
+      proj[0] = vr->pose.scale_x * sign_x;
+      proj[2] = vr->pose.offset_x * sign_x;
+      proj[5] = vr->pose.scale_y * sign_y;
+      proj[6] = vr->pose.offset_y * sign_y;
       vr->dirty = false;
    }
    else if (use_vr_screen)
@@ -174,12 +168,12 @@ static void vsm_load_projection(vertex_shader_manager_t *vsm, common_mat44_t *ou
       /* Full-screen 2D */
       const float tan_x = vr->game_tan_x > 0.0f ? vr->game_tan_x : 0.58f;
       const float tan_y = vr->game_tan_y > 0.0f ? vr->game_tan_y : 0.58f / vr->display_aspect;
-      const float scale_x = tan_x * vr->scale_x;
-      const float scale_y = tan_y * vr->scale_y;
+      const float scale_x = tan_x * vr->pose.scale_x;
+      const float scale_y = tan_y * vr->pose.scale_y;
       proj[0] *= scale_x;
-      proj[3] = proj[3] * scale_x - vr->offset_x;
+      proj[3] = proj[3] * scale_x - vr->pose.offset_x;
       proj[5] *= scale_y;
-      proj[7] = proj[7] * scale_y - vr->offset_y;
+      proj[7] = proj[7] * scale_y - vr->pose.offset_y;
       vr->dirty = false;
    }
    /* The per-eye stereo offsets depend on whether this projection uses the headset. */
@@ -187,11 +181,13 @@ static void vsm_load_projection(vertex_shader_manager_t *vsm, common_mat44_t *ou
       core_system_geometry_shader_manager(core_system_instance())->projection_changed = true;
    vr->applied = use_vr_camera;
    vr->screen_applied = use_vr_screen;
+   if (use_vr_camera || use_vr_screen)
+      vr_camera_begin_picture();
 
    memcpy(out->data, proj, sizeof(vsm->projection_matrix));
 
    if (use_vr_camera)
-      common_mat44_mul(out, &vr->view, out);
+      common_mat44_mul(out, &vr->pose.view, out);
 }
 
 void vsm_set_projection_matrix(vertex_shader_manager_t *vsm, xf_state_t *xf_state)

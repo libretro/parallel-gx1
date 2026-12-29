@@ -31,6 +31,7 @@
 #include "VideoCommon/TextureDecoder.h"
 #include "VideoCommon/Upscaler.h"
 #include "VideoCommon/VertexManager.h"
+#include "VideoCommon/VRCamera.h"
 #include "VideoCommon/VideoCommon.h"
 #include "VideoCommon/VideoConfigC.h"
 #include "VideoCommon/VideoEvents.h"
@@ -201,6 +202,7 @@ static void copy_to_xfb(struct efb_copy *copy, UPE_Copy trigger)
 #endif
    texture_cache_copy_efb(copy);
    end_upscaled_frame(copy, trigger.clear);
+   vr_camera_end_picture(copy->address, copy->stride * copy->height);
 
    /* As close to the end of the frame as there is, which it nearly always is. But some games show
     * an XFB larger than the EFB, more so with the 3xMSAA mode, which cuts the EFB to 640x264: they

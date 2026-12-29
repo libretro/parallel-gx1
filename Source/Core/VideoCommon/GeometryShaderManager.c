@@ -69,7 +69,7 @@ void gsm_set_constants(geometry_shader_manager_t *gsm, PrimitiveType prim)
           * hoffset * (w - convergence), so scaling the convergence keeps the separation's constant
           * term while hoffset gains the frustum offset. */
          const float offset = g_ActiveConfig.stereo_depth;
-         const float eye_offset = g_libretro_vr_camera.eye_offset_x;
+         const float eye_offset = g_libretro_vr_camera.pose.eye_offset_x;
          const float left = eye_offset - offset;
          constants->stereoparams[0] = left;
          constants->stereoparams[1] = -left;
@@ -81,7 +81,7 @@ void gsm_set_constants(geometry_shader_manager_t *gsm, PrimitiveType prim)
       {
          /* 2D has w = 1, so this moves each eye's copy of the screen onto its own frustum. Both
           * eyes then see it in the same direction. */
-         const float eye_offset = g_libretro_vr_camera.eye_offset_x;
+         const float eye_offset = g_libretro_vr_camera.pose.eye_offset_x;
          constants->stereoparams[0] = eye_offset;
          constants->stereoparams[1] = -eye_offset;
          constants->stereoparams[2] = 0.0f;

@@ -696,6 +696,7 @@ void retro_run(void)
    PERF_START(s_perf_field);
    run_field(system, &use);
    PERF_STOP(s_perf_field);
+   libretro_vr_finish_field();
 
    /* The field's audio before its picture: handing the picture over can take the frontend a while,
     * and the sound is already late by then. */

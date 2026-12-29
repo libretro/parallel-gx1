@@ -28,6 +28,8 @@ void libretro_vr_apply_config(void);
 /* Called every retro_run() before the frame is emulated: tells the frontend where each eye is in
  * the frame and, in immersive mode, points the game camera along the headset's pose. */
 void libretro_vr_update(float eye_aspect_ratio);
+/* After the field, before its picture is handed over: the map says what the picture is */
+void libretro_vr_finish_field(void);
 
 void libretro_vr_shutdown(void);
 

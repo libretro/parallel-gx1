@@ -25,6 +25,7 @@
 #include "VideoCommon/TextureCache.h"
 #include "VideoCommon/Upscaler.h"
 #include "VideoCommon/VertexManager.h"
+#include "VideoCommon/VRCamera.h"
 #include "VideoCommon/VideoCommon.h"
 #include "VideoCommon/VideoEvents.h"
 #include "VideoCommon/Widescreen.h"
@@ -671,7 +672,15 @@ static void draw_xfb(const struct gfx_rect *target, const struct gfx_rect *sourc
             || g_ActiveConfig.stereo_mode == STEREO_MODE_TOP_AND_BOTTOM)
    {
       struct gfx_rect left, right;
+      float warp[3][4];
       stereo_rects(target, &left, &right);
+      if (vr_camera_warp(false, warp))
+      {
+         post_processing_blit_warped(&left, source, texture, 0, window, warp);
+         vr_camera_warp(true, warp);
+         post_processing_blit_warped(&right, source, texture, 1, window, warp);
+         return;
+      }
       post_processing_blit(&left, source, texture, 0, window);
       post_processing_blit(&right, source, texture, 1, window);
    }
@@ -701,6 +710,9 @@ static void present(void)
 
    /* The batch the game's vertices are gathered in is in the buffers that are drawn with here */
    vertex_manager_flush();
+
+   vr_camera_show_picture(s_present.xfb_entry->addr,
+         s_present.xfb_entry->memory_stride * s_present.xfb_entry->native_height);
 
    update_target_rect();
    target = s_present.target_rect;
@@ -757,7 +769,8 @@ void presenter_vi_swap(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_height,
       return;
    }
 
-   if (!duplicate || !g_ActiveConfig.bSkipPresentingDuplicateXFBs)
+   /* the head has moved though the picture has not */
+   if (!duplicate || !g_ActiveConfig.bSkipPresentingDuplicateXFBs || g_libretro_vr_camera.enabled)
    {
       present();
       hookable_event_trigger(&video_events_get()->after_present_event, &info);
