@@ -564,6 +564,10 @@ delivery summary, not in the commit message.
   in `Core/HW/Memmap.c` on its own, and looks at what the host has mapped,
   with its pages and as with larger ones; it must print PASS. Run it for
   any change to that file or to `Common/MemArena*.c`.
+  `Tools/stutter/frameclock.sh` has threads wait for frames of
+  `Common/FrameClock.c`, and checks that each is woken for the one it waits
+  for and for no others; it must print PASS. Run it for any change to that
+  file, with `CFLAGS="-fsanitize=thread"` too.
   `Tools/stutter/gatherpipe.sh` writes at random to the gather pipe in
   `Core/HW/GPFifo.c` on its own, next to a plain one, with the FIFO's
   registers and savestates in between, and looks at the memory after each

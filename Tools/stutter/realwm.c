@@ -465,6 +465,14 @@ static int device_value(const int *value)
    return result;
 }
 
+static bool wait_for_closed(const device_t *device)
+{
+   int i;
+   for (i = 0; i < 100 && device_value(&device->is_open) != 0; i++)
+      frame();
+   return device_value(&device->is_open) == 0;
+}
+
 static void set_source(unsigned index, int source)
 {
    retro_atomic_store_release_int(&s_sources[index], source);
@@ -726,7 +734,8 @@ static void test_known(void)
       device->present = false;
       slock_unlock(s_lock);
       check("a remote that is gone leaves its slot", wait_for_slot(2, false));
-      check("and is closed", device_value(&device->is_open) == 0);
+      /* by the manager's thread, once the slot is empty */
+      check("and is closed", wait_for_closed(device));
       plug(0, L"Nintendo RVL-CNT-01-TR", false, false, -1);
       check("and comes back", wait_for_slot(2, true));
       set_source(2, WIIMOTE_SOURCE_NONE);

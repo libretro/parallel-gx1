@@ -1106,7 +1106,7 @@ static void net_thread(void *user)
       {
          /* Look again next frame, or sooner when the program sends or makes room */
          const u64 next = frame_clock_now() + 1;
-         const int key  = frame_clock_prepare_wait();
+         const int key  = frame_clock_prepare_wait(next);
          if (common_flag_is_set(&net->is_stopping) || retro_spsc_read_avail(&net->requests)
                || (was_full && !exi_ethernet_is_full(net->eth)) || frame_clock_now() >= next)
             frame_clock_cancel_wait();

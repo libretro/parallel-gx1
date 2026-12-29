@@ -928,7 +928,7 @@ static void manager_thread_func(void *data)
 
       if (frame_clock_now() < next_tick)
       {
-         const int key = frame_clock_prepare_wait();
+         const int key = frame_clock_prepare_wait(next_tick);
          if (       retro_atomic_load_acquire_int(&s_asks) || !mpsc_stack_empty(&s_found)
                || !common_flag_is_set(&s_running) || frame_clock_now() >= next_tick)
             frame_clock_cancel_wait();
@@ -997,7 +997,7 @@ static void scan_thread_func(void *data)
 
       for (;;)
       {
-         const int key = frame_clock_prepare_wait();
+         const int key = frame_clock_prepare_wait(next_scan);
          if (       !common_flag_is_set(&s_running) || frame_clock_now() >= next_scan
                || retro_atomic_exchange_int(&s_scan_requested, 0))
          {

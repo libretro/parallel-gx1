@@ -35,10 +35,12 @@ bool frame_clock_wait_until(uint64_t target, const retro_atomic_int_t *running);
 /* Wakes every waiter to look at its running flag again. */
 void frame_clock_wake_all(void);
 
-/* For a wait on frames and something else at once: the other thing's
- * producer calls frame_clock_wake_all. Same protocol as
- * retro_eventcount: prepare, check, then cancel or commit. */
-int frame_clock_prepare_wait(void);
+/* For a wait on frame target and something else at once: the other
+ * thing's producer calls frame_clock_wake_all. Same protocol as
+ * retro_eventcount: prepare, check, then cancel or commit. The frames
+ * before it wake nobody, so that no thread runs only to find it has to
+ * wait on. */
+int frame_clock_prepare_wait(uint64_t target);
 void frame_clock_cancel_wait(void);
 void frame_clock_commit_wait(int key);
 
