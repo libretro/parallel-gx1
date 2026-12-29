@@ -306,6 +306,10 @@ back at any point of a game: after losing its device
   third, and must print PASS. Freed
   memory often still reads as it was, so a run that survives proves
   little: look for every pointer the teardown leaves behind.
+- **An option is live or it is not.** One marked live in `Settings.c`, or
+  told to the frontend as a new size, takes effect in the next pictures:
+  `Tools/stutter/turns.sh <core>` turns them while the game runs and must
+  print PASS.
 
 ## The deko3d renderer
 
