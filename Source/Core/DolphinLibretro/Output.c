@@ -10,6 +10,9 @@
 
 static libretro_output_t *s_active;
 
+/* width << 16 | height: set by the frontend's thread, followed by the GPU thread */
+static retro_atomic_int_t s_size;
+
 /* Given by the GPU thread just before the texture (gfx_output_lend_next) */
 static const struct gfx_texture *s_lend_depth;
 static const struct gfx_texture *s_lend_motion_vectors;
@@ -57,10 +60,19 @@ void gfx_output_delete(void *output)
       self->ops->destroy(self);
 }
 
-struct gfx_surface_info gfx_output_surface_info(const void *output, float scale)
+void gfx_output_size(uint32_t *width, uint32_t *height)
 {
-   const libretro_output_t *const self = (const libretro_output_t*)output;
+   const uint32_t size = (uint32_t)retro_atomic_load_relaxed_int(&s_size);
+   *width  = size >> 16;
+   *height = size & 0xffff;
+}
+
+struct gfx_surface_info gfx_output_surface_info(void *output, float scale)
+{
+   libretro_output_t *const self = (libretro_output_t*)output;
    struct gfx_surface_info info;
+   if (self)
+      gfx_output_size(&self->width, &self->height);
    info.width  = self ? self->width : 1;
    info.height = self ? self->height : 0;
    info.scale  = scale;
@@ -93,7 +105,17 @@ void libretro_output_hand_over(void)
       s_active->ops->hand_over(s_active);
 }
 
+void libretro_output_set_size(uint32_t width, uint32_t height)
+{
+   retro_atomic_store_relaxed_int(&s_size, (int)(width << 16 | (height & 0xffff)));
+}
+
 /* ---- For the outputs */
+
+bool libretro_output_fits(const libretro_output_t *output, const struct gfx_texture *target)
+{
+   return target->config.width == output->width && target->config.height == output->height;
+}
 
 int libretro_output_take_lend(const struct gfx_texture **depth,
       const struct gfx_texture **motion_vectors)

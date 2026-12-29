@@ -476,8 +476,11 @@ void gfx_output_lend_next(const struct gfx_texture *depth,
       const struct gfx_texture *motion_vectors, int lend);
 bool gfx_output_is_texture_held(void *output, const struct gfx_texture *texture);
 void gfx_output_delete(void *output);
-/* get_surface_info of a device drawing into output, NULL for none */
-struct gfx_surface_info gfx_output_surface_info(const void *output, float scale);
+/* get_surface_info of a device drawing into output, NULL for none: the output is of that size from
+ * then on */
+struct gfx_surface_info gfx_output_surface_info(void *output, float scale);
+/* What the frontend expects of a picture's size now */
+void gfx_output_size(uint32_t *width, uint32_t *height);
 
 RETRO_END_DECLS
 

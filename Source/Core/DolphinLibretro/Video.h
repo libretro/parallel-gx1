@@ -16,6 +16,8 @@ RETRO_BEGIN_DECLS
 /* The picture's size, before the EFB scale */
 int libretro_video_base_width(void);
 int libretro_video_base_height(void);
+/* The two at the scale: from now on what pictures are handed over at */
+void libretro_video_output_size(uint32_t *width, uint32_t *height);
 /* The EFB scale the pictures are drawn and handed over at: the temporal upscaler's while it asks
  * for frames (libretro_video_set_upscaler_scale), else the option's */
 int libretro_video_efb_scale(void);

@@ -101,6 +101,30 @@ static void hand_on(d3d12_output_t *self, int kind, uint32_t index, struct dx12_
    show(self, texture, width, height, 0, fence_value);
 }
 
+/* In place of the one there was, if any, which stays when this fails */
+static bool make_target(d3d12_output_t *self, uint32_t i)
+{
+   const struct gfx_texture_config config = libretro_output_config(&self->base);
+   struct gfx_texture *const texture = dx12_create_texture(NULL, &config, "LibretroOutput", 14);
+   struct gfx_framebuffer *framebuffer;
+   if (!texture)
+      return false;
+   framebuffer = dx12_create_framebuffer(NULL, texture, NULL);
+   if (!framebuffer)
+   {
+      dx12_texture_delete(texture);
+      return false;
+   }
+   if (self->textures[i])
+   {
+      dx12_framebuffer_delete(&self->framebuffers[i]->base);
+      dx12_texture_delete(&self->textures[i]->base);
+   }
+   self->textures[i]     = (struct dx12_texture*)texture;
+   self->framebuffers[i] = (struct dx12_framebuffer*)framebuffer;
+   return true;
+}
+
 static struct gfx_framebuffer *d3d12_output_acquire(libretro_output_t *output)
 {
    d3d12_output_t *const self = (d3d12_output_t*)output;
@@ -114,6 +138,9 @@ static struct gfx_framebuffer *d3d12_output_acquire(libretro_output_t *output)
       self->current = self->iface->get_sync_index(self->iface->handle);
       self->iface->wait_sync_index(self->iface->handle);
    }
+   if (!libretro_output_fits(output, &self->textures[self->current]->base)
+         && !make_target(self, self->current))
+      return NULL;
    return &self->framebuffers[self->current]->base;
 }
 
@@ -219,17 +246,6 @@ static void d3d12_output_destroy(libretro_output_t *output)
    free(self);
 }
 
-static bool make_target(d3d12_output_t *self, uint32_t i)
-{
-   const struct gfx_texture_config config = libretro_output_config(&self->base);
-   struct gfx_texture *const texture = dx12_create_texture(NULL, &config, "LibretroOutput", 14);
-   self->textures[i]                 = (struct dx12_texture*)texture;
-   if (texture)
-      self->framebuffers[i] =
-            (struct dx12_framebuffer*)dx12_create_framebuffer(NULL, texture, NULL);
-   return self->framebuffers[i] != NULL;
-}
-
 /* NULL when it cannot be made */
 static libretro_output_t *make_output(const d3d12_interface_t *iface, uint32_t width,
       uint32_t height, bool threaded)
@@ -296,6 +312,7 @@ static bool start_backend(const d3d12_interface_t *d3d, int scale)
    const bool threaded = config_get_bool(&MAIN_CPU_THREAD);
    libretro_output_t *output;
    struct gfx_device *gfx;
+   uint32_t width, height;
    struct gfx_perf_query *perf_query;
 
    dx12_fill_backend_info();
@@ -316,8 +333,8 @@ static bool start_backend(const d3d12_interface_t *d3d, int scale)
    }
 
    libretro_gpu_thread_set_wanted(threaded);
-   output = make_output(d3d, (uint32_t)(libretro_video_base_width() * scale),
-         (uint32_t)(libretro_video_base_height() * scale), threaded);
+   libretro_video_output_size(&width, &height);
+   output = make_output(d3d, width, height, threaded);
    if (!output)
       return false;
 

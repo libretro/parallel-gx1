@@ -70,6 +70,13 @@ int libretro_output_take_lend(const struct gfx_texture **depth,
  * drawn. */
 #define LIBRETRO_OUTPUT_MAX_SLOTS 32
 
+/* The size pictures are to be from the next on: what the frontend is told, on its thread, or what
+ * the backend starts with */
+void libretro_output_set_size(uint32_t width, uint32_t height);
+/* Whether a target of the output's is of its size: one that is not is made again before it is
+ * drawn into, which is once the frontend is done with it */
+bool libretro_output_fits(const libretro_output_t *output, const struct gfx_texture *target);
+
 /* The sync indices a mask names: one past the highest */
 uint32_t libretro_output_slot_count(unsigned mask);
 struct gfx_texture_config libretro_output_config(const libretro_output_t *output);

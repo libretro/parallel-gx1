@@ -48,6 +48,31 @@ static void show(metal_output_t *self, const struct gfx_texture *texture, uint32
    libretro_video_cb(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
 }
 
+/* In place of the one there was, if any, which stays when this fails */
+static bool make_target(metal_output_t *self, struct gfx_device *gfx, uint32_t i)
+{
+   const struct gfx_texture_config config = libretro_output_config(&self->base);
+   struct gfx_texture *const texture =
+         g_gfx_ops->create_texture(gfx, &config, "LibretroOutput", 14);
+   struct gfx_framebuffer *framebuffer;
+   if (!texture)
+      return false;
+   framebuffer = g_gfx_ops->create_framebuffer(gfx, texture, NULL);
+   if (!framebuffer)
+   {
+      g_gfx_ops->texture_delete(texture);
+      return false;
+   }
+   if (self->textures[i])
+   {
+      g_gfx_ops->framebuffer_delete(self->framebuffers[i]);
+      g_gfx_ops->texture_delete(self->textures[i]);
+   }
+   self->textures[i]     = texture;
+   self->framebuffers[i] = framebuffer;
+   return true;
+}
+
 static struct gfx_framebuffer *mtl_output_acquire(libretro_output_t *output)
 {
    metal_output_t *const self = (metal_output_t*)output;
@@ -60,6 +85,10 @@ static struct gfx_framebuffer *mtl_output_acquire(libretro_output_t *output)
       self->iface->wait_sync_index(self->iface->handle);
       self->current = self->iface->get_sync_index(self->iface->handle);
    }
+   if (self->textures[self->current]
+         && !libretro_output_fits(output, self->textures[self->current])
+         && !make_target(self, g_gfx, self->current))
+      return NULL;
    return self->framebuffers[self->current];
 }
 
@@ -128,15 +157,6 @@ static void mtl_output_destroy(libretro_output_t *output)
    free(self);
 }
 
-static bool make_target(metal_output_t *self, struct gfx_device *gfx, uint32_t i)
-{
-   const struct gfx_texture_config config = libretro_output_config(&self->base);
-   self->textures[i] = g_gfx_ops->create_texture(gfx, &config, "LibretroOutput", 14);
-   if (self->textures[i])
-      self->framebuffers[i] = g_gfx_ops->create_framebuffer(gfx, self->textures[i], NULL);
-   return self->framebuffers[i] != NULL;
-}
-
 static libretro_output_t *metal_output_new(const struct retro_hw_render_interface_metal *iface,
       struct gfx_device *gfx, uint32_t width, uint32_t height, bool threaded)
 {
@@ -180,6 +200,7 @@ bool libretro_metal_start(float scale)
    const bool threaded                                 = config_get_bool(&MAIN_CPU_THREAD);
    libretro_output_t *output;
    struct gfx_device *gfx;
+   uint32_t width, height;
 
    if (!libretro_environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, (void*)&iface) || !iface
          || iface->interface_type != RETRO_HW_RENDER_INTERFACE_METAL
@@ -195,8 +216,8 @@ bool libretro_metal_start(float scale)
       return false;
 
    gfx    = gfx_device_new();
-   output = metal_output_new(iface, gfx, (uint32_t)(libretro_video_base_width() * scale),
-         (uint32_t)(libretro_video_base_height() * scale), threaded);
+   libretro_video_output_size(&width, &height);
+   output = metal_output_new(iface, gfx, width, height, threaded);
    if (!output)
    {
       gfx_device_delete(gfx);

@@ -742,8 +742,14 @@ static struct gfx_surface_info ogl_get_surface_info(const struct gfx_device *sel
 {
    struct gfx_surface_info info;
    (void)self;
-   info.width  = MAX(s_gfx.context.backbuffer_width, 1u);
-   info.height = MAX(s_gfx.context.backbuffer_height, 1u);
+   /* a part of the frontend's framebuffer, which is as large as it was told there can be */
+   gfx_output_size(&info.width, &info.height);
+   info.width  = MAX(info.width, 1u);
+   info.height = MAX(info.height, 1u);
+   s_gfx.context.backbuffer_width       = info.width;
+   s_gfx.context.backbuffer_height      = info.height;
+   s_gfx.system_framebuffer.base.width  = info.width;
+   s_gfx.system_framebuffer.base.height = info.height;
    info.scale  = s_gfx.backbuffer_scale;
    info.format = GFX_TEXFMT_RGBA8;
    return info;

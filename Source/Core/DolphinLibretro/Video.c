@@ -104,6 +104,14 @@ int libretro_video_base_height(void)
    return 576;
 }
 
+void libretro_video_output_size(uint32_t *width, uint32_t *height)
+{
+   const int scale = libretro_video_efb_scale();
+   *width  = (uint32_t)(libretro_video_base_width() * scale);
+   *height = (uint32_t)(libretro_video_base_height() * scale);
+   libretro_output_set_size(*width, *height);
+}
+
 void libretro_video_attach_upscaler(void)
 {
    const struct retro_hw_render_upscaler_interface *upscaler = NULL;
@@ -198,6 +206,7 @@ static bool start_deko3d(int scale)
    const struct retro_hw_render_interface_deko3d *iface = NULL;
    struct deko_gfx_links links;
    struct gfx_device *gfx;
+   uint32_t width, height;
 
    if (!libretro_environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, (void*)&iface) || !iface
          || iface->interface_type != RETRO_HW_RENDER_INTERFACE_DEKO3D
@@ -214,8 +223,8 @@ static bool start_deko3d(int scale)
    links.shader_cache  = g_ActiveConfig.bShaderCache;
 
    gfx = gfx_device_new();
-   if (!deko_gfx_create(gfx, iface, (uint32_t)(libretro_video_base_width() * scale),
-            (uint32_t)(libretro_video_base_height() * scale), (float)scale, &links))
+   libretro_video_output_size(&width, &height);
+   if (!deko_gfx_create(gfx, iface, width, height, (float)scale, &links))
    {
       gfx_device_delete(gfx);
       return false;
@@ -446,13 +455,11 @@ void libretro_video_init(void)
 
 bool libretro_gl_context(gl_context_t *context)
 {
-   const int scale = libretro_video_efb_scale();
    const enum retro_hw_context_type type = libretro_hw_render.context_type;
 
    context->get_proc_address  = libretro_hw_render.get_proc_address;
    context->video_cb          = libretro_video_cb;
-   context->backbuffer_width  = libretro_video_base_width() * scale;
-   context->backbuffer_height = libretro_video_base_height() * scale;
+   libretro_video_output_size(&context->backbuffer_width, &context->backbuffer_height);
    context->is_gles           = type == RETRO_HW_CONTEXT_OPENGLES_VERSION
          || type == RETRO_HW_CONTEXT_OPENGLES3;
    return libretro_context_is_ready();

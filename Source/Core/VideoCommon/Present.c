@@ -426,6 +426,15 @@ static void on_end_field(void *user, void *data)
    retro_atomic_store_relaxed_int(&s_present.immediate_swap_this_field, 0);
 }
 
+/* The size a picture is handed over at, which the frontend was told: that may change while the game
+ * runs */
+static void follow_surface_size(void)
+{
+   const struct gfx_surface_info info = gfx_get_surface_info();
+   s_present.backbuffer_width = (int)info.width;
+   s_present.backbuffer_height = (int)info.height;
+}
+
 bool presenter_init(void)
 {
    video_events_t *const events = video_events_get();
@@ -445,10 +454,8 @@ bool presenter_init(void)
 
    if (!gfx_is_headless())
    {
-      const struct gfx_surface_info info = gfx_get_surface_info();
-      s_present.backbuffer_width = (int)info.width;
-      s_present.backbuffer_height = (int)info.height;
-      s_present.backbuffer_format = info.format;
+      follow_surface_size();
+      s_present.backbuffer_format = gfx_get_surface_info().format;
    }
    update_target_rect();
    return gfx_is_headless() || post_processing_init(s_present.backbuffer_format);
@@ -714,6 +721,7 @@ static void present(void)
    vr_camera_show_picture(s_present.xfb_entry->addr,
          s_present.xfb_entry->memory_stride * s_present.xfb_entry->native_height);
 
+   follow_surface_size();
    update_target_rect();
    target = s_present.target_rect;
    source = custom_crop(&s_present.xfb_rect);

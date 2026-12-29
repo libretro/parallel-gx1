@@ -82,6 +82,31 @@ static void show(vulkan_output_t *self, const struct retro_vulkan_image *image, 
    libretro_video_cb(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
 }
 
+/* In place of the one there was, if any, which stays when this fails */
+static bool make_target(vulkan_output_t *self, uint32_t i)
+{
+   const struct gfx_texture_config config = libretro_output_config(&self->base);
+   vulkan_texture_t *const texture        = vulkan_texture_create(&config, "LibretroOutput", 14);
+   vulkan_framebuffer_t *framebuffer;
+   if (!texture)
+      return false;
+   framebuffer = vulkan_framebuffer_create(&texture->base, NULL, NULL);
+   if (!framebuffer)
+   {
+      vulkan_texture_delete(&texture->base);
+      return false;
+   }
+   if (self->textures[i])
+   {
+      vulkan_framebuffer_delete(&self->framebuffers[i]->base);
+      vulkan_texture_delete(&self->textures[i]->base);
+   }
+   self->textures[i]     = texture;
+   self->framebuffers[i] = framebuffer;
+   describe(&self->images[i], texture, texture->view);
+   return true;
+}
+
 static struct gfx_framebuffer *vk_output_acquire(libretro_output_t *output)
 {
    vulkan_output_t *const self = (vulkan_output_t*)output;
@@ -100,6 +125,12 @@ static struct gfx_framebuffer *vk_output_acquire(libretro_output_t *output)
    texture = self->textures[self->current];
    if (!texture)
       return NULL;
+   if (!libretro_output_fits(output, &texture->base))
+   {
+      if (!make_target(self, self->current))
+         return NULL;
+      texture = self->textures[self->current];
+   }
 
    /* the last picture's contents are not kept */
    texture->layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -248,20 +279,6 @@ static void vk_output_destroy(libretro_output_t *output)
          vulkan_texture_delete(&self->textures[i]->base);
    }
    free(self);
-}
-
-static bool make_target(vulkan_output_t *self, uint32_t i)
-{
-   const struct gfx_texture_config config = libretro_output_config(&self->base);
-   vulkan_texture_t *const texture        = vulkan_texture_create(&config, "LibretroOutput", 14);
-   self->textures[i]                      = texture;
-   if (!texture)
-      return false;
-   self->framebuffers[i] = vulkan_framebuffer_create(&texture->base, NULL, NULL);
-   if (!self->framebuffers[i])
-      return false;
-   describe(&self->images[i], texture, texture->view);
-   return true;
 }
 
 libretro_output_t *libretro_vulkan_output_new(

@@ -78,6 +78,27 @@ static void resume_lock(unsigned depth)
 
 /* ---- The output */
 
+/* In place of the one there was, if any, which stays when this fails */
+static bool make_target(d3d11_output_t *self, uint32_t i)
+{
+   const struct gfx_texture_config config = libretro_output_config(&self->base);
+   struct gfx_texture *const texture      = dx11_texture_create(&config, "LibretroOutput", 14);
+   struct gfx_framebuffer *framebuffer;
+   if (!texture)
+      return false;
+   framebuffer = dx11_framebuffer_create(texture, NULL);
+   if (!framebuffer)
+   {
+      dx11_texture_delete(texture);
+      return false;
+   }
+   dx11_framebuffer_delete(self->framebuffers[i]);
+   dx11_texture_delete(self->textures[i]);
+   self->textures[i]     = texture;
+   self->framebuffers[i] = framebuffer;
+   return true;
+}
+
 static struct gfx_framebuffer *d3d11_output_acquire(libretro_output_t *output)
 {
    d3d11_output_t *const self = (d3d11_output_t*)output;
@@ -91,6 +112,9 @@ static struct gfx_framebuffer *d3d11_output_acquire(libretro_output_t *output)
       s_v2->wait_sync_index(s_v2->handle);
       resume_lock(depth);
    }
+   if (!libretro_output_fits(output, self->textures[self->current])
+         && !make_target(self, self->current))
+      return NULL;
    return self->framebuffers[self->current];
 }
 
@@ -155,15 +179,6 @@ static void d3d11_output_destroy(libretro_output_t *output)
    free(self);
 }
 
-static bool make_target(d3d11_output_t *self, uint32_t i)
-{
-   const struct gfx_texture_config config = libretro_output_config(&self->base);
-   self->textures[i]                      = dx11_texture_create(&config, "LibretroOutput", 14);
-   if (self->textures[i])
-      self->framebuffers[i] = dx11_framebuffer_create(self->textures[i], NULL);
-   return self->framebuffers[i] != NULL;
-}
-
 /* NULL when it cannot be made */
 static libretro_output_t *make_output(uint32_t width, uint32_t height)
 {
@@ -200,6 +215,7 @@ static bool start_backend(const d3d11_interface_t *d3d, int scale)
 {
    libretro_output_t *output;
    struct gfx_device *gfx;
+   uint32_t width, height;
    struct gfx_perf_query *perf_query;
 
    if (!dx11_context_set(d3d->device, d3d->context, d3d->featureLevel))
@@ -212,8 +228,8 @@ static bool start_backend(const d3d11_interface_t *d3d, int scale)
    video_config_verify_validity(&g_Config);
    video_config_activate();
 
-   output = make_output((uint32_t)(libretro_video_base_width() * scale),
-         (uint32_t)(libretro_video_base_height() * scale));
+   libretro_video_output_size(&width, &height);
+   output = make_output(width, height);
    if (!output)
       return false;
 

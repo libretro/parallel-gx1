@@ -586,6 +586,41 @@ static void deko_draw_indexed(struct gfx_device *self, uint32_t base_index, uint
 
 /* ---- the picture */
 
+/* An image of the size pictures are now. In place of the one there was, if any, which stays when
+ * this fails */
+static bool deko_make_output(struct gfx_device *self, unsigned i)
+{
+   struct gfx_texture_config config;
+   struct gfx_texture *texture;
+   struct gfx_framebuffer *framebuffer;
+   memset(&config, 0, sizeof(config));
+   config.width   = s_out.width;
+   config.height  = s_out.height;
+   config.levels  = 1;
+   config.layers  = 1;
+   config.samples = 1;
+   config.format  = GFX_TEXFMT_RGBA8;
+   config.flags   = GFX_TEXFLAG_RENDER_TARGET;
+   config.type    = GFX_TEXTYPE_2D;
+   texture        = g_gfx_ops->create_texture(self, &config, NULL, 0);
+   if (!texture)
+      return false;
+   framebuffer = g_gfx_ops->create_framebuffer(self, texture, NULL);
+   if (!framebuffer)
+   {
+      g_gfx_ops->texture_delete(texture);
+      return false;
+   }
+   if (s_out.textures[i])
+   {
+      g_gfx_ops->framebuffer_delete(s_out.framebuffers[i]);
+      g_gfx_ops->texture_delete(s_out.textures[i]);
+   }
+   s_out.textures[i]     = texture;
+   s_out.framebuffers[i] = framebuffer;
+   return true;
+}
+
 static bool deko_bind_backbuffer(struct gfx_device *self, const float *clear_color)
 {
    /* the frontend is done with what it read from this index's image last
@@ -593,6 +628,10 @@ static bool deko_bind_backbuffer(struct gfx_device *self, const float *clear_col
    s_out.iface->wait_sync_index(s_out.iface->handle);
    s_out.index = s_out.iface->get_sync_index(s_out.iface->handle);
    if (s_out.index >= DEKO_MAX_OUTPUTS || !s_out.framebuffers[s_out.index])
+      return false;
+   if ((s_out.textures[s_out.index]->config.width != s_out.width
+            || s_out.textures[s_out.index]->config.height != s_out.height)
+         && !deko_make_output(self, s_out.index))
       return false;
    deko_set_and_clear_framebuffer(self, s_out.framebuffers[s_out.index], clear_color, 0.0f);
    return true;
@@ -651,6 +690,7 @@ static struct gfx_surface_info deko_get_surface_info(const struct gfx_device *se
 {
    struct gfx_surface_info info;
    (void)self;
+   gfx_output_size(&s_out.width, &s_out.height);
    info.width  = s_out.width;
    info.height = s_out.height;
    info.scale  = s_out.scale;
@@ -982,26 +1022,10 @@ static void deko_device_delete(struct gfx_device *self)
 static bool deko_create_outputs(struct gfx_device *self)
 {
    const uint32_t mask = s_out.iface->get_sync_index_mask(s_out.iface->handle);
-   struct gfx_texture_config config;
    unsigned i;
-   memset(&config, 0, sizeof(config));
-   config.width   = s_out.width;
-   config.height  = s_out.height;
-   config.levels  = 1;
-   config.layers  = 1;
-   config.samples = 1;
-   config.format  = GFX_TEXFMT_RGBA8;
-   config.flags   = GFX_TEXFLAG_RENDER_TARGET;
-   config.type    = GFX_TEXTYPE_2D;
    for (i = 0; i < DEKO_MAX_OUTPUTS; i++)
    {
-      if (!(mask & (1u << i)))
-         continue;
-      s_out.textures[i] = g_gfx_ops->create_texture(self, &config, NULL, 0);
-      if (!s_out.textures[i])
-         return false;
-      s_out.framebuffers[i] = g_gfx_ops->create_framebuffer(self, s_out.textures[i], NULL);
-      if (!s_out.framebuffers[i])
+      if ((mask & (1u << i)) && !deko_make_output(self, i))
          return false;
    }
    return mask != 0;

@@ -214,7 +214,10 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
 static void tell_av_info(unsigned command)
 {
    struct retro_system_av_info info;
+   uint32_t width, height;
    retro_get_system_av_info(&info);
+   /* before the frontend is told: it may start the context anew at once */
+   libretro_video_output_size(&width, &height);
    libretro_environ_cb(command, &info);
 }
 

@@ -521,6 +521,7 @@ bool libretro_vulkan_start(float scale)
    const bool threaded = config_get_bool(&MAIN_CPU_THREAD);
    libretro_output_t *output;
    struct gfx_device *gfx;
+   uint32_t width, height;
 
    /* The context keeps a copy of the device's features and properties: nothing is enumerated
     * again */
@@ -540,8 +541,8 @@ bool libretro_vulkan_start(float scale)
    /* Where the picture goes: the frontend's sync images, sized as the frame the frontend was told
     * of */
    libretro_gpu_thread_set_wanted(threaded);
-   output = libretro_vulkan_output_new(s_iface, (uint32_t)(libretro_video_base_width() * scale),
-         (uint32_t)(libretro_video_base_height() * scale), threaded);
+   libretro_video_output_size(&width, &height);
+   output = libretro_vulkan_output_new(s_iface, width, height, threaded);
    if (!output)
       return false;
 
