@@ -39,6 +39,7 @@ static void cp_do_flag(pointer_wrap_t *p, retro_atomic_int_t *flag)
 /* The CPU's: the distance is written, or a state's */
 static void cp_set_distance(cp_fifo_t *fifo, u32 distance)
 {
+   fifo->quiet_bytes     = 0;
    fifo->bytes_read_seen = cp_load_reg(&fifo->bytes_read);
    cp_store_reg_release(&fifo->bytes_written, fifo->bytes_read_seen + distance);
 }
@@ -299,6 +300,32 @@ void cp_gather_pipe_bursted(command_processor_t *cp)
       cp_report_linked_fifo(cp);
 }
 
+void cp_find_quiet_bytes(command_processor_t *cp, u32 most)
+{
+   cp_fifo_t *const fifo                 = &cp->fifo;
+   const fifo_manager_t *const gpu       = cp->gpu;
+   const processor_interface_t *const pi = cp->pi;
+   const u32 distance     = cp_load_reg(&fifo->bytes_written) - fifo->bytes_read_seen;
+   const u32 lo_watermark = cp_load_reg(&fifo->CPLoWatermark);
+   const u32 hi_watermark = cp_load_reg(&fifo->CPHiWatermark);
+   /* what the distance may be before a block */
+   u32 limit = FIFO_BURST_SIGNAL_AT - GATHER_PIPE_SIZE;
+   if (limit > lo_watermark)
+      limit = lo_watermark;
+   if (limit > hi_watermark)
+      limit = hi_watermark;
+
+   fifo->quiet_bytes = 0;
+   if (     distance >= limit || !fifo_burst_is_quiet(gpu)
+         || cp_load_reg(&fifo->CPBase) != pi->fifo_cpu_base
+         || cp_load_reg(&fifo->CPEnd) != pi->fifo_cpu_end)
+      return;
+   limit -= distance;
+   if (limit > most)
+      limit = most;
+   fifo->quiet_bytes = limit & ~(GATHER_PIPE_SIZE - 1);
+}
+
 /* The control and status registers */
 
 void cp_set_status_register(command_processor_t *cp)
@@ -324,6 +351,7 @@ void cp_set_control_register(command_processor_t *cp)
    cp_fifo_t *const fifo = &cp->fifo;
    if (!cp->cp_ctrl_reg.GPLinkEnable)
       gp_fifo_leave_fifo(core_system_gp_fifo(cp->system));
+   fifo->quiet_bytes = 0;
    cp_store_reg(&cp->is_reading_asked, cp->cp_ctrl_reg.GPReadEnable);
    /* the GPU catches up just before reads are turned off */
    if (cp_load_reg(&fifo->bFF_GPReadEnable) && !cp->cp_ctrl_reg.GPReadEnable)
@@ -520,15 +548,33 @@ static void cp_read_pointer_hi_write(core_system_t *system, uintptr_t ctx, u32 a
       cp_store_reg(&fifo->SafeCPReadPointer, cp_load_reg(&fifo->CPReadPointer));
 }
 
-/* A register that is only memory, over its two halves' addresses */
+/* The CPU's alone to write, but the GPU's thread reads the whole of it */
+
+static void cp_low_write(core_system_t *system, uintptr_t ctx, u32 addr, u16 val)
+{
+   retro_atomic_int_t *const reg = (retro_atomic_int_t*)ctx;
+   (void)addr;
+   cp_store_reg_release(reg, (cp_load_reg(reg) & 0xFFFF0000) | (val & WMASK_LO_ALIGN_32BIT));
+   core_system_command_processor(system)->fifo.quiet_bytes = 0;
+}
+
+static void cp_high_write(core_system_t *system, uintptr_t ctx, u32 addr, u16 val)
+{
+   (void)addr;
+   cp_write_high((retro_atomic_int_t*)ctx, val & cp_high_mask());
+   core_system_command_processor(system)->fifo.quiet_bytes = 0;
+}
+
+/* A register that is only memory, but for the quiet bytes it is to end, over its two halves'
+ * addresses */
 static void cp_register_direct(mmio_mapping_t *mmio, u32 addr, retro_atomic_int_t *reg)
 {
    u16 *const low  = mmio_low_part((void*)reg);
    u16 *const high = mmio_high_part((void*)reg);
    mmio_register16(mmio, addr, mmio_direct_read16(low, 0xFFFFFFFF),
-         mmio_direct_write16(low, WMASK_LO_ALIGN_32BIT));
+         mmio_complex_write16(cp_low_write, (uintptr_t)reg));
    mmio_register16(mmio, addr + 2, mmio_direct_read16(high, 0xFFFFFFFF),
-         mmio_direct_write16(high, cp_high_mask()));
+         mmio_complex_write16(cp_high_write, (uintptr_t)reg));
 }
 
 void cp_register_mmio(command_processor_t *cp, mmio_mapping_t *mmio, u32 base)

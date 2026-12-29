@@ -116,7 +116,7 @@ typedef struct fifo_manager
   /* the CPU thread: blocks have gone into the FIFO that the GPU loop was not signalled for,
    * and for how many slices */
   bool burst_waits;
-  u32 burst_bytes; /* since it was signalled last */
+  u32 burst_from; /* the FIFO's bytes_written when it was signalled last */
   u32 burst_slices;
   u8 pad2[CP_LINE_SIZE];
 
@@ -165,6 +165,15 @@ void fifo_run_gpu(fifo_manager_t* fifo);
 /* The CPU thread, a block of the gather pipe gone into the FIFO, which has distance bytes with it
  * (FIFO_BURST_SIGNAL_AT) */
 void fifo_run_gpu_burst(fifo_manager_t* fifo, u32 distance);
+/* The CPU thread: whether fifo_run_gpu_burst has nothing to do, with less than
+ * FIFO_BURST_SIGNAL_AT there, until the GPU is told of it or the sync GPU callback is suspended,
+ * which both end the FIFO's quiet bytes */
+static INLINE bool fifo_burst_is_quiet(const fifo_manager_t* fifo)
+{
+  if (!fifo->is_dual_core || fifo->use_deterministic_gpu_thread)
+    return !fifo->syncing_suspended;
+  return fifo->burst_waits && !fifo_use_sync_gpu(fifo);
+}
 /* The CPU thread, a block of the gather pipe gone elsewhere than into the FIFO, as those of a
  * display list do: the GPU's thread is not woken for it where the FIFO has nothing it can take */
 void fifo_run_gpu_unlinked(fifo_manager_t* fifo);

@@ -9,7 +9,8 @@
  * the pipe is reset, and states are saved and loaded. After each of these
  * the memory has to be the same, but for what is in the pipe, which may be in
  * it only where the linked FIFO is free; and each block has to be there when
- * the command processor is told of it.
+ * the command processor is told of it, or counts it as one of those it had
+ * said it need not be told of.
  *
  * gatherpipe.sh builds and runs it. C89, on Linux, macOS and Windows. */
 
@@ -58,6 +59,7 @@ static u32 seed = 1;
 static u32 step;
 static u32 blocks_in_place;
 static u32 blocks_copied;
+static u32 blocks_quiet;
 
 static u32 any(void)
 {
@@ -121,11 +123,17 @@ static void gpu_reads(u32 bytes)
       cp.fifo.bytes_read_seen = cp_load_reg(&cp.fifo.bytes_read);
 }
 
-void cp_gather_pipe_bursted(command_processor_t *processor)
+/* Any number of blocks, which end when a register is written */
+void cp_find_quiet_bytes(command_processor_t *processor, u32 most)
 {
-   u32 next;
-   (void)processor;
+   if (most % BLOCK || most > length_of_fifo())
+      fail("how many blocks there is room for");
+   processor->fifo.quiet_bytes = below(3) ? below(most / BLOCK + 1) * BLOCK : 0;
+}
 
+/* A block has gone from the pipe. Returns where the next one goes. */
+static u32 block_goes(void)
+{
    if (pipe_count < BLOCK)
       fail("a block before it was whole");
    memcpy(plain + offset_of(pipe_address), pipe_bytes, BLOCK);
@@ -134,7 +142,14 @@ void cp_gather_pipe_bursted(command_processor_t *processor)
    if (memcmp(real + offset_of(pipe_address), plain + offset_of(pipe_address), BLOCK))
       fail("a block is not in memory");
    sent[num_sent++] = offset_of(pipe_address);
-   next = pipe_address == pi.fifo_cpu_end ? pi.fifo_cpu_base : pipe_address + BLOCK;
+   return pipe_address == pi.fifo_cpu_end ? pi.fifo_cpu_base : pipe_address + BLOCK;
+}
+
+void cp_gather_pipe_bursted(command_processor_t *processor)
+{
+   u32 next = block_goes();
+   (void)processor;
+
    if (pi.fifo_cpu_write_pointer != next)
       fail("the write pointer");
    pipe_address = next;
@@ -157,8 +172,24 @@ void cp_gather_pipe_bursted(command_processor_t *processor)
 
 static void check(void)
 {
-   const u32 at = offset_of(pipe_address);
-   u32 i;
+   u32 at, i;
+   /* those the command processor was not told of */
+   if (pipe_count >= BLOCK)
+   {
+      while (pipe_count >= BLOCK)
+      {
+         pipe_address = block_goes();
+         blocks_quiet++;
+      }
+      if (pi.fifo_cpu_write_pointer != pipe_address)
+         fail("the write pointer after blocks that are quiet");
+   }
+   if (cp.cp_ctrl_reg.GPLinkEnable && !is_moved
+         && cp_load_reg(&cp.fifo.CPWritePointer) != pipe_address)
+      fail("the command processor's write pointer");
+   if (cp_distance(&cp.fifo) > length_of_fifo() && cp.cp_ctrl_reg.GPLinkEnable)
+      fail("more is in the FIFO than fits");
+   at = offset_of(pipe_address);
    for (i = 0; i < num_sent; i++)
    {
       /* unless the game goes on right there, over what the GPU may not have read yet */
@@ -266,6 +297,7 @@ static void set_up_fifo(void)
    pipe_address              = address;
 
    cp.cp_ctrl_reg.GPLinkEnable = linked;
+   cp.fifo.quiet_bytes         = 0;
    if (linked)
    {
       cp_store_reg(&cp.fifo.CPBase, pi.fifo_cpu_base);
@@ -284,7 +316,8 @@ static void move_write_pointer(void)
       return;
    cp_store_reg(&cp.fifo.CPWritePointer,
          pi.fifo_cpu_base + below(length_of_fifo() / BLOCK) * BLOCK);
-   is_moved = true;
+   cp.fifo.quiet_bytes = 0;
+   is_moved            = true;
 }
 
 /* The game writes to memory the FIFO is not using, once it is not linked */
@@ -376,9 +409,10 @@ int main(int argc, char **argv)
       check();
    }
 
-   if (blocks_in_place < rounds / 10 || blocks_copied < rounds / 100)
-      fail("the pipe was hardly ever in one of its two places");
-   printf("PASS: seed %s, in the FIFO after %u steps of %u, %u blocks copied\n",
-         argc > 1 ? argv[1] : "1", blocks_in_place, rounds, blocks_copied);
+   if (     blocks_in_place < rounds / 10 || blocks_copied < rounds / 100
+         || blocks_quiet < rounds / 100)
+      fail("the pipe was hardly ever in one of its two places, or never quiet");
+   printf("PASS: seed %s, in the FIFO after %u steps of %u, %u blocks copied, %u quiet\n",
+         argc > 1 ? argv[1] : "1", blocks_in_place, rounds, blocks_copied, blocks_quiet);
    return 0;
 }

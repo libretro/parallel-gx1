@@ -81,6 +81,9 @@ typedef struct cp_fifo
   retro_atomic_int_t bytes_written;
   /* the CPU's alone: bytes_read as it last looked, which can be less than it is now */
   u32 bytes_read_seen;
+  /* and how many bytes more go into the FIFO with nothing to look at but these counts
+   * (cp_find_quiet_bytes): 0 once a register is written, or the GPU is told of what there is */
+  u32 quiet_bytes;
   u8 pad1[CP_LINE_SIZE];
 
   /* the GPU, each run of blocks */
@@ -243,17 +246,36 @@ void cp_register_mmio(command_processor_t* cp, struct mmio_mapping* mmio, u32 ba
 void cp_set_status_from_gpu(command_processor_t* cp);
 void cp_gather_pipe_bursted(command_processor_t* cp);
 
-/* Whether @size bytes from where the CPU writes next, at @address, are the linked FIFO's, with
- * nothing in them that the GPU has yet to read. For the CPU's thread, which may find too much in
- * it, by how far the GPU was when it last looked. */
-static INLINE bool cp_is_free(const command_processor_t* cp, u32 address, u32 size)
+/* After a block of the gather pipe's: sets quiet_bytes, @most at most. The blocks they are, the
+ * FIFO is under both watermarks, short of where the GPU's thread is told of them, and as the
+ * CPU's, so that cp_gather_pipe_bursted would find nothing to do for them. */
+void cp_find_quiet_bytes(command_processor_t* cp, u32 most);
+
+/* In place of cp_gather_pipe_bursted for whole blocks, @size bytes of the quiet ones, short of
+ * the FIFO's end */
+static INLINE void cp_gather_pipe_quiet(command_processor_t* cp, u32 size)
+{
+  cp_fifo_t* const fifo = &cp->fifo;
+  fifo->quiet_bytes -= size;
+  cp_store_reg(&fifo->CPWritePointer, cp_load_reg(&fifo->CPWritePointer) + size);
+  cp_store_reg_release(&fifo->bytes_written, cp_load_reg(&fifo->bytes_written) + size);
+}
+
+/* How many bytes from where the CPU writes next, at @address, are the linked FIFO's, with nothing
+ * in them that the GPU has yet to read. For the CPU's thread, which may find too much in it, by
+ * how far the GPU was when it last looked. */
+static INLINE u32 cp_free_bytes(const command_processor_t* cp, u32 address)
 {
   const cp_fifo_t* const fifo = &cp->fifo;
   const u32 used = cp_load_reg(&fifo->bytes_written) - fifo->bytes_read_seen;
   const u32 length =
       cp_load_reg(&fifo->CPEnd) - cp_load_reg(&fifo->CPBase) + GATHER_PIPE_SIZE;
-  return cp->cp_ctrl_reg.GPLinkEnable && address == cp_load_reg(&fifo->CPWritePointer) &&
-         used <= length && size <= length - used;
+  if (!cp->cp_ctrl_reg.GPLinkEnable || address != cp_load_reg(&fifo->CPWritePointer) ||
+      used > length)
+  {
+    return 0;
+  }
+  return length - used;
 }
 void cp_update_interrupts(command_processor_t* cp, bool set);
 

@@ -567,7 +567,10 @@ delivery summary, not in the commit message.
   `Tools/stutter/gatherpipe.sh` writes at random to the gather pipe in
   `Core/HW/GPFifo.c` on its own, next to a plain one, with the FIFO's
   registers and savestates in between, and looks at the memory after each
-  step; it must print PASS. Run it for any change to that file.
+  step. Then it has the command processor and the FIFO with it, and checks
+  that the blocks these are not told of would have been of no concern to
+  them; it must print PASS. Run it for any change to that file, or to the
+  command processor or `VideoCommon/Fifo.c`.
   `Tools/stutter/mmu.sh` changes the BATs, the segments and the page table
   at random in `Core/PowerPC/MMU.c` on its own, and checks accesses,
   exceptions, the page table's entries and the host's mappings against a

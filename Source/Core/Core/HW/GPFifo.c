@@ -65,6 +65,7 @@ void gp_fifo_leave_fifo(gp_fifo_t *gp)
    const size_t count = GP_FIFO_COUNT(gp);
    if (!gp->in_fifo)
       return;
+   gp->cp->fifo.quiet_bytes = 0;
    memcpy(gp->gather_pipe, *gp->base_ptr, count);
    gp->in_fifo    = false;
    *gp->base_ptr  = gp->gather_pipe;
@@ -80,7 +81,7 @@ static u8 *gp_fifo_place_in_fifo(const gp_fifo_t *gp)
    const u32 address                     = pi->fifo_cpu_write_pointer;
    const u32 end                         = pi->fifo_cpu_end;
    if (     address > end || end - address < GATHER_PIPE_EXTRA_SIZE
-         || !cp_is_free(gp->cp, address, GATHER_PIPE_EXTRA_SIZE))
+         || cp_free_bytes(gp->cp, address) < GATHER_PIPE_EXTRA_SIZE)
       return NULL;
    if (address < memory->ram_size_real)
       return end <= memory->ram_size_real ? memory->ram + address : NULL;
@@ -96,6 +97,18 @@ void gp_fifo_update_gather_pipe(gp_fifo_t *gp)
    size_t count                    = GP_FIFO_COUNT(gp);
    u8 *block                       = *gp->base_ptr;
    u8 *next;
+
+   /* most often: in the FIFO, with nothing to look at for these blocks */
+   if (count - GATHER_PIPE_SIZE < gp->cp->fifo.quiet_bytes)
+   {
+      const u32 size = (u32)count & ~(GATHER_PIPE_SIZE - 1);
+      pi->fifo_cpu_write_pointer += size;
+      gp->in_fifo_address        += size;
+      *gp->base_ptr               = block + size;
+      cp_gather_pipe_quiet(gp->cp, size);
+      return;
+   }
+   gp->cp->fifo.quiet_bytes = 0;
 
    for (; count >= GATHER_PIPE_SIZE; block += GATHER_PIPE_SIZE)
    {
@@ -133,6 +146,14 @@ void gp_fifo_update_gather_pipe(gp_fifo_t *gp)
       *gp->write_ptr = next + count;
    }
    *gp->base_ptr = next;
+   if (gp->in_fifo)
+   {
+      /* as many as leave room for the pipe behind them */
+      const u32 address = pi->fifo_cpu_write_pointer;
+      const u32 to_end  = pi->fifo_cpu_end - address;
+      const u32 free    = cp_free_bytes(gp->cp, address);
+      cp_find_quiet_bytes(gp->cp, (to_end < free ? to_end : free) - GATHER_PIPE_EXTRA_SIZE);
+   }
 }
 
 void gp_fifo_fast_check_gather_pipe(gp_fifo_t *gp)

@@ -104,7 +104,7 @@ void fifo_construct(fifo_manager_t* fifo, command_processor_t* cp, struct core_t
   retro_atomic_int_init(&fifo->sync_ticks, 0);
   fifo->syncing_suspended = false;
   fifo->burst_waits = false;
-  fifo->burst_bytes = 0;
+  fifo->burst_from = 0;
   fifo->burst_slices = 0;
   retro_atomic_int_init(&fifo->sync_wakeup, 0);
   retro_eventcount_init(&fifo->sync_wakeup_wake);
@@ -627,12 +627,18 @@ static int fifo_taken_or_held(void* user)
          !fifo_emu_running(fifo);
 }
 
+static void fifo_end_burst(fifo_manager_t* fifo)
+{
+  fifo->burst_waits = false;
+  fifo->cp->fifo.quiet_bytes = 0;
+}
+
 /* What the CPU thread wrote into the FIFO is seen by the GPU loop before it is done with this
  * signal, or with the one it was given before and has not taken: gpu_loop_signal only looks then */
 static void fifo_signal_loop(fifo_manager_t* fifo)
 {
-  fifo->burst_waits = false;
-  fifo->burst_bytes = 0;
+  fifo_end_burst(fifo);
+  fifo->burst_from = cp_load_reg(&fifo->cp->fifo.bytes_written);
   retro_atomic_thread_fence_seq_cst();
   gpu_loop_signal(&fifo->gpu_loop);
 }
@@ -669,11 +675,16 @@ bool fifo_at_breakpoint(const cp_fifo_t* cp_fifo)
          (cp_load_reg(&cp_fifo->CPReadPointer) == cp_load_reg(&cp_fifo->CPBreakpoint));
 }
 
+/* since the GPU loop was signalled last */
+static u32 fifo_burst_bytes(const fifo_manager_t* fifo)
+{
+  return cp_load_reg(&fifo->cp->fifo.bytes_written) - fifo->burst_from;
+}
+
 void fifo_run_gpu_burst(fifo_manager_t* fifo, u32 distance)
 {
-  fifo->burst_bytes += GATHER_PIPE_SIZE;
   if (fifo->is_dual_core && !fifo->use_deterministic_gpu_thread && !fifo_use_sync_gpu(fifo) &&
-      (distance < FIFO_BURST_SIGNAL_AT || fifo->burst_bytes < FIFO_BURST_SIGNAL_AT) &&
+      (distance < FIFO_BURST_SIGNAL_AT || fifo_burst_bytes(fifo) < FIFO_BURST_SIGNAL_AT) &&
       !cp_load_reg(&fifo->cp->fifo.bFF_HiWatermark))
   {
     if (!fifo->burst_waits)
@@ -694,7 +705,7 @@ void fifo_run_gpu(fifo_manager_t* fifo)
   if (is_dual_core && !fifo->use_deterministic_gpu_thread)
     fifo_signal_loop(fifo);
   else
-    fifo->burst_waits = false;
+    fifo_end_burst(fifo);
 
   /* wakes the sync GPU callback where it is suspended */
   if ((!is_dual_core || fifo->use_deterministic_gpu_thread || fifo_use_sync_gpu(fifo)) &&
@@ -803,6 +814,7 @@ void fifo_update_deterministic_gpu_thread(fifo_manager_t* fifo, bool is_dual_cor
   const bool gpu_thread = main_gpu_is_deterministic() && is_dual_core;
 
   fifo->is_dual_core = is_dual_core;
+  fifo->cp->fifo.quiet_bytes = 0;
 
   if (fifo->use_deterministic_gpu_thread != gpu_thread)
   {
@@ -856,6 +868,7 @@ static void fifo_sync_gpu_callback(core_system_t* system, u64 ticks, s64 cycles_
     next = fifo_wait_for_gpu_thread(fifo, (int)ticks);
 
   fifo->syncing_suspended = next < 0;
+  fifo->cp->fifo.quiet_bytes = 0;
   if (!fifo->syncing_suspended)
     ct_schedule_event(fifo->timing, next, fifo->event_sync_gpu, next, CT_FROM_CPU);
 }
