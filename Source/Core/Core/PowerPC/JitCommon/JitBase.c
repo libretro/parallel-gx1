@@ -156,7 +156,7 @@ void jit_base_init_blr_optimization(jit_base_t *jit)
 
 bool jit_base_can_merge_next_instructions(const jit_base_t *jit, int count)
 {
-   return !cpu_is_stepping(core_system_cpu(jit->m_system)) && jit->js.instructionsLeft >= count;
+   return jit->js.instructionsLeft >= count;
 }
 
 bool jit_base_should_handle_fp_exception(const jit_base_t *jit, const ppc_code_op_t *op)

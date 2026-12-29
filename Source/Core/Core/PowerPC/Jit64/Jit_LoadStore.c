@@ -262,7 +262,6 @@ void jit64_dcbx(jit64_t *jit, UGeckoInstruction inst)
    X64Reg effective_address, tmp;
    rc_reg_t addr;
    x64_fixup_branch_t bat_lookup_failed;
-   const u8 *loop_start;
    x64_fixup_branch_t invalidate_needed;
    u32 registersInUse;
    x64_fixup_branch_t done;
@@ -360,13 +359,22 @@ void jit64_dcbx(jit64_t *jit, UGeckoInstruction inst)
       common_x64_shl(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm8(5));
       common_x64_add(emit, 32, common_x64_r(rc_reg(&Rb)),
             common_x64_r(RSCRATCH2)); /* Rb += (RSCRATCH2 * 32) */
+
+      registersInUse  = jit64_caller_saved_registers_in_use(jit, 0);
+      registersInUse &= ~COMMON_BIT(rc_reg(&loop_counter));
+      common_x64_abi_push_registers_and_adjust_stack(emit, registersInUse, 0, 0);
+      common_x64_abi_call_function_prr(emit, (const void *)jiti_invalidate_icache_lines,
+            core_system_jit_interface(jit->base.m_system), effective_address,
+            rc_reg(&loop_counter));
+      common_x64_abi_pop_registers_and_adjust_stack(emit, registersInUse, 0, 0);
+      rc_unlock3(&Ra, &Rb, &loop_counter);
+      return;
    }
 
    tmp = RSCRATCH2;
    addr = rc_scratch(gpr);
    rc_realize(&addr);
 
-   loop_start = common_x64_get_code_ptr(emit);
    common_x64_mov(emit, 32, common_x64_r(rc_reg(&addr)), common_x64_r(effective_address));
    if (jit->base.m_ppc_state->feature_flags & FEATURE_FLAG_MSR_IR)
    {
@@ -392,13 +400,6 @@ void jit64_dcbx(jit64_t *jit, UGeckoInstruction inst)
    common_x64_bt(emit, 32, common_x64_r(rc_reg(&addr)), common_x64_r(tmp));
    invalidate_needed = common_x64_j_cc(emit, CC_C, X64_JUMP_NEAR);
 
-   if (make_loop)
-   {
-      common_x64_add(emit, 32, common_x64_r(effective_address), common_x64_imm8(32));
-      common_x64_sub(emit, 32, common_x64_r(rc_reg(&loop_counter)), common_x64_imm8(1));
-      common_x64_j_cc_to(emit, CC_NZ, loop_start);
-   }
-
    jit64_switch_to_far_code(e);
    common_x64_set_jump_target(emit, invalidate_needed);
    if (jit->base.m_ppc_state->feature_flags & FEATURE_FLAG_MSR_IR)
@@ -408,27 +409,16 @@ void jit64_dcbx(jit64_t *jit, UGeckoInstruction inst)
    registersInUse &= ~COMMON_BIT((X64Reg)(tmp));
    registersInUse &= ~COMMON_BIT((X64Reg)(effective_address));
    registersInUse &= ~COMMON_BIT(rc_reg(&addr));
-   if (make_loop)
-      registersInUse &= ~COMMON_BIT(rc_reg(&loop_counter));
    common_x64_abi_push_registers_and_adjust_stack(emit, registersInUse, 0, 0);
-   if (make_loop)
-   {
-      common_x64_abi_call_function_prr(emit, (const void *)jiti_invalidate_icache_lines,
-            core_system_jit_interface(jit->base.m_system), effective_address,
-            rc_reg(&loop_counter));
-   }
-   else
-   {
-      common_x64_abi_call_function_pr(emit, (const void *)jiti_invalidate_icache_line,
-            core_system_jit_interface(jit->base.m_system), effective_address);
-   }
+   common_x64_abi_call_function_pr(emit, (const void *)jiti_invalidate_icache_line,
+         core_system_jit_interface(jit->base.m_system), effective_address);
    common_x64_abi_pop_registers_and_adjust_stack(emit, registersInUse, 0, 0);
    jit64_reset_stack(emit);
 
    done = common_x64_j(emit, X64_JUMP_NEAR);
    jit64_switch_to_near_code(e);
    common_x64_set_jump_target(emit, done);
-   rc_unlock4(&Ra, &Rb, &loop_counter, &addr);
+   rc_unlock3(&Ra, &Rb, &addr);
 }
 
 void jit64_dcbt(jit64_t *jit, UGeckoInstruction inst)

@@ -283,6 +283,10 @@ typedef struct jit_block_cache
    jit_range_node_t *free_nodes;
 
    jit_valid_lines_t valid_lines;
+   /* The page table's page of the last line invalidated, and where it is */
+   u32 last_page;
+   u32 last_page_pa;
+   bool last_page_valid;
 
    /* Code space to be given back when the JIT next compiles */
    jit_code_ranges_t free_near;
@@ -348,8 +352,12 @@ bool jit_blocks_resume(jit_block_cache_t *cache, u32 em_address, u32 feature_fla
 void jit_blocks_check_code_page(jit_block_cache_t *cache, u32 address);
 void jit_blocks_check_code_pages(jit_block_cache_t *cache);
 
-void jit_blocks_invalidate_icache(jit_block_cache_t *cache, u32 address, u32 length, bool forced);
+/* What the game invalidates: a cache line, or count of them */
 void jit_blocks_invalidate_icache_line(jit_block_cache_t *cache, u32 address);
+void jit_blocks_invalidate_icache_lines(jit_block_cache_t *cache, u32 address, u32 count);
+/* The blocks of the code there, all in one page, destroyed to be compiled again, the suspended
+ * ones too: the code is as it was */
+void jit_blocks_destroy_at(jit_block_cache_t *cache, u32 address, u32 length);
 
 static INLINE void jit_blocks_clear_ranges_to_free(jit_block_cache_t *cache)
 {

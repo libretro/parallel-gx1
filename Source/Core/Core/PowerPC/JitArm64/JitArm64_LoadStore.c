@@ -898,7 +898,6 @@ void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst)
    const ARM64Reg loop_counter = ARM64_REG_W2;
    const ARM64Reg effective_addr = WB;
    ARM64Reg physical_addr;
-   const u8 *loop_start;
    arm64_fixup_branch_t bat_lookup_failed, bit_not_set, invalidate_needed;
    u32 gprs_to_push, fprs_to_push;
    arm64_fixup_branch_t near_addr;
@@ -989,12 +988,25 @@ void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst)
        * adjusted loop count and we're done reading from Rb. */
       common_arm64_add_opt(emit, arm64_gpr_r(gpr, b), arm64_gpr_r(gpr, b), WA,
             common_arm64_arith_option_shift(WA, ARM64_SHIFT_LSL, 5)); /* Rb += (WA * 32) */
+
+      gprs_to_push = arm64_rc_caller_saved_used(gpr) & ~(COMMON_BIT(0) | COMMON_BIT(1)
+            | COMMON_BIT(2));
+      fprs_to_push = arm64_rc_caller_saved_used(fpr);
+      common_arm64_abi_push_registers(emit, gprs_to_push);
+      common_arm64_fp_abi_push_registers(emit, fprs_to_push, common_arm64_encode_reg_to_64(WA));
+      /* For efficiency, effective_addr and loop_counter are already in W1 and W2 respectively */
+      common_arm64_abi_call_function3(emit, (const void *)(&jiti_invalidate_icache_lines),
+            common_arm64_arg_ptr(core_system_jit_interface(jit->base.m_system)),
+            common_arm64_arg_reg(effective_addr), common_arm64_arg_reg(loop_counter));
+      common_arm64_fp_abi_pop_registers(emit, fprs_to_push, common_arm64_encode_reg_to_64(WA));
+      common_arm64_abi_pop_registers(emit, gprs_to_push, 0);
+      arm64_rc_unlock(gpr, COMMON_BIT(0) | COMMON_BIT(1) | COMMON_BIT(2));
+      return;
    }
 
    physical_addr = arm64_rc_get_reg(gpr);
 
    /* Translate effective address to physical address. */
-   loop_start = common_arm64_get_code_ptr(emit);
    if (jit->base.m_ppc_state->feature_flags & FEATURE_FLAG_MSR_IR)
    {
       bat_lookup_failed =
@@ -1022,13 +1034,6 @@ void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst)
    invalidate_needed = common_arm64_b(emit);
    common_arm64_set_jump_target(emit, bit_not_set);
 
-   if (make_loop)
-   {
-      common_arm64_add_imm(emit, effective_addr, effective_addr, 32, false);
-      common_arm64_subs_imm(emit, loop_counter, loop_counter, 1, false);
-      common_arm64_b_cc_to(emit, CC_NEQ, loop_start);
-   }
-
    jit_arm64_switch_to_far_code(jit);
    common_arm64_set_jump_target(emit, invalidate_needed);
    if (jit->base.m_ppc_state->feature_flags & FEATURE_FLAG_MSR_IR)
@@ -1039,25 +1044,14 @@ void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst)
    gprs_to_push &= ~COMMON_BIT(common_arm64_decode_reg(effective_addr));
    gprs_to_push &= ~COMMON_BIT(common_arm64_decode_reg(physical_addr));
    gprs_to_push &= ~COMMON_BIT(common_arm64_decode_reg(WA));
-   if (make_loop)
-      gprs_to_push &= ~COMMON_BIT(common_arm64_decode_reg(loop_counter));
 
    common_arm64_abi_push_registers(emit, gprs_to_push);
    common_arm64_fp_abi_push_registers(emit, fprs_to_push, common_arm64_encode_reg_to_64(WA));
 
-   /* For efficiency, effective_addr and loop_counter are already in W1 and W2 respectively */
-   if (make_loop)
-   {
-      common_arm64_abi_call_function3(emit, (const void *)(&jiti_invalidate_icache_lines),
-            common_arm64_arg_ptr(core_system_jit_interface(jit->base.m_system)),
-            common_arm64_arg_reg(effective_addr), common_arm64_arg_reg(loop_counter));
-   }
-   else
-   {
-      common_arm64_abi_call_function2(emit, (const void *)(&jiti_invalidate_icache_line),
-            common_arm64_arg_ptr(core_system_jit_interface(jit->base.m_system)),
-            common_arm64_arg_reg(effective_addr));
-   }
+   /* For efficiency, effective_addr is already in W1 */
+   common_arm64_abi_call_function2(emit, (const void *)(&jiti_invalidate_icache_line),
+         common_arm64_arg_ptr(core_system_jit_interface(jit->base.m_system)),
+         common_arm64_arg_reg(effective_addr));
 
    common_arm64_fp_abi_pop_registers(emit, fprs_to_push, common_arm64_encode_reg_to_64(WA));
    common_arm64_abi_pop_registers(emit, gprs_to_push, 0);
@@ -1067,8 +1061,6 @@ void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst)
    common_arm64_set_jump_target(emit, near_addr);
 
    arm64_rc_unlock(gpr, COMMON_BIT(0) | COMMON_BIT(1));
-   if (make_loop)
-      arm64_rc_unlock(gpr, COMMON_BIT(2));
    arm64_rc_unlock_reg(gpr, physical_addr);
 }
 

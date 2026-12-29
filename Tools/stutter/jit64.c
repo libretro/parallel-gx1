@@ -612,7 +612,7 @@ static bool is_all_unlocked(jit_base_t *jit)
 static void forget_blocks(jit_base_t *jit)
 {
 #ifdef _M_ARM_64
-   jit_blocks_invalidate_icache(&jit->blocks, 0, sizeof(s_code), true);
+   jit_blocks_destroy_at(&jit->blocks, 0, sizeof(s_code));
 #else
    jit64_clear_cache(jit);
 #endif

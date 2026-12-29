@@ -171,14 +171,7 @@ void jiti_suspend_all(jit_interface_t *jiti)
       jit_blocks_suspend_all(&jiti->jit->blocks, false);
 }
 
-/* If forced is true, a recompile is being requested on code that hasn't been modified. The JITs
- * call the line invalidations and the exception check from their code. */
-static void jiti_invalidate_icache(jit_interface_t *jiti, u32 address, u32 size, bool forced)
-{
-   if (jiti->jit)
-      jit_blocks_invalidate_icache(&jiti->jit->blocks, address, size, forced);
-}
-
+/* The JITs call the line invalidations and the exception check from their code */
 void jiti_invalidate_icache_line(jit_interface_t *jiti, u32 address)
 {
    if (jiti->jit)
@@ -191,14 +184,10 @@ void jiti_invalidate_icache_lines(jit_interface_t *jiti, u32 address, u32 count)
     * - calls some form of dcb* instruction on 'address'
     * - increments 'address' by the size of a cache line (0x20 bytes)
     * - decrements 'count' by 1
-    * - jumps back to the dcb* instruction if 'count' != 0
-    * with an extra optimization for the case of a single cache line invalidation */
-   if (count == 1)
-      jiti_invalidate_icache_line(jiti, address);
-   else if (count == 0 || count >= 0x08000000)
-      jiti_invalidate_icache(jiti, address & ~0x1fu, 0xffffffff, false);
-   else
-      jiti_invalidate_icache(jiti, address & ~0x1fu, 32 * count, false);
+    * - jumps back to the dcb* instruction if 'count' != 0 */
+   if (jiti->jit)
+      jit_blocks_invalidate_icache_lines(&jiti->jit->blocks, address,
+            count && count < 0x08000000 ? count : 0x08000000);
 }
 
 void jiti_compile_exception_check(jit_interface_t *jiti, enum jiti_exception_type type)
@@ -230,7 +219,7 @@ void jiti_compile_exception_check(jit_interface_t *jiti, enum jiti_exception_typ
       /* A block that starts with a guess known to be wrong is from before that was known, and was
        * suspended then: it goes too, as it would only come back here */
       if (type != JITI_EXCEPTION_FIFO_WRITE)
-         jit_blocks_invalidate_icache(&jit->blocks, pc, 4, true);
+         jit_blocks_destroy_at(&jit->blocks, pc, 4);
       return;
    }
 
@@ -249,7 +238,7 @@ void jiti_compile_exception_check(jit_interface_t *jiti, enum jiti_exception_typ
 
    /* Invalidate the JIT block so that it gets recompiled with the external exception check
     * included. */
-   jit_blocks_invalidate_icache(&jit->blocks, pc, 4, true);
+   jit_blocks_destroy_at(&jit->blocks, pc, 4);
 }
 
 void jiti_shutdown(jit_interface_t *jiti)

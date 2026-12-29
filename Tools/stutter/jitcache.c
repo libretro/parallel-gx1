@@ -470,11 +470,16 @@ static void run(u32 seed, bool large_map)
          const u32 version = versions[rnd(2)];
          for (i = line / 4; i < line / 4 + 8 * lines && i < WORDS; i++)
             s_ram[i] = version + i;
-         for (i = 0; i < lines; i++)
-            jit_blocks_invalidate_icache_line(&s_jit.blocks, line + 32 * i);
+         if (rnd(2))
+            jit_blocks_invalidate_icache_lines(&s_jit.blocks, line, lines);
+         else
+         {
+            for (i = 0; i < lines; i++)
+               jit_blocks_invalidate_icache_line(&s_jit.blocks, line + 32 * i);
+         }
       }
       else if (what < 95)
-         jit_blocks_invalidate_icache(&s_jit.blocks, address, 4 + 4 * rnd(64), true);
+         jit_blocks_destroy_at(&s_jit.blocks, address, 4 + 4 * rnd(64));
       else if (what < 98)
          jit_blocks_suspend_all(&s_jit.blocks, rnd(2) != 0);
       else if (what < 104)

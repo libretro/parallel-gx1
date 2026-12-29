@@ -1213,12 +1213,14 @@ static void check_code_page_set(jit_block_cache_t *cache, jit_code_page_t *page)
 
 void jit_blocks_check_code_page(jit_block_cache_t *cache, u32 address)
 {
+   cache->last_page_valid = false;
    check_code_page_set(cache, *get_code_page_set(cache, address));
 }
 
 void jit_blocks_check_code_pages(jit_block_cache_t *cache)
 {
    u32 i;
+   cache->last_page_valid = false;
    for (i = 0; i < JIT_CODE_PAGE_SETS; i++)
       check_code_page_set(cache, cache->code_page_sets[i]);
 }
@@ -1501,6 +1503,7 @@ void jit_blocks_clear(jit_block_cache_t *cache)
    jit_range_lists_clear(&cache->by_range);
 
    valid_lines_clear(&cache->valid_lines);
+   cache->last_page_valid = false;
 
    if (cache->entry_points)
       lazy_region_clear(&cache->entry_points_arena);
@@ -1509,6 +1512,7 @@ void jit_blocks_clear(jit_block_cache_t *cache)
 /* The block and those that came after it */
 static void suspend_from(jit_block_cache_t *cache, jit_block_t *block, bool forget_learned)
 {
+   cache->last_page_valid = false;
    /* what was learned of the code at an address is not known of what is there now */
    if (forget_learned)
       forget_learned_addresses(cache->jit);
@@ -1722,79 +1726,121 @@ static void erase_physical_range(jit_block_cache_t *cache, u32 address, u32 leng
    }
 }
 
-static void invalidate_physical_range(jit_block_cache_t *cache, u32 physical_address, u32 address,
-      u32 length, bool forced)
+static void forget_learned_line(struct jit_base *jit, u32 address)
+{
+   u32 i;
+   for (i = 0; i < 32; i += 4)
+   {
+      address_set_erase(&jit->js.fifoWriteAddresses, address + i);
+      address_set_erase(&jit->js.pairedQuantizeAddresses, address + i);
+      address_set_erase(&jit->js.noSpeculativeConstantsAddresses, address + i);
+   }
+}
+
+/* What the game invalidates, whole lines within a page. Most is data, without a block in any of its
+ * lines: those are passed over 32 at a time. */
+static void invalidate_physical_lines(jit_block_cache_t *cache, u32 physical_address, u32 address,
+      u32 count)
 {
    jit_valid_lines_t *lines = &cache->valid_lines;
-   u32 i;
+   const u32 first          = physical_address / 32;
+   const u32 last           = first + (count - 1);
+   const u32 last_word      = last / 32 < lines->hi ? last / 32 + 1 : lines->hi;
+   u32 word                 = first / 32 > lines->lo ? first / 32 : lines->lo;
+   u32 from                 = 0;
+   u32 to                   = 0;
+   bool found               = false;
 
-   /* Optimization for the case of invalidating a single cache line, which is used by the dcb*
-    * instructions. If the valid_lines bit for that cacheline is not set, we can safely skip
-    * the remaining invalidation logic. */
-   if (length == 32 && (physical_address & 0x1f) == 0)
+   for (; word < last_word; word++)
    {
-      const u32 line = physical_address / 32;
-      if (!(lines->words[line / 32] & (1u << (line % 32))))
-         return;
-      valid_lines_reset(lines, line);
-   }
-   else if (length > 32)
-   {
-      /* Even if we can't check the set for optimization, we still want to remove all fully covered
-       * cache lines from the set so that later calls don't try to invalidate already
-       * cleared regions. */
-      const u32 covered_end = (physical_address + length) / 32;
-      for (i = (physical_address + 0x1f) / 32; i < covered_end; ++i)
-         valid_lines_reset(lines, i);
-   }
-
-   /* destroy JIT blocks; what the game invalidates is only suspended, and taken back when its
-    * code is in RAM again: a game that pages the same code back in, or loads one of a few pieces
-    * of code into the same place in turn, gets the blocks it had, not a recompile of all of it.
-    * What is forced is destroyed. */
-   erase_physical_range(cache, physical_address, length, !forced);
-
-   /* If the code was actually modified, we need to clear the relevant entries from the
-    * FIFO write address cache, so we don't end up with FIFO checks in places they shouldn't
-    * be (this can clobber flags, and thus break any optimization that relies on flags
-    * being in the right place between instructions). */
-   if (!forced)
-   {
-      struct jit_base *jit = cache->jit;
-      for (i = address; i < address + length; i += 4)
+      u32 valid = lines->words[word];
+      if (!valid)
+         continue;
+      if (word == first / 32)
+         valid &= 0xffffffffu << (first % 32);
+      if (word == last / 32)
+         valid &= 0xffffffffu >> (31 - last % 32);
+      lines->words[word] &= ~valid;
+      for (; valid; valid &= valid - 1)
       {
-         address_set_erase(&jit->js.fifoWriteAddresses, i);
-         address_set_erase(&jit->js.pairedQuantizeAddresses, i);
-         address_set_erase(&jit->js.noSpeculativeConstantsAddresses, i);
+         to = word * 32 + compat_ctz(valid);
+         if (!found)
+            from = to;
+         found = true;
+         /* If the code was actually modified, we need to clear the relevant entries from the
+          * FIFO write address cache, so we don't end up with FIFO checks in places they shouldn't
+          * be (this can clobber flags, and thus break any optimization that relies on flags
+          * being in the right place between instructions). */
+         forget_learned_line(cache->jit, address + (to - first) * 32);
       }
    }
+
+   /* what the game invalidates is only suspended, and taken back when its code is in RAM again: a
+    * game that pages the same code back in, or loads one of a few pieces of code into the same
+    * place in turn, gets the blocks it had, not a recompile of all of it */
+   if (found)
+      erase_physical_range(cache, from * 32, (to - from + 1) * 32, true);
+}
+
+/* Where the code at an effective address is. The page of the last one is kept, for the lines of a
+ * page the game goes through one after another, until the game changes what is mapped where. */
+static bool translate_line(jit_block_cache_t *cache, u32 address, u32 *physical_address,
+      bool *from_bat)
+{
+   const u32 page = address & ~PAGE_OFFSET_MASK;
+   mmu_translation_t translated;
+
+   *from_bat = false;
+   if (cache->last_page_valid && cache->last_page == page && cache->jit->m_ppc_state->msr.IR)
+   {
+      *physical_address = cache->last_page_pa | (address & PAGE_OFFSET_MASK);
+      return true;
+   }
+   translated = mmu_jit_cache_translate_address(cache->jit->m_mmu, address, false);
+   if (!translated.valid)
+      return false;
+   *physical_address = translated.address;
+   *from_bat         = translated.from_bat;
+   if (translated.translated && !translated.from_bat)
+   {
+      cache->last_page_valid = true;
+      cache->last_page       = page;
+      cache->last_page_pa    = translated.address & ~PAGE_OFFSET_MASK;
+   }
+   return true;
 }
 
 void jit_blocks_invalidate_icache_line(jit_block_cache_t *cache, u32 address)
 {
-   const u32 line                     = address & ~0x1fu;
-   const mmu_translation_t translated =
-      mmu_jit_cache_translate_address(cache->jit->m_mmu, line, false);
-   if (translated.valid)
-      invalidate_physical_range(cache, translated.address, line, 32, false);
+   const u32 line = address & ~0x1fu;
+   u32 physical_address;
+   bool from_bat;
+   if (translate_line(cache, line, &physical_address, &from_bat))
+      invalidate_physical_lines(cache, physical_address, line, 1);
 }
 
-void jit_blocks_invalidate_icache(jit_block_cache_t *cache, u32 address, u32 length, bool forced)
+void jit_blocks_invalidate_icache_lines(jit_block_cache_t *cache, u32 address, u32 count)
 {
-   while (length > 0)
+   address &= ~0x1fu;
+   while (count > 0)
    {
-      const mmu_translation_t translated =
-         mmu_jit_cache_translate_address(cache->jit->m_mmu, address, false);
-      const bool from_bat     = translated.valid && translated.translated && translated.from_bat;
-      const int shift         = from_bat ? PPC_BAT_INDEX_SHIFT : PPC_HW_PAGE_INDEX_SHIFT;
-      const u32 mask          = ~((1u << shift) - 1u);
-      const u32 last_address  = address + (length - 1u);
-      u32 length_this_page    = length;
-      if ((address & mask) != (last_address & mask))
-         length_this_page = ((address + (1u << shift)) & mask) - address;
-      if (translated.valid)
-         invalidate_physical_range(cache, translated.address, address, length_this_page, forced);
-      address += length_this_page;
-      length  -= length_this_page;
+      u32 physical_address;
+      bool from_bat;
+      const bool valid     = translate_line(cache, address, &physical_address, &from_bat);
+      const u32 size       = from_bat ? 1u << PPC_BAT_INDEX_SHIFT : PAGE_OFFSET_MASK + 1u;
+      const u32 left       = (size - (address & (size - 1))) / 32;
+      const u32 page_lines = left < count ? left : count;
+      if (valid)
+         invalidate_physical_lines(cache, physical_address, address, page_lines);
+      address += page_lines * 32;
+      count   -= page_lines;
    }
+}
+
+void jit_blocks_destroy_at(jit_block_cache_t *cache, u32 address, u32 length)
+{
+   u32 physical_address;
+   bool from_bat;
+   if (translate_line(cache, address, &physical_address, &from_bat))
+      erase_physical_range(cache, physical_address, length, false);
 }
