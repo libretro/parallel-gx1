@@ -309,7 +309,7 @@ static const jit_arm64_op_t s_table31[] = {
 
       {4, jit_arm64_twx},                       /* tw */
       {598, jit_arm64_do_nothing},              /* sync */
-      {982, jit_arm64_fallback_to_interpreter}, /* icbi */
+      {982, jit_arm64_icbi},                    /* icbi */
 
       /* Unused instructions on GC */
       {310, jit_arm64_fallback_to_interpreter}, /* eciwx */

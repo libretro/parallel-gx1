@@ -277,7 +277,7 @@ static const jit64_op_t s_table31[] = {
    {659, jit64_fallback_to_interpreter}, /* mfsrin */
    {4, jit64_twx}, /* tw */
    {598, jit64_do_nothing}, /* sync */
-   {982, jit64_fallback_to_interpreter}, /* icbi */
+   {982, jit64_icbi}, /* icbi */
    /* Unused instructions on GC */
    {310, jit64_fallback_to_interpreter}, /* eciwx */
    {438, jit64_fallback_to_interpreter}, /* ecowx */

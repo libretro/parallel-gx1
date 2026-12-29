@@ -251,14 +251,114 @@ void jit64_lxxx(jit64_t *jit, UGeckoInstruction inst)
    rc_unlock3(&Rd, &opAddress, &Ra_update);
 }
 
+/* Whether the instructions from here on are a known looping pattern:
+ * - dcbx rX, or icbi, where the analyst let the block go on
+ * - addi rX,rX,32
+ * - bdnz+ -8 */
+static bool is_line_loop(const jit64_t *jit, UGeckoInstruction inst)
+{
+   const jit_state_t *js = &jit->base.js;
+   return    inst.RA == 0 && inst.RB != 0 && jit_base_can_merge_next_instructions(&jit->base, 2)
+          && (js->op[1].inst.hex & 0xfc00ffff) == 0x38000020 && js->op[1].inst.RA_6 == inst.RB
+          && js->op[1].inst.RD_2 == inst.RB && js->op[2].inst.hex == 0x4200fff8;
+}
+
+/* The loop as one call of invalidate_lines, with object, the address and the number of lines */
+static void write_line_loop(jit64_t *jit, UGeckoInstruction inst, const void *invalidate_lines,
+      const void *object)
+{
+   x64_emitter_t *emit   = &jit->block.m_code.emit;
+   const jit_state_t *js = &jit->base.js;
+   reg_cache_t *gpr      = &jit->gpr;
+   rc_reg_t Rb, loop_counter, reg_cycle_count, reg_downcount;
+   x64_fixup_branch_t downcount_is_zero_or_negative;
+   u8 cycle_count_per_loop;
+   u32 registersInUse;
+
+   /* We'll execute somewhere between one single cacheline invalidation and however many are
+    * needed to reduce the downcount to zero, never exceeding the amount requested by the game.
+    * To stay consistent with the rest of the code we adjust the involved registers (CTR and Rb)
+    * by the amount of cache lines we invalidate minus one -- since we'll run the regular addi
+    * and bdnz afterwards! So if we invalidate a single cache line, we don't adjust the registers
+    * at all, if we invalidate 2 cachelines we adjust the registers by one step, and so on. */
+
+   Rb              = rc_bind(gpr, inst.RB, RC_READWRITE);
+   reg_cycle_count = rc_scratch(gpr);
+   reg_downcount   = rc_scratch(gpr);
+   loop_counter    = rc_scratch(gpr);
+   rc_realize(&Rb);
+   rc_realize3(&reg_cycle_count, &reg_downcount, &loop_counter);
+
+   /* This must be true in order for us to pick up the DIV results and not trash any data. */
+
+   /* Alright, now figure out how many loops we want to do. */
+   cycle_count_per_loop = js->op[0].opinfo->num_cycles + js->op[1].opinfo->num_cycles
+                          + js->op[2].opinfo->num_cycles;
+
+   /* This is both setting the adjusted loop count to 0 for the downcount <= 0 case and clearing
+    * the upper bits for the DIV instruction in the downcount > 0 case. */
+   common_x64_xor(emit, 32, common_x64_r(RSCRATCH2), common_x64_r(RSCRATCH2));
+
+   common_x64_mov(emit, 32, common_x64_r(RSCRATCH), PPCSTATE(downcount));
+   common_x64_test(
+         emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH)); /* if (downcount <= 0) */
+   downcount_is_zero_or_negative =
+         common_x64_j_cc(emit, CC_LE, X64_JUMP_SHORT); /* only do 1 invalidation; else: */
+   common_x64_mov(emit, 32, common_x64_r(rc_reg(&loop_counter)), PPCSTATE_CTR);
+   common_x64_mov(emit, 32, common_x64_r(rc_reg(&reg_downcount)), common_x64_r(RSCRATCH));
+   common_x64_mov(emit, 32, common_x64_r(rc_reg(&reg_cycle_count)),
+         common_x64_imm32(cycle_count_per_loop));
+   common_x64_div(emit, 32,
+         common_x64_r(rc_reg(&reg_cycle_count))); /* RSCRATCH = downcount / cycle_count */
+   common_x64_lea(emit, 32, RSCRATCH2,
+         common_x64_mdisp(rc_reg(&loop_counter), -1)); /* RSCRATCH2 = CTR - 1 */
+   /* ^ Note that this CTR-1 implicitly handles the CTR == 0 case correctly. */
+   common_x64_cmp(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
+   common_x64_cmovcc(emit, 32, RSCRATCH2, common_x64_r(RSCRATCH),
+         CC_B); /* RSCRATCH2 = min(RSCRATCH, RSCRATCH2) */
+
+   /* RSCRATCH2 now holds the amount of loops to execute minus 1, which is the amount we need to
+    * adjust downcount, CTR, and Rb by to exit the loop construct with the right values in those
+    * registers. */
+   common_x64_sub(emit, 32, common_x64_r(rc_reg(&loop_counter)), common_x64_r(RSCRATCH2));
+   common_x64_mov(
+         emit, 32, PPCSTATE_CTR, common_x64_r(rc_reg(&loop_counter))); /* CTR -= RSCRATCH2 */
+   common_x64_imul_r(emit, 32, rc_reg(&reg_cycle_count), common_x64_r(RSCRATCH2));
+   /* ^ Note that this cannot overflow because it's limited by (downcount/cycle_count). */
+   common_x64_sub(
+         emit, 32, common_x64_r(rc_reg(&reg_downcount)), common_x64_r(rc_reg(&reg_cycle_count)));
+   common_x64_mov(emit, 32, PPCSTATE(downcount),
+         common_x64_r(rc_reg(&reg_downcount))); /* downcount -= (RSCRATCH2 * reg_cycle_count) */
+
+   common_x64_set_jump_target(emit, downcount_is_zero_or_negative);
+
+   /* Load the loop_counter register with the amount of invalidations to execute. */
+   common_x64_lea(emit, 32, rc_reg(&loop_counter), common_x64_mdisp(RSCRATCH2, 1));
+   rc_unlock2(&reg_cycle_count, &reg_downcount);
+
+   common_x64_mov(emit, 32, common_x64_r(RSCRATCH), common_x64_r(rc_reg(&Rb)));
+
+   /* This is the best place to adjust Rb to what it should be since RSCRATCH2 still has the
+    * adjusted loop count and we're done reading from Rb. */
+   common_x64_shl(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm8(5));
+   common_x64_add(emit, 32, common_x64_r(rc_reg(&Rb)),
+         common_x64_r(RSCRATCH2)); /* Rb += (RSCRATCH2 * 32) */
+
+   registersInUse  = jit64_caller_saved_registers_in_use(jit, 0);
+   registersInUse &= ~COMMON_BIT(rc_reg(&loop_counter));
+   common_x64_abi_push_registers_and_adjust_stack(emit, registersInUse, 0, 0);
+   common_x64_abi_call_function_prr(emit, invalidate_lines, object, RSCRATCH,
+         rc_reg(&loop_counter));
+   common_x64_abi_pop_registers_and_adjust_stack(emit, registersInUse, 0, 0);
+   rc_unlock2(&Rb, &loop_counter);
+}
+
 void jit64_dcbx(jit64_t *jit, UGeckoInstruction inst)
 {
    emu_code_block_t *e = &jit->block;
    x64_emitter_t *emit = &jit->block.m_code.emit;
-   jit_state_t *js = &jit->base.js;
    reg_cache_t *gpr = &jit->gpr;
-   bool make_loop;
-   rc_reg_t Ra, Rb, loop_counter;
+   rc_reg_t Ra, Rb;
    X64Reg effective_address, tmp;
    rc_reg_t addr;
    x64_fixup_branch_t bat_lookup_failed;
@@ -269,107 +369,19 @@ void jit64_dcbx(jit64_t *jit, UGeckoInstruction inst)
    JIT64_DISABLE(bJITLoadStoreOff);
    JIT64_FALLBACK_IF(jit->base.m_accurate_cpu_cache_enabled);
 
-   /* Check if the next instructions match a known looping pattern:
-    * - dcbx rX
-    * - addi rX,rX,32
-    * - bdnz+ -8 */
-   make_loop = inst.RA == 0 && inst.RB != 0 && jit_base_can_merge_next_instructions(&jit->base, 2)
-               && (js->op[1].inst.hex & 0xfc00ffff) == 0x38000020 && js->op[1].inst.RA_6 == inst.RB
-               && js->op[1].inst.RD_2 == inst.RB && js->op[2].inst.hex == 0x4200fff8;
+   if (is_line_loop(jit, inst))
+   {
+      write_line_loop(jit, inst, (const void *)jiti_invalidate_icache_lines,
+            core_system_jit_interface(jit->base.m_system));
+      return;
+   }
 
    Ra = inst.RA ? rc_use(gpr, inst.RA, RC_READ) : rc_imm(0);
-   Rb = rc_bind(gpr, inst.RB, make_loop ? RC_READWRITE : RC_READ);
+   Rb = rc_bind(gpr, inst.RB, RC_READ);
    rc_realize2(&Ra, &Rb);
-
-   loop_counter = rc_none();
-   if (make_loop)
-   {
-      /* We'll execute somewhere between one single cacheline invalidation and however many are
-       * needed
-       * to reduce the downcount to zero, never exceeding the amount requested by the game.
-       * To stay consistent with the rest of the code we adjust the involved registers (CTR and Rb)
-       * by the amount of cache lines we invalidate minus one -- since we'll run the regular addi
-       * and
-       * bdnz afterwards! So if we invalidate a single cache line, we don't adjust the registers at
-       * all, if we invalidate 2 cachelines we adjust the registers by one step, and so on. */
-
-      rc_reg_t reg_cycle_count = rc_scratch(gpr);
-      rc_reg_t reg_downcount = rc_scratch(gpr);
-      u8 cycle_count_per_loop;
-      x64_fixup_branch_t downcount_is_zero_or_negative;
-
-      loop_counter = rc_scratch(gpr);
-      rc_realize3(&reg_cycle_count, &reg_downcount, &loop_counter);
-
-      /* This must be true in order for us to pick up the DIV results and not trash any data. */
-
-      /* Alright, now figure out how many loops we want to do. */
-      cycle_count_per_loop = js->op[0].opinfo->num_cycles + js->op[1].opinfo->num_cycles
-                             + js->op[2].opinfo->num_cycles;
-
-      /* This is both setting the adjusted loop count to 0 for the downcount <= 0 case and clearing
-       * the upper bits for the DIV instruction in the downcount > 0 case. */
-      common_x64_xor(emit, 32, common_x64_r(RSCRATCH2), common_x64_r(RSCRATCH2));
-
-      common_x64_mov(emit, 32, common_x64_r(RSCRATCH), PPCSTATE(downcount));
-      common_x64_test(
-            emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH)); /* if (downcount <= 0) */
-      downcount_is_zero_or_negative =
-            common_x64_j_cc(emit, CC_LE, X64_JUMP_SHORT); /* only do 1 invalidation; else: */
-      common_x64_mov(emit, 32, common_x64_r(rc_reg(&loop_counter)), PPCSTATE_CTR);
-      common_x64_mov(emit, 32, common_x64_r(rc_reg(&reg_downcount)), common_x64_r(RSCRATCH));
-      common_x64_mov(emit, 32, common_x64_r(rc_reg(&reg_cycle_count)),
-            common_x64_imm32(cycle_count_per_loop));
-      common_x64_div(emit, 32,
-            common_x64_r(rc_reg(&reg_cycle_count))); /* RSCRATCH = downcount / cycle_count */
-      common_x64_lea(emit, 32, RSCRATCH2,
-            common_x64_mdisp(rc_reg(&loop_counter), -1)); /* RSCRATCH2 = CTR - 1 */
-      /* ^ Note that this CTR-1 implicitly handles the CTR == 0 case correctly. */
-      common_x64_cmp(emit, 32, common_x64_r(RSCRATCH), common_x64_r(RSCRATCH2));
-      common_x64_cmovcc(emit, 32, RSCRATCH2, common_x64_r(RSCRATCH),
-            CC_B); /* RSCRATCH2 = min(RSCRATCH, RSCRATCH2) */
-
-      /* RSCRATCH2 now holds the amount of loops to execute minus 1, which is the amount we need to
-       * adjust downcount, CTR, and Rb by to exit the loop construct with the right values in those
-       * registers. */
-      common_x64_sub(emit, 32, common_x64_r(rc_reg(&loop_counter)), common_x64_r(RSCRATCH2));
-      common_x64_mov(
-            emit, 32, PPCSTATE_CTR, common_x64_r(rc_reg(&loop_counter))); /* CTR -= RSCRATCH2 */
-      common_x64_imul_r(emit, 32, rc_reg(&reg_cycle_count), common_x64_r(RSCRATCH2));
-      /* ^ Note that this cannot overflow because it's limited by (downcount/cycle_count). */
-      common_x64_sub(
-            emit, 32, common_x64_r(rc_reg(&reg_downcount)), common_x64_r(rc_reg(&reg_cycle_count)));
-      common_x64_mov(emit, 32, PPCSTATE(downcount),
-            common_x64_r(rc_reg(&reg_downcount))); /* downcount -= (RSCRATCH2 * reg_cycle_count) */
-
-      common_x64_set_jump_target(emit, downcount_is_zero_or_negative);
-
-      /* Load the loop_counter register with the amount of invalidations to execute. */
-      common_x64_lea(emit, 32, rc_reg(&loop_counter), common_x64_mdisp(RSCRATCH2, 1));
-      rc_unlock2(&reg_cycle_count, &reg_downcount);
-   }
 
    effective_address = RSCRATCH;
    common_x64_mov_sum(emit, 32, effective_address, rc_arg(&Ra), rc_arg(&Rb));
-
-   if (make_loop)
-   {
-      /* This is the best place to adjust Rb to what it should be since RSCRATCH2 still has the
-       * adjusted loop count and we're done reading from Rb. */
-      common_x64_shl(emit, 32, common_x64_r(RSCRATCH2), common_x64_imm8(5));
-      common_x64_add(emit, 32, common_x64_r(rc_reg(&Rb)),
-            common_x64_r(RSCRATCH2)); /* Rb += (RSCRATCH2 * 32) */
-
-      registersInUse  = jit64_caller_saved_registers_in_use(jit, 0);
-      registersInUse &= ~COMMON_BIT(rc_reg(&loop_counter));
-      common_x64_abi_push_registers_and_adjust_stack(emit, registersInUse, 0, 0);
-      common_x64_abi_call_function_prr(emit, (const void *)jiti_invalidate_icache_lines,
-            core_system_jit_interface(jit->base.m_system), effective_address,
-            rc_reg(&loop_counter));
-      common_x64_abi_pop_registers_and_adjust_stack(emit, registersInUse, 0, 0);
-      rc_unlock3(&Ra, &Rb, &loop_counter);
-      return;
-   }
 
    tmp = RSCRATCH2;
    addr = rc_scratch(gpr);
@@ -419,6 +431,14 @@ void jit64_dcbx(jit64_t *jit, UGeckoInstruction inst)
    jit64_switch_to_near_code(e);
    common_x64_set_jump_target(emit, done);
    rc_unlock3(&Ra, &Rb, &addr);
+}
+
+void jit64_icbi(jit64_t *jit, UGeckoInstruction inst)
+{
+   JIT64_DISABLE(bJITLoadStoreOff);
+   JIT64_FALLBACK_IF(jit->base.js.op->canEndBlock || !is_line_loop(jit, inst));
+   write_line_loop(jit, inst, (const void *)ppc_invalidate_instruction_lines,
+         core_system_ppc(jit->base.m_system));
 }
 
 void jit64_dcbt(jit64_t *jit, UGeckoInstruction inst)

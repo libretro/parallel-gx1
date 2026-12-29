@@ -100,6 +100,15 @@ WRITER(mmu_write_u64, u64, 8)
 WRITER(mmu_write_u16_swap, u32, 2)
 WRITER(mmu_write_u32_swap, u32, 4)
 
+bool mmu_peek_instruction(mmu_t *mmu, u32 address, u32 *hex, u32 *in_memory)
+{
+   (void)mmu;
+   (void)address;
+   (void)hex;
+   (void)in_memory;
+   return false;
+}
+
 bool mmu_is_code_in_bat(const mmu_t *mmu, u32 address)
 {
    (void)mmu;

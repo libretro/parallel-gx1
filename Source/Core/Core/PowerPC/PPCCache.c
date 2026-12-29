@@ -336,8 +336,7 @@ u32 ppc_icache_peek_instruction(const ppc_icache_t *icache, memory_manager_t *me
    return mem_read_u32(memory, addr);
 }
 
-void ppc_icache_invalidate(ppc_icache_t *icache, memory_manager_t *memory,
-      jit_interface_t *jit_interface, u32 addr)
+static void invalidate_set(ppc_icache_t *icache, const memory_manager_t *memory, u32 set)
 {
    /* Per the 750cl manual, section 3.4.1.5 Instruction Cache Enabling/Disabling (page 137)
     * and section 3.4.2.6 Instruction Cache Block Invalidate (icbi) (page 140), the icbi
@@ -345,14 +344,27 @@ void ppc_icache_invalidate(ppc_icache_t *icache, memory_manager_t *memory,
     * and it also invalidates all ways of the corresponding cache set, not just the way
     * corresponding to the given address.
     * (However, the icbi instruction's info on page 432 does not include this information) */
-   const u32 set = SET_OF(addr);
    u32 way;
-   for (way = 0; way < PPC_CACHE_WAYS; way++)
+   for (way = 0; icache->cache.valid[set]; way++)
       drop(&icache->cache, memory, set, way);
-   icache->cache.modified[set] = 0;
+}
+
+void ppc_icache_invalidate(ppc_icache_t *icache, memory_manager_t *memory,
+      jit_interface_t *jit_interface, u32 addr)
+{
+   invalidate_set(icache, memory, SET_OF(addr));
 
    /* Also tell the JIT that the corresponding address has been invalidated */
    jiti_invalidate_icache_line(jit_interface, addr);
+}
+
+void ppc_icache_invalidate_lines(ppc_icache_t *icache, memory_manager_t *memory,
+      jit_interface_t *jit_interface, u32 addr, u32 count)
+{
+   u32 i;
+   for (i = 0; i < count && i < PPC_CACHE_SETS; i++)
+      invalidate_set(icache, memory, SET_OF(addr + i * 32));
+   jiti_invalidate_icache_lines(jit_interface, addr, count);
 }
 
 void ppc_icache_reset(ppc_icache_t *icache, memory_manager_t *memory,

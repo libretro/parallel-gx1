@@ -368,6 +368,12 @@ void ppc_invalidate_instruction(power_pc_t *ppc, u32 address)
          core_system_jit_interface(ppc->system), address);
 }
 
+void ppc_invalidate_instruction_lines(power_pc_t *ppc, u32 address, u32 count)
+{
+   ppc_icache_invalidate_lines(&ppc->ppc_state.iCache, core_system_memory(ppc->system),
+         core_system_jit_interface(ppc->system), address, count);
+}
+
 void ppc_invalidate_instructions(power_pc_t *ppc)
 {
    ppc_icache_reset(&ppc->ppc_state.iCache, core_system_memory(ppc->system),

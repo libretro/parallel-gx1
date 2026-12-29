@@ -307,6 +307,7 @@ void jit_arm64_lswi(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_stswi(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_stmw(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst);
+void jit_arm64_icbi(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_dcbt(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_dcbz(jit_arm64_t *jit, UGeckoInstruction inst);
 void jit_arm64_eieio(jit_arm64_t *jit, UGeckoInstruction inst);

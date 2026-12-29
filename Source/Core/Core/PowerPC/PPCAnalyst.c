@@ -490,6 +490,21 @@ static bool is_conditional_exit(UGeckoInstruction inst)
    return inst.OPCD == 3 || (inst.OPCD == 31 && inst.SUBOP10 == 4); /* twi, tw */
 }
 
+/* Whether the icbi at the address, the last to be read, is in the loop that games go through lines
+ * with, which is compiled as one: then it has the block go on to its bdnz, and no further.
+ * - icbi 0,rX
+ * - addi rX,rX,32
+ * - bdnz+ -8 */
+static bool is_icbi_loop(mmu_t *mmu, u32 address, UGeckoInstruction inst)
+{
+   u32 next, branch;
+   return    inst.OPCD == 31 && inst.SUBOP10 == 982 && !inst.RA && inst.RB
+          && !((address ^ (address + 8)) & ~PPC_HW_PAGE_MASK)
+          && mmu_peek_instruction(mmu, address + 4, &next, NULL)
+          && next == (14u << 26 | inst.RB << 21 | inst.RB << 16 | 32u)
+          && mmu_peek_instruction(mmu, address + 8, &branch, NULL) && branch == 0x4200fff8u;
+}
+
 /* The instructions of the block, in the order they run. Whether it ends as a block does, and not
  * for another reason. */
 static bool read_block(const ppc_analyzer_t *analyzer, u32 *address, ppc_code_block_t *block,
@@ -500,6 +515,7 @@ static bool read_block(const ppc_analyzer_t *analyzer, u32 *address, ppc_code_bl
       && (analyzer->options & PPC_ANALYST_BRANCH_FOLLOW);
    ppc_code_op_t *call = NULL; /* the last one followed, whose return is not yet */
    u32 followed        = 0;
+   u32 loop_end        = 0; /* where the bdnz of an icbi loop is */
    u32 i;
 
    block->in_page = !mmu_is_code_in_bat(mmu, *address);
@@ -534,6 +550,11 @@ static bool read_block(const ppc_analyzer_t *analyzer, u32 *address, ppc_code_bl
       op->opinfo   = ppc_get_op_info(op->inst);
       op->address  = *address;
       set_op_stats(analyzer, block, op);
+      if (i + 2 < block_size && is_icbi_loop(mmu, *address, op->inst))
+      {
+         op->canEndBlock = false;
+         loop_end        = i + 2;
+      }
       block->num_cycles += op->opinfo->num_cycles;
 
       if (follows)
@@ -587,6 +608,8 @@ static bool read_block(const ppc_analyzer_t *analyzer, u32 *address, ppc_code_bl
           * pair. So we stop inlining the RET here and let the BLR optimization handle this
           * case. */
          call = NULL;
+         if (loop_end && i == loop_end)
+            return false;
       }
       else if (op->canEndBlock) /* right now we stop early */
          return true;

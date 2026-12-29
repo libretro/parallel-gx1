@@ -769,33 +769,38 @@ static void call(u32 routine)
    }
 }
 
+/* A cache instruction on lines around the address in b, in the loop that games have */
+static void line_loop(u32 b, u32 xo, u32 before, u32 lines)
+{
+   const u32 count = gpr_but(b, b);
+   emit(d_form(14, count, 0, lines));
+   mtspr(CTR, count);
+   emit(d_form(14, b, b, 0u - before * 32u));
+   emit(x_form(31, 0, 0, b, xo, 0));
+   emit(d_form(14, b, b, 32));
+   emit(0x4200fff8); /* bdnz */
+   emit(d_form(14, b, b, (before - lines) * 32u));
+}
+
 /* what was written to the address in b is code from here on */
 static void sync_code(u32 b)
 {
-   const u32 kind = rnd(5);
+   const u32 kind   = rnd(5);
+   const u32 before = rnd(4);
+   const u32 past   = before + 1u + rnd(140);
+   /* with the cache on, dcbst and dcbf need a translation, which the last page has none after */
    if (kind == 0)
-   {
-      /* the lines around it in the loop that games have */
-      const u32 before = rnd(4) * 32u;
-      const u32 past   = 1u + rnd(140);
-      const u32 count  = gpr_but(b, b);
-      /* with the cache on they need a translation, which the last page has none after */
-      const u32 lines  = cached ? before / 32u + 1u : past;
-      emit(d_form(14, count, 0, lines));
-      mtspr(CTR, count);
-      emit(d_form(14, b, b, 0u - before));
-      emit(x_form(31, 0, 0, b, rnd(2) ? 54u : 86u, 0)); /* dcbst or dcbf */
-      emit(d_form(14, b, b, 32));
-      emit(0x4200fff8); /* bdnz */
-      emit(d_form(14, b, b, before - lines * 32u));
-   }
+      line_loop(b, rnd(2) ? 54u : 86u, before, cached ? before + 1u : past);
    else if (kind < 3)
       emit(x_form(31, 0, 0, b, 54, 0)); /* dcbst */
    if (kind < 3)
       emit(x_form(31, 0, 0, 0, 598, 0)); /* sync */
    if (cached && kind >= 3)
       emit(x_form(31, 0, 0, b, 54, 0));
-   emit(x_form(31, 0, 0, b, 982, 0)); /* icbi */
+   if (rnd(2))
+      line_loop(b, 982, before, past); /* icbi */
+   else
+      emit(x_form(31, 0, 0, b, 982, 0));
    emit((19u << 26) | (150u << 1)); /* isync */
 }
 

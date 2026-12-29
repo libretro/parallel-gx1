@@ -884,18 +884,120 @@ void jit_arm64_stswi(jit_arm64_t *jit, UGeckoInstruction inst)
    arm64_rc_unlock(gpr, COMMON_BIT(1) | COMMON_BIT(2) | COMMON_BIT(30));
 }
 
+/* Whether the instructions from here on are a known looping pattern:
+ * - dcbx rX, or icbi, where the analyst let the block go on
+ * - addi rX,rX,32
+ * - bdnz+ -8 */
+static bool is_line_loop(const jit_arm64_t *jit, UGeckoInstruction inst)
+{
+   const jit_state_t *js = &jit->base.js;
+   return    inst.RA == 0 && inst.RB != 0 && jit_base_can_merge_next_instructions(&jit->base, 2)
+          && (js->op[1].inst.hex & 0xfc00ffff) == 0x38000020 && js->op[1].inst.RA_6 == inst.RB
+          && js->op[1].inst.RD_2 == inst.RB && js->op[2].inst.hex == 0x4200fff8;
+}
+
+/* The loop as one call of invalidate_lines, with object, the address and the number of lines */
+static void write_line_loop(jit_arm64_t *jit, UGeckoInstruction inst,
+      const void *invalidate_lines, const void *object)
+{
+   arm64_emitter_t *emit         = &jit->code.emit;
+   const jit_state_t *js         = &jit->base.js;
+   arm64_reg_cache_t *gpr        = &jit->gpr;
+   arm64_reg_cache_t *fpr        = &jit->fpr;
+   const u32 b                   = inst.RB;
+   const ARM64Reg WA             = ARM64_REG_W0;
+   const ARM64Reg WB             = ARM64_REG_W1;
+   const ARM64Reg loop_counter   = ARM64_REG_W2;
+   const ARM64Reg effective_addr = WB;
+   ARM64Reg reg_cycle_count, reg_downcount;
+   u8 cycle_count_per_loop;
+   arm64_fixup_branch_t downcount_is_zero_or_negative;
+   u32 gprs_to_push, fprs_to_push;
+
+   arm64_rc_lock(gpr, COMMON_BIT(0) | COMMON_BIT(1) | COMMON_BIT(2));
+   arm64_gpr_bind(gpr, b, true, true);
+
+   /* We'll execute somewhere between one single cacheline invalidation and however many are
+    * needed to reduce the downcount to zero, never exceeding the amount requested by the game.
+    * To stay consistent with the rest of the code we adjust the involved registers (CTR and Rb)
+    * by the amount of cache lines we invalidate minus one -- since we'll run the regular addi
+    * and bdnz afterwards! So if we invalidate a single cache line, we don't adjust the
+    * registers at all, if we invalidate 2 cachelines we adjust the registers by one step, and
+    * so on. */
+
+   reg_cycle_count = arm64_rc_get_reg(gpr);
+   reg_downcount = arm64_rc_get_reg(gpr);
+
+   /* Figure out how many loops we want to do. */
+   cycle_count_per_loop = js->op[0].opinfo->num_cycles + js->op[1].opinfo->num_cycles
+         + js->op[2].opinfo->num_cycles;
+
+   common_arm64_ldr(emit, ARM64_INDEX_UNSIGNED, reg_downcount, PPC_REG, PPCSTATE_OFF(downcount));
+   common_arm64_movi2r(emit, WA, 0);
+   common_arm64_cmp_imm(emit, reg_downcount, 0, false); /* if (downcount <= 0) */
+   downcount_is_zero_or_negative =
+         common_arm64_b_cc(emit, CC_LE); /* only do 1 invalidation; else: */
+   common_arm64_ldr(
+         emit, ARM64_INDEX_UNSIGNED, loop_counter, PPC_REG, PPCSTATE_OFF_SPR(SPR_CTR));
+   common_arm64_movi2r(emit, reg_cycle_count, cycle_count_per_loop);
+   common_arm64_sdiv(
+         emit, WB, reg_downcount, reg_cycle_count);        /* WB = downcount / cycle_count */
+   common_arm64_sub_imm(emit, WA, loop_counter, 1, false); /* WA = CTR - 1 */
+   /* ^ Note that this CTR-1 implicitly handles the CTR == 0 case correctly. */
+   common_arm64_cmp(emit, WB, WA);
+   common_arm64_csel(emit, WA, WB, WA, CC_LO); /* WA = min(WB, WA) */
+
+   /* WA now holds the amount of loops to execute minus 1, which is the amount we need to adjust
+    * downcount, CTR, and Rb by to exit the loop construct with the right values in those
+    * registers. */
+
+   /* CTR -= WA */
+   common_arm64_sub(emit, loop_counter, loop_counter, WA);
+   common_arm64_str(
+         emit, ARM64_INDEX_UNSIGNED, loop_counter, PPC_REG, PPCSTATE_OFF_SPR(SPR_CTR));
+
+   /* downcount -= (WA * reg_cycle_count) */
+   common_arm64_msub(emit, reg_downcount, WA, reg_cycle_count, reg_downcount);
+   /* ^ Note that this cannot overflow because it's limited by (downcount/cycle_count). */
+   common_arm64_str(emit, ARM64_INDEX_UNSIGNED, reg_downcount, PPC_REG, PPCSTATE_OFF(downcount));
+
+   common_arm64_set_jump_target(emit, downcount_is_zero_or_negative);
+
+   /* Load the loop_counter register with the amount of invalidations to execute. */
+   common_arm64_add_imm(emit, loop_counter, WA, 1, false);
+   arm64_rc_unlock_reg(gpr, reg_cycle_count);
+   arm64_rc_unlock_reg(gpr, reg_downcount);
+
+   common_arm64_mov(emit, effective_addr, arm64_gpr_r(gpr, b));
+
+   /* This is the best place to adjust Rb to what it should be since WA still has the
+    * adjusted loop count and we're done reading from Rb. */
+   common_arm64_add_opt(emit, arm64_gpr_r(gpr, b), arm64_gpr_r(gpr, b), WA,
+         common_arm64_arith_option_shift(WA, ARM64_SHIFT_LSL, 5)); /* Rb += (WA * 32) */
+
+   gprs_to_push = arm64_rc_caller_saved_used(gpr) & ~(COMMON_BIT(0) | COMMON_BIT(1)
+         | COMMON_BIT(2));
+   fprs_to_push = arm64_rc_caller_saved_used(fpr);
+   common_arm64_abi_push_registers(emit, gprs_to_push);
+   common_arm64_fp_abi_push_registers(emit, fprs_to_push, common_arm64_encode_reg_to_64(WA));
+   /* For efficiency, effective_addr and loop_counter are already in W1 and W2 respectively */
+   common_arm64_abi_call_function3(emit, invalidate_lines,
+         common_arm64_arg_ptr(object),
+         common_arm64_arg_reg(effective_addr), common_arm64_arg_reg(loop_counter));
+   common_arm64_fp_abi_pop_registers(emit, fprs_to_push, common_arm64_encode_reg_to_64(WA));
+   common_arm64_abi_pop_registers(emit, gprs_to_push, 0);
+   arm64_rc_unlock(gpr, COMMON_BIT(0) | COMMON_BIT(1) | COMMON_BIT(2));
+}
+
 void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst)
 {
    arm64_emitter_t *emit = &jit->code.emit;
-   jit_state_t *js = &jit->base.js;
    arm64_reg_cache_t *gpr = &jit->gpr;
    arm64_reg_cache_t *fpr = &jit->fpr;
    u32 a = inst.RA;
    u32 b = inst.RB;
-   bool make_loop;
    const ARM64Reg WA = ARM64_REG_W0;
    const ARM64Reg WB = ARM64_REG_W1;
-   const ARM64Reg loop_counter = ARM64_REG_W2;
    const ARM64Reg effective_addr = WB;
    ARM64Reg physical_addr;
    arm64_fixup_branch_t bat_lookup_failed, bit_not_set, invalidate_needed;
@@ -905,104 +1007,19 @@ void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst)
    JIT_ARM64_DISABLE(bJITLoadStoreOff);
    JIT_ARM64_FALLBACK_IF(jit->base.m_accurate_cpu_cache_enabled);
 
-   /* Check if the next instructions match a known looping pattern:
-    * - dcbx rX
-    * - addi rX,rX,32
-    * - bdnz+ -8 */
-   make_loop = a == 0 && b != 0 && jit_base_can_merge_next_instructions(&jit->base, 2)
-         && (js->op[1].inst.hex & 0xfc00ffff) == 0x38000020 && js->op[1].inst.RA_6 == b
-         && js->op[1].inst.RD_2 == b && js->op[2].inst.hex == 0x4200fff8;
-
-   /* Be careful, loop_counter is only locked when make_loop == true. */
-   arm64_rc_lock(gpr, COMMON_BIT(0) | COMMON_BIT(1));
-
-   if (make_loop)
+   if (is_line_loop(jit, inst))
    {
-      ARM64Reg reg_cycle_count, reg_downcount;
-      u8 cycle_count_per_loop;
-      arm64_fixup_branch_t downcount_is_zero_or_negative;
-
-      arm64_rc_lock(gpr, COMMON_BIT(2));
-      arm64_gpr_bind(gpr, b, true, true);
-
-      /* We'll execute somewhere between one single cacheline invalidation and however many are
-       * needed to reduce the downcount to zero, never exceeding the amount requested by the game.
-       * To stay consistent with the rest of the code we adjust the involved registers (CTR and Rb)
-       * by the amount of cache lines we invalidate minus one -- since we'll run the regular addi
-       * and bdnz afterwards! So if we invalidate a single cache line, we don't adjust the
-       * registers at all, if we invalidate 2 cachelines we adjust the registers by one step, and
-       * so on. */
-
-      reg_cycle_count = arm64_rc_get_reg(gpr);
-      reg_downcount = arm64_rc_get_reg(gpr);
-
-      /* Figure out how many loops we want to do. */
-      cycle_count_per_loop = js->op[0].opinfo->num_cycles + js->op[1].opinfo->num_cycles
-            + js->op[2].opinfo->num_cycles;
-
-      common_arm64_ldr(emit, ARM64_INDEX_UNSIGNED, reg_downcount, PPC_REG, PPCSTATE_OFF(downcount));
-      common_arm64_movi2r(emit, WA, 0);
-      common_arm64_cmp_imm(emit, reg_downcount, 0, false); /* if (downcount <= 0) */
-      downcount_is_zero_or_negative =
-            common_arm64_b_cc(emit, CC_LE); /* only do 1 invalidation; else: */
-      common_arm64_ldr(
-            emit, ARM64_INDEX_UNSIGNED, loop_counter, PPC_REG, PPCSTATE_OFF_SPR(SPR_CTR));
-      common_arm64_movi2r(emit, reg_cycle_count, cycle_count_per_loop);
-      common_arm64_sdiv(
-            emit, WB, reg_downcount, reg_cycle_count);        /* WB = downcount / cycle_count */
-      common_arm64_sub_imm(emit, WA, loop_counter, 1, false); /* WA = CTR - 1 */
-      /* ^ Note that this CTR-1 implicitly handles the CTR == 0 case correctly. */
-      common_arm64_cmp(emit, WB, WA);
-      common_arm64_csel(emit, WA, WB, WA, CC_LO); /* WA = min(WB, WA) */
-
-      /* WA now holds the amount of loops to execute minus 1, which is the amount we need to adjust
-       * downcount, CTR, and Rb by to exit the loop construct with the right values in those
-       * registers. */
-
-      /* CTR -= WA */
-      common_arm64_sub(emit, loop_counter, loop_counter, WA);
-      common_arm64_str(
-            emit, ARM64_INDEX_UNSIGNED, loop_counter, PPC_REG, PPCSTATE_OFF_SPR(SPR_CTR));
-
-      /* downcount -= (WA * reg_cycle_count) */
-      common_arm64_msub(emit, reg_downcount, WA, reg_cycle_count, reg_downcount);
-      /* ^ Note that this cannot overflow because it's limited by (downcount/cycle_count). */
-      common_arm64_str(emit, ARM64_INDEX_UNSIGNED, reg_downcount, PPC_REG, PPCSTATE_OFF(downcount));
-
-      common_arm64_set_jump_target(emit, downcount_is_zero_or_negative);
-
-      /* Load the loop_counter register with the amount of invalidations to execute. */
-      common_arm64_add_imm(emit, loop_counter, WA, 1, false);
-      arm64_rc_unlock_reg(gpr, reg_cycle_count);
-      arm64_rc_unlock_reg(gpr, reg_downcount);
+      write_line_loop(jit, inst, (const void *)(&jiti_invalidate_icache_lines),
+            core_system_jit_interface(jit->base.m_system));
+      return;
    }
+
+   arm64_rc_lock(gpr, COMMON_BIT(0) | COMMON_BIT(1));
 
    if (a)
       common_arm64_add(emit, effective_addr, arm64_gpr_r(gpr, a), arm64_gpr_r(gpr, b));
    else
       common_arm64_mov(emit, effective_addr, arm64_gpr_r(gpr, b));
-
-   if (make_loop)
-   {
-      /* This is the best place to adjust Rb to what it should be since WA still has the
-       * adjusted loop count and we're done reading from Rb. */
-      common_arm64_add_opt(emit, arm64_gpr_r(gpr, b), arm64_gpr_r(gpr, b), WA,
-            common_arm64_arith_option_shift(WA, ARM64_SHIFT_LSL, 5)); /* Rb += (WA * 32) */
-
-      gprs_to_push = arm64_rc_caller_saved_used(gpr) & ~(COMMON_BIT(0) | COMMON_BIT(1)
-            | COMMON_BIT(2));
-      fprs_to_push = arm64_rc_caller_saved_used(fpr);
-      common_arm64_abi_push_registers(emit, gprs_to_push);
-      common_arm64_fp_abi_push_registers(emit, fprs_to_push, common_arm64_encode_reg_to_64(WA));
-      /* For efficiency, effective_addr and loop_counter are already in W1 and W2 respectively */
-      common_arm64_abi_call_function3(emit, (const void *)(&jiti_invalidate_icache_lines),
-            common_arm64_arg_ptr(core_system_jit_interface(jit->base.m_system)),
-            common_arm64_arg_reg(effective_addr), common_arm64_arg_reg(loop_counter));
-      common_arm64_fp_abi_pop_registers(emit, fprs_to_push, common_arm64_encode_reg_to_64(WA));
-      common_arm64_abi_pop_registers(emit, gprs_to_push, 0);
-      arm64_rc_unlock(gpr, COMMON_BIT(0) | COMMON_BIT(1) | COMMON_BIT(2));
-      return;
-   }
 
    physical_addr = arm64_rc_get_reg(gpr);
 
@@ -1062,6 +1079,14 @@ void jit_arm64_dcbx(jit_arm64_t *jit, UGeckoInstruction inst)
 
    arm64_rc_unlock(gpr, COMMON_BIT(0) | COMMON_BIT(1));
    arm64_rc_unlock_reg(gpr, physical_addr);
+}
+
+void jit_arm64_icbi(jit_arm64_t *jit, UGeckoInstruction inst)
+{
+   JIT_ARM64_DISABLE(bJITLoadStoreOff);
+   JIT_ARM64_FALLBACK_IF(jit->base.js.op->canEndBlock || !is_line_loop(jit, inst));
+   write_line_loop(jit, inst, (const void *)(&ppc_invalidate_instruction_lines),
+         core_system_ppc(jit->base.m_system));
 }
 
 void jit_arm64_dcbt(jit_arm64_t *jit, UGeckoInstruction inst)

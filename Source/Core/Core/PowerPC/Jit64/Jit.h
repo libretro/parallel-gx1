@@ -164,6 +164,7 @@ void jit64_twx(jit64_t *jit, UGeckoInstruction inst);
 
 void jit64_lxxx(jit64_t *jit, UGeckoInstruction inst);
 void jit64_dcbx(jit64_t *jit, UGeckoInstruction inst);
+void jit64_icbi(jit64_t *jit, UGeckoInstruction inst);
 void jit64_dcbt(jit64_t *jit, UGeckoInstruction inst);
 void jit64_dcbz(jit64_t *jit, UGeckoInstruction inst);
 void jit64_stx(jit64_t *jit, UGeckoInstruction inst);

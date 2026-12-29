@@ -195,6 +195,10 @@ void jiti_invalidate_icache_line(jit_interface_t *jiti, u32 address)
 {
    (void)jiti; (void)address;
 }
+void jiti_invalidate_icache_lines(jit_interface_t *jiti, u32 address, u32 count)
+{
+   (void)jiti; (void)address; (void)count;
+}
 
 static u8 *physical_memory(u32 address)
 {

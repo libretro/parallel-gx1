@@ -364,6 +364,7 @@ UNUSED(jiti_compile_exception_check, (jit_interface_t *jiti, enum jiti_exception
 UNUSED(jiti_update_membase, (jit_interface_t *jiti))
 
 UNUSED(ppc_invalidate_instruction, (power_pc_t *ppc, u32 address))
+UNUSED(ppc_invalidate_instruction_lines, (power_pc_t *ppc, u32 address, u32 count))
 UNUSED(ppc_invalidate_instructions, (power_pc_t *ppc))
 UNUSED(ppc_check_exceptions, (power_pc_t *ppc))
 UNUSED(ppc_check_external_exceptions, (power_pc_t *ppc))

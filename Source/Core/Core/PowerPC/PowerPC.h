@@ -360,6 +360,8 @@ void ppc_reset(power_pc_t *ppc);
 
 /* Has the instruction at address, or every one, read and compiled again */
 void ppc_invalidate_instruction(power_pc_t *ppc, u32 address);
+/* The same for count cache lines from address on */
+void ppc_invalidate_instruction_lines(power_pc_t *ppc, u32 address, u32 count);
 void ppc_invalidate_instructions(power_pc_t *ppc);
 
 enum ppc_core_mode ppc_mode(const power_pc_t *ppc);

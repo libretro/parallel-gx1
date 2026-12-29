@@ -93,6 +93,9 @@ u32 ppc_icache_peek_instruction(const ppc_icache_t *icache, struct memory_manage
 /* These have the JIT read the instructions again too: those in the cache set of addr, or all */
 void ppc_icache_invalidate(ppc_icache_t *icache, struct memory_manager *memory,
       struct jit_interface *jit_interface, u32 addr);
+/* count lines from that of addr on */
+void ppc_icache_invalidate_lines(ppc_icache_t *icache, struct memory_manager *memory,
+      struct jit_interface *jit_interface, u32 addr, u32 count);
 void ppc_icache_reset(ppc_icache_t *icache, struct memory_manager *memory,
       struct jit_interface *jit_interface);
 
