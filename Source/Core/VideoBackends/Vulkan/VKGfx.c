@@ -374,8 +374,7 @@ static bool vk_decode_texture_ahead(struct gfx_device *self, const struct gfx_sh
       return false;
    vkCmdDispatch(command_buffer, groups_x, groups_y, 1);
 
-   vulkan_texture_transition(from, command_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-   vulkan_texture_transition(to, command_buffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+   vulkan_textures_before_copy(from, to, command_buffer);
    copy.srcSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
    copy.srcSubresource.mipLevel       = 0;
    copy.srcSubresource.baseArrayLayer = 0;

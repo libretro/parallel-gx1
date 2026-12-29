@@ -81,6 +81,9 @@ void vulkan_texture_transition(vulkan_texture_t *texture, VkCommandBuffer comman
       VkImageLayout layout);
 void vulkan_texture_transition_compute(vulkan_texture_t *texture, VkCommandBuffer command_buffer,
       enum vulkan_compute_use use);
+/* Both ready for a copy from one to the other */
+void vulkan_textures_before_copy(vulkan_texture_t *src, vulkan_texture_t *dst,
+      VkCommandBuffer command_buffer);
 
 vulkan_framebuffer_t *vulkan_framebuffer_create(struct gfx_texture *color,
       struct gfx_texture *depth, struct gfx_texture *motion);

@@ -282,31 +282,58 @@ static void last_use(const vulkan_texture_t *texture, VkAccessFlags *access,
    *stage  = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 }
 
+/* The barriers before one command, as many as a framebuffer has attachments: recorded together, for
+ * the GPU to wait once for them all */
+struct texture_barriers
+{
+   VkImageMemoryBarrier barriers[3];
+   uint32_t count;
+   VkPipelineStageFlags src_stage;
+   VkPipelineStageFlags dst_stage;
+};
+
+static void barriers_begin(struct texture_barriers *all)
+{
+   all->count     = 0;
+   all->src_stage = 0;
+   all->dst_stage = 0;
+}
+
+static void barriers_record(const struct texture_barriers *all, VkCommandBuffer command_buffer)
+{
+   if (all->count)
+      vkCmdPipelineBarrier(command_buffer, all->src_stage, all->dst_stage, 0, 0, NULL, 0, NULL,
+            all->count, all->barriers);
+}
+
 /* A barrier between two uses of the whole image, whose layout it changes from what it is */
-static void texture_barrier(const vulkan_texture_t *texture, VkCommandBuffer command_buffer,
+static void texture_barrier(struct texture_barriers *all, const vulkan_texture_t *texture,
       VkImageLayout layout, VkAccessFlags src_access, VkAccessFlags dst_access,
       VkPipelineStageFlags src_stage, VkPipelineStageFlags dst_stage)
 {
-   const struct gfx_texture_config *config = &texture->base.config;
-   VkImageMemoryBarrier barrier;
-   barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-   barrier.pNext                           = NULL;
-   barrier.srcAccessMask                   = src_access;
-   barrier.dstAccessMask                   = dst_access;
-   barrier.oldLayout                       = texture->layout;
-   barrier.newLayout                       = layout;
-   barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-   barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-   barrier.image                           = texture->image;
-   barrier.subresourceRange.aspectMask     = image_aspect(config->format);
-   barrier.subresourceRange.baseMipLevel   = 0;
-   barrier.subresourceRange.levelCount     = config->levels;
-   barrier.subresourceRange.baseArrayLayer = 0;
-   barrier.subresourceRange.layerCount     = config->layers;
-   vkCmdPipelineBarrier(command_buffer, src_stage, dst_stage, 0, 0, NULL, 0, NULL, 1, &barrier);
+   const struct gfx_texture_config *config  = &texture->base.config;
+   VkImageMemoryBarrier *const barrier      = &all->barriers[all->count];
+   VULKAN_ASSERT(all->count < sizeof(all->barriers) / sizeof(all->barriers[0]));
+   barrier->sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+   barrier->pNext                           = NULL;
+   barrier->srcAccessMask                   = src_access;
+   barrier->dstAccessMask                   = dst_access;
+   barrier->oldLayout                       = texture->layout;
+   barrier->newLayout                       = layout;
+   barrier->srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
+   barrier->dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
+   barrier->image                           = texture->image;
+   barrier->subresourceRange.aspectMask     = image_aspect(config->format);
+   barrier->subresourceRange.baseMipLevel   = 0;
+   barrier->subresourceRange.levelCount     = config->levels;
+   barrier->subresourceRange.baseArrayLayer = 0;
+   barrier->subresourceRange.layerCount     = config->layers;
+   all->count++;
+   all->src_stage |= src_stage;
+   all->dst_stage |= dst_stage;
 }
 
-void vulkan_texture_transition(vulkan_texture_t *texture, VkCommandBuffer command_buffer,
+static void transition_add(struct texture_barriers *all, vulkan_texture_t *texture,
       VkImageLayout layout)
 {
    VkAccessFlags src_access, dst_access;
@@ -321,11 +348,32 @@ void vulkan_texture_transition(vulkan_texture_t *texture, VkCommandBuffer comman
    }
    else
       layout_use(layout, &dst_access, &dst_stage);
-   texture_barrier(texture, command_buffer, layout, src_access, dst_access, src_stage, dst_stage);
+   texture_barrier(all, texture, layout, src_access, dst_access, src_stage, dst_stage);
    texture->layout      = layout;
    texture->compute_use = VULKAN_COMPUTE_NONE;
    texture->drawn_to    = false;
    texture->copied      = gfx_rect_make(0, 0, 0, 0);
+}
+
+void vulkan_texture_transition(vulkan_texture_t *texture, VkCommandBuffer command_buffer,
+      VkImageLayout layout)
+{
+   struct texture_barriers all;
+   if (texture->layout == layout)
+      return;
+   barriers_begin(&all);
+   transition_add(&all, texture, layout);
+   barriers_record(&all, command_buffer);
+}
+
+void vulkan_textures_before_copy(vulkan_texture_t *src, vulkan_texture_t *dst,
+      VkCommandBuffer command_buffer)
+{
+   struct texture_barriers all;
+   barriers_begin(&all);
+   transition_add(&all, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+   transition_add(&all, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+   barriers_record(&all, command_buffer);
 }
 
 void vulkan_texture_transition_compute(vulkan_texture_t *texture, VkCommandBuffer command_buffer,
@@ -333,14 +381,17 @@ void vulkan_texture_transition_compute(vulkan_texture_t *texture, VkCommandBuffe
 {
    const VkImageLayout layout = use == VULKAN_COMPUTE_READ
       ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+   struct texture_barriers all;
    VkAccessFlags src_access;
    VkPipelineStageFlags src_stage;
    VULKAN_ASSERT(use != VULKAN_COMPUTE_NONE);
    if (texture->compute_use == use)
       return;
    last_use(texture, &src_access, &src_stage);
-   texture_barrier(texture, command_buffer, layout, src_access, compute_access(use), src_stage,
+   barriers_begin(&all);
+   texture_barrier(&all, texture, layout, src_access, compute_access(use), src_stage,
          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+   barriers_record(&all, command_buffer);
    texture->layout      = layout;
    texture->compute_use = use;
    texture->drawn_to    = false;
@@ -348,7 +399,7 @@ void vulkan_texture_transition_compute(vulkan_texture_t *texture, VkCommandBuffe
 
 /* Before a render pass that draws to it: after the one that did before, if any since it is in
  * the layout for it */
-static void texture_before_pass(vulkan_texture_t *texture, VkCommandBuffer command_buffer)
+static void texture_before_pass(struct texture_barriers *all, vulkan_texture_t *texture)
 {
    VULKAN_ASSERT(texture->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
          || texture->layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -358,13 +409,13 @@ static void texture_before_pass(vulkan_texture_t *texture, VkCommandBuffer comma
       return;
    }
    if (texture->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-      texture_barrier(texture, command_buffer, texture->layout,
+      texture_barrier(all, texture, texture->layout,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
    else
-      texture_barrier(texture, command_buffer, texture->layout,
+      texture_barrier(all, texture, texture->layout,
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
             | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
@@ -410,10 +461,10 @@ static bool rect_same_size(const struct gfx_rect *a, const struct gfx_rect *b)
    return gfx_rect_width(a) == gfx_rect_width(b) && gfx_rect_height(a) == gfx_rect_height(b);
 }
 
-/* Before a copy into a rectangle of a texture that is in the layout for it: copies are done in any
+/* A copy into a rectangle of a texture that is in the layout for it: copies are done in any
  * order where nothing is between them, so one over another needs a barrier. Those beside each
  * other do not. */
-static void texture_before_copy(vulkan_texture_t *texture, VkCommandBuffer command_buffer,
+static void texture_before_copy(struct texture_barriers *all, vulkan_texture_t *texture,
       const struct gfx_rect *rect)
 {
    struct gfx_rect *const copied = &texture->copied;
@@ -422,7 +473,7 @@ static void texture_before_copy(vulkan_texture_t *texture, VkCommandBuffer comma
    else if (rect->left < copied->right && copied->left < rect->right
          && rect->top < copied->bottom && copied->top < rect->bottom)
    {
-      texture_barrier(texture, command_buffer, texture->layout, VK_ACCESS_TRANSFER_WRITE_BIT,
+      texture_barrier(all, texture, texture->layout, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT);
       *copied = *rect;
@@ -444,6 +495,7 @@ static void vk_texture_copy_rectangle(struct gfx_texture *base, const struct gfx
    vulkan_texture_t *src           = (vulkan_texture_t*)src_base;
    const VkImageLayout src_layout  = src->layout;
    const VkImageAspectFlags aspect = image_aspect(base->config.format);
+   struct texture_barriers all;
    VkCommandBuffer command_buffer;
    VkImageCopy copy;
 
@@ -460,9 +512,11 @@ static void vk_texture_copy_rectangle(struct gfx_texture *base, const struct gfx
 
    vulkan_end_render_pass();
    command_buffer = vulkan_command_buffer();
-   vulkan_texture_transition(src, command_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-   vulkan_texture_transition(texture, command_buffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-   texture_before_copy(texture, command_buffer, dst_rect);
+   barriers_begin(&all);
+   transition_add(&all, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+   transition_add(&all, texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+   texture_before_copy(&all, texture, dst_rect);
+   barriers_record(&all, command_buffer);
    vkCmdCopyImage(command_buffer, src->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
          texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
    /* this one is put back by texture_finished_rendering */
@@ -486,8 +540,7 @@ static void vk_texture_resolve(struct gfx_texture *base, const struct gfx_textur
 
    vulkan_end_render_pass();
    command_buffer = vulkan_command_buffer();
-   vulkan_texture_transition(src, command_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-   vulkan_texture_transition(texture, command_buffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+   vulkan_textures_before_copy(src, texture, command_buffer);
    vkCmdResolveImage(command_buffer, src->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
          texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &resolve);
    vulkan_texture_transition(src, command_buffer, src_layout);
@@ -955,37 +1008,41 @@ void vulkan_framebuffer_delete(struct gfx_framebuffer *framebuffer)
    object_pool_free(framebuffer);
 }
 
-static void attachment_prepare(struct gfx_texture *base, VkCommandBuffer command_buffer,
+static void attachment_prepare(struct texture_barriers *all, struct gfx_texture *base,
       VkImageLayout layout)
 {
    vulkan_texture_t *texture = (vulkan_texture_t*)base;
    if (!texture)
       return;
    vulkan_unbind_view(texture->view);
-   vulkan_texture_transition(texture, command_buffer, layout);
+   transition_add(all, texture, layout);
 }
 
 void vulkan_framebuffer_prepare(vulkan_framebuffer_t *framebuffer)
 {
-   const VkCommandBuffer command_buffer = vulkan_command_buffer();
-   attachment_prepare(framebuffer->base.color_attachment, command_buffer,
+   struct texture_barriers all;
+   barriers_begin(&all);
+   attachment_prepare(&all, framebuffer->base.color_attachment,
          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-   attachment_prepare(framebuffer->base.depth_attachment, command_buffer,
+   attachment_prepare(&all, framebuffer->base.depth_attachment,
          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-   attachment_prepare(framebuffer->base.mv_attachment, command_buffer,
+   attachment_prepare(&all, framebuffer->base.mv_attachment,
          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+   barriers_record(&all, vulkan_command_buffer());
 }
 
 void vulkan_framebuffer_before_pass(vulkan_framebuffer_t *framebuffer)
 {
-   const VkCommandBuffer command_buffer = vulkan_command_buffer();
-   const struct gfx_framebuffer *base   = &framebuffer->base;
+   const struct gfx_framebuffer *base = &framebuffer->base;
+   struct texture_barriers all;
+   barriers_begin(&all);
    if (base->color_attachment)
-      texture_before_pass((vulkan_texture_t*)base->color_attachment, command_buffer);
+      texture_before_pass(&all, (vulkan_texture_t*)base->color_attachment);
    if (base->depth_attachment)
-      texture_before_pass((vulkan_texture_t*)base->depth_attachment, command_buffer);
+      texture_before_pass(&all, (vulkan_texture_t*)base->depth_attachment);
    if (base->mv_attachment)
-      texture_before_pass((vulkan_texture_t*)base->mv_attachment, command_buffer);
+      texture_before_pass(&all, (vulkan_texture_t*)base->mv_attachment);
+   barriers_record(&all, vulkan_command_buffer());
 }
 
 void vulkan_framebuffer_clear(vulkan_framebuffer_t *framebuffer, const VkRect2D *rect,
