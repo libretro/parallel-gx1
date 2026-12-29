@@ -110,6 +110,7 @@ for what in $RUNS; do
          valid "$what, tiles at 2x" readback.dol $A ${D}efb_access_tile_size=32 ${D}efb_scale=2
          valid "$what, dual core and MSAA" readback.dol $A ${D}main_cpu_thread=enabled \
             ${D}anti_aliasing=2
+         valid "$what in stereo" readback.dol $A ${D}vr_mode=stereo
          continue
          ;;
       states)
@@ -127,6 +128,9 @@ for what in $RUNS; do
    valid "$what, dual core" "$what.dff" ${D}main_cpu_thread=enabled
    valid "$what, ubershaders at 2x with MSAA" "$what.dff" ${D}shader_compilation_mode=1 \
       ${D}efb_scale=2 ${D}anti_aliasing=2
+   valid "$what in stereo" "$what.dff" ${D}vr_mode=stereo
+   valid "$what in stereo, ubershaders with MSAA" "$what.dff" ${D}vr_mode=stereo \
+      ${D}shader_compilation_mode=1 ${D}anti_aliasing=2
    case "$what" in
       copies | xfb | fields)
          valid "$what through RAM" "$what.dff" ${D}efb_to_texture=disabled \

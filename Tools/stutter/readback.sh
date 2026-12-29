@@ -98,6 +98,7 @@ for seed in $SEEDS; do
    same true drawn "$BACKEND" --opt dolphin_force_true_color=enabled
    same scaled drawn "$BACKEND" --opt dolphin_efb_scale=2
    same smooth drawn "$BACKEND" --opt dolphin_anti_aliasing=2
+   same stereo drawn "$BACKEND" --opt dolphin_vr_mode=stereo
 done
 
 [ $status = 0 ] && echo "readback: PASS"
