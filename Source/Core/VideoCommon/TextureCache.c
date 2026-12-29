@@ -565,7 +565,7 @@ static INLINE bool is_scaled(const struct tcache_entry *entry)
 
 static INLINE u32 hash_samples(const struct tcache_entry *entry)
 {
-   return entry->force_safe_hashing ? 0 : g_ActiveConfig.iSafeTextureCache_ColorSamples;
+   return entry->force_safe_hashing ? 0 : (u32)s_cache.settings.color_samples;
 }
 
 /* FIXME: textures from tmem won't get the correct hash. */
@@ -792,6 +792,7 @@ static void drop_everything(void)
    tmem_invalidate();
    for (i = 0; i < NUM_STAGES; i++)
       tcache_entry_set(&s_cache.bound[i], NULL);
+   s_cache.xfb_copy = NULL;
    texture_index_clear(&s_cache.by_hash);
    texture_index_clear(&s_cache.by_address);
    while (s_cache.pool_count)
@@ -823,6 +824,53 @@ static void drop_copies(void)
       entry->may_have_overlapping_textures = true;
       node = texture_index_next(node);
    }
+}
+
+/* Takes out what was decoded from RAM, which is decoded again where it is used. A copy cannot be
+ * made again: the game may draw it but once, and the next picture is one. */
+static void drop_decoded(void)
+{
+   struct texture_index_node *node;
+   u32 i;
+
+   tmem_invalidate();
+   for (i = 0; i < NUM_STAGES; i++)
+      tcache_entry_set(&s_cache.bound[i], NULL);
+   for (node = texture_index_first(&s_cache.by_address); node;)
+   {
+      const struct tcache_entry *entry = node->entry;
+      if (tcache_entry_is_copy(entry) || entry->is_xfb_container)
+         node = texture_index_next(node);
+      else
+         node = drop_entry(node, false);
+   }
+}
+
+/* The copies are known by hashes of as many samples from here on */
+static void set_color_samples(int samples)
+{
+   const int old = s_cache.settings.color_samples;
+   struct texture_index_node *node;
+
+   if (samples == old)
+      return;
+   /* what waits for its write to RAM is hashed there */
+   texture_cache_flush_efb_copies();
+   for (node = texture_index_first(&s_cache.by_address); node; node = texture_index_next(node))
+   {
+      struct tcache_entry *entry = node->entry;
+      /* the palette's part of it, where it has one, stays; a copy whose memory changed is left
+       * with a hash that is not found */
+      u64 palette, now;
+      if (!entry->is_efb_copy || !has_hash(entry, &entry->base_hash))
+         continue;
+      palette                        = entry->hash ^ entry->base_hash;
+      s_cache.settings.color_samples = samples;
+      now                            = current_hash(entry);
+      set_hashes(entry, now, now ^ palette);
+      s_cache.settings.color_samples = old;
+   }
+   s_cache.settings.color_samples = samples;
 }
 
 static void clean_up(int frame)
@@ -914,24 +962,24 @@ void texture_cache_on_config_changed(const video_config_t *config)
 {
    const struct cache_settings old = s_cache.settings;
 
+   set_color_samples(config->iSafeTextureCache_ColorSamples);
    take_settings(config);
    if (config->bHiresTextures != old.hires_textures
          || config->bCacheHiresTextures != old.cache_hires_textures)
       hires_textures_update();
 
-   /* TODO: dropping everything is more than some of these take */
-   if (config->iSafeTextureCache_ColorSamples != old.color_samples
+   /* what mods know a copy by is found when it is made */
+   if (config->bGraphicMods != old.graphics_mods)
+      drop_everything();
+   else if (config->iSafeTextureCache_ColorSamples != old.color_samples
          || config->bTexFmtOverlayEnable != old.format_overlay
          || config->bTexFmtOverlayCenter != old.format_overlay_center
          || config->bHiresTextures != old.hires_textures
          || config->bEnableGPUTextureDecoding != old.gpu_texture_decoding
          || config->bDisableCopyToVRAM != old.disable_vram_copies
-         || config->bArbitraryMipmapDetection != old.arbitrary_mipmap_detection
-         || config->bGraphicMods != old.graphics_mods)
-   {
-      drop_everything();
-      texture_decoder_set_overlay(config->bTexFmtOverlayEnable, config->bTexFmtOverlayCenter);
-   }
+         || config->bArbitraryMipmapDetection != old.arbitrary_mipmap_detection)
+      drop_decoded();
+   texture_decoder_set_overlay(config->bTexFmtOverlayEnable, config->bTexFmtOverlayCenter);
 }
 
 /* The CPU's buffer, of size bytes at least; NULL out of memory */
