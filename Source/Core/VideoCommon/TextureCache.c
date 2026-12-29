@@ -1113,6 +1113,8 @@ static struct tcache_entry *allocate_converted(
    struct tcache_entry *entry;
 
    config.levels = 1;
+   /* both eyes are drawn in stereo, of a copy from before it as well */
+   config.layers = MAX(config.layers, fbm_layers());
    config.flags |= GFX_TEXFLAG_RENDER_TARGET;
    entry = allocate_entry(&config);
    if (!entry)

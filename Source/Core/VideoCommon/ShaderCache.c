@@ -1410,7 +1410,8 @@ static void add_all_uber_pipelines(void)
    }
 }
 
-/* Keeps the pipeline reinterpreting one format as another, or that there is none */
+/* Keeps the pipeline reinterpreting one format as another, for both eyes in stereo, or that there
+ * is none */
 static const struct gfx_pipeline *build_reinterpret_pipeline(const TextureFormat *formats)
 {
    struct gfx_pipeline *pipeline = NULL;
@@ -1420,7 +1421,7 @@ static const struct gfx_pipeline *build_reinterpret_pipeline(const TextureFormat
    if (shader)
    {
       struct gfx_pipeline_config config;
-      utility_config(&config, s_cache.screen_quad_vs, NULL, shader);
+      utility_config(&config, s_cache.screen_quad_vs, s_cache.texcoord_gs, shader);
       pipeline = build_pipeline_once(&config, shader);
    }
    entry = uid_table_get(&s_cache.reinterprets, formats);
@@ -1568,7 +1569,7 @@ static bool compile_shared_pipelines(void)
          if (!shader)
             return false;
 
-         utility_config(&config, s_cache.screen_quad_vs, NULL, shader);
+         utility_config(&config, s_cache.screen_quad_vs, s_cache.texcoord_gs, shader);
          s_cache.palette_conversions[i] = build_pipeline_once(&config, shader);
          if (!s_cache.palette_conversions[i])
             return false;

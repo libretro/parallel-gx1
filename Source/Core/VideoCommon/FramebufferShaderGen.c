@@ -614,6 +614,14 @@ bool fb_texture_reinterpret_build(struct shader_build *sb, const void *arg)
    fb_main(sb);
    layer = rslc_b_local(sb->b, "layer", sb->i[1],
          sb_con(sb, sb->i[1], 1, sb_swz(sb, fb_vary_ref(sb, &in, 0), "z")), false);
+   /* a copy from before stereo has the one layer for both eyes */
+   if (g_ActiveConfig.stereo_mode != STEREO_MODE_OFF)
+      sb_set(sb, sb_ref(sb, layer),
+            sb_call(sb, "min", 2, sb_ref(sb, layer),
+                  sb_bin(sb, RSLC_B_SUB,
+                        sb_swz(sb,
+                              sb_call(sb, "textureSize", 2, sb_ref(sb, samp), sb_i(sb, 0)), "z"),
+                        sb_i(sb, 1))));
    coords = rslc_b_local(sb->b, "coords", sb->i[4],
          sb_con(sb, sb->i[4], 3,
                sb_con(sb, sb->i[2], 1, sb_swz(sb, sb_bi(sb, "gl_FragCoord"), "xy")),
