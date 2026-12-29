@@ -599,6 +599,11 @@ delivery summary, not in the commit message.
   on OpenGL, on one core and on two. It must print PASS. Run it for any change
   to the EFB's accesses and formats, to the bounding box, to the queries, to the
   pixel engine or to when what is gathered is drawn.
+  `Tools/stutter/validate.sh <core>` runs those streams, that program,
+  savestates, run-ahead, the upscaler and options that change in play under
+  Khronos' validation layer, with its checks of the barriers. It must print PASS.
+  Run it for any change to `VideoBackends/Vulkan` or to when textures, copies and
+  queries are used: what it finds does not show in lavapipe's pictures.
   `Tools/stutter/vertexloader.sh` decodes made-up vertices of made-up layouts
   by the generated vertex loader and by the one of C functions, and checks that
   both come to the same; it must print PASS. Run it for any change to
