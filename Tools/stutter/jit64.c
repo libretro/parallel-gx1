@@ -351,7 +351,8 @@ UNUSED(mmu_sr_updated, (mmu_t *mmu))
 UNUSED(mmu_page_table_updated, (mmu_t *mmu))
 UNUSED(mmu_dma_lc_to_memory, (mmu_t *mmu, u32 mem, u32 cache, u32 blocks))
 UNUSED(mmu_dma_memory_to_lc, (mmu_t *mmu, u32 cache, u32 mem, u32 blocks))
-NOTHING(bool, mmu_map_page_for_fastmem_fault, (mmu_t *mmu, u32 address, bool *missing))
+NOTHING(bool, mmu_map_page_for_fastmem_fault,
+   (mmu_t *mmu, u32 address, bool is_write, bool *missing))
 
 UNUSED(jiti_invalidate_icache_line, (jit_interface_t *jiti, u32 address))
 UNUSED(jiti_invalidate_icache_lines, (jit_interface_t *jiti, u32 address, u32 count))

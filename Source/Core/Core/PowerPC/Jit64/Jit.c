@@ -109,20 +109,13 @@ void jit64_destroy(jit_base_t *base)
    free(jit);
 }
 
-/* The access that faulted goes to its trampoline, now and whenever the code runs again.
- * restorable: jit64_restore_fastmem_accesses may put the access back. */
-static bool back_patch(jit64_t *jit, SContext *ctx, bool restorable)
+/* The access that faulted goes to its trampoline: now, or once patched, whenever the code runs
+ * again as well */
+static bool back_patch(jit64_t *jit, SContext *ctx, trampoline_info_t *info, bool is_once)
 {
    jit_state_t *js = &jit->base.js;
    u8 *code_ptr = (u8 *)ctx->CTX_PC;
-   trampoline_info_t *info;
-   x64_emitter_t emit;
-   const u8 *end;
 
-   if (!common_x64_block_is_in_space(&jit->block.m_code, code_ptr))
-      return false; /* this will become a regular crash real soon after this */
-
-   info = back_patch_infos_find(&jit->block.m_back_patch_info, code_ptr);
    if (!info)
    {
       common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_DYNA_REC, __FILE__, __LINE__,
@@ -150,24 +143,19 @@ static bool back_patch(jit64_t *jit, SContext *ctx, bool restorable)
       js->trampolineExceptionHandler = NULL;
    }
 
-   if (restorable && info->len <= sizeof(jit->fastmem_sites[0].code)
-         && jit->num_fastmem_sites < JIT64_MAX_FASTMEM_SITES)
+   if (!is_once)
    {
-      jit64_fastmem_site_t *site = &jit->fastmem_sites[jit->num_fastmem_sites++];
-      site->start = info->start;
-      site->len = (u8)info->len;
-      memcpy(site->code, info->start, info->len);
+      /* Patch the original memory operation. */
+      const u8 *const end = info->start + info->len;
+      x64_emitter_t emit;
+      memset(&emit, 0, sizeof(emit));
+      emit.code = info->start;
+      emit.code_end = info->start + info->len;
+      common_x64_jmp(&emit, info->trampoline, false);
+      /* NOPs become dead code */
+      while (common_x64_get_code_ptr(&emit) < end)
+         common_x64_int3(&emit);
    }
-
-   /* Patch the original memory operation. */
-   end = info->start + info->len;
-   memset(&emit, 0, sizeof(emit));
-   emit.code = info->start;
-   emit.code_end = info->start + info->len;
-   common_x64_jmp(&emit, info->trampoline, false);
-   /* NOPs become dead code */
-   while (common_x64_get_code_ptr(&emit) < end)
-      common_x64_int3(&emit);
 
    /* Rewind time to just before the start of the write block. If we swapped memory
     * before faulting (eg: the store+swap was not an atomic op like MOVBE), let's
@@ -207,11 +195,16 @@ bool jit64_handle_fault(jit_base_t *base, uintptr_t access_address, void *contex
    const memory_manager_t *memory = core_system_memory(base->m_system);
    const ppc_state_t *ppc_state = base->m_ppc_state;
    uintptr_t memory_base;
+   trampoline_info_t *info;
    bool missing = false;
 
    if (!mem_is_address_in_fastmem_area(memory, (u8 *)access_address))
       return false;
 
+   if (!common_x64_block_is_in_space(&jit->block.m_code, (u8 *)ctx->CTX_PC))
+      return false; /* this will become a regular crash real soon after this */
+
+   info = back_patch_infos_find(&jit->block.m_back_patch_info, (u8 *)ctx->CTX_PC);
    memory_base = (uintptr_t)(ppc_state->msr.DR ? memory->logical_base : memory->physical_base);
 
    if (access_address < memory_base || access_address - memory_base >= UINT64_C(0x100000000))
@@ -224,12 +217,13 @@ bool jit64_handle_fault(jit_base_t *base, uintptr_t access_address, void *contex
    }
    /* a page the game's page table maps, not mapped on the host yet: mapped now, the access runs
     * again and stays fast */
-   else if (ppc_state->msr.DR && common_x64_block_is_in_space(&jit->block.m_code, (u8 *)ctx->CTX_PC)
-            && mmu_map_page_for_fastmem_fault(
-                  base->m_mmu, (u32)(access_address - memory_base), &missing))
+   else if (ppc_state->msr.DR && info
+            && mmu_map_page_for_fastmem_fault(base->m_mmu,
+                  (u32)(access_address - memory_base), !info->read, &missing))
       return true;
 
-   return back_patch(jit, ctx, missing);
+   /* The game's handler maps a page that is missing, and the access runs again */
+   return back_patch(jit, ctx, info, missing && base->jo.memcheck);
 }
 
 void jit64_init(jit_base_t *base)
@@ -291,7 +285,6 @@ void jit64_clear_cache(jit_base_t *base)
 {
    jit64_t *jit = (jit64_t *)base;
    emu_code_block_t *e = &jit->block;
-   jit->num_fastmem_sites = 0;
    jit_blocks_clear(&jit->base.blocks);
    jit_blocks_clear_ranges_to_free(&jit->base.blocks);
    common_x64_block_clear_code_space(&jit->trampolines.m_code);
@@ -302,16 +295,6 @@ void jit64_clear_cache(jit_base_t *base)
    jit_base_refresh_config(&jit->base);
    jit64_asm_regenerate(&jit->asm_block, &jit->routines);
    reset_free_memory_ranges(jit);
-}
-
-void jit64_restore_fastmem_accesses(jit_base_t *base)
-{
-   jit64_t *jit = (jit64_t *)base;
-   u32 i;
-
-   for (i = 0; i < jit->num_fastmem_sites; i++)
-      memcpy(jit->fastmem_sites[i].start, jit->fastmem_sites[i].code, jit->fastmem_sites[i].len);
-   jit->num_fastmem_sites = 0;
 }
 
 /* What is kept by the address of a load or store in code that is free to be written over goes: the
@@ -359,17 +342,8 @@ static void free_ranges(jit64_t *jit)
    {
       u8 *const from = jit->base.blocks.free_near.data[range].from;
       u8 *const to = jit->base.blocks.free_near.data[range].to;
-      u32 i = 0;
 
       freed += to - from;
-      /* code to be written over is not put back */
-      while (i < jit->num_fastmem_sites)
-      {
-         if (jit->fastmem_sites[i].start >= from && jit->fastmem_sites[i].start < to)
-            jit->fastmem_sites[i] = jit->fastmem_sites[--jit->num_fastmem_sites];
-         else
-            i++;
-      }
       free_range_set_insert(&jit->free_ranges_near, from, to);
    }
    FORGET_FREED_CODE(back_patch_infos, jit->block.m_back_patch_info);

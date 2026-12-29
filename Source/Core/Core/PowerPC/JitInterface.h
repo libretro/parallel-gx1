@@ -41,7 +41,6 @@ void jiti_update_membase(jit_interface_t *jiti);
 /* A fault at an address, with the thread's registers: an SContext (Core/MachineContext.h). True
  * when it was a JIT's, and what faulted can go on. */
 bool jiti_handle_fault(jit_interface_t *jiti, uintptr_t access_address, void *context);
-void jiti_restore_fastmem_accesses(jit_interface_t *jiti);
 
 /* This clear is "safe" in the sense that it's okay to run from inside a JIT'ed block: it clears
  * the instruction cache, but not the JIT'ed code. */

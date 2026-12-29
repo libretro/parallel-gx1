@@ -37,15 +37,6 @@
 RETRO_BEGIN_DECLS
 
 #define JIT64_FREE_RANGES_RESERVED 4096
-#define JIT64_MAX_FASTMEM_SITES 256
-
-/* A fastmem access backpatched for a page the game had yet to map, with the code it had */
-typedef struct jit64_fastmem_site
-{
-   u8 *start;
-   u8 len;
-   u8 code[31];
-} jit64_fastmem_site_t;
 
 typedef struct jit64
 {
@@ -65,12 +56,6 @@ typedef struct jit64
 
    free_range_set_t free_ranges_near;
    free_range_set_t free_ranges_far;
-
-   /* Fastmem accesses backpatched for a page the game had yet to map: a game that swaps its pages
-    * in and out faults once on each, and would run the rest of its accesses there through the slow
-    * path. Dropped with the code they are in. */
-   jit64_fastmem_site_t fastmem_sites[JIT64_MAX_FASTMEM_SITES];
-   u32 num_fastmem_sites;
 } jit64_t;
 
 /* The recompiler reached what it should not: says so, once told to go on carries on */

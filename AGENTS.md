@@ -165,7 +165,11 @@ boot and never grows.
 pages a game maps with its page table are not mapped on the host when
 the page table changes or when R is set: `mmu_map_page_for_fastmem_fault`
 maps one from the JIT's fault handler, the access then run again as it
-is, not backpatched. A game that swaps pages in and out pays the host a
+is, not backpatched; a store maps it writeable at once. Where the game
+has yet to map the page, that one run of the access takes the slow path,
+which raises the exception, and the code is not patched either; when the
+game's handler goes back to that access, `mmu_page_table_updated` has the
+page mapped before it runs. A game that swaps pages in and out pays the host a
 mapping only for those its code reads or writes through fastmem; each
 one is two or more system calls, and far more on Windows than on Linux.
 A `tlbie` compares only the groups of the page table that the pages of

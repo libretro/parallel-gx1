@@ -295,23 +295,38 @@ static void log_backtrace(uintptr_t access_address, SContext *ctx)
             (unsigned)line[1], (unsigned)line[2], (unsigned)line[3]);
 }
 
-/* The access that faulted calls its slow path, now and whenever the code runs again */
-static bool handle_fastmem_fault(jit_arm64_t *jit, SContext *ctx)
+/* The fastmem access that pc is in, and where that ends */
+static const arm64_fastmem_site_t *find_fastmem_site(const jit_arm64_t *jit, const u8 *pc,
+      const u8 **end)
 {
-   const u8 *pc = (const u8 *)(uintptr_t)ctx->CTX_PC;
-   const arm64_fastmem_site_t *site = NULL;
-   const u8 *end = pc;
-   u8 *start;
-   arm64_emitter_t emitter;
    u32 i;
 
-   for (i = 0; i < MAX_FAST_ACCESS_LENGTH && !site; i++)
+   *end = pc;
+   for (i = 0; i < MAX_FAST_ACCESS_LENGTH; i++)
    {
-      end += sizeof(u32);
-      site = arm64_fastmem_sites_find(&jit->fastmem_sites, end);
+      const arm64_fastmem_site_t *site;
+      *end += sizeof(u32);
+      site = arm64_fastmem_sites_find(&jit->fastmem_sites, *end);
+      if (site)
+         return pc < *end - site->length ? NULL : site;
    }
-   if (!site || pc < end - site->length)
-      return false;
+   return NULL;
+}
+
+/* The access that faulted calls its slow path: now, or once patched, whenever the code runs again
+ * as well */
+static void handle_fastmem_fault(jit_arm64_t *jit, SContext *ctx, const arm64_fastmem_site_t *site,
+      const u8 *end, bool is_once)
+{
+   u8 *start;
+   arm64_emitter_t emitter;
+
+   if (is_once)
+   {
+      ctx->CTX_LR = (uintptr_t)end;
+      ctx->CTX_PC = (uintptr_t)site->slow_access_code;
+      return;
+   }
 
    start = (u8 *)(uintptr_t)(end - site->length);
    common_jit_page_write_enable_execute_disable(jit->code.region);
@@ -328,7 +343,6 @@ static bool handle_fastmem_fault(jit_arm64_t *jit, SContext *ctx)
    common_jit_page_write_disable_execute_enable(jit->code.region);
 
    ctx->CTX_PC = (uintptr_t)start;
-   return true;
 }
 
 bool jit_arm64_handle_fault(jit_base_t *base, uintptr_t access_address, void *context)
@@ -358,6 +372,9 @@ bool jit_arm64_handle_fault(jit_base_t *base, uintptr_t access_address, void *co
    {
       const uintptr_t memory_base =
             (uintptr_t)(ppc_state->msr.DR ? memory->logical_base : memory->physical_base);
+      const u8 *end;
+      const arm64_fastmem_site_t *site =
+            find_fastmem_site(jit, (const u8 *)(uintptr_t)ctx->CTX_PC, &end);
 
       if (access_address < memory_base || access_address >= memory_base + UINT64_C(0x100000000))
          common_log(COMMON_LOG_LERROR, COMMON_LOG_DYNA_REC, __FILE__, __LINE__,
@@ -369,12 +386,16 @@ bool jit_arm64_handle_fault(jit_base_t *base, uintptr_t access_address, void *co
                (const void *)memory->logical_base);
       /* a page the game's page table maps, not mapped on the host yet: mapped now, the access
        * runs again and stays fast */
-      else if (ppc_state->msr.DR
-            && mmu_map_page_for_fastmem_fault(
-                  base->m_mmu, (u32)(access_address - memory_base), &missing))
+      else if (ppc_state->msr.DR && site)
+         success = mmu_map_page_for_fastmem_fault(base->m_mmu,
+               (u32)(access_address - memory_base), site->is_store, &missing);
+
+      if (!success && site)
+      {
+         /* The game's handler maps a page that is missing, and the access runs again */
+         handle_fastmem_fault(jit, ctx, site, end, missing && base->jo.memcheck);
          success = true;
-      else
-         success = handle_fastmem_fault(jit, ctx);
+      }
    }
 
    if (!success)

@@ -142,16 +142,6 @@ bool jiti_handle_fault(jit_interface_t *jiti, uintptr_t access_address, void *co
    return false;
 }
 
-void jiti_restore_fastmem_accesses(jit_interface_t *jiti)
-{
-#ifdef _M_X86_64
-   if (jiti->jit && jiti->jit->core.kind == CPU_CORE_JIT64)
-      jit64_restore_fastmem_accesses(jiti->jit);
-#else
-   (void)jiti;
-#endif
-}
-
 void jiti_clear_safe(jit_interface_t *jiti)
 {
    if (jiti->jit)

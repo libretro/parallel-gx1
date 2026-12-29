@@ -233,9 +233,6 @@ void jit64_single_step(jit_base_t *jit);
 void jit64_compile(jit_base_t *jit, u32 em_address);
 /* context: an SContext */
 bool jit64_handle_fault(jit_base_t *jit, uintptr_t access_address, void *context);
-/* The game mapped pages: the accesses sent to their slow path by a page it had yet to map are
- * fast again (one that faults again goes back to the slow path) */
-void jit64_restore_fastmem_accesses(jit_base_t *jit);
 
 /* The exit made to go to dest, or for NULL to the dispatcher */
 void jit64_write_link(const jit_base_t *jit, const jit_exit_t *exit, const jit_block_t *dest);

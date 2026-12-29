@@ -520,6 +520,16 @@ static void reload_page_table(mmu_t *mmu)
       mem_remove_all_page_table_mappings(mmu->memory);
 }
 
+/* The pages of an address's set of the TLB may have changed. An update that is pending for unknown
+ * ones, from a savestate, stays so. */
+static void note_pending_set(mmu_t *mmu, u32 address)
+{
+   if (!mmu->ppc_state->pagetable_update_pending || mmu->pending_sets)
+      mmu->pending_sets |= UINT64_C(1)
+         << (address >> PPC_HW_PAGE_INDEX_SHIFT & PPC_HW_PAGE_INDEX_MASK);
+   mmu->ppc_state->pagetable_update_pending = true;
+}
+
 void mmu_page_table_updated(mmu_t *mmu)
 {
    ppc_state_t *const state   = mmu->ppc_state;
@@ -533,7 +543,6 @@ void mmu_page_table_updated(mmu_t *mmu)
 
    state->pagetable_update_pending = false;
    mmu->pending_sets               = 0;
-   jiti_restore_fastmem_accesses(jit);
 
    if (!jiti_wants_page_table_mappings(jit))
    {
@@ -551,6 +560,15 @@ void mmu_page_table_updated(mmu_t *mmu)
       return;
    }
    update_page_table(mmu, table, end - base, sets);
+
+   /* The game goes back to an access that had no page, and has one now: the host has it before the
+    * access would fault for it. SRR0 is where a handler returns to. */
+   if (mmu->awaits_page && state->spr[SPR_SRR0] == mmu->awaited_pc)
+   {
+      bool missing;
+      mmu_map_page_for_fastmem_fault(mmu, mmu->awaited_address, mmu->awaited_is_write, &missing);
+   }
+   mmu->awaits_page = false;
 }
 
 void mmu_sdr_updated(mmu_t *mmu)
@@ -599,11 +617,8 @@ void mmu_invalidate_tlb_entry(mmu_t *mmu, u32 address)
       memset(mmu->ppc_state->tlb[i][entry].tag, 0xff, sizeof(mmu->ppc_state->tlb[i][entry].tag));
 
    /* Only the pages of that set can have changed, for now: those of others are looked at at their
-    * own tlbie, or where there was none before and an access faults. An update that is pending for
-    * unknown ones, from a savestate, stays so. */
-   if (!mmu->ppc_state->pagetable_update_pending || mmu->pending_sets)
-      mmu->pending_sets |= UINT64_C(1) << entry;
-   mmu->ppc_state->pagetable_update_pending = true;
+    * own tlbie, or where there was none before and an access faults. */
+   note_pending_set(mmu, address);
    if (mmu->ppc_state->msr.DR)
       mmu_page_table_updated(mmu);
    jiti_code_page_changed(core_system_jit_interface(mmu->system), address);
@@ -627,7 +642,10 @@ static void do_page_table(pointer_wrap_t *p, mmu_page_table_t *table)
 void mmu_do_state(mmu_t *mmu, pointer_wrap_t *p, bool sr_changed)
 {
    if (pointer_wrap_is_read(p))
+   {
       mmu->pending_sets = 0;
+      mmu->awaits_page  = false;
+   }
 
    /* Instead of storing the page table in savestates, we *could* refetch it from memory
     * here, but this could lead to us getting a more up-to-date set of page mappings
@@ -1121,6 +1139,16 @@ static void generate_dsi_exception(mmu_t *mmu, u32 address, bool write)
    mmu->ppc_state->spr[SPR_DSISR] = dsisr_page | (write ? dsisr_store : 0);
    mmu->ppc_state->spr[SPR_DAR]   = address;
    mmu->ppc_state->Exceptions    |= EXCEPTION_DSI;
+
+   /* The page is looked for once the game's handler turns translation on again */
+   if (mmu->page_table.size)
+   {
+      note_pending_set(mmu, address);
+      mmu->awaits_page      = true;
+      mmu->awaited_address  = address;
+      mmu->awaited_pc       = mmu->ppc_state->pc;
+      mmu->awaited_is_write = write;
+   }
 }
 
 static void generate_isi_exception(mmu_t *mmu, u32 address)
@@ -1651,11 +1679,11 @@ static bool update_set(mmu_t *mmu, u32 address)
 
 /* A fastmem access faulted at the effective address. A page the page table maps, and may have a
  * host mapping, gets it here, the first time fastmem needs it: as a read there leaves it, R set,
- * to write through if C is set too; one read only, as a write does, C set. True, the access can
- * run again as it is; false for anything else, which the access's slow path is for, missing set
- * when the page table maps nothing there: the game is yet to map the page, after which the same
- * access can be fast. */
-bool mmu_map_page_for_fastmem_fault(mmu_t *mmu, u32 address, bool *missing)
+ * to write through if C is set too; or as a write does, C set, for that or for one that was mapped
+ * to read only. True, the access can run again as it is; false for anything else, which the
+ * access's slow path is for, missing set when the page table has nothing there: the slow path
+ * raises the exception, and once the game has mapped the page the same access can be fast. */
+bool mmu_map_page_for_fastmem_fault(mmu_t *mmu, u32 address, bool is_write, bool *missing)
 {
    const u32 page = address & ~PPC_HW_PAGE_MASK;
    const u32 *mapping;
@@ -1672,7 +1700,7 @@ bool mmu_map_page_for_fastmem_fault(mmu_t *mmu, u32 address, bool *missing)
       mapping = address_map_find(&mmu->page_mappings, page);
    if (!mapping)
    {
-      *missing = true;
+      *missing = translate_page(mmu, ACCESS_HOST, address).result == PAGE_FAULT;
       return false;
    }
    if (!(*mapping & MAPPING_HOST))
@@ -1682,14 +1710,15 @@ bool mmu_map_page_for_fastmem_fault(mmu_t *mmu, u32 address, bool *missing)
    mapped = mem_is_page_table_mapped(mmu->memory, page, &writeable);
    if (mapped && writeable)
       return false;
-   translation = mapped ? translate_page(mmu, ACCESS_WRITE, address)
+   writeable   = mapped || is_write;
+   translation = writeable ? translate_page(mmu, ACCESS_WRITE, address)
       : translate_page(mmu, ACCESS_READ, address);
    if (       translation.result != TRANSLATED_PAGE || translation.wi
          || (translation.address & ~PPC_HW_PAGE_MASK) != physical_page)
       return false;
    /* each time, a mapping or a writeable one more: never the same fault again */
    mem_add_page_table_mapping(mmu->memory, page, physical_page,
-         mapped || is_changed_in_tlb(mmu, address));
+         writeable || is_changed_in_tlb(mmu, address));
    return mem_is_page_table_mapped(mmu->memory, page, &writeable) && (!mapped || writeable);
 }
 

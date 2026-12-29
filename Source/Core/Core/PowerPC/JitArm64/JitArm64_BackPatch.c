@@ -149,6 +149,7 @@ void jit_arm64_emit_backpatch_routine(jit_arm64_t *jit, u32 flags, enum arm64_ac
             {
                site->slow_access_code = common_arm64_get_code_ptr(emit);
                site->length = (u32)(fast_access_end - fast_access_start);
+               site->is_store = !(flags & BACKPATCH_FLAG_LOAD);
             }
          }
       }

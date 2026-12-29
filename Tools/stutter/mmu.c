@@ -187,7 +187,6 @@ bool jiti_wants_page_table_mappings(const jit_interface_t *jiti)
    (void)jiti;
    return wants_mappings;
 }
-void jiti_restore_fastmem_accesses(jit_interface_t *jiti) { (void)jiti; }
 void jiti_clear_safe(jit_interface_t *jiti) { (void)jiti; }
 void jiti_suspend_all(jit_interface_t *jiti) { (void)jiti; }
 void jiti_code_pages_changed(jit_interface_t *jiti) { (void)jiti; }
@@ -633,15 +632,22 @@ static void check_host(void)
 static void check_fault(u32 address, bool must_know)
 {
    expected_t expected;
+   const bool is_write = rnd(2) != 0;
    bool missing, mapped;
 
    expect(address, false, &expected);
-   mapped = mmu_map_page_for_fastmem_fault(&mmu, address, &missing);
+   mapped = mmu_map_page_for_fastmem_fault(&mmu, address, is_write, &missing);
    note(mapped + missing * 2u);
    if (expected.from_bat)
       return;
    if (mapped && (!expected.found || !host[address >> 12]))
       fail("mapping made", address);
+   /* one fault is all that a first store takes, and it leaves C as it should */
+   if (mapped && is_write && (!(host[address >> 12] & HOST_WRITEABLE)
+         || !(common_read_be32(memory.ram + expected.pte + 4) & 0x80)))
+      fail("mapping to write through", address);
+   if (missing && expected.found)
+      fail("page not missing", address);
    if (must_know && expected.found && missing)
       fail("mapping not known", address);
 }
@@ -737,6 +743,46 @@ static void check_garbage(void)
    invalidate_tlb();
 }
 
+/* What a game does for an access whose page is missing: its handler, translation off, puts the
+ * entry in the table and goes back, and the host has the page by then */
+static void check_return(void)
+{
+   const u32 address   = random_page() | rnd(0x400) * 4;
+   const u32 vsid      = ppc.ppc_state.sr[address >> 28] & 0xffffff;
+   const u32 page      = address >> 12 & 0xffff;
+   const u32 group     = ppc.ppc_state.pagetable_base
+      | ((vsid ^ page) << 6 & ppc.ppc_state.pagetable_mask);
+   const bool is_write = rnd(2) != 0;
+   expected_t expected;
+   u32 low;
+
+   invalidate_tlb();
+   expect(address, false, &expected);
+   if (expected.found || ppc.ppc_state.sr[address >> 28] >> 31)
+      return;
+   ppc.ppc_state.Exceptions = 0;
+   ppc.ppc_state.pc         = 0x80001000u + rnd(16) * 4;
+   if (is_write)
+      mmu_write_u32(&mmu, 1, address);
+   else
+      mmu_read_u32(&mmu, address);
+   if (!(ppc.ppc_state.Exceptions & EXCEPTION_DSI))
+      fail("exception of a missing page", address);
+   ppc.ppc_state.msr.DR        = 0;
+   ppc.ppc_state.spr[SPR_SRR0] = ppc.ppc_state.pc;
+   set_table_word(group + 4, random_physical_page() | 0x12);
+   set_table_word(group, 1u << 31 | vsid << 7 | page >> 10);
+   ppc.ppc_state.msr.DR = 1;
+   if (!ppc.ppc_state.pagetable_update_pending)
+      fail("update of a missing page", address);
+   mmu_page_table_updated(&mmu);
+   low = common_read_be32(memory.ram + group + 4);
+   if (!host[address >> 12] || !(host[address >> 12] & HOST_WRITEABLE) != !is_write
+         || (low & 0x180) != (is_write ? 0x180u : 0x100u))
+      fail("page the game went back to", address);
+   invalidate_tlb();
+}
+
 static void start(unsigned round)
 {
    u32 i;
@@ -825,7 +871,10 @@ int main(int argc, char **argv)
                break;
             case 5:
                if (!trace)
+               {
                   check_garbage();
+                  check_return();
+               }
                break;
             default:
                for (i = 0; i < 6; i++)

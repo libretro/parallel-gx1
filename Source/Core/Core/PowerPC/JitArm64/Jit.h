@@ -32,6 +32,7 @@ typedef struct arm64_fastmem_site
 {
    const u8 *slow_access_code;
    u32 length; /* the fast path's, in bytes */
+   bool is_store;
 } arm64_fastmem_site_t;
 CODE_PTR_MAP_DEFINE(arm64_fastmem_sites, arm64_fastmem_site_t);
 

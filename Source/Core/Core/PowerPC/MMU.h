@@ -73,6 +73,11 @@ typedef struct mmu
    /* What a pending update of the page table is for: a bit for each of the TLB's sets, whose pages
     * a tlbie was for */
    u64 pending_sets;
+   /* The access that the last DSI was for, whose page the game maps before it goes back to it */
+   u32 awaited_address;
+   u32 awaited_pc;
+   bool awaits_page;
+   bool awaited_is_write;
    /* A bit for each segment that DBATs have all of, which no page of data is in */
    u32 dbat_segments;
 
@@ -154,7 +159,7 @@ void mmu_sdr_updated(mmu_t *mmu);
 void mmu_sr_updated(mmu_t *mmu);
 void mmu_invalidate_tlb_entry(mmu_t *mmu, u32 address);
 void mmu_page_table_updated(mmu_t *mmu);
-bool mmu_map_page_for_fastmem_fault(mmu_t *mmu, u32 address, bool *missing);
+bool mmu_map_page_for_fastmem_fault(mmu_t *mmu, u32 address, bool is_write, bool *missing);
 /* flush: the blocks compiled with the mapping before go; without, the caller knows the BAT
  * registers are what they were */
 void mmu_dbat_updated(mmu_t *mmu, bool flush);
