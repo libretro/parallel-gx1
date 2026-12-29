@@ -35,7 +35,7 @@ $CC -std=gnu89 -Wall -O1 -g $ARCH $CFLAGS -DHAVE_THREADS -I"$CORE" -isystem "$RE
    "$CORE"/InputCommon/ControlReference/*.c "$CORE/InputCommon/ControllerInterface/CoreDevice.c" \
    "$CORE/Common/FrameClock.c" "$CORE/Common/IniData.c" \
    "$CORE/Common/Matrix.c" "$CORE/Common/PointerWrap.c" "$CORE/Common/Quiesce.c" \
-   "$CORE/Common/ParallelFor.c" "$RETRO/features/features_cpu.c" \
+   "$CORE/Common/ParallelFor.c" "$RETRO/features/features_cpu.c" "$RETRO/time/rtime.c" \
    "$CORE/Common/StringUtil.c" "$CORE/Common/ValueText.c" "$RETRO/rthreads/rthreads.c" \
    "$RETRO/rthreads/retro_eventcount.c" "$RETRO/compat/compat_strl.c" \
    "$RETRO/encodings/encoding_shiftjis.c" $LIBS

@@ -31,6 +31,7 @@ $CC -std=gnu89 -Wall -O1 -g $ARCH $CFLAGS -I"$ROOT/Source/Core" \
    "$ROOT/Source/Core/Common/MemArena$ARENA.c" "$ROOT/Source/Core/Common/PointerWrap.c" \
    "$ROOT/Source/Core/Common/ParallelFor.c" \
    "$ROOT/Externals/libretro-common/features/features_cpu.c" \
+   "$ROOT/Externals/libretro-common/time/rtime.c" \
    "$ROOT/Externals/libretro-common/rthreads/rthreads.c" \
    "$ROOT/Externals/libretro-common/rthreads/retro_eventcount.c" \
    "$ROOT/Source/Core/Common/CommonFuncs.c" \

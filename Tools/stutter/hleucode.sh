@@ -40,6 +40,7 @@ $CC -std=gnu89 -O2 -g $ARCH_FLAGS -D_ARCH_64 $CFLAGS -I"$SRC" \
    "$HLE/UCodes/AESnd.c" "$HLE/UCodes/Zelda.c" "$SRC/Core/DSP/DSPAccelerator.c" \
    "$SRC/Common/PointerWrap.c" "$SRC/Common/ParallelFor.c" \
    "$ROOT/Externals/libretro-common/features/features_cpu.c" \
+   "$ROOT/Externals/libretro-common/time/rtime.c" \
    "$ROOT/Externals/libretro-common/rthreads/rthreads.c" \
    "$ROOT/Externals/libretro-common/rthreads/retro_eventcount.c" \
    "$ROOT/Externals/libretro-common/compat/compat_strl.c" $LIBS

@@ -14,7 +14,9 @@
  *    latter);
  *  - some programs that did not, each by itself;
  *  - samples the accelerator reads many at a time are those it reads one by one,
- *    around its end address and the loops there too, and leave it the same.
+ *    around its end address and the loops there too, and leave it the same;
+ *  - what a voice does to many samples at a time is what it does to each, with
+ *    the lowest and highest of them, of volumes and of coefficients too.
  *
  * Exits 0 and prints PASS when every check holds. Builds on Linux and
  * Windows. */
@@ -36,6 +38,12 @@
 #include "Core/HW/DSPHLE/DSPHLE.h"
 #include "Core/HW/DSPHLE/UCodes/AXStructs.h"
 #include "Core/HW/DSPInterface.h"
+
+/* a voice's functions, for each by itself */
+#define AX_GC
+#define dsp_hle_axgc_sample_read_end voice_sample_read_end
+#include "Core/HW/DSPHLE/UCodes/AXVoice.h"
+#undef dsp_hle_axgc_sample_read_end
 
 #define RAM_SIZE  0x100000
 #define ARAM_SIZE 0x100000
@@ -1543,6 +1551,94 @@ static void accelerator_cases(u32 seed)
       accelerator_case();
 }
 
+/* ---- A voice's samples, many at a time and one by one */
+
+/* a word that often is at an end of its range */
+static u16 edge(void)
+{
+   static const u16 edges[] = {0x8000, 0x8000, 0x8001, 0x7fff, 0xffff, 0, 1};
+   return below(2) ? edges[below(COUNT(edges))] : (u16)any();
+}
+
+static s16 clamped(s64 v)
+{
+   return (s16)(v < -0x8000 ? -0x8000 : v > 0x7fff ? 0x7fff : v);
+}
+
+static void voice_cases(void)
+{
+   static s16 coeffs[AX_COEFFS / 4];
+   s16 input[AX_SAMPLES_PER_MS * 4 + 8];
+   s16 output[AX_SAMPLES_PER_MS];
+   s32 mixed[AX_SAMPLES_PER_MS];
+   u8 words[64 + 1];
+   u8 swapped[64 + 1];
+   u32 k;
+   for (k = 0; k < 20000; k++)
+   {
+      const u32 count  = 1 + below(AX_SAMPLES_PER_MS);
+      const u32 ratio  = below(0x40000);
+      const u32 pos    = below(0x10000);
+      const u16 volume = edge();
+      const u16 delta  = below(2) ? edge() : (u16)(below(20) - 10);
+      const u32 odd    = below(2);
+      const u32 size   = below(33) * 2;
+      ax_pb_volume_envelope_t envelope;
+      ax_volume_t vd;
+      s16 dpop;
+      u32 done, i;
+
+      for (i = 0; i < COUNT(coeffs); i++)
+         coeffs[i] = (s16)edge();
+      for (i = 0; i < COUNT(input); i++)
+         input[i] = (s16)edge();
+
+      done = ax_resample_4(output, input, count, pos, ratio, coeffs);
+      for (i = 0; i < done; i++)
+      {
+         const u32 at        = pos + i * ratio;
+         const s16 *const c  = &coeffs[((at & 0xffff) >> 9) * 4];
+         const s16 *const in = &input[at >> 16];
+         const s64 sum       =
+            (s64)in[0] * c[0] + (s64)in[1] * c[1] + (s64)in[2] * c[2] + (s64)in[3] * c[3];
+         if (output[i] != clamped(sum >> 15))
+            break;
+      }
+      if (i < done || done > count)
+         fail("samples of another rate are not the same made many at a time", k);
+
+      memcpy(output, input, count * sizeof(*output));
+      envelope.cur_volume       = (s16)volume;
+      envelope.cur_volume_delta = (s16)delta;
+      ax_apply_envelope(output, count, &envelope);
+      for (i = 0; i < count; i++)
+         if (output[i] != clamped((input[i] * (s32)(s16)(volume + i * delta)) >> 15))
+            break;
+      if (i < count || envelope.cur_volume != (s16)(volume + count * delta))
+         fail("the volume envelope is not the same many samples at a time", k);
+
+      memset(mixed, 0, sizeof(mixed));
+      vd.volume       = volume;
+      vd.volume_delta = delta;
+      ax_mix_add(mixed, input, count, &vd, &dpop, true);
+      for (i = 0; i < count; i++)
+         if (mixed[i] != clamped(((s64)input[i] * (u16)(volume + i * delta)) >> 15))
+            break;
+      if (i < count || dpop != mixed[count - 1])
+         fail("samples are not mixed the same many at a time", k);
+
+      for (i = 0; i < sizeof(words); i++)
+         words[i] = (u8)any();
+      memset(swapped, 0, sizeof(swapped));
+      ax_copy_words(swapped + odd, words + 1 - odd, size);
+      for (i = 0; i < size; i++)
+         if (swapped[odd + i] != words[1 - odd + (i ^ 1)])
+            break;
+      if (i < size)
+         fail("words are not swapped the same many at a time", k);
+   }
+}
+
 int main(int argc, char **argv)
 {
    const u32 rounds = argc > 1 ? (u32)strtoul(argv[1], NULL, 0) : 10;
@@ -1590,6 +1686,7 @@ int main(int argc, char **argv)
    }
    boundary_cases();
    accelerator_cases(seed);
+   voice_cases();
 
    dsp_hle_delete(s_hle);
    free(s_ram);

@@ -303,6 +303,7 @@ static void ax_process_pb_list(ax_ucode_t *ax, u32 pb_address)
       const u8 *updates  = NULL;
       u32 has_updates    = 0;
       ax_pb_t pb;
+      u32 mix;
       u32 ms;
 
       /* the list ends with one that is not in emulated memory */
@@ -325,12 +326,15 @@ static void ax_process_pb_list(ax_ucode_t *ax, u32 pb_address)
       if (has_updates)
          updates = mem_get_pointer_for_range(ax->base.memory, HILO_TO_32(pb.updates.data),
                PB_UPDATES_MAX * sizeof(ax_pb_update_t));
+      mix = ax_convert_mixer_control(ax->base.crc, pb.mixer_control);
       for (ms = 0; ms < 5; ms++)
       {
          if (updates)
+         {
             ax_apply_updates(&pb, updates, ms);
-         ax_process_voice(ax, &pb, buffers, ms, AX_SAMPLES_PER_MS,
-               ax_convert_mixer_control(ax->base.crc, pb.mixer_control), coeffs);
+            mix = ax_convert_mixer_control(ax->base.crc, pb.mixer_control);
+         }
+         ax_process_voice(ax, &pb, buffers, ms, AX_SAMPLES_PER_MS, mix, coeffs);
       }
 
       ax_copy_words(memory, &pb, lpf);

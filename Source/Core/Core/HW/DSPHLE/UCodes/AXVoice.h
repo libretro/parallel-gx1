@@ -66,8 +66,19 @@ static void ax_copy_words(void *to, const void *from, size_t size)
 {
    u8 *const dst       = (u8*)to;
    const u8 *const src = (const u8*)from;
-   size_t i;
-   for (i = 0; i < size; i += sizeof(u16))
+   size_t i            = 0;
+#if defined(_M_X86_64)
+   for (; i + 16 <= size; i += 16)
+   {
+      const __m128i v = _mm_loadu_si128((const __m128i*)(src + i));
+      _mm_storeu_si128((__m128i*)(dst + i),
+            _mm_or_si128(_mm_slli_epi16(v, 8), _mm_srli_epi16(v, 8)));
+   }
+#elif defined(_M_ARM_64)
+   for (; i + 16 <= size; i += 16)
+      vst1q_u8(dst + i, vrev16q_u8(vld1q_u8(src + i)));
+#endif
+   for (; i < size; i += sizeof(u16))
    {
       /* a game may have them at any address */
       u16 v;
@@ -220,6 +231,66 @@ static DOLPHIN_FORCE_INLINE u32 ax_resample(dsp_accelerator_t *acc, const s16 *a
 /* The highest input to output ratio whose samples are read ahead, those of a call at once */
 #define AX_BULK_RATIO 0x40000u
 
+/* The outputs of ax_resample_bulk that are made 4 at a time, with @coeffs: returns how many. The
+ * first is at @pos, whose whole part tells where it is in @input. */
+static INLINE u32 ax_resample_4(
+      s16 *output, const s16 *input, u32 count, u32 pos, u32 ratio, const s16 *coeffs)
+{
+   u32 i = 0;
+#if defined(_M_X86_64)
+#define AX_LOAD_4(from) _mm_loadl_epi64((const __m128i*)(from))
+#define AX_COEFFS_AT(at) AX_LOAD_4(&coeffs[((at) & 0xffff) >> 9 << 2])
+   const __m128i low_bits = _mm_set1_epi32(0x7fff);
+   for (; i + 4 <= count; i += 4)
+   {
+      const u32 pos1 = pos + ratio;
+      const u32 pos2 = pos1 + ratio;
+      const u32 pos3 = pos2 + ratio;
+      /* two sums of two products each output. One of four times -0x8000 is the only one that does
+       * not fit, and turns into the only -0x80000000. */
+      const __m128i a = _mm_madd_epi16(
+            _mm_unpacklo_epi64(AX_LOAD_4(input + (pos >> 16)), AX_LOAD_4(input + (pos1 >> 16))),
+            _mm_unpacklo_epi64(AX_COEFFS_AT(pos), AX_COEFFS_AT(pos1)));
+      const __m128i b = _mm_madd_epi16(
+            _mm_unpacklo_epi64(AX_LOAD_4(input + (pos2 >> 16)), AX_LOAD_4(input + (pos3 >> 16))),
+            _mm_unpacklo_epi64(AX_COEFFS_AT(pos2), AX_COEFFS_AT(pos3)));
+      const __m128i first  = _mm_castps_si128(_mm_shuffle_ps(
+            _mm_castsi128_ps(a), _mm_castsi128_ps(b), _MM_SHUFFLE(2, 0, 2, 0)));
+      const __m128i second = _mm_castps_si128(_mm_shuffle_ps(
+            _mm_castsi128_ps(a), _mm_castsi128_ps(b), _MM_SHUFFLE(3, 1, 3, 1)));
+      const __m128i lowest = _mm_set1_epi32((int)0x80000000u);
+      /* the sum of both may not fit either, but its part from bit 15 on does */
+      const __m128i carry  = _mm_srli_epi32(_mm_add_epi32(
+            _mm_and_si128(first, low_bits), _mm_and_si128(second, low_bits)), 15);
+      const __m128i wrong  = _mm_add_epi32(
+            _mm_cmpeq_epi32(first, lowest), _mm_cmpeq_epi32(second, lowest));
+      __m128i sum          = _mm_add_epi32(
+            _mm_srai_epi32(first, 15), _mm_srai_epi32(second, 15));
+      sum = _mm_sub_epi32(_mm_add_epi32(sum, carry), _mm_slli_epi32(wrong, 17));
+      _mm_storel_epi64((__m128i*)(output + i), _mm_packs_epi32(sum, sum));
+      pos = pos3 + ratio;
+   }
+#undef AX_COEFFS_AT
+#undef AX_LOAD_4
+#elif defined(_M_ARM_64)
+   for (; i < count; i++)
+   {
+      const int32x4_t products =
+         vmull_s16(vld1_s16(input + (pos >> 16)), vld1_s16(&coeffs[(pos & 0xffff) >> 9 << 2]));
+      output[i] = (s16)dsp_saturate_s16(vaddlvq_s32(products) >> 15);
+      pos      += ratio;
+   }
+#else
+   (void)output;
+   (void)input;
+   (void)count;
+   (void)pos;
+   (void)ratio;
+   (void)coeffs;
+#endif
+   return i;
+}
+
 /* ax_resample from the accelerator, with the samples it needs read in one go. They are behind the
  * last 4, and each output's are at the whole part of its position. */
 static u32 ax_resample_bulk(dsp_accelerator_t *acc, const s16 *adpcm_coefs, s16 *output,
@@ -231,7 +302,9 @@ static u32 ax_resample_bulk(dsp_accelerator_t *acc, const s16 *adpcm_coefs, s16 
 
    memcpy(input, last_samples, 4 * sizeof(s16));
    dsp_accel_read_samples(acc, adpcm_coefs, input + 4, needed);
-   for (i = 0; i < count; i++)
+   i    = coeffs ? ax_resample_4(output, input, count, pos + ratio, ratio, coeffs) : 0;
+   pos += i * ratio;
+   for (; i < count; i++)
    {
       const s16 *from;
       pos += ratio;
@@ -290,23 +363,117 @@ static INLINE s32 ax_scale(s16 sample, u32 volume)
    return scaled < -0x8000 ? -0x8000 : scaled > 0x7FFF ? 0x7FFF : scaled;
 }
 
+#if defined(_M_X86_64)
+typedef __m128i ax_volumes_t; /* of 8 samples */
+
+static INLINE ax_volumes_t ax_volumes_8(u32 volume, u32 delta)
+{
+   return _mm_add_epi16(_mm_set1_epi16((short)volume),
+         _mm_mullo_epi16(_mm_set1_epi16((short)delta), _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7)));
+}
+
+static INLINE __m128i ax_scale_8(__m128i in, ax_volumes_t volumes, bool is_signed)
+{
+   const __m128i low = _mm_mullo_epi16(in, volumes);
+   __m128i high      = _mm_mulhi_epi16(in, volumes);
+   /* an unsigned volume from 0x8000 on was taken for 0x10000 less */
+   if (!is_signed)
+      high = _mm_add_epi16(high, _mm_and_si128(in, _mm_srai_epi16(volumes, 15)));
+   return _mm_packs_epi32(_mm_srai_epi32(_mm_unpacklo_epi16(low, high), 15),
+         _mm_srai_epi32(_mm_unpackhi_epi16(low, high), 15));
+}
+#elif defined(_M_ARM_64)
+typedef uint16x8_t ax_volumes_t; /* of 8 samples */
+
+static INLINE ax_volumes_t ax_volumes_8(u32 volume, u32 delta)
+{
+   static const u16 places[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+   return vmlaq_n_u16(vdupq_n_u16((u16)volume), vld1q_u16(places), (u16)delta);
+}
+
+static INLINE int16x8_t ax_scale_8(int16x8_t in, ax_volumes_t volumes, bool is_signed)
+{
+   const int16x8_t as_signed = vreinterpretq_s16_u16(volumes);
+   int32x4_t a, b;
+   if (is_signed)
+   {
+      a = vmull_s16(vget_low_s16(in), vget_low_s16(as_signed));
+      b = vmull_high_s16(in, as_signed);
+   }
+   else
+   {
+      a = vmulq_s32(vmovl_s16(vget_low_s16(in)),
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(volumes))));
+      b = vmulq_s32(vmovl_high_s16(in), vreinterpretq_s32_u32(vmovl_high_u16(volumes)));
+   }
+   return vqshrn_high_n_s32(vqshrn_n_s32(a, 15), b, 15);
+}
+#endif
+
+/* The part of ax_apply_envelope that is 8 samples at a time; returns how many it did */
+static INLINE u32 ax_apply_envelope_8(
+      s16 *samples, u32 count, u32 volume, u32 delta, bool is_signed)
+{
+   u32 i = 0;
+#if defined(_M_X86_64)
+   const __m128i step   = _mm_set1_epi16((short)(8 * delta));
+   ax_volumes_t volumes = ax_volumes_8(volume, delta);
+   for (; i + 8 <= count; i += 8)
+   {
+      __m128i *const at = (__m128i*)(samples + i);
+      _mm_storeu_si128(at, ax_scale_8(_mm_loadu_si128(at), volumes, is_signed));
+      volumes = _mm_add_epi16(volumes, step);
+   }
+#elif defined(_M_ARM_64)
+   const uint16x8_t step = vdupq_n_u16((u16)(8 * delta));
+   ax_volumes_t volumes  = ax_volumes_8(volume, delta);
+   for (; i + 8 <= count; i += 8)
+   {
+      vst1q_s16(samples + i, ax_scale_8(vld1q_s16(samples + i), volumes, is_signed));
+      volumes = vaddq_u16(volumes, step);
+   }
+#else
+   (void)samples;
+   (void)count;
+   (void)volume;
+   (void)delta;
+   (void)is_signed;
+#endif
+   return i;
+}
+
+/* A global volume ramp of the samples, from the volume envelope's parameters */
+static void ax_apply_envelope(s16 *samples, u32 count, ax_pb_volume_envelope_t *envelope)
+{
+#ifdef AX_GC
+   const bool is_signed = true;
+#else
+   const bool is_signed = false;
+#endif
+   const u32 volume = (u32)envelope->cur_volume;
+   const u32 delta  = (u32)envelope->cur_volume_delta;
+   u32 i            = ax_apply_envelope_8(samples, count, volume, delta, is_signed);
+
+   for (; i < count; i++)
+   {
+      const u16 bits = (u16)(volume + i * delta);
+      samples[i]     = (s16)dsp_saturate_s16(
+            (samples[i] * (is_signed ? (s32)(s16)bits : (s32)bits)) >> 15);
+   }
+   envelope->cur_volume = (s16)(volume + count * delta);
+}
+
 /* The part of ax_mix_add that is 8 samples at a time; returns how many it did */
 static INLINE u32 ax_mix_add_8(s32 *out, const s16 *input, u32 count, u32 volume, u32 delta)
 {
    u32 i = 0;
 #if defined(_M_X86_64)
-   const __m128i step = _mm_set1_epi16((short)(8 * delta));
-   __m128i volumes    = _mm_add_epi16(_mm_set1_epi16((short)volume),
-         _mm_mullo_epi16(_mm_set1_epi16((short)delta), _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7)));
+   const __m128i step   = _mm_set1_epi16((short)(8 * delta));
+   ax_volumes_t volumes = ax_volumes_8(volume, delta);
    for (; i + 8 <= count; i += 8)
    {
-      const __m128i in   = _mm_loadu_si128((const __m128i*)(input + i));
-      const __m128i low  = _mm_mullo_epi16(in, volumes);
-      /* the volume is unsigned: from 0x8000 on, it was taken for 0x10000 less */
-      const __m128i high = _mm_add_epi16(_mm_mulhi_epi16(in, volumes),
-            _mm_and_si128(in, _mm_srai_epi16(volumes, 15)));
-      const __m128i samples = _mm_packs_epi32(_mm_srai_epi32(_mm_unpacklo_epi16(low, high), 15),
-            _mm_srai_epi32(_mm_unpackhi_epi16(low, high), 15));
+      const __m128i samples =
+         ax_scale_8(_mm_loadu_si128((const __m128i*)(input + i)), volumes, false);
       const __m128i signs   = _mm_srai_epi16(samples, 15);
       __m128i *const to     = (__m128i*)(out + i);
       _mm_storeu_si128(to,
@@ -316,19 +483,13 @@ static INLINE u32 ax_mix_add_8(s32 *out, const s16 *input, u32 count, u32 volume
       volumes = _mm_add_epi16(volumes, step);
    }
 #elif defined(_M_ARM_64)
-   static const u16 places[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
-   const uint16x8_t step      = vdupq_n_u16((u16)(8 * delta));
-   uint16x8_t volumes         =
-      vmlaq_n_u16(vdupq_n_u16((u16)volume), vld1q_u16(places), (u16)delta);
+   const uint16x8_t step = vdupq_n_u16((u16)(8 * delta));
+   ax_volumes_t volumes  = ax_volumes_8(volume, delta);
    for (; i + 8 <= count; i += 8)
    {
-      const int16x8_t in = vld1q_s16(input + i);
-      const int32x4_t a  = vmulq_s32(vmovl_s16(vget_low_s16(in)),
-            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(volumes))));
-      const int32x4_t b  = vmulq_s32(vmovl_s16(vget_high_s16(in)),
-            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(volumes))));
-      vst1q_s32(out + i, vaddw_s16(vld1q_s32(out + i), vqshrn_n_s32(a, 15)));
-      vst1q_s32(out + i + 4, vaddw_s16(vld1q_s32(out + i + 4), vqshrn_n_s32(b, 15)));
+      const int16x8_t samples = ax_scale_8(vld1q_s16(input + i), volumes, false);
+      vst1q_s32(out + i, vaddw_s16(vld1q_s32(out + i), vget_low_s16(samples)));
+      vst1q_s32(out + i + 4, vaddw_high_s16(vld1q_s32(out + i + 4), samples));
       volumes = vaddq_u16(volumes, step);
    }
 #else
@@ -356,6 +517,15 @@ static void ax_mix_add(
    *dpop      = (s16)ax_scale(input[count - 1], volume + (count - 1) * delta);
 }
 
+/* As dsp_saturate_s16, but a branch, for what the next sample needs: it does not wait for one that
+ * is told right, and hardly any is out of range */
+static INLINE s32 ax_saturate_likely(s64 sample)
+{
+   if ((u64)(sample + 0x8000) > 0xFFFF)
+      return sample > 0 ? 0x7FFF : -0x8000;
+   return (s32)sample;
+}
+
 /* Execute a low pass filter on the samples using one history value. */
 static void ax_low_pass_filter(s16 *samples, u32 count, ax_pb_low_pass_filter_t *f)
 {
@@ -363,7 +533,7 @@ static void ax_low_pass_filter(s16 *samples, u32 count, ax_pb_low_pass_filter_t 
    u32 i;
    for (i = 0; i < count; i++)
    {
-      yn1        = dsp_saturate_s16(((s64)f->a0 * samples[i] + (s64)f->b0 * yn1) >> 15);
+      yn1        = ax_saturate_likely(((s64)f->a0 * samples[i] + (s64)f->b0 * yn1) >> 15);
       samples[i] = (s16)yn1;
    }
    f->yn1 = (s16)yn1;
@@ -388,7 +558,7 @@ static void ax_biquad_filter(s16 *samples, u32 count, ax_pb_biquad_filter_t *f)
       xn2        = xn1;
       yn2        = yn1;
       xn1        = xn0;
-      yn1        = dsp_saturate_s16(tmp >> 16);
+      yn1        = ax_saturate_likely(tmp >> 16);
       samples[i] = (s16)yn1;
    }
    f->xn1 = (s16)xn1;
@@ -446,18 +616,7 @@ static void ax_process_voice(ax_ucode_t *ax, AX_PB *pb, s32 *const *buffers, u32
    /* Read input samples, performing sample rate conversion if needed. */
    ax_get_input_samples(&ax->accelerator, pb, samples, count, coeffs);
 
-   /* Apply a global volume ramp using the volume envelope parameters. */
-   for (i = 0; i < count; i++)
-   {
-      const u16 bits = (u16)(pb->vol_env.cur_volume + i * pb->vol_env.cur_volume_delta);
-#ifdef AX_GC
-      const s32 volume = (s16)bits; /* signed on GameCube */
-#else
-      const s32 volume = bits; /* unsigned on Wii */
-#endif
-      samples[i] = (s16)dsp_saturate_s16((samples[i] * volume) >> 15);
-   }
-   pb->vol_env.cur_volume = (s16)(pb->vol_env.cur_volume + count * pb->vol_env.cur_volume_delta);
+   ax_apply_envelope(samples, count, &pb->vol_env);
 
    /* Optionally, execute a low-pass and/or biquad filter. */
    if (pb->lpf.on != 0)

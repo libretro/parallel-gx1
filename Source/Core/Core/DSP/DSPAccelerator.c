@@ -348,7 +348,9 @@ static uint32_t dsp_accel_read_adpcm(dsp_accelerator_t *acc, const int16_t *coef
          int32_t sample;
          nibble          = nibble >= 8 ? nibble - 16 : nibble;
          sample          = scale * nibble + ((0x400 + coef1 * yn1 + coef2 * yn2) >> 11);
-         sample          = sample > 32767 ? 32767 : sample < -32768 ? -32768 : sample;
+         /* a branch, which the next sample does not wait for: hardly any is out of range */
+         if ((uint32_t)(sample + 32768) > 65535)
+            sample = sample > 0 ? 32767 : -32768;
          yn2             = yn1;
          yn1             = sample;
          samples[done++] = (int16_t)sample;
