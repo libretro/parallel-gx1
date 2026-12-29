@@ -15,8 +15,13 @@ struct gfx_bounding_box *g_bounding_box = NULL;
 struct gfx_bounding_box *bounding_box_new(void)
 {
    struct gfx_bounding_box *box = (struct gfx_bounding_box*)calloc(1, sizeof(*box));
-   if (box)
-      box->valid = true;
+   u32 i;
+   if (!box)
+      return NULL;
+   box->valid = true;
+   /* the GPU has none of them yet, whatever is in its buffer */
+   for (i = 0; i < NUM_BBOX_VALUES; i++)
+      box->dirty[i] = true;
    return box;
 }
 
