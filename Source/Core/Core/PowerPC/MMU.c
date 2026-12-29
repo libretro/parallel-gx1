@@ -978,7 +978,8 @@ static void update_pte(mmu_t *mmu, u32 address, UPTE_Lo pte1, UPTE_Hi pte2, u32 
    const u32 *mapping;
    bool writeable   = false;
 
-   mem_write_u32(mmu->memory, pte2.Hex, pte_address + 4);
+   /* where the entry was read from: the data cache may have it */
+   write_physical(mmu, pte_address + 4, pte2.Hex, 4, ACCESS_WRITE, false);
 
    mapping = address_map_find(&mmu->page_mappings, page);
    if (!mapping || *mapping != MAPPING_OF(pte2.RPN, true, PRIORITY_OF(pte_address, pte1.H)))
@@ -1568,19 +1569,20 @@ bool mmu_host_is_instruction_ram_address(u32 address)
 
 /* ---- The data cache's instructions, and the locked cache's DMA */
 
-/* The physical address for one of them; false where it is not to do anything */
-static bool translate_cache_line(mmu_t *mmu, u32 *address, bool has_dsi)
+/* The physical address for one of them; false where it is not to do anything. For the address,
+ * dcbst and dcbf are loads, and dcbz and dcbi stores. */
+static bool translate_cache_line(mmu_t *mmu, u32 *address, enum access access, bool has_dsi)
 {
    translation_t translation;
 
    if (!mmu->ppc_state->msr.DR)
       return true;
-   translation = translate(mmu, ACCESS_WRITE, *address);
+   translation = translate(mmu, access, *address);
    /* dcbz to direct store segments is ignored. This is a little
     * unintuitive, but this is consistent with both console and the PEM.
     * Advance Game Port crashes if we don't emulate this correctly. */
    if (translation.result == PAGE_FAULT && has_dsi)
-      generate_dsi_exception(mmu, *address, true);
+      generate_dsi_exception(mmu, *address, access == ACCESS_WRITE);
    *address = translation.address;
    return IS_TRANSLATED(translation);
 }
@@ -1588,7 +1590,7 @@ static bool translate_cache_line(mmu_t *mmu, u32 *address, bool has_dsi)
 void mmu_clear_dcache_line(mmu_t *mmu, u32 address)
 {
    u32 i;
-   if (!translate_cache_line(mmu, &address, true))
+   if (!translate_cache_line(mmu, &address, ACCESS_WRITE, true))
       return;
    /* TODO: This isn't precisely correct for non-RAM regions, but the difference
     * is unlikely to matter. */
@@ -1599,21 +1601,21 @@ void mmu_clear_dcache_line(mmu_t *mmu, u32 address)
 void mmu_store_dcache_line(mmu_t *mmu, u32 address)
 {
    address &= ~0x1fu;
-   if (translate_cache_line(mmu, &address, true) && mmu->ppc_state->m_enable_dcache)
+   if (translate_cache_line(mmu, &address, ACCESS_READ, true) && mmu->ppc_state->m_enable_dcache)
       ppc_cache_store(&mmu->ppc_state->dCache, mmu->memory, address);
 }
 
 void mmu_invalidate_dcache_line(mmu_t *mmu, u32 address)
 {
    address &= ~0x1fu;
-   if (translate_cache_line(mmu, &address, false) && mmu->ppc_state->m_enable_dcache)
+   if (translate_cache_line(mmu, &address, ACCESS_WRITE, false) && mmu->ppc_state->m_enable_dcache)
       ppc_cache_invalidate(&mmu->ppc_state->dCache, mmu->memory, address);
 }
 
 void mmu_flush_dcache_line(mmu_t *mmu, u32 address)
 {
    address &= ~0x1fu;
-   if (translate_cache_line(mmu, &address, true) && mmu->ppc_state->m_enable_dcache)
+   if (translate_cache_line(mmu, &address, ACCESS_READ, true) && mmu->ppc_state->m_enable_dcache)
       ppc_cache_flush(&mmu->ppc_state->dCache, mmu->memory, address);
 }
 

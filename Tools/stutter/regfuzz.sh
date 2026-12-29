@@ -3,7 +3,8 @@
 # each seed, the core runs it on its recompiler and on the interpreter, and
 # every register after every case must match, and memory too, and all of them
 # at each exception. Each seed runs without the MMU, and with it, where it has
-# loads and stores that fault as well.
+# loads and stores that fault as well, and both again with the data cache
+# emulated.
 #
 #    Tools/stutter/regfuzz.sh <core> [seeds] [frames]
 #
@@ -45,21 +46,22 @@ $HOSTCC -std=c89 -pedantic -Wall -Wextra -O2 -o "$DIR/regfuzz$EXE" "$HERE/regfuz
 status=0
 seed=$FIRST
 while [ "$seed" -lt $((FIRST + SEEDS)) ]; do
-   for mmu in disabled enabled; do
-      name=$seed
-      faults=
-      if [ $mmu = enabled ]; then
-         name=$seed-mmu
-         faults=faults
-      fi
-      "$DIR/regfuzz$EXE" "$DIR/$name.dol" "$seed" $faults > /dev/null
+   for kind in "" -mmu -cache -mmu-cache; do
+      name=$seed$kind
+      args=
+      mmu=disabled
+      cache=disabled
+      case $kind in *-mmu*) mmu=enabled; args=faults ;; esac
+      case $kind in *-cache) cache=enabled; args="$args cached" ;; esac
+      "$DIR/regfuzz$EXE" "$DIR/$name.dol" "$seed" $args > /dev/null
       ran=1
       for cpu in interpreter jit; do
          opt=
          [ $cpu = interpreter ] && opt="--opt dolphin_cpu_core=0"
          if ! $RUN "$OUT/stutter$EXE" "$CORE" "$DIR/$name.dol" --backend software \
             --frames "$FRAMES" --system "$DIR/system" --save "$DIR/save" \
-            --opt dolphin_main_cpu_thread=disabled --opt dolphin_main_mmu=$mmu $opt \
+            --opt dolphin_main_cpu_thread=disabled --opt dolphin_main_mmu=$mmu \
+            --opt dolphin_main_accurate_cpu_cache=$cache $opt \
             --ram "$DIR/$name-$cpu.bin" > "$DIR/$name-$cpu.txt" 2> "$DIR/$name-$cpu.log"; then
             echo "regfuzz seed $name $cpu: FAIL (the core stopped; see $DIR/$name-$cpu.log)"
             ran=0

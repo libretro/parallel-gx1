@@ -10,7 +10,7 @@
  * and CTR, system calls, routines that it changes while it runs), and saves
  * every register to a log in RAM.
  *
- *    regfuzz <out.dol> [seed] [faults]
+ *    regfuzz <out.dol> [seed] [faults] [cached]
  *    regfuzz -c <ram a> <ram b>
  *
  * With faults, there are loads and stores that have no translation too, which
@@ -19,6 +19,9 @@
  * There are calls to code in such pages, which come and go and change. A
  * handler saves all registers at each of them, at each trap and at each
  * instruction that floating point is off for.
+ *
+ * With cached, what others than the processor read is written back first, which is for a core that
+ * emulates the data cache; the page table is not, as the processor looks there itself.
  *
  * The second form compares the logs of two runs and names the registers
  * that differ in the first case that does. regfuzz.sh runs the program on the recompiler
@@ -98,6 +101,7 @@ static u32 data[DATA_SIZE / 4u];
 static u32 frames[FRAMES * PAGE_SIZE / 4u];
 static u32 state;
 static int faults; /* loads and stores that have no translation as well */
+static int cached; /* for a core whose data cache is on: what others read is written back */
 
 static u32 rnd(u32 n)
 {
@@ -773,8 +777,10 @@ static void sync_code(u32 b)
    {
       /* the lines around it in the loop that games have */
       const u32 before = rnd(4) * 32u;
-      const u32 lines  = 1u + rnd(140);
+      const u32 past   = 1u + rnd(140);
       const u32 count  = gpr_but(b, b);
+      /* with the cache on they need a translation, which the last page has none after */
+      const u32 lines  = cached ? before / 32u + 1u : past;
       emit(d_form(14, count, 0, lines));
       mtspr(CTR, count);
       emit(d_form(14, b, b, 0u - before));
@@ -787,6 +793,8 @@ static void sync_code(u32 b)
       emit(x_form(31, 0, 0, b, 54, 0)); /* dcbst */
    if (kind < 3)
       emit(x_form(31, 0, 0, 0, 598, 0)); /* sync */
+   if (cached && kind >= 3)
+      emit(x_form(31, 0, 0, b, 54, 0));
    emit(x_form(31, 0, 0, b, 982, 0)); /* icbi */
    emit((19u << 26) | (150u << 1)); /* isync */
 }
@@ -1744,6 +1752,7 @@ static void vectors(u32 to)
       vector_word(0, d_form(36, 1, 0, SAVED_R1));
       vector_word(1, d_form(14, 1, 0, exceptions[i]));
       vector_word(2, (18u << 26) | (address_of(to) & 0x01fffffcu) | 2u); /* ba */
+      emit(x_form(31, 0, 0, 3, 54, 0)); /* dcbst */
       emit(x_form(31, 0, 0, 3, 982, 0));
    }
    li32(3, 0x80000900u);
@@ -1752,6 +1761,7 @@ static void vectors(u32 to)
    vector_word(2, (31u << 26) | (1u << 21) | spr_field(DEC) | (467u << 1));
    vector_word(3, d_form(32, 1, 0, SAVED_DEC_R1));
    vector_word(4, 0x4c000064u);
+   emit(x_form(31, 0, 0, 3, 54, 0));
    emit(x_form(31, 0, 0, 3, 982, 0));
    li32(3, 0x80000000u + TRACE_NEXT);
    vector_word(0, TRACE_ADDRESS & 0x01ffffffu);
@@ -1792,8 +1802,10 @@ static void system_call_vector(void)
       li32(4, handler[i]);
       emit(d_form(36, 4, 3, i * 4u));
    }
+   emit(x_form(31, 0, 0, 3, 54, 0));            /* dcbst */
    emit(x_form(31, 0, 0, 3, 982, 0));           /* icbi */
    li32(4, 32);
+   emit(x_form(31, 0, 4, 3, 54, 0));
    emit(x_form(31, 0, 4, 3, 982, 0));
 }
 
@@ -1850,6 +1862,20 @@ static int write_program(const char *path)
       one_case();
    li32(4, MARKER);
    emit(d_form(36, 4, 30, 0));
+   if (cached)
+   {
+      /* All of the cache's sets and ways, by loads of twice as many lines as it has. No interrupt
+       * is to use one again before. */
+      emit((31u << 26) | (3u << 21) | (83u << 1)); /* mfmsr */
+      emit((21u << 26) | (3u << 21) | (3u << 16) | (17u << 6) | (15u << 1)); /* without EE */
+      emit((31u << 26) | (3u << 21) | (146u << 1)); /* mtmsr */
+      li32(3, 0x80200000u);
+      li32(4, 0x800u);
+      mtspr(CTR, 4);
+      emit(d_form(32, 4, 3, 0));
+      emit(d_form(14, 3, 3, 32));
+      emit(0x4200fff8u); /* bdnz */
+   }
    emit(18u << 26); /* b . */
 
    /* whole 32-byte blocks */
@@ -2000,14 +2026,20 @@ static int compare(const char *path_a, const char *path_b)
 
 int main(int argc, char **argv)
 {
+   int i;
    if (argc == 4 && !strcmp(argv[1], "-c"))
       return compare(argv[2], argv[3]);
    if (argc < 2)
    {
-      fprintf(stderr, "usage: regfuzz <out.dol> [seed] [faults] | regfuzz -c <ram a> <ram b>\n");
+      fprintf(stderr, "usage: regfuzz <out.dol> [seed] [faults] [cached] | "
+            "regfuzz -c <ram a> <ram b>\n");
       return 2;
    }
-   faults = argc > 3;
+   for (i = 3; i < argc; i++)
+   {
+      faults |= !strcmp(argv[i], "faults");
+      cached |= !strcmp(argv[i], "cached");
+   }
    state = (argc > 2 ? (u32)strtoul(argv[2], NULL, 0) : 1u) * 0x9e3779b9u + 1u;
    if (!state)
       state = 1;
