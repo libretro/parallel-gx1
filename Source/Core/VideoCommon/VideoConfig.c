@@ -201,6 +201,12 @@ void video_config_refresh(video_config_t *config)
 
 void video_config_verify_validity(video_config_t *config)
 {
+   /* Not filled in yet, as before there is an OpenGL context: nothing is known to be missing, and
+    * what is taken away here only comes back with the next change of a setting. The backend has it
+    * checked once it is up. */
+   if (!g_backend_info.AAModes)
+      return;
+
    /* TODO: Check iMaxAnisotropy value */
    if (config->iAdapter < 0 || config->iAdapter >= (int)g_backend_info.num_adapters)
       config->iAdapter = 0;
