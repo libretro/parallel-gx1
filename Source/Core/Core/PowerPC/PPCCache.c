@@ -14,18 +14,14 @@
 #include "Core/Config/MainSettings.h"
 #include "Core/HW/Memmap.h"
 #include "Core/PowerPC/JitInterface.h"
+#include "Core/PowerPC/PPCCacheLines.h"
 #include "Core/PowerPC/PowerPC.h"
 
-/* Of an address, which memory it is in: that behind the fake VMEM, MEM2, or else MEM1 */
-#define EXRAM_BIT 0x10000000u
-#define VMEM_BIT 0x20000000u
-
-#define SET_OF(addr) ((addr) >> 5 & (PPC_CACHE_SETS - 1))
+#define SET_OF PPC_CACHE_SET_OF
 #define NO_WAY 0xffu
 
-/* The PLRU bits a way's use sets, and to what */
-static const u8 s_plru_mask[8]  = { 11, 11, 19, 19, 37, 37, 69, 69 };
-static const u8 s_plru_value[8] = { 11, 3, 17, 1, 36, 4, 64, 0 };
+const u8 ppc_cache_plru_mask[8]  = { 11, 11, 19, 19, 37, 37, 69, 69 };
+const u8 ppc_cache_plru_value[8] = { 11, 3, 17, 1, 36, 4, 64, 0 };
 
 /* The first way not valid, for each valid mask but the full one */
 static const u8 s_way_from_valid[255] = {
@@ -47,16 +43,6 @@ static const u8 s_way_from_plru[128] = {
    0, 5, 2, 5, 0, 7, 2, 7, 1, 5, 2, 5, 1, 7, 2, 7, 0, 5, 3, 5, 0, 7, 3, 7, 1, 5, 3, 5, 1, 7, 3, 7
 };
 
-/* Where the way of an address's block is kept, plus one, or 0 when it is not in the cache */
-static INLINE u8 *lookup_entry(const ppc_cache_t *cache, const memory_manager_t *memory, u32 addr)
-{
-   if (addr & VMEM_BIT)
-      return &cache->lookup_table_vmem[(addr & memory->fakevmem_mask) >> 5];
-   if (addr & EXRAM_BIT)
-      return &cache->lookup_table_ex[(addr & memory->exram_mask) >> 5];
-   return &cache->lookup_table[(addr & memory->ram_mask) >> 5];
-}
-
 /* The valid ways are in the tables, or not. No others are, so the tables (megabytes) are not
  * swept. */
 static void set_lookups(const ppc_cache_t *cache, const memory_manager_t *memory, bool present)
@@ -69,7 +55,7 @@ static void set_lookups(const ppc_cache_t *cache, const memory_manager_t *memory
       for (way = 0; way < PPC_CACHE_WAYS; way++)
       {
          if (cache->valid[set] & (1u << way))
-            *lookup_entry(cache, memory, cache->addrs[set][way]) = (u8)(present ? way + 1 : 0);
+            *ppc_cache_lookup(cache, memory, cache->addrs[set][way]) = (u8)(present ? way + 1 : 0);
       }
    }
 }
@@ -86,7 +72,7 @@ static void drop(ppc_cache_t *cache, const memory_manager_t *memory, u32 set, u3
 {
    if (!(cache->valid[set] & (1u << way)))
       return;
-   *lookup_entry(cache, memory, cache->addrs[set][way]) = 0;
+   *ppc_cache_lookup(cache, memory, cache->addrs[set][way]) = 0;
    cache->valid[set]    &= (u8)~(1u << way);
    cache->modified[set] &= (u8)~(1u << way);
 }
@@ -108,7 +94,7 @@ static u32 load(ppc_cache_t *cache, memory_manager_t *memory, u32 addr)
    }
 
    mem_copy_from_emu(memory, cache->data[set][way], addr, 32);
-   *lookup_entry(cache, memory, addr) = (u8)(way + 1);
+   *ppc_cache_lookup(cache, memory, addr) = (u8)(way + 1);
    cache->addrs[set][way]             = addr;
    cache->valid[set]                 |= (u8)(1u << way);
    cache->modified[set]              &= (u8)~(1u << way);
@@ -119,15 +105,25 @@ static u32 load(ppc_cache_t *cache, memory_manager_t *memory, u32 addr)
 static INLINE u32 use_way(ppc_cache_t *cache, memory_manager_t *memory, u32 addr, bool locked)
 {
    const u32 set = SET_OF(addr);
-   u32 way       = *lookup_entry(cache, memory, addr);
+   u32 way       = *ppc_cache_lookup(cache, memory, addr);
    if (way)
       way--;
    else if (locked)
       return NO_WAY;
    else
       way = load(cache, memory, addr);
-   cache->plru[set] = (u8)((cache->plru[set] & ~s_plru_mask[way]) | s_plru_value[way]);
+   ppc_cache_use(cache, set, way);
    return way;
+}
+
+u8 *ppc_cache_load_line(ppc_cache_t *cache, memory_manager_t *memory, u32 addr, bool written)
+{
+   const u32 set = SET_OF(addr);
+   const u32 way = load(cache, memory, addr);
+   ppc_cache_use(cache, set, way);
+   if (written)
+      cache->modified[set] |= (u8)(1u << way);
+   return (u8*)cache->data[set][way];
 }
 
 void ppc_cache_construct(ppc_cache_t *cache)
@@ -332,7 +328,7 @@ u32 ppc_icache_peek_instruction(const ppc_icache_t *icache, memory_manager_t *me
 {
    if (HID0(*ppc_state).ICE && !retro_atomic_load_relaxed_int(&icache->disable_icache))
    {
-      const u32 way = *lookup_entry(&icache->cache, memory, addr);
+      const u32 way = *ppc_cache_lookup(&icache->cache, memory, addr);
       if (way)
          return read_word(&icache->cache, addr, way - 1);
    }

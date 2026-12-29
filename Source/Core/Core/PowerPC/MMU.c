@@ -49,6 +49,7 @@
 #include "Core/HW/Memmap.h"
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/PowerPC/JitInterface.h"
+#include "Core/PowerPC/PPCCacheLines.h"
 #include "VideoCommon/EFBInterface.h"
 
 #define REMOVED_MAPPINGS_START 16384u
@@ -760,6 +761,20 @@ static u32 mmio_read(mmu_t *mmu, u32 address, u32 size)
    }
 }
 
+/* What is in MEM1 or MEM2 at a physical address, or NULL. The masking intentionally discards bits
+ * of the address (essentially creating mirrors of memory). */
+static DOLPHIN_FORCE_INLINE u8 *get_ram(const memory_manager_t *memory, u32 *address)
+{
+   if (memory->ram && !(*address & 0xf8000000))
+   {
+      *address &= memory->ram_mask;
+      return memory->ram + *address;
+   }
+   if (memory->exram && *address >> 28 == 1 && (*address & 0x0fffffff) < memory->exram_size_real)
+      return memory->exram + (*address & 0x0fffffff);
+   return NULL;
+}
+
 /* 1, 2, 4 or 8 bytes within a page, at a physical address */
 static DOLPHIN_FORCE_INLINE u64 read_physical(mmu_t *mmu, u32 address, u32 size,
       enum access access, bool wi)
@@ -781,33 +796,33 @@ static DOLPHIN_FORCE_INLINE u64 read_physical(mmu_t *mmu, u32 address, u32 size,
    if (memory->l1_cache && address >> 28 == 0xe && address < 0xe0000000u + memory->l1_cache_size)
       return load_be(memory->l1_cache + (address & 0x0fffffff), size);
 
-   if (memory->ram && !(address & 0xf8000000))
+   from = get_ram(memory, &address);
+   if (!from)
    {
-      /* Handle RAM; the masking intentionally discards bits (essentially creating
-       * mirrors of memory). */
-      address &= memory->ram_mask;
-      from     = memory->ram + address;
-   }
-   else if (       memory->exram && address >> 28 == 1
-                && (address & 0x0fffffff) < memory->exram_size_real)
-      from = memory->exram + (address & 0x0fffffff);
-   /* In Fake-VMEM mode, we need to map the memory somewhere into
-    * physical memory for BAT translation to work; we currently use
-    * [0x7E000000, 0x80000000). */
-   else if (memory->fake_vmem && (address & 0xfe000000) == 0x7e000000)
-      return load_be(memory->fake_vmem + (address & memory->fakevmem_mask), size);
-   else
-   {
+      /* In Fake-VMEM mode, we need to map the memory somewhere into
+       * physical memory for BAT translation to work; we currently use
+       * [0x7E000000, 0x80000000). */
+      if (memory->fake_vmem && (address & 0xfe000000) == 0x7e000000)
+         return load_be(memory->fake_vmem + (address & memory->fakevmem_mask), size);
       memory_access_failed(mmu, address, false);
       return 0;
    }
 
    if (mmu->ppc_state->m_enable_dcache && !wi)
    {
-      u8 value[8];
-      ppc_cache_read(&mmu->ppc_state->dCache, mmu->memory, address, value, size,
-            HID0(*mmu->ppc_state).DLOCK || access != ACCESS_READ);
-      return load_be(value, size);
+      const bool locked = HID0(*mmu->ppc_state).DLOCK || access != ACCESS_READ;
+      if ((address & 31) + size <= 32)
+      {
+         const u8 *line = ppc_cache_get_line(&mmu->ppc_state->dCache, mmu->memory, address, false,
+               locked);
+         return load_be(line ? line + (address & 31) : from, size);
+      }
+      else
+      {
+         u8 value[8];
+         ppc_cache_read(&mmu->ppc_state->dCache, mmu->memory, address, value, size, locked);
+         return load_be(value, size);
+      }
    }
    return load_be(from, size);
 }
@@ -900,30 +915,29 @@ static DOLPHIN_FORCE_INLINE void write_physical(mmu_t *mmu, u32 address, u32 dat
       return;
    }
 
-   if (memory->ram && !(address & 0xf8000000))
+   to = get_ram(memory, &address);
+   if (!to)
    {
-      /* mirrored, as for reads */
-      address &= memory->ram_mask;
-      to       = memory->ram + address;
-   }
-   else if (       memory->exram && address >> 28 == 1
-                && (address & 0x0fffffff) < memory->exram_size_real)
-      to = memory->exram + (address & 0x0fffffff);
-   else if (memory->fake_vmem && (address & 0xfe000000) == 0x7e000000)
-   {
-      if (!memory->is_fake_vmem_used)
-         mmu_use_fake_vmem(mmu);
-      memcpy(memory->fake_vmem + (address & memory->fakevmem_mask), &swapped, size);
-      return;
-   }
-   else
-   {
-      memory_access_failed(mmu, address, true);
+      if (memory->fake_vmem && (address & 0xfe000000) == 0x7e000000)
+      {
+         if (!memory->is_fake_vmem_used)
+            mmu_use_fake_vmem(mmu);
+         memcpy(memory->fake_vmem + (address & memory->fakevmem_mask), &swapped, size);
+      }
+      else
+         memory_access_failed(mmu, address, true);
       return;
    }
 
    if (mmu->ppc_state->m_enable_dcache && !wi)
    {
+      if (access == ACCESS_WRITE && (address & 31) + size <= 32)
+      {
+         u8 *line = ppc_cache_get_line(&mmu->ppc_state->dCache, mmu->memory, address, true,
+               HID0(*mmu->ppc_state).DLOCK);
+         memcpy(line ? line + (address & 31) : to, &swapped, size);
+         return;
+      }
       ppc_cache_write(&mmu->ppc_state->dCache, mmu->memory, address, &swapped, size,
             HID0(*mmu->ppc_state).DLOCK);
       if (access == ACCESS_WRITE)
@@ -1589,9 +1603,23 @@ static bool translate_cache_line(mmu_t *mmu, u32 *address, enum access access, b
 
 void mmu_clear_dcache_line(mmu_t *mmu, u32 address)
 {
+   u8 *to;
    u32 i;
    if (!translate_cache_line(mmu, &address, ACCESS_WRITE, true))
       return;
+   to = get_ram(mmu->memory, &address);
+   if (to)
+   {
+      if (mmu->ppc_state->m_enable_dcache)
+      {
+         u8 *line = ppc_cache_get_line(&mmu->ppc_state->dCache, mmu->memory, address, true,
+               HID0(*mmu->ppc_state).DLOCK);
+         if (line)
+            to = line;
+      }
+      memset(to, 0, 32);
+      return;
+   }
    /* TODO: This isn't precisely correct for non-RAM regions, but the difference
     * is unlikely to matter. */
    for (i = 0; i < 32; i += 4)
