@@ -45,8 +45,10 @@
  \
    static INLINE size_t name##_slot(uintptr_t key, size_t mask) \
    { \
-      /* code addresses differ in their low bits: spread them over the table */ \
-      return (size_t)(((uint64_t)key * 0x9E3779B97F4A7C15ull) >> 32) & mask; \
+      /* those of a block are added one after another: near each other in the table as they are \
+       * in the code, 512 bytes of it to 128 slots, which are anywhere */ \
+      return ((size_t)(((uint64_t)(key >> 9) * 0x9E3779B97F4A7C15ull) >> 32) \
+            + (size_t)(key >> 2 & 127)) & mask; \
    } \
  \
    static INLINE bool name##_alloc(name##_t *m, size_t slots) \

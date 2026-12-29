@@ -9,7 +9,6 @@
 #include <boolean.h>
 #include <retro_common_api.h>
 
-#include "Common/CodePtrMap.h"
 #include "Common/CommonTypes.h"
 #include "Common/x64Emitter.h"
 #include "Core/PowerPC/Jit64Common/ConstantPool.h"
@@ -17,9 +16,6 @@
 #include "Core/PowerPC/JitCommon/JitBase.h"
 
 RETRO_BEGIN_DECLS
-
-CODE_PTR_MAP_DEFINE(back_patch_infos, trampoline_info_t);
-CODE_PTR_MAP_DEFINE(exception_handlers, u8 *);
 
 /* a bit of a hack; the MMU results in a vast amount more code ending up in the far cache,
  * mostly exception handling, so give it a whole bunch more space if the MMU is on. */
@@ -67,20 +63,14 @@ typedef struct emu_code_block
    u8 *m_near_code_end;
    bool m_near_code_write_failed;
 
-   /* the trampoline to patch in at each fastmem access, by its address */
-   back_patch_infos_t m_back_patch_info;
-   /* with memchecks, where each access's exception handler is (NULL for none) */
-   exception_handlers_t m_exception_handler_at_loc;
+   /* Its fastmem accesses, each with the trampoline to patch in there. One without room for them
+    * (trampoline_infos_init) has to make every load and store with SAFE_LOADSTORE_NO_FASTMEM or
+    * SAFE_LOADSTORE_FORCE_SLOW_ACCESS. */
+   trampoline_infos_t m_back_patch_info;
 } emu_code_block_t;
 
-/* The caller zeroed e. fastmem: accesses that fault are patched, which takes room to note them;
- * without, every load and store has to be made with SAFE_LOADSTORE_NO_FASTMEM or
- * SAFE_LOADSTORE_FORCE_SLOW_ACCESS. */
-void jit64_block_init(emu_code_block_t *e, jit_base_t *jit, bool fastmem);
 /* The code goes with the block it is a child of, if it is one */
 void jit64_block_free(emu_code_block_t *e);
-/* Forgets the accesses: their code is gone */
-void jit64_block_clear(emu_code_block_t *e);
 
 void jit64_memory_exception_check(emu_code_block_t *e);
 

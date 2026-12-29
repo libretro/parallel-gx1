@@ -86,9 +86,9 @@ jit_base_t *jit64_create(core_system_t *system)
       return NULL;
    jit_base_construct(&jit->base, system, CPU_CORE_JIT64);
    jit->base.routines = &jit->routines;
-   jit64_block_init(&jit->block, &jit->base, true);
-   jit64_block_init(&jit->trampolines, &jit->base, false);
-   jit64_block_init(&jit->asm_block, &jit->base, false);
+   jit->block.jit       = &jit->base;
+   jit->trampolines.jit = &jit->base;
+   jit->asm_block.jit   = &jit->base;
    rc_init(&jit->gpr, &jit->base, &jit->constants, &jit->block.m_code.emit);
    rc_init(&jit->fpr, &jit->base, NULL, &jit->block.m_code.emit);
    jit64_tables_init();
@@ -131,12 +131,8 @@ static bool back_patch(jit64_t *jit, SContext *ctx, trampoline_info_t *info, boo
     * to insert the backpatch jump.) */
    if (!info->trampoline)
    {
-      u8 *const *handler = NULL;
-      if (jit->base.jo.memcheck)
-         handler = exception_handlers_find(&jit->block.m_exception_handler_at_loc, code_ptr);
-
       js->generatingTrampoline = true;
-      js->trampolineExceptionHandler = handler ? *handler : NULL;
+      js->trampolineExceptionHandler = info->exceptionHandler;
       js->compilerPC = info->pc;
       info->trampoline = jit64_generate_trampoline(&jit->trampolines, info);
       js->generatingTrampoline = false;
@@ -204,7 +200,7 @@ bool jit64_handle_fault(jit_base_t *base, uintptr_t access_address, void *contex
    if (!common_x64_block_is_in_space(&jit->block.m_code, (u8 *)ctx->CTX_PC))
       return false; /* this will become a regular crash real soon after this */
 
-   info = back_patch_infos_find(&jit->block.m_back_patch_info, (u8 *)ctx->CTX_PC);
+   info = trampoline_infos_find(&jit->block.m_back_patch_info, (const u8 *)ctx->CTX_PC);
    memory_base = (uintptr_t)(ppc_state->msr.DR ? memory->logical_base : memory->physical_base);
 
    if (access_address < memory_base || access_address - memory_base >= UINT64_C(0x100000000))
@@ -274,7 +270,7 @@ void jit64_init(jit_base_t *base)
    /* important: do this *after* generating the global asm routines, because we can't use farcode in
     * them. it'll crash because the farcode functions get cleared on JIT clears. */
    jit->block.m_far_code_enabled = true;
-   jit64_block_clear(e);
+   trampoline_infos_init(&e->m_back_patch_info, e->m_code.region, e->m_code.region_size);
 
    enable_optimization(jit);
 
@@ -291,49 +287,14 @@ void jit64_clear_cache(jit_base_t *base)
    common_x64_block_clear_code_space(&jit->block.m_far_code);
    constant_pool_clear(&jit->block.m_const_pool);
    common_x64_block_clear_code_space(&jit->block.m_code);
-   jit64_block_clear(e);
+   trampoline_infos_clear(&e->m_back_patch_info);
    jit_base_refresh_config(&jit->base);
    jit64_asm_regenerate(&jit->asm_block, &jit->routines);
    reset_free_memory_ranges(jit);
 }
 
-/* What is kept by the address of a load or store in code that is free to be written over goes: the
- * maps would otherwise keep an entry for every address code was ever at, and grow to that. By
- * address where little was freed, by a pass over a map where much was. */
-#define FORGET_FREED_CODE(name, map) \
-   do \
-   { \
-      if (!(map).count) \
-         break; \
-      if (freed * 2 <= (map).mask + 1) \
-      { \
-         size_t near_range; \
-         for (near_range = 0; near_range < jit->base.blocks.free_near.count; near_range++) \
-         { \
-            const u8 *at = jit->base.blocks.free_near.data[near_range].from; \
-            for (; at < jit->base.blocks.free_near.data[near_range].to; at++) \
-               name##_erase(&(map), at); \
-         } \
-      } \
-      else \
-      { \
-         size_t slot = 0; \
-         while (slot <= (map).mask) \
-         { \
-            uintptr_t key; \
-            /* an entry erased leaves another, or none, in its slot */ \
-            if (name##_slot_key(&(map), slot, &key) \
-                  && free_range_set_contains(&jit->free_ranges_near, (u8 *)key)) \
-               name##_erase(&(map), (const void *)key); \
-            else \
-               slot++; \
-         } \
-      } \
-   } while (0)
-
 static void free_ranges(jit64_t *jit)
 {
-   size_t freed = 0;
    size_t range;
 
    /* Check if any code blocks have been freed in the block cache and transfer this information to
@@ -343,11 +304,9 @@ static void free_ranges(jit64_t *jit)
       u8 *const from = jit->base.blocks.free_near.data[range].from;
       u8 *const to = jit->base.blocks.free_near.data[range].to;
 
-      freed += to - from;
       free_range_set_insert(&jit->free_ranges_near, from, to);
+      trampoline_infos_forget(&jit->block.m_back_patch_info, from, to);
    }
-   FORGET_FREED_CODE(back_patch_infos, jit->block.m_back_patch_info);
-   FORGET_FREED_CODE(exception_handlers, jit->block.m_exception_handler_at_loc);
    for (range = 0; range < jit->base.blocks.free_far.count; range++)
       free_range_set_insert(&jit->free_ranges_far, jit->base.blocks.free_far.data[range].from,
             jit->base.blocks.free_far.data[range].to);
@@ -839,12 +798,7 @@ void jit64_write_memory_exception_handler(jit64_t *jit)
    for (i = 0; i < js->numExceptionHandlers; i++)
       common_x64_set_jump_target(emit, js->exceptionHandlers[i]);
    for (i = 0; i < js->numFastmemLoadStores; i++)
-   {
-      u8 **handler = exception_handlers_get(
-            &jit->block.m_exception_handler_at_loc, js->fastmemLoadStores[i]);
-      if (handler)
-         *handler = emit->code;
-   }
+      js->fastmemLoadStores[i]->exceptionHandler = emit->code;
 
    rc_fork(gpr, &gpr_guard);
    rc_fork(fpr, &fpr_guard);

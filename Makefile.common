@@ -839,6 +839,7 @@ ifeq ($(ARCH_X86_64),1)
 	$(CORE_DIR)/Source/Core/Core/PowerPC/Jit64Common/EmuCodeBlock.c \
 	$(CORE_DIR)/Source/Core/Core/PowerPC/Jit64Common/Jit64AsmCommon.c \
 	$(CORE_DIR)/Source/Core/Core/PowerPC/Jit64Common/TrampolineCache.c \
+	$(CORE_DIR)/Source/Core/Core/PowerPC/Jit64Common/TrampolineInfo.c \
 	$(CORE_DIR)/Source/Core/Common/x64CPUDetect.c \
 	$(CORE_DIR)/Source/Core/Common/x64FPURoundMode.c \
 	$(CORE_DIR)/Source/Core/Common/x64ABI.c \

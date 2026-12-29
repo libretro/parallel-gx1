@@ -41,11 +41,8 @@ enum rc_flush_mode
  * neither it is discarded, or a constant. */
 typedef struct rc_preg
 {
-   u8 host_reg; /* while in_host_reg */
-   u8 in_ppc_state;
-   u8 in_host_reg;
-   u8 revertable;
-   u8 locked; /* handles on it */
+   u8 host_reg; /* while in_host_reg has it */
+   u8 locked;   /* handles on it */
 } rc_preg_t;
 
 /* A host register: the guest register it holds unless it is free */
@@ -66,6 +63,16 @@ typedef struct rc_constraint
    u8 revertable;
 } rc_constraint_t;
 
+/* A bit for each guest register that is in ppc_state_t, in a host register, or bound revertably,
+ * and for each host register that is bound or locked */
+typedef struct rc_masks
+{
+   u32 in_ppc_state;
+   u32 in_host_reg;
+   u32 revertable;
+   u32 taken;
+} rc_masks_t;
+
 /* The register cache of the general purpose registers, or of the floating point ones, which has
  * no constants */
 typedef struct reg_cache
@@ -76,6 +83,7 @@ typedef struct reg_cache
    rc_preg_t pregs[32];
    rc_xreg_t xregs[RC_NUM_XREGS];
    rc_constraint_t constraints[32];
+   rc_masks_t masks;
 } reg_cache_t;
 
 /* A handle on a guest register, a host register taken as scratch, or a plain value to be used in
@@ -97,6 +105,7 @@ typedef struct rc_fork
    reg_cache_t *rc; /* NULL once ended */
    rc_preg_t pregs[32];
    rc_xreg_t xregs[RC_NUM_XREGS];
+   rc_masks_t masks;
 } rc_fork_t;
 
 void rc_init(reg_cache_t *rc, const jit_base_t *jit, const_prop_t *constants, x64_emitter_t *emit);
@@ -173,7 +182,7 @@ void rc_set_imm32(reg_cache_t *rc, u32 preg, u32 imm, bool dirty);
 
 static INLINE bool rc_is_bound(const reg_cache_t *rc, u32 preg)
 {
-   return rc->pregs[preg].in_host_reg != 0;
+   return (rc->masks.in_host_reg & COMMON_BIT(preg)) != 0;
 }
 
 /* Keeps the state for code on a path of its own, which rc_end_fork goes back to; that does

@@ -95,7 +95,7 @@ typedef struct jit_state
    /* With memcheck, the fastmem accesses of the instruction, each of which needs the exception
     * handler, and the jumps to it that the others already prepared, so that no DSI is tested for
     * again. The registers are in the same places at all of them. */
-   u8 *fastmemLoadStores[JIT_MAX_ACCESSES];
+   struct trampoline_info *fastmemLoadStores[JIT_MAX_ACCESSES];
    u32 numFastmemLoadStores;
    x64_fixup_branch_t exceptionHandlers[JIT_MAX_ACCESSES];
    u32 numExceptionHandlers;

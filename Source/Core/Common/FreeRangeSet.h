@@ -34,7 +34,6 @@ void free_range_set_free(free_range_set_t *set);
 void free_range_set_clear(free_range_set_t *set);
 /* Room for that many ranges before it has to grow; false when out of memory */
 bool free_range_set_reserve(free_range_set_t *set, size_t ranges);
-bool free_range_set_contains(const free_range_set_t *set, const uint8_t *address);
 /* The largest range, the first of them in address order; one of nulls when there is none */
 free_range_t free_range_set_largest(const free_range_set_t *set);
 void free_range_set_insert(free_range_set_t *set, uint8_t *from, uint8_t *to);

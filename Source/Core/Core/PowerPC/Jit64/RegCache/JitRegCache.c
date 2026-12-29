@@ -38,6 +38,9 @@ static const u8 s_gpr_order[] = {
 };
 static const u8 s_fpr_order[] = {
       XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15, XMM2, XMM3, XMM4, XMM5};
+/* and as bits */
+#define GPR_ORDER_MASK 0xffc2u
+#define FPR_ORDER_MASK 0xfffcu
 
 /* 1 + 2 * (5 - log2(1 + n)), for n other registers read before one is again: a totally ad-hoc
  * heuristic */
@@ -73,27 +76,34 @@ void rc_init(reg_cache_t *rc, const jit_base_t *jit, const_prop_t *constants, x6
 
 void rc_start(reg_cache_t *rc)
 {
-   u32 i;
    memset(rc->xregs, 0, sizeof(rc->xregs));
    memset(rc->pregs, 0, sizeof(rc->pregs));
-   for (i = 0; i < 32; i++)
-      rc->pregs[i].in_ppc_state = 1;
+   memset(&rc->masks, 0, sizeof(rc->masks));
+   rc->masks.in_ppc_state = RC_ALL_PREGS;
 }
 
 bool rc_sanity_check(const reg_cache_t *rc)
 {
+   u32 taken = 0;
    u32 i;
    for (i = 0; i < 32; i++)
    {
       const rc_preg_t *preg = &rc->pregs[i];
       const rc_xreg_t *xreg = &rc->xregs[preg->host_reg];
-      if (!preg->in_host_reg)
+      if (!(rc->masks.in_host_reg & COMMON_BIT(i)))
          continue;
-      if (preg->locked || preg->revertable)
+      if (preg->locked || (rc->masks.revertable & COMMON_BIT(i)))
          return false;
       if (xreg->locked || !xreg->bound || xreg->preg != i)
          return false;
    }
+   for (i = 0; i < RC_NUM_XREGS; i++)
+   {
+      if (rc->xregs[i].bound || rc->xregs[i].locked)
+         taken |= COMMON_BIT(i);
+   }
+   if (taken != rc->masks.taken)
+      return false;
    return true;
 }
 
@@ -104,9 +114,11 @@ static x64_oparg_t ppc_state_arg(const reg_cache_t *rc, u32 preg)
    return rc->constants ? PPCSTATE_GPR(preg) : PPCSTATE_PS0(preg);
 }
 
-static bool is_free(const rc_xreg_t *xreg)
+/* No longer bound or locked, unless it is the other */
+static void release_xreg(reg_cache_t *rc, u32 xreg)
 {
-   return !xreg->bound && !xreg->locked;
+   if (!rc->xregs[xreg].bound && !rc->xregs[xreg].locked)
+      rc->masks.taken &= ~COMMON_BIT(xreg);
 }
 
 /* The guest register's value goes to its place in ppc_state_t. One that was discarded has none. */
@@ -114,7 +126,7 @@ static void store_register(const reg_cache_t *rc, u32 preg, bool ignore_discarde
 {
    const x64_oparg_t place = ppc_state_arg(rc, preg);
 
-   if (rc->pregs[preg].in_host_reg)
+   if (rc->masks.in_host_reg & COMMON_BIT(preg))
    {
       const X64Reg xreg = (X64Reg)rc->pregs[preg].host_reg;
       if (rc->constants)
@@ -136,7 +148,7 @@ static void load_register(const reg_cache_t *rc, u32 preg, X64Reg xreg)
       return;
    }
 
-   RC_CHECK(rc->pregs[preg].in_ppc_state, preg);
+   RC_CHECK(rc->masks.in_ppc_state & COMMON_BIT(preg), preg);
    if (rc->constants)
       common_x64_mov(rc->emit, 32, common_x64_r(xreg), PPCSTATE_GPR(preg));
    else
@@ -146,19 +158,20 @@ static void load_register(const reg_cache_t *rc, u32 preg, X64Reg xreg)
 static void store_from_register(reg_cache_t *rc, u32 i, enum rc_flush_mode mode,
       bool ignore_discarded)
 {
-   rc_preg_t *preg = &rc->pregs[i];
+   const u32 bit = COMMON_BIT(i);
 
    /* When a transaction is in progress, allowing the store would overwrite the old value. */
-   RC_CHECK(!preg->revertable, i);
+   RC_CHECK(!(rc->masks.revertable & bit), i);
 
-   if (!preg->in_ppc_state)
+   if (!(rc->masks.in_ppc_state & bit))
       store_register(rc, i, ignore_discarded);
-   preg->in_ppc_state = 1;
+   rc->masks.in_ppc_state |= bit;
 
-   if (mode == RC_FLUSH_FULL && preg->in_host_reg)
+   if (mode == RC_FLUSH_FULL && (rc->masks.in_host_reg & bit))
    {
-      rc->xregs[preg->host_reg].bound = 0;
-      preg->in_host_reg               = 0;
+      rc->xregs[rc->pregs[i].host_reg].bound = 0;
+      release_xreg(rc, rc->pregs[i].host_reg);
+      rc->masks.in_host_reg &= ~bit;
    }
 }
 
@@ -183,7 +196,7 @@ static float score_register(const reg_cache_t *rc, u32 preg)
     * bias a bit against dirty registers. Testing shows that a bias of 2 seems roughly
     * right: 3 causes too many extra clobbers, while 1 saves very few clobbers relative
     * to the number of extra stores it causes. */
-   if (!rc->pregs[preg].in_ppc_state)
+   if (!(rc->masks.in_ppc_state & COMMON_BIT(preg)))
       score += 2;
 
    /* If the register isn't actually needed in a physical register for a later instruction,
@@ -211,17 +224,23 @@ static float score_register(const reg_cache_t *rc, u32 preg)
    return score;
 }
 
+static u32 get_free_xregs(const reg_cache_t *rc)
+{
+   return (rc->constants ? GPR_ORDER_MASK : FPR_ORDER_MASK) & ~rc->masks.taken;
+}
+
 static X64Reg get_free_xreg(reg_cache_t *rc)
 {
+   const u32 free_xregs = get_free_xregs(rc);
    u32 count;
    const u8 *order  = allocation_order(rc, &count);
    float min_score  = 0;
    X64Reg best_xreg = INVALID_REG;
    u32 i;
 
-   for (i = 0; i < count; i++)
+   for (i = 0; free_xregs && i < count; i++)
    {
-      if (is_free(&rc->xregs[order[i]]))
+      if (free_xregs & COMMON_BIT(order[i]))
          return (X64Reg)order[i];
    }
 
@@ -249,40 +268,32 @@ static X64Reg get_free_xreg(reg_cache_t *rc)
    return best_xreg;
 }
 
-static int num_free_registers(const reg_cache_t *rc)
-{
-   u32 order_count, i;
-   const u8 *order = allocation_order(rc, &order_count);
-   int count       = 0;
-   for (i = 0; i < order_count; i++)
-      count += is_free(&rc->xregs[order[i]]);
-   return count;
-}
-
 static void bind_to_register(reg_cache_t *rc, u32 i, bool load, bool dirty)
 {
    rc_preg_t *preg = &rc->pregs[i];
+   const u32 bit   = COMMON_BIT(i);
 
-   if (!preg->in_host_reg)
+   if (!(rc->masks.in_host_reg & bit))
    {
       const X64Reg xreg = get_free_xreg(rc);
-      RC_CHECK(!preg->revertable, i);
+      RC_CHECK(!(rc->masks.revertable & bit), i);
 
       rc->xregs[xreg].bound = 1;
       rc->xregs[xreg].preg  = (u8)i;
+      rc->masks.taken      |= COMMON_BIT(xreg);
 
       if (load)
          load_register(rc, i, xreg);
 
-      preg->in_host_reg = 1;
-      preg->host_reg    = (u8)xreg;
+      rc->masks.in_host_reg |= bit;
+      preg->host_reg         = (u8)xreg;
    }
 
    if (dirty)
    {
-      preg->in_ppc_state = 0;
+      rc->masks.in_ppc_state &= ~bit;
       if (rc->constants)
-         const_prop_forget(rc->constants, COMMON_BIT(i));
+         const_prop_forget(rc->constants, bit);
    }
 
    RC_CHECK(!rc->xregs[preg->host_reg].locked, i);
@@ -290,12 +301,15 @@ static void bind_to_register(reg_cache_t *rc, u32 i, bool load, bool dirty)
 
 static void discard_register(reg_cache_t *rc, u32 i)
 {
-   rc_preg_t *preg = &rc->pregs[i];
-   RC_CHECK(!preg->revertable, i);
-   if (preg->in_host_reg)
-      rc->xregs[preg->host_reg].bound = 0;
-   preg->in_host_reg  = 0;
-   preg->in_ppc_state = 0;
+   const u32 bit = COMMON_BIT(i);
+   RC_CHECK(!(rc->masks.revertable & bit), i);
+   if (rc->masks.in_host_reg & bit)
+   {
+      rc->xregs[rc->pregs[i].host_reg].bound = 0;
+      release_xreg(rc, rc->pregs[i].host_reg);
+   }
+   rc->masks.in_host_reg  &= ~bit;
+   rc->masks.in_ppc_state &= ~bit;
 }
 
 /* ---- Handles */
@@ -370,6 +384,7 @@ rc_reg_t rc_scratch_xreg(reg_cache_t *rc, X64Reg xreg)
    if (rc->xregs[xreg].bound)
       store_from_register(rc, rc->xregs[xreg].preg, RC_FLUSH_FULL, false);
    rc->xregs[xreg].locked++;
+   rc->masks.taken |= COMMON_BIT(xreg);
    return make_handle(rc, xreg, RC_KIND_XREG);
 }
 
@@ -413,7 +428,7 @@ void rc_realize(rc_reg_t *a)
          return;
       }
    }
-   else if (!rc->pregs[preg].in_host_reg && !constraint->kill_mem)
+   else if (!(rc->masks.in_host_reg & COMMON_BIT(preg)) && !constraint->kill_mem)
    {
       constraint->realized = RC_REALIZED_MEM;
       return;
@@ -422,7 +437,7 @@ void rc_realize(rc_reg_t *a)
    bind_to_register(rc, preg, (constraint->mode & RC_READ) != 0, dirty);
    constraint->realized = RC_REALIZED_BOUND;
    if (constraint->revertable)
-      rc->pregs[preg].revertable = 1;
+      rc->masks.revertable |= COMMON_BIT(preg);
 }
 
 void rc_realize2(rc_reg_t *a, rc_reg_t *b)
@@ -457,6 +472,7 @@ void rc_unlock(rc_reg_t *a)
    {
       RC_CHECK(rc->xregs[a->value].locked, a->value);
       rc->xregs[a->value].locked--;
+      release_xreg(rc, a->value);
    }
    else if (rc && a->kind == RC_KIND_PREG)
    {
@@ -502,11 +518,11 @@ x64_oparg_t rc_arg(const rc_reg_t *a)
    if (a->kind == RC_KIND_PREG)
    {
       RC_CHECK(rc->constraints[a->value].realized, a->value);
-      if (rc->pregs[a->value].in_host_reg)
+      if (rc->masks.in_host_reg & COMMON_BIT(a->value))
          return common_x64_r((X64Reg)rc->pregs[a->value].host_reg);
       if (rc_preg_is_imm(rc, a->value))
          return common_x64_imm32(rc_preg_imm32(rc, a->value));
-      RC_CHECK(rc->pregs[a->value].in_ppc_state, a->value);
+      RC_CHECK(rc->masks.in_ppc_state & COMMON_BIT(a->value), a->value);
       return ppc_state_arg(rc, a->value);
    }
    RC_CHECK(a->kind == RC_KIND_XREG, a->value);
@@ -520,7 +536,7 @@ X64Reg rc_reg(const rc_reg_t *a)
    if (a->kind == RC_KIND_PREG)
    {
       RC_CHECK(rc->constraints[a->value].realized, a->value);
-      RC_CHECK(rc->pregs[a->value].in_host_reg, a->value);
+      RC_CHECK(rc->masks.in_host_reg & COMMON_BIT(a->value), a->value);
       return (X64Reg)rc->pregs[a->value].host_reg;
    }
    RC_CHECK(a->kind == RC_KIND_XREG, a->value);
@@ -541,6 +557,7 @@ void rc_fork(reg_cache_t *rc, rc_fork_t *fork)
    fork->rc = rc;
    memcpy(fork->pregs, rc->pregs, sizeof(fork->pregs));
    memcpy(fork->xregs, rc->xregs, sizeof(fork->xregs));
+   fork->masks = rc->masks;
 }
 
 void rc_end_fork(rc_fork_t *fork)
@@ -549,6 +566,7 @@ void rc_end_fork(rc_fork_t *fork)
       return;
    memcpy(fork->rc->pregs, fork->pregs, sizeof(fork->pregs));
    memcpy(fork->rc->xregs, fork->xregs, sizeof(fork->xregs));
+   fork->rc->masks = fork->masks;
    fork->rc = NULL;
 }
 
@@ -564,6 +582,8 @@ void rc_discard(reg_cache_t *rc, u32 pregs)
 
 static void flush(reg_cache_t *rc, u32 pregs, enum rc_flush_mode mode, bool ignore_discarded)
 {
+   /* the others are where they are to be */
+   pregs &= ~rc->masks.in_ppc_state | (mode == RC_FLUSH_FULL ? rc->masks.in_host_reg : 0);
    for (; pregs; pregs &= pregs - 1)
    {
       const u32 i = (u32)compat_ctz(pregs);
@@ -584,34 +604,21 @@ void rc_flush_ignore_discarded(reg_cache_t *rc, u32 pregs)
 
 void rc_reset(reg_cache_t *rc, u32 pregs)
 {
-   for (; pregs; pregs &= pregs - 1)
-   {
-      const u32 i = (u32)compat_ctz(pregs);
-      /* a loaded one is flushed, not reset */
-      RC_CHECK(!rc->pregs[i].in_host_reg, i);
-      rc->pregs[i].in_ppc_state = 1;
-   }
+   /* a loaded one is flushed, not reset */
+   RC_CHECK(!(rc->masks.in_host_reg & pregs), rc->masks.in_host_reg & pregs);
+   rc->masks.in_ppc_state |= pregs;
 }
 
 void rc_revert(reg_cache_t *rc)
 {
-   u32 i;
-   for (i = 0; i < 32; i++)
-   {
-      rc_preg_t *preg = &rc->pregs[i];
-      if (!preg->revertable)
-         continue;
-      preg->revertable   = 0;
-      preg->in_host_reg  = 0;
-      preg->in_ppc_state = 1;
-   }
+   rc->masks.in_host_reg  &= ~rc->masks.revertable;
+   rc->masks.in_ppc_state |= rc->masks.revertable;
+   rc->masks.revertable    = 0;
 }
 
 void rc_commit(reg_cache_t *rc)
 {
-   u32 i;
-   for (i = 0; i < 32; i++)
-      rc->pregs[i].revertable = 0;
+   rc->masks.revertable = 0;
 }
 
 bool rc_is_all_unlocked(const reg_cache_t *rc)
@@ -636,7 +643,8 @@ void rc_preload(reg_cache_t *rc, u32 pregs)
    for (; pregs; pregs &= pregs - 1)
    {
       const u32 i = (u32)compat_ctz(pregs);
-      if (num_free_registers(rc) < 2)
+      const u32 free_xregs = get_free_xregs(rc);
+      if (!(free_xregs & (free_xregs - 1))) /* fewer than two */
          return;
       if (!rc_preg_is_imm(rc, i))
          bind_to_register(rc, i, true, false);
@@ -645,12 +653,5 @@ void rc_preload(reg_cache_t *rc, u32 pregs)
 
 u32 rc_xregs_in_use(const reg_cache_t *rc)
 {
-   u32 result = 0;
-   u32 i;
-   for (i = 0; i < RC_NUM_XREGS; i++)
-   {
-      if (!is_free(&rc->xregs[i]))
-         result |= COMMON_BIT(i);
-   }
-   return result;
+   return rc->masks.taken;
 }

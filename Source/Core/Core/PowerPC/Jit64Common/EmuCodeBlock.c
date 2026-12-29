@@ -19,31 +19,10 @@
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/SystemC.h"
 
-/* A game's code cache holds up to some hundred thousand fastmem accesses, and as many handlers
- * where it checks for memory exceptions: room for them from the start, as growing moves every
- * entry in one frame; kept across clears */
-#define ACCESSES_EXPECTED 131072
-
-void jit64_block_init(emu_code_block_t *e, jit_base_t *jit, bool fastmem)
-{
-   e->jit = jit;
-   if (!fastmem)
-      return;
-   back_patch_infos_init(&e->m_back_patch_info, ACCESSES_EXPECTED);
-   exception_handlers_init(&e->m_exception_handler_at_loc, ACCESSES_EXPECTED);
-}
-
 void jit64_block_free(emu_code_block_t *e)
 {
-   exception_handlers_free(&e->m_exception_handler_at_loc);
-   back_patch_infos_free(&e->m_back_patch_info);
+   trampoline_infos_free(&e->m_back_patch_info);
    constant_pool_free(&e->m_const_pool);
-}
-
-void jit64_block_clear(emu_code_block_t *e)
-{
-   back_patch_infos_clear(&e->m_back_patch_info);
-   exception_handlers_clear(&e->m_exception_handler_at_loc);
 }
 
 static x64_oparg_t swap_immediate(int access_size, x64_oparg_t value)
@@ -386,7 +365,7 @@ static trampoline_info_t *note_fastmem_access(emu_code_block_t *e, u8 *start,
 {
    x64_emitter_t *emit     = &e->m_code.emit;
    jit_state_t *js         = &e->jit->js;
-   trampoline_info_t *info = back_patch_infos_get(&e->m_back_patch_info, mov->address);
+   trampoline_info_t *info = trampoline_infos_add(&e->m_back_patch_info, mov->address);
    const ptrdiff_t padding = BACKPATCH_SIZE - (common_x64_get_code_ptr(emit) - start);
 
    if (padding > 0)
@@ -397,15 +376,13 @@ static trampoline_info_t *note_fastmem_access(emu_code_block_t *e, u8 *start,
          mov->non_atomic_swap_store ? mov->non_atomic_swap_store_src : INVALID_REG;
    info->start                 = start;
    info->len                   = (u16)(common_x64_get_code_ptr(emit) - start);
-   info->trampoline            = NULL;
    info->accessSize            = (u8)(access_size >> 3);
-   info->clear                 = 0;
    info->offset                = offset;
    info->registersInUse        = registers_in_use;
    info->flags                 = (u8)flags;
    if (       e->jit->jo.memcheck && !js->hasExceptionHandler
          && js->numFastmemLoadStores < JIT_MAX_ACCESSES)
-      js->fastmemLoadStores[js->numFastmemLoadStores++] = mov->address;
+      js->fastmemLoadStores[js->numFastmemLoadStores++] = info;
    return info;
 }
 

@@ -66,12 +66,6 @@ bool free_range_set_reserve(free_range_set_t *set, size_t ranges)
    return true;
 }
 
-bool free_range_set_contains(const free_range_set_t *set, const uint8_t *address)
-{
-   const size_t i = free_range_set_find(set, address);
-   return i < set->count && set->ranges[i].from <= address && address < set->ranges[i].to;
-}
-
 free_range_t free_range_set_largest(const free_range_set_t *set)
 {
    free_range_t largest = {NULL, NULL};
