@@ -14,6 +14,7 @@
 #include <retro_inline.h>
 
 #include "Common/CommonTypes.h"
+#include "Core/HW/GPFifo.h"
 #include "Core/SystemC.h"
 
 RETRO_BEGIN_DECLS
@@ -241,6 +242,19 @@ void cp_register_mmio(command_processor_t* cp, struct mmio_mapping* mmio, u32 ba
 
 void cp_set_status_from_gpu(command_processor_t* cp);
 void cp_gather_pipe_bursted(command_processor_t* cp);
+
+/* Whether @size bytes from where the CPU writes next, at @address, are the linked FIFO's, with
+ * nothing in them that the GPU has yet to read. For the CPU's thread, which may find too much in
+ * it, by how far the GPU was when it last looked. */
+static INLINE bool cp_is_free(const command_processor_t* cp, u32 address, u32 size)
+{
+  const cp_fifo_t* const fifo = &cp->fifo;
+  const u32 used = cp_load_reg(&fifo->bytes_written) - fifo->bytes_read_seen;
+  const u32 length =
+      cp_load_reg(&fifo->CPEnd) - cp_load_reg(&fifo->CPBase) + GATHER_PIPE_SIZE;
+  return cp->cp_ctrl_reg.GPLinkEnable && address == cp_load_reg(&fifo->CPWritePointer) &&
+         used <= length && size <= length - used;
+}
 void cp_update_interrupts(command_processor_t* cp, bool set);
 
 static INLINE bool cp_is_interrupt_waiting(const command_processor_t* cp)

@@ -30,8 +30,12 @@ struct processor_interface;
 
 typedef struct gp_fifo
 {
-  /* first, aligned as the system has this */
+  /* The pipe, where it is not in the FIFO itself. First, aligned as the system has this. */
   u8 gather_pipe[GATHER_PIPE_EXTRA_SIZE];
+
+  /* the pipe is in emulated RAM, where the FIFO's block at in_fifo_address is */
+  bool in_fifo;
+  u32 in_fifo_address;
 
   /* the CPU's: where the next write goes, moved by the JITs' code too, and the pipe */
   u8** write_ptr;
@@ -54,7 +58,9 @@ void gp_fifo_do_state(gp_fifo_t* gp, struct pointer_wrap* p);
 void gp_fifo_reset_gather_pipe(gp_fifo_t* gp);
 /* What has gathered goes into the FIFO, in whole blocks */
 void gp_fifo_update_gather_pipe(gp_fifo_t* gp);
-/* The same, where a whole block has gathered */
+/* Out of emulated RAM, where that is not to have what has gathered from here on */
+void gp_fifo_leave_fifo(gp_fifo_t* gp);
+/* As gp_fifo_update_gather_pipe, where a whole block has gathered */
 void gp_fifo_fast_check_gather_pipe(gp_fifo_t* gp);
 
 /* Whether the buffer is not empty (WPAR's BNE bit). When the hardware sets it is not clear: the

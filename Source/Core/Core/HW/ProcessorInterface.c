@@ -219,8 +219,8 @@ static void pi_interrupt_mask_write(core_system_t *system, uintptr_t ctx, u32 ad
 
 static void pi_fifo_address_write(core_system_t *system, uintptr_t ctx, u32 addr, u32 val)
 {
-   (void)system;
    (void)addr;
+   gp_fifo_leave_fifo(core_system_gp_fifo(system));
    *(u32*)ctx = val & cp_physical_address_mask(core_system_is_wii()) & 0xFFFFFFE0;
 }
 

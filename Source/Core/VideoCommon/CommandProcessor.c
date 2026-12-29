@@ -322,6 +322,8 @@ void cp_set_status_register(command_processor_t *cp)
 void cp_set_control_register(command_processor_t *cp)
 {
    cp_fifo_t *const fifo = &cp->fifo;
+   if (!cp->cp_ctrl_reg.GPLinkEnable)
+      gp_fifo_leave_fifo(core_system_gp_fifo(cp->system));
    cp_store_reg(&cp->is_reading_asked, cp->cp_ctrl_reg.GPReadEnable);
    /* the GPU catches up just before reads are turned off */
    if (cp_load_reg(&fifo->bFF_GPReadEnable) && !cp->cp_ctrl_reg.GPReadEnable)

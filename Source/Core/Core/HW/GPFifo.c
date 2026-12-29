@@ -7,23 +7,25 @@
 
 #include "Common/PointerWrap.h"
 #include "Common/Swap.h"
-#include "Core/HW/MemmapC.h"
+#include "Core/HW/Memmap.h"
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/PowerPC/JitInterface.h"
 #include "VideoCommon/CommandProcessor.h"
 
-/* Ways it could go faster: not linked to the FIFO, written to memory a word at a time; linked,
- * through a fast wrapping buffer, not written to memory. Which is decided as it runs, so the
- * same block would need both: two versions of each such block compiled. */
+/* What the CPU writes gathers in the FIFO itself, in emulated RAM, where that has room for it: a
+ * block is there when it is whole. Elsewhere, as at the FIFO's end or while a display list is
+ * made, it gathers in a buffer, which is copied. */
 
 /* How much has gathered */
-#define GP_FIFO_COUNT(gp) ((size_t)(*(gp)->write_ptr - (gp)->gather_pipe))
+#define GP_FIFO_COUNT(gp) ((size_t)(*(gp)->write_ptr - *(gp)->base_ptr))
 
 void gp_fifo_construct(gp_fifo_t *gp, u8 **write_ptr, u8 **base_ptr,
       struct processor_interface *pi, struct memory_manager *memory,
       struct command_processor *cp, struct jit_interface *jit)
 {
    memset(gp->gather_pipe, 0, sizeof(gp->gather_pipe));
+   gp->in_fifo         = false;
+   gp->in_fifo_address = 0;
    gp->write_ptr = write_ptr;
    gp->base_ptr  = base_ptr;
    gp->pi        = pi;
@@ -35,8 +37,11 @@ void gp_fifo_construct(gp_fifo_t *gp, u8 **write_ptr, u8 **base_ptr,
 void gp_fifo_do_state(gp_fifo_t *gp, pointer_wrap_t *p)
 {
    u32 count;
-   POINTER_WRAP_DO(p, gp->gather_pipe);
+   /* before a state that is loaded, too: what the pipe has is not what is in memory by now */
+   gp_fifo_leave_fifo(gp);
    count = (u32)GP_FIFO_COUNT(gp);
+   memset(gp->gather_pipe + count, 0, sizeof(gp->gather_pipe) - count);
+   POINTER_WRAP_DO(p, gp->gather_pipe);
    POINTER_WRAP_DO(p, count);
    /* Whatever the state held, it stays in the pipe. */
    *gp->write_ptr = gp->gather_pipe + count % GATHER_PIPE_EXTRA_SIZE;
@@ -44,25 +49,66 @@ void gp_fifo_do_state(gp_fifo_t *gp, pointer_wrap_t *p)
 
 void gp_fifo_init(gp_fifo_t *gp)
 {
-   gp_fifo_reset_gather_pipe(gp);
+   gp->in_fifo   = false;
    *gp->base_ptr = gp->gather_pipe;
+   gp_fifo_reset_gather_pipe(gp);
    memset(gp->gather_pipe, 0, sizeof(gp->gather_pipe));
 }
 
 void gp_fifo_reset_gather_pipe(gp_fifo_t *gp)
 {
-   *gp->write_ptr = gp->gather_pipe;
+   *gp->write_ptr = *gp->base_ptr;
+}
+
+void gp_fifo_leave_fifo(gp_fifo_t *gp)
+{
+   const size_t count = GP_FIFO_COUNT(gp);
+   if (!gp->in_fifo)
+      return;
+   memcpy(gp->gather_pipe, *gp->base_ptr, count);
+   gp->in_fifo    = false;
+   *gp->base_ptr  = gp->gather_pipe;
+   *gp->write_ptr = gp->gather_pipe + count;
+}
+
+/* The FIFO's next block, where the pipe can be there: all it may gather is RAM of the FIFO in one
+ * piece, which nothing else is in. NULL otherwise. */
+static u8 *gp_fifo_place_in_fifo(const gp_fifo_t *gp)
+{
+   const processor_interface_t *const pi = gp->pi;
+   const memory_manager_t *const memory  = gp->memory;
+   const u32 address                     = pi->fifo_cpu_write_pointer;
+   const u32 end                         = pi->fifo_cpu_end;
+   if (     address > end || end - address < GATHER_PIPE_EXTRA_SIZE
+         || !cp_is_free(gp->cp, address, GATHER_PIPE_EXTRA_SIZE))
+      return NULL;
+   if (address < memory->ram_size_real)
+      return end <= memory->ram_size_real ? memory->ram + address : NULL;
+   if (     memory->exram && address >> 28 == 1
+         && end - 0x10000000 <= memory->exram_size_real)
+      return memory->exram + (address - 0x10000000);
+   return NULL;
 }
 
 void gp_fifo_update_gather_pipe(gp_fifo_t *gp)
 {
    processor_interface_t *const pi = gp->pi;
    size_t count                    = GP_FIFO_COUNT(gp);
-   const u8 *block                 = gp->gather_pipe;
+   u8 *block                       = *gp->base_ptr;
+   u8 *next;
 
    for (; count >= GATHER_PIPE_SIZE; block += GATHER_PIPE_SIZE)
    {
-      mem_copy_to_emu(gp->memory, pi->fifo_cpu_write_pointer, block, GATHER_PIPE_SIZE);
+      if (gp->in_fifo && pi->fifo_cpu_write_pointer != gp->in_fifo_address)
+      {
+         /* a block went, and the next is for another place, which the rest may be in the way of */
+         memcpy(gp->gather_pipe, block, count);
+         block       = gp->gather_pipe;
+         gp->in_fifo = false;
+      }
+      if (!gp->in_fifo)
+         mem_copy_to_emu(gp->memory, pi->fifo_cpu_write_pointer, block, GATHER_PIPE_SIZE);
+      gp->in_fifo_address += GATHER_PIPE_SIZE;
       count -= GATHER_PIPE_SIZE;
 
       /* the CPU's write pointer moves on */
@@ -74,10 +120,19 @@ void gp_fifo_update_gather_pipe(gp_fifo_t *gp)
       cp_gather_pipe_bursted(gp->cp);
    }
 
-   /* the bytes past the last block back to the start */
-   if (count)
-      memmove(gp->gather_pipe, block, count);
-   *gp->write_ptr = gp->gather_pipe + count;
+   /* on from here, or the bytes past the last block to where the pipe is next */
+   next = gp_fifo_place_in_fifo(gp);
+   if (!next || !gp->in_fifo || pi->fifo_cpu_write_pointer != gp->in_fifo_address)
+   {
+      gp->in_fifo         = next != NULL;
+      gp->in_fifo_address = pi->fifo_cpu_write_pointer;
+      if (!next)
+         next = gp->gather_pipe;
+      if (count)
+         memmove(next, block, count);
+      *gp->write_ptr = next + count;
+   }
+   *gp->base_ptr = next;
 }
 
 void gp_fifo_fast_check_gather_pipe(gp_fifo_t *gp)
