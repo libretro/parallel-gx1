@@ -4,13 +4,9 @@
 #ifndef CORE_POWERPC_JIT64COMMON_TRAMPOLINE_INFO_H
 #define CORE_POWERPC_JIT64COMMON_TRAMPOLINE_INFO_H
 
-#include <stddef.h>
-
-#include <boolean.h>
-#include <retro_common_api.h>
-
 #include "Common/CommonTypes.h"
 #include "Common/x64Emitter.h"
+#include "Core/PowerPC/JitCommon/CodeRecords.h"
 
 /* Stores information we need to batch-patch a MOV with a call to the slow read/write path after
  * it faults. There will be hundreds of thousands of these structs live, so be wary of making this
@@ -18,7 +14,7 @@
 typedef struct trampoline_info
 {
    /* The access: the instruction that faults */
-   const u8 *address;
+   code_record_t record;
 
    /* Where its exception handler is, with memchecks: NULL for none */
    u8 *exceptionHandler;
@@ -64,43 +60,6 @@ typedef struct trampoline_info
    s32 offset;
    X64Reg op_reg;
    x64_oparg_t op_arg;
-
-   /* The one noted before it in the same piece of code (trampoline_infos_t), or the next that is
-    * free */
-   u32 next;
 } trampoline_info_t;
-
-#define TRAMPOLINE_INFOS_PIECE_SHIFT 10
-#define TRAMPOLINE_INFOS_CHUNK_SHIFT 16
-#define TRAMPOLINE_INFOS_CHUNKS 64
-
-/* Those of all of the code, in the order they are noted in, which is that of the code. Only a fault
- * looks for one: in the list of those in the same KiB of code. They are numbered from 1 on, 0 is
- * none, and never move: a chunk of memory more is all that more of them take. */
-typedef struct trampoline_infos
-{
-   const u8 *code;
-   size_t pieces;
-   u32 *newest; /* by piece of the code */
-   trampoline_info_t *chunks[TRAMPOLINE_INFOS_CHUNKS];
-   u32 made;
-   u32 first_free;
-   trampoline_info_t unused; /* what there is no room for goes here */
-} trampoline_infos_t;
-
-RETRO_BEGIN_DECLS
-
-/* For the size bytes of code, with none in it. infos is zeroes the first time. */
-bool trampoline_infos_init(trampoline_infos_t *infos, const u8 *code, size_t size);
-void trampoline_infos_free(trampoline_infos_t *infos);
-void trampoline_infos_clear(trampoline_infos_t *infos);
-/* Zeroed, but for the address */
-trampoline_info_t *trampoline_infos_add(trampoline_infos_t *infos, const u8 *address);
-/* NULL if there is none */
-trampoline_info_t *trampoline_infos_find(trampoline_infos_t *infos, const u8 *address);
-/* Those of the code from from to to, which is to be written over */
-void trampoline_infos_forget(trampoline_infos_t *infos, const u8 *from, const u8 *to);
-
-RETRO_END_DECLS
 
 #endif

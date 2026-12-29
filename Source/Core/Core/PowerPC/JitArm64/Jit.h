@@ -18,6 +18,7 @@
 #include "Core/PowerPC/Gekko.h"
 #include "Core/PowerPC/JitArm64/JitArm64_RegCache.h"
 #include "Core/PowerPC/JitArmCommon/BackPatch.h"
+#include "Core/PowerPC/JitCommon/CodeRecords.h"
 #include "Core/PowerPC/JitCommon/ConstantPropagation.h"
 #include "Core/PowerPC/JitCommon/JitAsmCommon.h"
 #include "Core/PowerPC/JitCommon/JitBase.h"
@@ -30,11 +31,11 @@ RETRO_BEGIN_DECLS
  * fast one ends at */
 typedef struct arm64_fastmem_site
 {
+   code_record_t record;
    const u8 *slow_access_code;
    u32 length; /* the fast path's, in bytes */
    bool is_store;
 } arm64_fastmem_site_t;
-CODE_PTR_MAP_DEFINE(arm64_fastmem_sites, arm64_fastmem_site_t);
 
 /* Code memory, and what of it no block uses */
 typedef struct arm64_code_region
@@ -64,7 +65,7 @@ typedef struct jit_arm64
    /* the values of the GPRs that are known, gpr's immediates */
    const_prop_t constants;
 
-   arm64_fastmem_sites_t fastmem_sites;
+   code_records_t fastmem_sites; /* arm64_fastmem_site_t */
 
    /* Because B instructions can't jump farther than +/- 128 MiB, code memory is allocated like
     * this:

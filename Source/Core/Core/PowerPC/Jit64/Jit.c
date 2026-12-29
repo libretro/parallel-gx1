@@ -200,7 +200,8 @@ bool jit64_handle_fault(jit_base_t *base, uintptr_t access_address, void *contex
    if (!common_x64_block_is_in_space(&jit->block.m_code, (u8 *)ctx->CTX_PC))
       return false; /* this will become a regular crash real soon after this */
 
-   info = trampoline_infos_find(&jit->block.m_back_patch_info, (const u8 *)ctx->CTX_PC);
+   info = (trampoline_info_t*)code_records_find(&jit->block.m_back_patch_info,
+         (const u8 *)ctx->CTX_PC);
    memory_base = (uintptr_t)(ppc_state->msr.DR ? memory->logical_base : memory->physical_base);
 
    if (access_address < memory_base || access_address - memory_base >= UINT64_C(0x100000000))
@@ -270,7 +271,8 @@ void jit64_init(jit_base_t *base)
    /* important: do this *after* generating the global asm routines, because we can't use farcode in
     * them. it'll crash because the farcode functions get cleared on JIT clears. */
    jit->block.m_far_code_enabled = true;
-   trampoline_infos_init(&e->m_back_patch_info, e->m_code.region, e->m_code.region_size);
+   code_records_init(&e->m_back_patch_info, sizeof(trampoline_info_t), e->m_code.region,
+         e->m_code.region_size);
 
    enable_optimization(jit);
 
@@ -287,7 +289,7 @@ void jit64_clear_cache(jit_base_t *base)
    common_x64_block_clear_code_space(&jit->block.m_far_code);
    constant_pool_clear(&jit->block.m_const_pool);
    common_x64_block_clear_code_space(&jit->block.m_code);
-   trampoline_infos_clear(&e->m_back_patch_info);
+   code_records_clear(&e->m_back_patch_info);
    jit_base_refresh_config(&jit->base);
    jit64_asm_regenerate(&jit->asm_block, &jit->routines);
    reset_free_memory_ranges(jit);
@@ -305,7 +307,7 @@ static void free_ranges(jit64_t *jit)
       u8 *const to = jit->base.blocks.free_near.data[range].to;
 
       free_range_set_insert(&jit->free_ranges_near, from, to);
-      trampoline_infos_forget(&jit->block.m_back_patch_info, from, to);
+      code_records_forget(&jit->block.m_back_patch_info, from, to);
    }
    for (range = 0; range < jit->base.blocks.free_far.count; range++)
       free_range_set_insert(&jit->free_ranges_far, jit->base.blocks.free_far.data[range].from,
@@ -1156,7 +1158,7 @@ static bool compile_code(jit64_t *jit, u32 em_address, jit_block_t *b, u32 nextP
          }
       }
 
-      if (handle_function_hooking(jit, op->address))
+      if (op->isHooked && handle_function_hooking(jit, op->address))
          break;
 
       if (!op->skip)

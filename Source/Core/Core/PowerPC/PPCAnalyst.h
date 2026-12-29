@@ -46,6 +46,7 @@ typedef struct ppc_code_op
    bool canCauseException;
    bool skipLRStack;
    bool skip; /* followed BL-s for example */
+   bool isHooked; /* an HLE function starts here, or replaces it */
    u8 crWillBeRead;
    u8 crWillBeWritten;
    u8 crDiscardable;

@@ -254,22 +254,32 @@ static void reorder_pass(ppc_code_op_t *ops, u32 count, bool reverse, enum reord
 
 static void reorder_ops(u32 options, ppc_code_op_t *ops, u32 count)
 {
+   /* most blocks have nothing for most of the passes */
+   bool has_carry = false, has_cmp = false, has_cror = false;
+   u32 i;
+   for (i = 0; i < count; i++)
+   {
+      has_carry |= is_reordered(&ops[i], REORDER_CARRY);
+      has_cmp   |= is_reordered(&ops[i], REORDER_CMP);
+      has_cror  |= is_reordered(&ops[i], REORDER_CROR);
+   }
+
    /* For carry, bubble instructions *towards* each other; one direction often isn't enough
     * to get pairs like addc/adde next to each other. */
-   if (options & PPC_ANALYST_CARRY_MERGE)
+   if (has_carry && (options & PPC_ANALYST_CARRY_MERGE))
    {
       reorder_pass(ops, count, false, REORDER_CARRY);
       reorder_pass(ops, count, true, REORDER_CARRY);
    }
 
    /* Reorder instructions which write to CR (typically compare instructions) towards branches. */
-   if (options & PPC_ANALYST_BRANCH_MERGE)
+   if (has_cmp && (options & PPC_ANALYST_BRANCH_MERGE))
       reorder_pass(ops, count, false, REORDER_CMP);
 
    /* Reorder cror instructions upwards (e.g. towards an fcmp). Technically we should be more
     * picky about this, but cror seems to almost solely be used for this purpose in real code.
     * Additionally, the other boolean ops seem to almost never be used. */
-   if (options & PPC_ANALYST_CROR_MERGE)
+   if (has_cror && (options & PPC_ANALYST_CROR_MERGE))
       reorder_pass(ops, count, true, REORDER_CROR);
 }
 
@@ -656,6 +666,7 @@ static void scan_backwards(ppc_code_block_t *block, ppc_code_op_t *ops)
          cr_discardable  = 0;
       }
 
+      op->isHooked  = hle;
       op->wantsFPRF = wants_fprf || may_exit_block;
       op->wantsCA   = wants_ca || may_exit_block;
       wants_fprf    = op_wants_fprf || (op->wantsFPRF && !op->outputFPRF);

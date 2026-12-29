@@ -21,7 +21,7 @@
 
 void jit64_block_free(emu_code_block_t *e)
 {
-   trampoline_infos_free(&e->m_back_patch_info);
+   code_records_free(&e->m_back_patch_info);
    constant_pool_free(&e->m_const_pool);
 }
 
@@ -365,11 +365,17 @@ static trampoline_info_t *note_fastmem_access(emu_code_block_t *e, u8 *start,
 {
    x64_emitter_t *emit     = &e->m_code.emit;
    jit_state_t *js         = &e->jit->js;
-   trampoline_info_t *info = trampoline_infos_add(&e->m_back_patch_info, mov->address);
+   trampoline_info_t *info = (trampoline_info_t*)code_records_add(&e->m_back_patch_info,
+         mov->address);
    const ptrdiff_t padding = BACKPATCH_SIZE - (common_x64_get_code_ptr(emit) - start);
 
    if (padding > 0)
       common_x64_nop(emit, (size_t)padding);
+   if (!info)
+   {
+      info = &e->m_no_back_patch_info;
+      memset(info, 0, sizeof(*info));
+   }
 
    info->pc                    = e->jit->js.compilerPC;
    info->nonAtomicSwapStoreSrc =

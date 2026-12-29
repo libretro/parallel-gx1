@@ -142,8 +142,8 @@ void jit_arm64_emit_backpatch_routine(jit_arm64_t *jit, u32 flags, enum arm64_ac
 
          if (jit->base.jo.fastmem && !emitting_routine)
          {
-            arm64_fastmem_site_t *site =
-                  arm64_fastmem_sites_get(&jit->fastmem_sites, fast_access_end);
+            arm64_fastmem_site_t *site = (arm64_fastmem_site_t*)code_records_add(
+                  &jit->fastmem_sites, fast_access_end);
 
             if (site)
             {

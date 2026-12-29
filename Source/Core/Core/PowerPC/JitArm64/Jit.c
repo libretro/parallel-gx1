@@ -41,9 +41,8 @@
 #define FAR_CODE_SIZE CODE_SIZE_UNIT
 #define TOTAL_CODE_SIZE (NEAR_CODE_SIZE * 2 + FAR_CODE_SIZE * 2)
 
-/* Free ranges each region has room for from the start, and fastmem accesses */
+/* Free ranges each region has room for from the start */
 #define FREE_RANGES_RESERVED 4096
-#define FASTMEM_SITES_EXPECTED 131072
 /* The longest fast path, in instructions */
 #define MAX_FAST_ACCESS_LENGTH 8
 
@@ -88,7 +87,7 @@ void jit_arm64_destroy(jit_base_t *base)
       free_range_set_free(&jit->regions[i].free_near);
       free_range_set_free(&jit->regions[i].free_far);
    }
-   arm64_fastmem_sites_free(&jit->fastmem_sites);
+   code_records_free(&jit->fastmem_sites);
    jit_base_destroy(base);
    free(jit);
 }
@@ -143,8 +142,6 @@ void jit_arm64_init(jit_base_t *base)
       free_range_set_reserve(&regions[i].free_near, FREE_RANGES_RESERVED);
       free_range_set_reserve(&regions[i].free_far, FREE_RANGES_RESERVED);
    }
-   if (!jit->fastmem_sites.keys)
-      arm64_fastmem_sites_init(&jit->fastmem_sites, FASTMEM_SITES_EXPECTED);
 
    jit_base_refresh_config(base);
 
@@ -159,6 +156,8 @@ void jit_arm64_init(jit_base_t *base)
    JIT_ARM64_ASSERT(regions[0].far_code.emit.code_end == regions[0].near_code.emit.code);
    JIT_ARM64_ASSERT(regions[0].near_code.emit.code_end == regions[1].near_code.emit.code);
    JIT_ARM64_ASSERT(regions[1].near_code.emit.code_end == regions[1].far_code.emit.code);
+   code_records_init(&jit->fastmem_sites, sizeof(arm64_fastmem_site_t), jit->code.region,
+         TOTAL_CODE_SIZE);
 
    base->jo.optimizeGatherPipe = true;
    base->jo.enableBlocklink = !g_core_config.jit_no_block_linking;
@@ -184,7 +183,7 @@ void jit_arm64_clear_cache(jit_base_t *base)
    jit_arm64_t *jit = (jit_arm64_t *)base;
    u32 i;
 
-   arm64_fastmem_sites_clear(&jit->fastmem_sites);
+   code_records_clear(&jit->fastmem_sites);
 
    jit_blocks_clear(&base->blocks);
    jit_blocks_clear_ranges_to_free(&base->blocks);
@@ -200,52 +199,6 @@ void jit_arm64_clear_cache(jit_base_t *base)
    common_jit_page_write_disable_execute_enable(jit->code.region);
 }
 
-/* The fastmem accesses in code that is free to be written over go: the map would otherwise keep
- * one for every address code was ever at. By address where little was freed, by a pass over the
- * map where much was. */
-static void forget_fastmem_sites(jit_arm64_t *jit)
-{
-   arm64_fastmem_sites_t *sites = &jit->fastmem_sites;
-   const jit_code_ranges_t *freed = &jit->base.blocks.free_near;
-   size_t freed_instructions = 0;
-   size_t range, slot;
-
-   if (!sites->count || !freed->count)
-      return;
-   for (range = 0; range < freed->count; range++)
-      freed_instructions += (freed->data[range].to - freed->data[range].from) / sizeof(u32);
-
-   if (freed_instructions <= sites->mask)
-   {
-      /* an access is known by where it ends */
-      for (range = 0; range < freed->count; range++)
-      {
-         const u8 *end = freed->data[range].from + sizeof(u32);
-         for (; end <= freed->data[range].to; end += sizeof(u32))
-            arm64_fastmem_sites_erase(sites, end);
-      }
-      return;
-   }
-
-   slot = 0;
-   while (slot <= sites->mask)
-   {
-      uintptr_t end;
-      bool erased = false;
-      if (arm64_fastmem_sites_slot_key(sites, slot, &end))
-      {
-         for (range = 0; range < freed->count && !erased; range++)
-            erased = end > (uintptr_t)freed->data[range].from
-                  && end <= (uintptr_t)freed->data[range].to;
-         if (erased)
-            arm64_fastmem_sites_erase(sites, (const void *)end);
-      }
-      /* an entry erased leaves another, or none, in its slot */
-      if (!erased)
-         slot++;
-   }
-}
-
 /* Transfers what the block cache has freed to the free ranges, to allow overwriting it with new
  * code */
 static void free_ranges(jit_arm64_t *jit)
@@ -254,12 +207,13 @@ static void free_ranges(jit_arm64_t *jit)
    arm64_code_region_t *regions = jit->regions;
    size_t i;
 
-   forget_fastmem_sites(jit);
    for (i = 0; i < blocks->free_near.count; i++)
    {
       const jit_code_range_t *range = &blocks->free_near.data[i];
       const u32 region = range->from < regions[0].near_code.emit.code_end ? 0 : 1;
       free_range_set_insert(&regions[region].free_near, range->from, range->to);
+      /* an access is known by where it ends */
+      code_records_forget(&jit->fastmem_sites, range->from + 1, range->to + 1);
    }
    for (i = 0; i < blocks->free_far.count; i++)
    {
@@ -306,7 +260,7 @@ static const arm64_fastmem_site_t *find_fastmem_site(const jit_arm64_t *jit, con
    {
       const arm64_fastmem_site_t *site;
       *end += sizeof(u32);
-      site = arm64_fastmem_sites_find(&jit->fastmem_sites, *end);
+      site = (const arm64_fastmem_site_t*)code_records_find(&jit->fastmem_sites, *end);
       if (site)
          return pc < *end - site->length ? NULL : site;
    }
@@ -337,7 +291,7 @@ static void handle_fastmem_fault(jit_arm64_t *jit, SContext *ctx, const arm64_fa
    while (common_arm64_get_code_ptr(&emitter) < end)
       common_arm64_nop(&emitter);
 
-   arm64_fastmem_sites_erase(&jit->fastmem_sites, end);
+   code_records_forget(&jit->fastmem_sites, end, end + 1);
 
    common_arm64_flush_icache(&emitter);
    common_jit_page_write_disable_execute_enable(jit->code.region);
@@ -1447,7 +1401,7 @@ static bool do_jit(jit_arm64_t *jit, u32 em_address, jit_block_t *b, u32 nextPC)
          }
       }
 
-      if (handle_function_hooking(jit, op->address))
+      if (op->isHooked && handle_function_hooking(jit, op->address))
          break;
 
       if (!op->skip)
@@ -1679,7 +1633,7 @@ static void compile_writing_pages(
 
    /* With the whole cache free this block does not fit: it runs without being compiled. What the
     * map has is of the code given up. */
-   arm64_fastmem_sites_clear(&jit->fastmem_sites);
+   code_records_clear(&jit->fastmem_sites);
    jit_base_interpret_block(&jit->base, em_address);
 }
 

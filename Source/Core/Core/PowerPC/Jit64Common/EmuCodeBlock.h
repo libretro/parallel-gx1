@@ -64,9 +64,10 @@ typedef struct emu_code_block
    bool m_near_code_write_failed;
 
    /* Its fastmem accesses, each with the trampoline to patch in there. One without room for them
-    * (trampoline_infos_init) has to make every load and store with SAFE_LOADSTORE_NO_FASTMEM or
+    * (code_records_init) has to make every load and store with SAFE_LOADSTORE_NO_FASTMEM or
     * SAFE_LOADSTORE_FORCE_SLOW_ACCESS. */
-   trampoline_infos_t m_back_patch_info;
+   code_records_t m_back_patch_info;
+   trampoline_info_t m_no_back_patch_info; /* what there is no memory for goes here */
 } emu_code_block_t;
 
 /* The code goes with the block it is a child of, if it is one */
