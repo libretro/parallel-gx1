@@ -496,8 +496,8 @@ void dx12_texture_copy_rectangle(struct gfx_texture *texture, const struct gfx_t
    dx12_copy_location_index(&dst_loc, tex->resource, dx12_subresource(tex, dst_level, dst_layer));
    dx12_copy_location_index(&src_loc, from->resource,
          dx12_subresource(from, src_level, src_layer));
-   dx12_texture_transition(from, D3D12_RESOURCE_STATE_COPY_SOURCE);
-   dx12_texture_transition(tex, D3D12_RESOURCE_STATE_COPY_DEST);
+   dx12_textures_transition(from, D3D12_RESOURCE_STATE_COPY_SOURCE, tex,
+         D3D12_RESOURCE_STATE_COPY_DEST);
    /* the whole subresource without a box: a depth texture is copied only whole */
    dx12_cmdlist->lpVtbl->CopyTextureRegion(dx12_cmdlist, &dst_loc, (UINT)dst_rect->left,
          (UINT)dst_rect->top, 0, &src_loc,
@@ -515,8 +515,8 @@ void dx12_texture_resolve(struct gfx_texture *texture, const struct gfx_texture 
    struct dx12_texture *from             = (struct dx12_texture*)src;
    const D3D12_RESOURCE_STATES old_state = from->state;
    (void)rect;
-   dx12_texture_transition(from, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
-   dx12_texture_transition(tex, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+   dx12_textures_transition(from, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, tex,
+         D3D12_RESOURCE_STATE_RESOLVE_DEST);
    dx12_cmdlist->lpVtbl->ResolveSubresource(dx12_cmdlist, tex->resource,
          dx12_subresource(tex, level, layer), from->resource,
          dx12_subresource(from, level, layer), d3d_texture_format(tex->base.config.format, false));
@@ -681,12 +681,19 @@ void dx12_framebuffer_delete(struct gfx_framebuffer *framebuffer)
 
 void dx12_framebuffer_transition(const struct dx12_framebuffer *fb)
 {
+   D3D12_RESOURCE_BARRIER barriers[3];
+   UINT count = 0;
    if (fb->base.color_attachment)
-      dx12_texture_transition((struct dx12_texture*)fb->base.color_attachment,
-            D3D12_RESOURCE_STATE_RENDER_TARGET);
+      count = dx12_add_transition(barriers, count,
+            (struct dx12_texture*)fb->base.color_attachment, D3D12_RESOURCE_STATE_RENDER_TARGET);
    if (fb->base.mv_attachment)
-      dx12_texture_transition((struct dx12_texture*)fb->base.mv_attachment,
-            D3D12_RESOURCE_STATE_RENDER_TARGET);
+      count = dx12_add_transition(barriers, count,
+            (struct dx12_texture*)fb->base.mv_attachment, D3D12_RESOURCE_STATE_RENDER_TARGET);
+   if (fb->base.depth_attachment)
+      count = dx12_add_transition(barriers, count,
+            (struct dx12_texture*)fb->base.depth_attachment, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+   if (count)
+      dx12_cmdlist->lpVtbl->ResourceBarrier(dx12_cmdlist, count, barriers);
 }
 
 void dx12_framebuffer_discard(const struct dx12_framebuffer *fb)

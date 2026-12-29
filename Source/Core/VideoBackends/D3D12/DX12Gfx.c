@@ -255,9 +255,6 @@ static void dx12_bind_framebuffer(struct dx12_framebuffer *fb)
    D3D12_CPU_DESCRIPTOR_HANDLE rtvs[2];
    UINT num_rtvs = 0;
    dx12_framebuffer_transition(fb);
-   if (fb->base.depth_attachment)
-      dx12_texture_transition((struct dx12_texture*)fb->base.depth_attachment,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE);
    /* the motion vectors second, where the pipeline writes them */
    if (fb->base.color_attachment)
    {
@@ -526,9 +523,6 @@ static void dx12_set_and_discard_framebuffer(struct gfx_device *self,
    struct dx12_framebuffer *fb = (struct dx12_framebuffer*)framebuffer;
    dx12_set_framebuffer(self, framebuffer);
    dx12_framebuffer_transition(fb);
-   if (fb->base.depth_attachment)
-      dx12_texture_transition((struct dx12_texture*)fb->base.depth_attachment,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE);
    dx12_framebuffer_discard(fb);
 }
 
@@ -556,13 +550,9 @@ static void dx12_clear_region(struct gfx_device *self, const struct gfx_rect *rc
       rect.top    = rc->top;
       rect.right  = rc->right;
       rect.bottom = rc->bottom;
+      dx12_framebuffer_transition(fb);
       /* no motion where nothing is drawn over what is cleared */
-      if (fb->base.mv_attachment)
-      {
-         dx12_texture_transition((struct dx12_texture*)fb->base.mv_attachment,
-               D3D12_RESOURCE_STATE_RENDER_TARGET);
-         dx12_framebuffer_clear_motion(fb, &rect);
-      }
+      dx12_framebuffer_clear_motion(fb, &rect);
       if (fast_color)
       {
          float clear_color[4];
@@ -570,15 +560,12 @@ static void dx12_clear_region(struct gfx_device *self, const struct gfx_rect *rc
          clear_color[1] = (float)((color >> 8) & 0xFF) / 255.0f;
          clear_color[2] = (float)(color & 0xFF) / 255.0f;
          clear_color[3] = (float)((color >> 24) & 0xFF) / 255.0f;
-         dx12_framebuffer_transition(fb);
          dx12_framebuffer_clear_color(fb, clear_color, &rect);
          color_enable = false;
          alpha_enable = false;
       }
       if (z_enable)
       {
-         dx12_texture_transition((struct dx12_texture*)fb->base.depth_attachment,
-               D3D12_RESOURCE_STATE_DEPTH_WRITE);
          /* depth ranges are not reversed */
          dx12_framebuffer_clear_depth(fb, 1.0f - (float)(z & 0xFFFFFF) / 16777216.0f, &rect);
          z_enable = false;

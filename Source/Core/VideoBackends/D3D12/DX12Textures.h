@@ -73,20 +73,42 @@ struct dx12_staging_texture
    uint32_t                   buffer_size;
 };
 
-/* A barrier taking a texture to state, if it is not in it */
+/* The barrier taking a texture to state added after the count there are, if it is not in it: how
+ * many there are then. What comes before one command is recorded together, for the GPU to wait
+ * once. */
+static INLINE UINT dx12_add_transition(D3D12_RESOURCE_BARRIER *barriers, UINT count,
+      struct dx12_texture *tex, D3D12_RESOURCE_STATES state)
+{
+   D3D12_RESOURCE_BARRIER *const barrier = &barriers[count];
+   if (tex->state == state)
+      return count;
+   barrier->Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+   barrier->Flags                  = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+   barrier->Transition.pResource   = tex->resource;
+   barrier->Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+   barrier->Transition.StateBefore = tex->state;
+   barrier->Transition.StateAfter  = state;
+   tex->state                      = state;
+   return count + 1;
+}
+
+/* A texture to state */
 static INLINE void dx12_texture_transition(struct dx12_texture *tex, D3D12_RESOURCE_STATES state)
 {
    D3D12_RESOURCE_BARRIER barrier;
-   if (tex->state == state)
-      return;
-   barrier.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-   barrier.Flags                  = D3D12_RESOURCE_BARRIER_FLAG_NONE;
-   barrier.Transition.pResource   = tex->resource;
-   barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-   barrier.Transition.StateBefore = tex->state;
-   barrier.Transition.StateAfter  = state;
-   dx12_cmdlist->lpVtbl->ResourceBarrier(dx12_cmdlist, 1, &barrier);
-   tex->state = state;
+   if (dx12_add_transition(&barrier, 0, tex, state))
+      dx12_cmdlist->lpVtbl->ResourceBarrier(dx12_cmdlist, 1, &barrier);
+}
+
+/* Two of them, which are not the same one */
+static INLINE void dx12_textures_transition(struct dx12_texture *a, D3D12_RESOURCE_STATES state_a,
+      struct dx12_texture *b, D3D12_RESOURCE_STATES state_b)
+{
+   D3D12_RESOURCE_BARRIER barriers[2];
+   UINT count = dx12_add_transition(barriers, 0, a, state_a);
+   count      = dx12_add_transition(barriers, count, b, state_b);
+   if (count)
+      dx12_cmdlist->lpVtbl->ResourceBarrier(dx12_cmdlist, count, barriers);
 }
 
 /* The render target views to bind: the integer one where it has its own */
@@ -98,7 +120,7 @@ static INLINE const D3D12_CPU_DESCRIPTOR_HANDLE *dx12_framebuffer_rtvs(
    return integer && fb->int_rtv.cpu_handle.ptr ? &fb->int_rtv.cpu_handle : &fb->rtv.cpu_handle;
 }
 
-/* The render targets in the render target state */
+/* The render targets and the depth in the states to be drawn to */
 void dx12_framebuffer_transition(const struct dx12_framebuffer *fb);
 /* Discards what the attachments held */
 void dx12_framebuffer_discard(const struct dx12_framebuffer *fb);
