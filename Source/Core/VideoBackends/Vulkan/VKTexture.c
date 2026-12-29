@@ -790,6 +790,11 @@ static void vk_staging_copy_from_texture(struct gfx_staging_texture *base,
    }
    vkCmdCopyImageToBuffer(command_buffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
          staging->buffer.buffer, 1, &copy);
+   /* for the CPU to see it, and for the next copy to the same place to be the later one */
+   vulkan_buffer_barrier(command_buffer, staging->buffer.buffer, VK_ACCESS_TRANSFER_WRITE_BIT,
+         VK_ACCESS_HOST_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, 0, VK_WHOLE_SIZE,
+         VK_PIPELINE_STAGE_TRANSFER_BIT,
+         VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT);
    vulkan_texture_transition(src, command_buffer, src_layout);
    staging_copied(base);
 }
