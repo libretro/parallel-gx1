@@ -1695,6 +1695,19 @@ void shader_cache_free(void)
    s_cache.free_work = NULL;
 }
 
+/* The ones this game drew with before first, then where there are threads for it every one there
+ * can be */
+static void build_uber_pipelines(void)
+{
+   queue_missing_uber_pipelines();
+   if (async_shader_compiler_has_workers())
+   {
+      add_all_uber_pipelines();
+      queue_missing_uber_pipelines();
+   }
+   shader_cache_wait();
+}
+
 void shader_cache_load(void)
 {
    const bool uber_shaders = video_config_using_uber_shaders(&g_ActiveConfig);
@@ -1721,15 +1734,7 @@ void shader_cache_load(void)
     * compile. */
    ram_copy_encoders = queue_efb_copy_to_ram_pipelines();
    if (uber_shaders && shader_cache_can_compile_in_background())
-   {
-      queue_missing_uber_pipelines();
-      if (async_shader_compiler_has_workers())
-      {
-         add_all_uber_pipelines();
-         queue_missing_uber_pipelines();
-      }
-      shader_cache_wait();
-   }
+      build_uber_pipelines();
    else if (ram_copy_encoders)
       shader_cache_wait();
 
@@ -1781,6 +1786,16 @@ void shader_cache_reload(void)
    queue_missing_pipelines();
    if (g_ActiveConfig.bWaitForShadersBeforeStarting || uber_shaders)
       shader_cache_wait();
+   async_shader_compiler_resize(video_config_shader_compiler_threads(&g_ActiveConfig));
+}
+
+void shader_cache_load_uber_shaders(void)
+{
+   if (!shader_cache_can_compile_in_background())
+      return;
+   shader_cache_wait();
+   async_shader_compiler_resize(video_config_shader_precompiler_threads(&g_ActiveConfig));
+   build_uber_pipelines();
    async_shader_compiler_resize(video_config_shader_compiler_threads(&g_ActiveConfig));
 }
 

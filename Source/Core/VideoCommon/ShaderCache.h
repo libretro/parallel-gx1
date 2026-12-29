@@ -46,6 +46,8 @@ void shader_cache_shutdown(void);
 void shader_cache_set_host_config(const ShaderHostConfig *host_config);
 /* Makes every shader and pipeline again */
 void shader_cache_reload(void);
+/* For a game that goes on with ubershaders: those it has not drawn with yet, as at its start */
+void shader_cache_load_uber_shaders(void);
 /* Until the compiler has finished what it has in hand */
 void shader_cache_wait(void);
 

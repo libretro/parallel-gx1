@@ -335,6 +335,7 @@ static void check_changes(void *user, void *data)
    video_config_t old;
    float old_scale;
    u32 changed_bits;
+   bool needs_uber_shaders;
 
    (void)user;
    (void)data;
@@ -357,8 +358,14 @@ static void check_changes(void *user, void *data)
 
    host_config = shader_host_config_current();
    changed_bits = changed_bits_since(&old, old_host_config.bits, host_config.bits);
+   needs_uber_shaders = old.iShaderCompilationMode != g_ActiveConfig.iShaderCompilationMode
+         && video_config_using_uber_shaders(&g_ActiveConfig);
    if (changed_bits == 0)
+   {
+      if (needs_uber_shaders)
+         shader_cache_load_uber_shaders();
       return;
+   }
    old_scale = g_fbm.scale;
 
    /* What the compiler workers have in hand is made with the shaders and framebuffers it was
@@ -382,6 +389,8 @@ static void check_changes(void *user, void *data)
       shader_cache_reload();
       fbm_recompile_shaders();
    }
+   if (needs_uber_shaders)
+      shader_cache_load_uber_shaders();
    fbm_put_back();
 
    /* they scale with the EFB */

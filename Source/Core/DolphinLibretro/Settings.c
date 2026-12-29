@@ -79,36 +79,36 @@ static const bool_option_t s_bool_options[] = {
    /* the picture */
    { &GFX_WIDESCREEN_HACK, libretro_option_gfx_settings_widescreen_hack, false, false },
    { &GFX_ENABLE_PIXEL_LIGHTING, libretro_option_gfx_settings_enable_pixel_lighting, false,
-     false },
-   { &GFX_FAST_DEPTH_CALC, libretro_option_gfx_settings_fast_depth_calculation, true, false },
+     true },
+   { &GFX_FAST_DEPTH_CALC, libretro_option_gfx_settings_fast_depth_calculation, true, true },
    { &GFX_WAIT_FOR_SHADERS_BEFORE_STARTING, libretro_option_gfx_settings_wait_for_shaders, false,
      false },
-   { &GFX_MODS_ENABLE, libretro_option_gfx_settings_mods_enable, false, false },
+   { &GFX_MODS_ENABLE, libretro_option_gfx_settings_mods_enable, false, true },
    { &GFX_PERF_QUERIES_ENABLE, libretro_option_gfx_gamespecific_gfx_perf_queries_enable, false,
-     false },
-   { &GFX_HIRES_TEXTURES, libretro_option_gfx_enhancements_load_custom_textures, false, false },
+     true },
+   { &GFX_HIRES_TEXTURES, libretro_option_gfx_enhancements_load_custom_textures, false, true },
    { &GFX_CACHE_HIRES_TEXTURES, libretro_option_gfx_enhancements_cache_custom_textures, false,
-     false },
+     true },
    { &GFX_ENHANCE_FORCE_TRUE_COLOR, libretro_option_gfx_enhancements_force_true_color, true,
      true },
    { &GFX_ENHANCE_DISABLE_COPY_FILTER,
      libretro_option_gfx_enhancements_gfx_enhance_disable_copy_filter, true, true },
    { &GFX_ENHANCE_HDR_OUTPUT, libretro_option_gfx_enhancements_gfx_enhance_hdr_output, false,
-     false },
+     true },
    { &GFX_ENHANCE_ARBITRARY_MIPMAP_DETECTION,
      libretro_option_gfx_enhancements_gfx_arbitrary_mipmap_detection, false, true },
    { &GFX_HACK_EFB_ACCESS_ENABLE, libretro_option_gfx_hacks_efb_access_enable, false, true },
    { &GFX_HACK_EFB_DEFER_INVALIDATION, libretro_option_gfx_hacks_efb_access_defer_invalidation,
      false, true },
    { &GFX_HACK_BBOX_ENABLE, libretro_option_gfx_hacks_bbox_enabled, false, true },
-   { &GFX_HACK_FORCE_PROGRESSIVE, libretro_option_gfx_hacks_force_progressive, true, false },
+   { &GFX_HACK_FORCE_PROGRESSIVE, libretro_option_gfx_hacks_force_progressive, true, true },
    { &GFX_HACK_SKIP_EFB_COPY_TO_RAM, libretro_option_gfx_hacks_efb_to_texture, true, true },
    { &GFX_HACK_SKIP_XFB_COPY_TO_RAM, libretro_option_gfx_hacks_xfb_to_texture_enable, true, true },
    { &GFX_HACK_DISABLE_COPY_TO_VRAM, libretro_option_gfx_hacks_efb_to_vram, false, true },
    { &GFX_HACK_DEFER_EFB_COPIES, libretro_option_gfx_hacks_defer_efb_copies, true, true },
    { &GFX_HACK_IMMEDIATE_XFB, libretro_option_gfx_hacks_immediate_xfb, false, true },
    { &GFX_HACK_SKIP_DUPLICATE_XFBS, libretro_option_gfx_hacks_skip_dupe_frames, true, true },
-   { &GFX_HACK_EARLY_XFB_OUTPUT, libretro_option_gfx_hacks_early_xfb_output, true, false },
+   { &GFX_HACK_EARLY_XFB_OUTPUT, libretro_option_gfx_hacks_early_xfb_output, true, true },
    { &GFX_HACK_COPY_EFB_SCALED, libretro_option_gfx_hacks_efb_scaled_copy, true, true },
    { &GFX_HACK_EFB_EMULATE_FORMAT_CHANGES, libretro_option_gfx_hacks_efb_emulate_format_changes,
      false, true },
@@ -124,7 +124,7 @@ static const int_option_t s_int_options[] = {
    { &MAIN_CPU_CORE, libretro_option_core_cpu_core, CPU_CORE_PLATFORM_DEFAULT, false },
    { &GFX_EFB_SCALE, libretro_option_gfx_settings_efb_scale, 1, false },
    { &GFX_SHADER_COMPILATION_MODE, libretro_option_gfx_settings_shader_compilation_mode,
-     SHADER_COMPILATION_ASYNCHRONOUS_UBERSHADERS, false },
+     SHADER_COMPILATION_ASYNCHRONOUS_UBERSHADERS, true },
    { &GFX_SAFE_TEXTURE_CACHE_COLOR_SAMPLES, libretro_option_gfx_settings_texture_cache_accuracy,
      128, true },
    { &GFX_ENHANCE_FORCE_TEXTURE_FILTERING,
@@ -281,19 +281,24 @@ void libretro_settings_load(const char *game_card)
    common_config_guard_end();
 }
 
-void libretro_settings_load_for_context(void)
+/* GPU texture decoding, auto: with Vulkan, which decodes ahead of the frame's draws */
+static void load_texture_decoding(void)
 {
-   const bool is_vulkan = libretro_hw_render.context_type == RETRO_HW_CONTEXT_VULKAN;
    const char *const decoding =
          libretro_options_get_string(libretro_option_gfx_settings_gpu_texture_decoding, "auto");
-   /* GPU texture decoding, auto: with Vulkan, which decodes ahead of the frame's draws */
    config_set_bool(CONFIG_LAYER_BASE, &GFX_ENABLE_GPU_TEXTURE_DECODING,
          strcmp(decoding, "auto")
                ? libretro_options_get_bool(libretro_option_gfx_settings_gpu_texture_decoding, false)
-               : is_vulkan);
+               : libretro_hw_render.context_type == RETRO_HW_CONTEXT_VULKAN);
+}
+
+void libretro_settings_load_for_context(void)
+{
+   load_texture_decoding();
    /* Lines and points expanded to triangles in the vertex shader with Vulkan: their pipelines have
     * no geometry shader stage, and the ubershader ones are the triangles' (a third as many). */
-   config_set_bool(CONFIG_LAYER_BASE, &GFX_PREFER_VS_FOR_LINE_POINT_EXPANSION, is_vulkan);
+   config_set_bool(CONFIG_LAYER_BASE, &GFX_PREFER_VS_FOR_LINE_POINT_EXPANSION,
+         libretro_hw_render.context_type == RETRO_HW_CONTEXT_VULKAN);
 }
 
 void libretro_settings_load_microphones(void)
@@ -355,6 +360,10 @@ void libretro_settings_update(void)
          config_set_int(CONFIG_LAYER_BASE, option->setting,
                libretro_options_get_cached_int(option->key, option->def));
    }
+   if (libretro_options_is_updated(libretro_option_gfx_settings_anti_aliasing))
+      load_anti_aliasing();
+   if (libretro_options_is_updated(libretro_option_gfx_settings_gpu_texture_decoding))
+      load_texture_decoding();
    if (libretro_options_is_updated(libretro_option_core_cpu_clock_rate))
       set_clock(CONFIG_LAYER_CURRENT_RUN);
    if (libretro_options_is_updated(libretro_option_sysconf_gc_gba_screens))
