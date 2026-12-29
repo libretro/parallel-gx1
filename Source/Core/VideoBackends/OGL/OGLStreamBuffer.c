@@ -33,16 +33,19 @@
 static void fences_create(ogl_stream_buffer_t *stream)
 {
    int i;
-   for (i = 0; i < OGL_STREAM_SYNC_POINTS; i++)
+   /* the first chunk is not waited for before it was written */
+   for (i = 1; i < OGL_STREAM_SYNC_POINTS; i++)
       stream->fences[i] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 }
 
+/* Those there are: the chunks between used_iterator and free_iterator have none, which went when
+ * they were waited for and are made again with the next map */
 static void fences_delete(ogl_stream_buffer_t *stream)
 {
    int i;
    for (i = SLOT(stream, stream->free_iterator) + 1; i < OGL_STREAM_SYNC_POINTS; i++)
       glDeleteSync(stream->fences[i]);
-   for (i = 0; i < SLOT(stream, stream->iterator); i++)
+   for (i = 0; i < SLOT(stream, stream->used_iterator); i++)
       glDeleteSync(stream->fences[i]);
 }
 
