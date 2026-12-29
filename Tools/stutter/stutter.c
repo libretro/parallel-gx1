@@ -13,6 +13,11 @@
  *    --opt key=value             a core option, any number of them
  *    --turn key=value            its value in every other 5 runs instead of
  *                                the --opt before it, any number of them
+ *    --reset N                   after run N, and every N runs from there on,
+ *                                take the context and its device away and
+ *                                give the core new ones, as a frontend does
+ *                                that goes to a full screen or changes one of
+ *                                its video settings
  *    --check                     hash each new picture (no timing then)
  *    --probe                     with --check: also give each new picture's
  *                                colour at the middle of its top and bottom
@@ -172,6 +177,7 @@ static unsigned n_opts;
 #define TURN_RUNS 5
 static int is_turned;
 static int check, probe;
+static unsigned reset_every;
 static const char *picture_dir;
 
 /* The frontend's state */
@@ -1537,7 +1543,7 @@ static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
 
 static int vulkan_bring_up(void)
 {
-   void *loader = lib_open(VULKAN_LIB);
+   static void *loader;
    PFN_vkCreateInstance p_create_instance;
    PFN_vkEnumeratePhysicalDevices p_enum;
    VkApplicationInfo app;
@@ -1545,6 +1551,8 @@ static int vulkan_bring_up(void)
    struct retro_vulkan_context ctx;
    uint32_t n = 1;
 
+   if (!loader)
+      loader = lib_open(VULKAN_LIB);
    if (!loader)
    {
       fprintf(stderr, "no Vulkan loader (%s)\n", VULKAN_LIB);
@@ -1589,6 +1597,100 @@ static int vulkan_bring_up(void)
    iface.unlock_queue = unlock_queue;
    iface.set_signal_semaphore = set_signal_semaphore;
    return 1;
+}
+
+static void vulkan_take_down(void)
+{
+   PFN_vkGetDeviceProcAddr vgdpa = (PFN_vkGetDeviceProcAddr)gipa(inst, "vkGetDeviceProcAddr");
+   VKFN(vkDestroyDevice);
+   p_vkDestroyDevice(dev, NULL);
+   ((PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance"))(inst, NULL);
+   last_image = NULL;
+   sync_index = 0;
+}
+
+/* The backend's device and context, for the core's */
+static int context_bring_up(void)
+{
+   int is_up     = 1;
+   const char *t = "";
+   if (!strcmp(backend, "vulkan"))
+   {
+      t     = "Vulkan device";
+      is_up = hw.context_type == RETRO_HW_CONTEXT_VULKAN && neg && vulkan_bring_up();
+   }
+#ifdef HAVE_D3D11
+   if (!strcmp(backend, "d3d11"))
+   {
+      t     = "Direct3D 11 device";
+      is_up = hw.context_type == RETRO_HW_CONTEXT_D3D11 && d3d11_bring_up();
+   }
+#endif
+#ifdef HAVE_D3D12
+   if (!strcmp(backend, "d3d12"))
+   {
+      t     = "Direct3D 12 device";
+      is_up = hw.context_type == RETRO_HW_CONTEXT_D3D12 && d3d12_bring_up();
+   }
+#endif
+#ifdef HAVE_EGL
+   if (!strcmp(backend, "gl"))
+   {
+      t     = "OpenGL context";
+      is_up = gl_bring_up();
+   }
+#endif
+#ifdef HAVE_DEKO3D
+   if (!strcmp(backend, "deko3d"))
+   {
+      t     = "deko3d context";
+      is_up = dk_bring_up();
+   }
+#endif
+   if (!is_up)
+      fprintf(stderr, "no %s\n", t);
+   else if (*t)
+      hw.context_reset();
+   return is_up;
+}
+
+/* The core's side first, which uses the context */
+static void context_take_down(void)
+{
+#ifdef HAVE_DEKO3D
+   if (!strcmp(backend, "deko3d"))
+      dk_finish();
+#endif
+   if (hw.context_destroy)
+      hw.context_destroy();
+   if (!strcmp(backend, "vulkan"))
+      vulkan_take_down();
+#ifdef HAVE_D3D11
+   if (!strcmp(backend, "d3d11"))
+      d3d11_take_down();
+#endif
+#ifdef HAVE_D3D12
+   if (!strcmp(backend, "d3d12"))
+      d3d12_take_down();
+#endif
+#ifdef HAVE_EGL
+   if (!strcmp(backend, "gl"))
+   {
+      /* with what the core called to take the renderer down */
+      if (check)
+         gl_take_errors();
+      eglMakeCurrent(gl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+      eglDestroyContext(gl_display, gl_context);
+   }
+#endif
+#ifdef HAVE_DEKO3D
+   if (!strcmp(backend, "deko3d"))
+   {
+      dkDeviceDestroy(dk_iface.device);
+      mock_print_counts();
+      failed |= mock_errors() != 0;
+   }
+#endif
 }
 
 /* The counters, by their names in enum stutter_stat's order. */
@@ -1795,6 +1897,8 @@ int main(int argc, char **argv)
          backend = v;
       else if (!strcmp(a, "--frames"))
          frames = (unsigned)atoi(v);
+      else if (!strcmp(a, "--reset"))
+         reset_every = (unsigned)atoi(v);
       else if (!strcmp(a, "--new"))
          until_new = (unsigned)atoi(v);
       else if (!strcmp(a, "--boot"))
@@ -1940,59 +2044,8 @@ int main(int argc, char **argv)
       fprintf(stderr, "the core did not load %s\n", argv[2]);
       return 1;
    }
-   if (!strcmp(backend, "vulkan"))
-   {
-      if (hw.context_type != RETRO_HW_CONTEXT_VULKAN || !neg || !vulkan_bring_up())
-      {
-         fprintf(stderr, "no Vulkan device\n");
-         return 1;
-      }
-      hw.context_reset();
-   }
-#ifdef HAVE_D3D11
-   if (!strcmp(backend, "d3d11"))
-   {
-      if (hw.context_type != RETRO_HW_CONTEXT_D3D11 || !d3d11_bring_up())
-      {
-         fprintf(stderr, "no Direct3D 11 device\n");
-         return 1;
-      }
-      hw.context_reset();
-   }
-#endif
-#ifdef HAVE_D3D12
-   if (!strcmp(backend, "d3d12"))
-   {
-      if (hw.context_type != RETRO_HW_CONTEXT_D3D12 || !d3d12_bring_up())
-      {
-         fprintf(stderr, "no Direct3D 12 device\n");
-         return 1;
-      }
-      hw.context_reset();
-   }
-#endif
-#ifdef HAVE_EGL
-   if (!strcmp(backend, "gl"))
-   {
-      if (!gl_bring_up())
-      {
-         fprintf(stderr, "no OpenGL context\n");
-         return 1;
-      }
-      hw.context_reset();
-   }
-#endif
-#ifdef HAVE_DEKO3D
-   if (!strcmp(backend, "deko3d"))
-   {
-      if (!dk_bring_up())
-      {
-         fprintf(stderr, "no deko3d context\n");
-         return 1;
-      }
-      hw.context_reset();
-   }
-#endif
+   if (!context_bring_up())
+      return 1;
    t_load = now_ms() - t0;
 
    for (frame_no = 0; frame_no < frames; frame_no++)
@@ -2018,6 +2071,12 @@ int main(int argc, char **argv)
          allocs_count(1);
       if (ahead && frame_no >= ahead)
          run_ahead();
+      if (reset_every && (frame_no + 1) % reset_every == 0 && frame_no + 1 < frames)
+      {
+         context_take_down();
+         if (!context_bring_up())
+            return 1;
+      }
       if (!state_done && (state_new ? frames_new >= state_new : frame_no + 1 == state_frame))
       {
          state_done = 1;
@@ -2104,39 +2163,16 @@ int main(int argc, char **argv)
          fclose(f);
    }
 
-#ifdef HAVE_DEKO3D
-   if (!strcmp(backend, "deko3d"))
-      dk_finish();
-#endif
-   if (hw.context_destroy)
-      hw.context_destroy();
+   context_take_down();
 #ifdef HAVE_EGL
-   /* with what it called to take the renderer down */
    if (check && !strcmp(backend, "gl"))
    {
-      gl_take_errors();
       printf("gl errors=%u\n", gl_errors);
       failed |= gl_errors != 0;
    }
 #endif
-#ifdef HAVE_DEKO3D
-   if (!strcmp(backend, "deko3d"))
-   {
-      dkDeviceDestroy(dk_iface.device);
-      mock_print_counts();
-      failed |= mock_errors() != 0;
-   }
-#endif
    p_unload_game();
    p_deinit();
-#ifdef HAVE_D3D11
-   if (!strcmp(backend, "d3d11"))
-      d3d11_take_down();
-#endif
-#ifdef HAVE_D3D12
-   if (!strcmp(backend, "d3d12"))
-      d3d12_take_down();
-#endif
    free(run_ms);
    return failed || bad_runs;
 }

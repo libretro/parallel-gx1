@@ -301,7 +301,9 @@ back at any point of a game: after losing its device
   "current" pointer to a backend object is cleared, or marked dirty to
   be looked up again, in the same teardown that frees the object.
 - **Check it with a reset.** A change to setup or teardown is run with
-  the context taken away and given back on a new device mid-game. Freed
+  the context taken away and given back on a new device mid-game:
+  `Tools/stutter/resets.sh <core>` does it after every run and every
+  third, and must print PASS. Freed
   memory often still reads as it was, so a run that survives proves
   little: look for every pointer the teardown leaves behind.
 

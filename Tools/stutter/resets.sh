@@ -1,0 +1,106 @@
+#!/bin/sh
+# The frontend takes its context away and gives a new one: stutter.c does it
+# after every run, and after every third, on gxgen's corpus.
+#
+#    Tools/stutter/resets.sh <core>
+#
+# What the game drew on the GPU has to be there on the next one: the pictures
+# have to be those of a run that kept its context, and as many. It is done with
+# the EFB's copies on the GPU and in RAM, at a higher resolution, and with the
+# GPU on a thread of its own, where which frames there is a picture of is up to
+# the time they take: those there are have to be the same.
+#
+# Exits 0 and prints PASS when every check holds, 1 and a FAIL line for each
+# that does not. BACKENDS (vulkan gl) is what is run: Vulkan needs a driver,
+# for which Mesa's lavapipe will do, and OpenGL is on a context of EGL's with
+# no window. By hand, for any change to how a renderer comes up or goes, or to
+# what the video code has on the GPU.
+
+set -e
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+CORE=$1
+BACKENDS=${BACKENDS:-vulkan gl}
+OUT=${OUT:-$PWD/stutter-out}
+CC=${CC:-cc}
+
+if [ -z "$CORE" ]; then
+   echo "usage: $0 <core>" >&2
+   exit 2
+fi
+case "$CORE" in /*) ;; *) CORE=$PWD/$CORE ;; esac
+
+mkdir -p "$OUT"
+EGL=
+LIBS="-ldl -lpthread"
+case " $BACKENDS " in *" gl "*) EGL=-DHAVE_EGL; LIBS="$LIBS -lEGL" ;; esac
+$CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 -DSTUTTER_NO_ALLOCS $EGL \
+   -isystem "$ROOT/Externals/libretro-common/include" \
+   -isystem "$ROOT/Externals/Vulkan-Headers/include" \
+   -o "$OUT/resets" "$HERE/stutter.c" "$HERE/allocs.c" $LIBS
+$CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 -o "$OUT/gxgen" "$HERE/gxgen.c"
+
+DIR=$OUT/resets-run
+rm -rf "$DIR"
+mkdir -p "$DIR/system/parallel-gx1"
+cp -r "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
+"$OUT/gxgen" "$DIR/corpus.dff" 1 > /dev/null
+
+SINGLE=dolphin_main_cpu_thread=disabled
+status=0
+number=0
+
+# play [arguments]: its pictures in <number>.sums
+play() {
+   number=$((number + 1))
+   rm -rf "$DIR/save"
+   mkdir -p "$DIR/save"
+   if ! timeout 600 "$OUT/resets" "$CORE" "$DIR/corpus.dff" --backend "$backend" --frames 40 \
+      --system "$DIR/system" --save "$DIR/save" --check \
+      --opt dolphin_shader_compilation_mode=0 "$@" > "$DIR/$number.txt" 2> "$DIR/$number.log"
+   then
+      echo "resets: FAIL ($backend $*: the core stopped, or GL has errors; see $DIR/$number.log)"
+      status=1
+   fi
+   sed -n 's/^picture .*corpus=\([0-9]*\) .*hash=\(.*\)/\1 \2/p' "$DIR/$number.txt" \
+      > "$DIR/$number.sums"
+}
+
+same_pictures() {
+   case "$*" in
+      *$SINGLE*) cmp -s "$plain" "$DIR/$number.sums" ;;
+      *) LC_ALL=C sort "$plain" > "$DIR/plain.sorted"
+         LC_ALL=C sort "$DIR/$number.sums" | LC_ALL=C join "$DIR/plain.sorted" - \
+            > "$DIR/both"
+         [ -s "$DIR/both" ] && awk '$2 != $3 { n++ } END { exit n > 0 }' "$DIR/both" ;;
+   esac
+}
+
+# same [options]: with a new context now and then as without
+same() {
+   play "$@"
+   plain=$DIR/$number.sums
+   if [ ! -s "$plain" ]; then
+      echo "resets: FAIL ($backend $*: no pictures)"
+      status=1
+   fi
+   for every in 1 3; do
+      play "$@" --reset $every
+      if ! same_pictures "$@"; then
+         echo "resets: FAIL ($backend $* every $every: other pictures; see $DIR/$number.txt)"
+         status=1
+      fi
+   done
+}
+
+for backend in $BACKENDS; do
+   same --opt $SINGLE
+   same --opt $SINGLE --opt dolphin_efb_scale=2
+   same --opt $SINGLE --opt dolphin_efb_to_texture=disabled \
+      --opt dolphin_defer_efb_copies=enabled
+   same --opt dolphin_main_cpu_thread=enabled
+done
+
+[ $status -eq 0 ] && echo "resets: PASS"
+exit $status
