@@ -496,6 +496,14 @@ bool libretro_vulkan_take_interface(void)
    return true;
 }
 
+bool libretro_vulkan_is_lost(void)
+{
+   if (!g_vulkan.device)
+      return true;
+   vulkan_wait_submission_thread();
+   return vkDeviceWaitIdle(g_vulkan.device) == VK_ERROR_DEVICE_LOST;
+}
+
 void libretro_vulkan_drop_interface(void)
 {
    s_iface = NULL;

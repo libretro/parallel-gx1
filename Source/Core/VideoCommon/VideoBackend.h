@@ -54,6 +54,11 @@ bool video_backend_init_shared(struct gfx_device *gfx, struct gfx_perf_query *pe
       struct gfx_bounding_box *bounding_box);
 void video_backend_shutdown_shared(void);
 
+/* The context goes in the middle of a game: what is on the GPU alone is read back for the next
+ * one, which video_backend_init_shared gives it to. Forgotten where there is no next one. */
+void video_backend_keep_pictures(void);
+void video_backend_forget_pictures(void);
+
 RETRO_END_DECLS
 
 #endif

@@ -34,6 +34,10 @@ void video_config_set_upscaler_scale(int scale);
 /* g_ActiveConfig is g_Config's copy from here on. Otherwise it only follows it after a frame. */
 void video_config_activate(void);
 
+/* The constants made from the viewport and the projection depend on settings as well: made again
+ * with the next draw */
+void video_config_redo_constants(void);
+
 RETRO_END_DECLS
 
 #endif

@@ -135,6 +135,26 @@ void libretro_video_unlock(void)
 #endif
 }
 
+/* The context goes because its device did, and what was on it with it */
+static bool device_is_lost(void)
+{
+   switch (libretro_hw_render.context_type)
+   {
+#ifdef HAS_VULKAN
+      case RETRO_HW_CONTEXT_VULKAN:
+         return libretro_vulkan_is_lost();
+#endif
+#ifdef _WIN32
+      case RETRO_HW_CONTEXT_D3D11:
+         return dx11_device_is_lost();
+      case RETRO_HW_CONTEXT_D3D12:
+         return dx12_device_is_lost();
+#endif
+      default:
+         return false;
+   }
+}
+
 static void context_destroy(void)
 {
    /* the backend goes away with the context: its thread first */
@@ -151,7 +171,11 @@ static void context_destroy(void)
       ogl_set_system_framebuffer(0);
 #endif
    if (g_video_backend)
+   {
+      if (!device_is_lost())
+         video_backend_keep_pictures();
       g_video_backend->shutdown();
+   }
 #ifdef _WIN32
    if (libretro_hw_render.context_type == RETRO_HW_CONTEXT_D3D12)
       dx12_context_destroy();

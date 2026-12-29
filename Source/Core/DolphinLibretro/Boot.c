@@ -737,6 +737,7 @@ void retro_unload_game(void)
    if (!libretro_context_is_destroyed() && g_video_backend)
       g_video_backend->shutdown();
    libretro_video_unlock();
+   video_backend_forget_pictures();
    /* the vertex loaders outlive a context, not the game */
    vlm_clear();
    fifo_shutdown(core_system_fifo(system));

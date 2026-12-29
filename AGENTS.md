@@ -292,6 +292,11 @@ back at any point of a game: after losing its device
   CPU's or the emulated machine's (vertex loaders and their decoders,
   the command processor, FIFO, BP, XF and TMEM state) is set up once,
   when the game starts, and stays until it is unloaded.
+- **What the game drew goes over to the next context.** The EFB, the
+  copies of it, the bounding box and the counts of pixels are on the GPU
+  alone: `video_backend_keep_pictures` reads them back while the old
+  context is there, unless its device was lost, and
+  `video_backend_init_shared` puts them on the new one.
 - **A pointer into what went is forgotten with it.** A cache or a
   "current" pointer to a backend object is cleared, or marked dirty to
   be looked up again, in the same teardown that frees the object.

@@ -45,6 +45,11 @@ bool dx11_context_set(ID3D11Device *device, ID3D11DeviceContext *context,
    return g_dx11.device1 != NULL;
 }
 
+bool dx11_device_is_lost(void)
+{
+   return !g_dx11.device || FAILED(g_dx11.device->lpVtbl->GetDeviceRemovedReason(g_dx11.device));
+}
+
 void dx11_context_clear(void)
 {
    if (g_dx11.context)

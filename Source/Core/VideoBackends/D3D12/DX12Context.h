@@ -39,6 +39,8 @@ bool dx12_context_create_resources(void);
 /* NULL is let be */
 void dx12_context_destroy(void);
 bool dx12_context_exists(void);
+/* The device was removed: nothing on it can be read any more */
+bool dx12_device_is_lost(void);
 
 /* The multisample counts (AAModeBit) the device renders target in */
 uint64_t dx12_context_aa_modes(DXGI_FORMAT target);

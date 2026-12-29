@@ -22,6 +22,8 @@ extern const struct retro_hw_render_context_negotiation_interface_vulkan
 
 /* The context is there: takes the interface it comes with, false without one that fits */
 bool libretro_vulkan_take_interface(void);
+/* The device was lost: nothing on it can be read any more */
+bool libretro_vulkan_is_lost(void);
 /* It is gone */
 void libretro_vulkan_drop_interface(void);
 /* The backend comes up on it, at a scale of the output */

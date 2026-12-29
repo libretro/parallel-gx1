@@ -42,6 +42,8 @@ bool dx11_context_set(ID3D11Device *device, ID3D11DeviceContext *context,
       D3D_FEATURE_LEVEL feature_level);
 /* Leaves the context with nothing set and gives both back; nothing where there is none */
 void dx11_context_clear(void);
+/* The device was removed: nothing on it can be read any more */
+bool dx11_device_is_lost(void);
 
 /* What g_backend_info says of this backend: before there is a device what every one can do,
  * after it the device's own */

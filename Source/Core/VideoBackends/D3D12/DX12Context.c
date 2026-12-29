@@ -649,6 +649,12 @@ bool dx12_context_create_resources(void)
    return true;
 }
 
+bool dx12_device_is_lost(void)
+{
+   return !s_ctx || !s_ctx->device
+         || FAILED(s_ctx->device->lpVtbl->GetDeviceRemovedReason(s_ctx->device));
+}
+
 void dx12_context_destroy(void)
 {
    struct dx12_context *ctx = s_ctx;

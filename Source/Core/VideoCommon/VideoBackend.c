@@ -4,6 +4,7 @@
 #include "VideoCommon/VideoBackend.h"
 
 #include <retro_miscellaneous.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "Common/CommonTypes.h"
@@ -84,6 +85,10 @@ const struct video_backend *g_video_backend;
 
 /* The video code is up for the CPU thread to ask things of */
 static bool s_initialized;
+
+/* What the game drew that is on the GPU alone, between a context and the next */
+static u8 *s_kept;
+static size_t s_kept_size;
 
 const char *video_backend_config_name(void)
 {
@@ -267,6 +272,74 @@ static void init_emulated_state(void)
    tmem_init();
 }
 
+/* The EFB, the copies made of it, and what goes with the objects a context has */
+static void do_kept(pointer_wrap_t *p)
+{
+   u32 i;
+   vertex_manager_do_state(p);
+   fbm_do_state(p);
+   texture_cache_do_state(p);
+   bounding_box_do_state(p);
+   widescreen_do_state(p);
+   for (i = 0; i < GFX_PERF_QUERY_GROUPS; i++)
+      pointer_wrap_do_atomic_int(p, &g_perf_query->results[i]);
+}
+
+void video_backend_forget_pictures(void)
+{
+   free(s_kept);
+   s_kept = NULL;
+   s_kept_size = 0;
+}
+
+void video_backend_keep_pictures(void)
+{
+   pointer_wrap_t p;
+   u8 *cursor = NULL; /* counted up from 0 */
+
+   video_backend_forget_pictures();
+   if (!s_initialized || !libretro_context_is_initialized())
+      return;
+
+   /* what was gathered is drawn to this EFB, and counted */
+   vertex_manager_flush();
+   gfx_flush_query_results();
+
+   pointer_wrap_init(&p, &cursor, 0, POINTER_WRAP_MEASURE);
+   do_kept(&p);
+   s_kept_size = (size_t)(uintptr_t)cursor;
+   s_kept = (u8 *)malloc(s_kept_size);
+   if (!s_kept)
+      return;
+
+   cursor = s_kept;
+   pointer_wrap_init(&p, &cursor, s_kept_size, POINTER_WRAP_WRITE);
+   do_kept(&p);
+   if (p.mode != POINTER_WRAP_WRITE)
+      video_backend_forget_pictures();
+}
+
+/* Into the context there is now */
+static void give_pictures_back(void)
+{
+   pointer_wrap_t p;
+   u8 *cursor = s_kept;
+   if (!s_kept)
+      return;
+   pointer_wrap_init(&p, &cursor, s_kept_size, POINTER_WRAP_READ);
+   do_kept(&p);
+   video_backend_forget_pictures();
+}
+
+/* What is made of the emulated state is on a GPU that had none of it: all of it again */
+static void redo_from_state(void)
+{
+   video_config_redo_constants();
+   psm_redo(core_system_pixel_shader_manager(core_system_instance()));
+   gfx_vertex_manager_invalidate_constants();
+   bp_reload();
+}
+
 bool video_backend_init_shared(struct gfx_device *gfx, struct gfx_perf_query *perf_query,
       struct gfx_bounding_box *bounding_box)
 {
@@ -322,7 +395,11 @@ bool video_backend_init_shared(struct gfx_device *gfx, struct gfx_perf_query *pe
    hires_textures_init();
    /* the texture pack went with the context before */
    if (game_goes_on)
+   {
       hires_textures_update();
+      give_pictures_back();
+      redo_from_state();
+   }
    return true;
 }
 

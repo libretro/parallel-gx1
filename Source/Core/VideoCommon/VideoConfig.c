@@ -316,8 +316,7 @@ static u32 changed_bits_since(const video_config_t *old, u32 old_host_bits, u32 
          | changed_bit(old->bHDR != now->bHDR, CONFIG_CHANGE_BIT_HDR);
 }
 
-/* The constants made from the viewport and the projection depend on settings as well */
-static void constants_redo(void)
+void video_config_redo_constants(void)
 {
    core_system_t *const system = core_system_instance();
    xf_state_t *const xf_state = core_system_xf_state(system);
@@ -347,7 +346,7 @@ static void check_changes(void *user, void *data)
    old = g_ActiveConfig;
    video_config_activate();
    vertex_manager_on_config_change();
-   constants_redo();
+   video_config_redo_constants();
 
    if (g_ActiveConfig.bGraphicMods && !old.bGraphicMods)
       graphics_mods_load();
