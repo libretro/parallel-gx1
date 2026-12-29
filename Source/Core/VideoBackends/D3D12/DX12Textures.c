@@ -160,19 +160,28 @@ static bool dx12_texture_make_srv(struct dx12_texture *tex)
          desc.TextureCube.MipLevels               = c->levels;
          desc.TextureCube.ResourceMinLODClamp     = 0.f;
          break;
-      case GFX_TEXTYPE_2D_ARRAY:
       case GFX_TEXTYPE_2D:
          if (ms)
+            desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+         else
          {
-            desc.ViewDimension = c->type == GFX_TEXTYPE_2D ? D3D12_SRV_DIMENSION_TEXTURE2DMS
-               : D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY;
+            desc.ViewDimension                 = D3D12_SRV_DIMENSION_TEXTURE2D;
+            desc.Texture2D.MostDetailedMip     = 0;
+            desc.Texture2D.MipLevels           = c->levels;
+            desc.Texture2D.PlaneSlice          = 0;
+            desc.Texture2D.ResourceMinLODClamp = 0.f;
+         }
+         break;
+      case GFX_TEXTYPE_2D_ARRAY:
+         if (ms)
+         {
+            desc.ViewDimension                    = D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY;
             desc.Texture2DMSArray.FirstArraySlice = 0;
             desc.Texture2DMSArray.ArraySize       = c->layers;
          }
          else
          {
-            desc.ViewDimension = c->type == GFX_TEXTYPE_2D ? D3D12_SRV_DIMENSION_TEXTURE2D
-               : D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+            desc.ViewDimension                      = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
             desc.Texture2DArray.MostDetailedMip     = 0;
             desc.Texture2DArray.MipLevels           = c->levels;
             desc.Texture2DArray.FirstArraySlice     = 0;
