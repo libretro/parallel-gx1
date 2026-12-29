@@ -594,10 +594,11 @@ delivery summary, not in the commit message.
   `Tools/stutter/readback.sh <core>` runs a made-up program that draws what is
   set by chance and reads what the CPU gets back of it: pixels of the EFB and
   their depths, those it writes itself, the bounding box and the pixel engine's
-  counters. It compares them with the software renderer's, on Vulkan or, with
-  `BACKEND=gl`, on OpenGL, on one core and on two. It must print PASS. Run it
-  for any change to the EFB's accesses, to the bounding box, to the queries, to
-  the pixel engine or to when what is gathered is drawn.
+  counters, in each format of the EFB's pixels and after changes of it. It
+  compares them with the software renderer's, on Vulkan or, with `BACKEND=gl`,
+  on OpenGL, on one core and on two. It must print PASS. Run it for any change
+  to the EFB's accesses and formats, to the bounding box, to the queries, to the
+  pixel engine or to when what is gathered is drawn.
   `Tools/stutter/vertexloader.sh` decodes made-up vertices of made-up layouts
   by the generated vertex loader and by the one of C functions, and checks that
   both come to the same; it must print PASS. Run it for any change to

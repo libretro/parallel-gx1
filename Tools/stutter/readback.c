@@ -18,9 +18,10 @@
  * With idle it only waits for the FIFO to be empty: on a single core what was
  * drawn has to be in what is read then, too.
  *
- * What is not told apart: colors two steps of the format off, which blending
- * rounds away, and depths two off, as OpenGL ES's range of them does. The counters of what goes
- * into the depth test are not compared, as a GPU counts what comes out.
+ * What is not told apart: colors two steps of the format off, three of 8 bits,
+ * which blending over and over rounds away, and depths two off, as OpenGL ES's
+ * range of them does. The counters of what goes into the depth test are not
+ * compared, as a GPU counts what comes out.
  *
  * C89, no dependencies: builds with any C compiler on Linux and Windows. */
 #define main gxgen_main
@@ -32,6 +33,10 @@
 #define FIFO_BASE 0x00400000u
 #define FIFO_BYTES 0x00200000u
 #define FIFO_END (FIFO_BASE + FIFO_BYTES - 32u)
+/* a frame's time, or more, of a loop that does nothing */
+#define PAUSE_LOOPS 9000000u
+/* where the copies go */
+#define COPY_ADDRESS 0x01000000u
 /* the program's last word: set once it is through */
 #define DONE_ADDRESS 0x80003000u
 
@@ -41,6 +46,7 @@ enum
    STEP_END = 0,
    STEP_SEND,    /* how many words, and those, to the gather pipe */
    STEP_WAIT,    /* for the GPU to have done all of it */
+   STEP_PAUSE,   /* until a frame of the picture is over */
    STEP_WRITE32, /* where, what */
    STEP_WRITE16, /* where, what */
    STEP_READ32,  /* where, what it was, the kind and what it is of */
@@ -52,17 +58,21 @@ enum
 {
    KIND_COLOR = 0,
    KIND_COLOR6, /* of 6 bits a channel */
+   KIND_COLOR565,
+   KIND_CHANGED, /* a color whose bits were of another format */
    KIND_DEPTH,
    KIND_POKED_COLOR,
    KIND_POKED_DEPTH,
+   KIND_DEPTH16,
    KIND_BOX,
    KIND_COUNTER,
    KIND_COUNTER_IN,
    KINDS
 };
 
-static const char *const kind_names[KINDS] = {"colors", "colors of 6 bits", "depths",
-   "poked colors", "poked depths", "bounding box", "counters", "counters (not compared)"};
+static const char *const kind_names[KINDS] = {"colors", "colors of 6 bits",
+   "colors of 565", "changed colors", "depths", "poked colors", "poked depths", "depths of 16 bits",
+   "bounding box", "counters", "counters (not compared)"};
 
 #define EFB_ADDRESS(x, y) (0xc8000000u + (x) * 4 + (y) * 0x1000u)
 #define EFB_DEPTH 0x00400000u
@@ -145,12 +155,24 @@ static void send(void)
 
 /* ---- what is drawn and read */
 
-static u32 pixel_format;
+#define FORMAT_RGB8 0
+#define FORMAT_RGBA6 1
+#define FORMAT_RGB565 2
+#define FORMAT_Z24 3
+
+static u32 pixel_format, depth_format;
 
 static void set_pixel_format(u32 format, u32 early)
 {
    pixel_format = format;
-   bpw(0x43, format | (early << 6));
+   bpw(0x43, format | (depth_format << 3) | (early << 6));
+}
+
+/* One to draw in, all over what was there: each in its turn */
+static void random_format(void)
+{
+   depth_format = below(4);
+   set_pixel_format(round_now / 6 % 3, 0);
 }
 
 /* A rectangle of a color at a depth, in tev_cells' vertices */
@@ -208,11 +230,14 @@ static void random_place(u32 *x, u32 *y)
 
 static void peek(u32 x, u32 y, int poked)
 {
+   const int is_565 = pixel_format == FORMAT_RGB565;
    if (below(3))
       read_step(STEP_READ32, EFB_ADDRESS(x, y),
-            poked ? KIND_POKED_COLOR : pixel_format == 1 ? KIND_COLOR6 : KIND_COLOR);
+            is_565 ? KIND_COLOR565 : poked ? KIND_POKED_COLOR :
+            pixel_format == FORMAT_RGBA6 ? KIND_COLOR6 : KIND_COLOR);
    if (below(3))
-      read_step(STEP_READ32, EFB_ADDRESS(x, y) | EFB_DEPTH, poked ? KIND_POKED_DEPTH : KIND_DEPTH);
+      read_step(STEP_READ32, EFB_ADDRESS(x, y) | EFB_DEPTH,
+            is_565 ? KIND_DEPTH16 : poked ? KIND_POKED_DEPTH : KIND_DEPTH);
 }
 
 static void random_peeks(u32 count)
@@ -245,7 +270,7 @@ static void pokes_round(void)
    u32 xs[32], ys[32], i, n;
    cells_begin();
    plain_state();
-   set_pixel_format(below(2), 0);
+   random_format();
    for (i = 0; i < TEXTURE_DRAWS; i++)
       tev_cells(i);
    send();
@@ -308,12 +333,85 @@ static void random_rectangles(u32 count, int is_counted)
    }
 }
 
+/* What is drawn or written stays as it is in memory when the format changes, and is read as the new
+ * one's. Between 24 bits a color and 16 it is not known how, so RGB565 is not among them. The
+ * formats that nothing is drawn in change nothing either. */
+static void formats_round(void)
+{
+   u32 n, i, x, y;
+   cells_begin();
+   plain_state();
+   set_pixel_format(below(2), 0);
+   for (i = 0; i < TEXTURE_DRAWS; i++)
+      tev_cells(i);
+   for (n = 0; n < 6; n++)
+   {
+      send();
+      for (i = below(8); i; i--)
+      {
+         random_place(&x, &y);
+         write32(EFB_ADDRESS(x, y), random_color());
+         read_step(STEP_READ32, EFB_ADDRESS(x, y), KIND_CHANGED);
+      }
+      if (!below(3))
+         set_pixel_format(4 + below(4), 0);
+      i = below(3);
+      set_pixel_format(i == 2 ? FORMAT_Z24 : i, 0);
+      send();
+      for (i = 0; i < 24; i++)
+      {
+         random_place(&x, &y);
+         read_step(STEP_READ32, EFB_ADDRESS(x, y), KIND_CHANGED);
+      }
+      if (below(2))
+         rectangle(below(400), below(300), 1 + below(200), 1 + below(150), random_depth(),
+               random_color());
+   }
+}
+
+/* Copies of a part, which clear it: in what the format keeps of the color and the depth, as far as
+ * the updates are on */
+static void clears_round(void)
+{
+   u32 n, i, x, y;
+   cells_begin();
+   plain_state();
+   random_format();
+   for (i = 0; i < TEXTURE_DRAWS; i++)
+      tev_cells(i);
+   for (n = 0; n < 4; n++)
+   {
+      const u32 left = below(200) * 2, top = below(150) * 2;
+      const u32 width = 16 + below(110) * 2, height = 16 + below(80) * 2;
+      const u32 color = random_color();
+      bpw(0x40, 1 | (7 << 1) | ((u32)(below(4) != 0) << 4));
+      bpw(0x41, (below(4) ? 0x8 : 0) | (below(4) ? 0x10 : 0));
+      bpw(0x49, left | (top << 10));
+      bpw(0x4a, (width - 1) | ((height - 1) << 10));
+      bpw(0x4b, COPY_ADDRESS >> 5);
+      bpw(0x4d, 0x80);
+      bpw(0x4f, color >> 16);
+      bpw(0x50, color & 0xffff);
+      bpw(0x51, below(8) ? random_depth() : 0xffffff);
+      /* RGBA8, and clears */
+      bpw(0x52, 0x3 | (6 << 4) | (1 << 11));
+      send();
+      for (i = 0; i < 16; i++)
+      {
+         x = left + below(width);
+         y = top + below(height);
+         peek(x, y, 1);
+      }
+      random_peeks(4);
+   }
+}
+
 static void box_round(void)
 {
    u32 n, i;
    cells_begin();
    plain_state();
-   set_pixel_format(below(2), 0);
+   random_format();
    for (i = 0; i < TEXTURE_DRAWS; i++)
       tev_cells(i);
    for (n = 0; n < 4; n++)
@@ -344,7 +442,7 @@ static void counters_round(void)
    u32 n, i;
    cells_begin();
    plain_state();
-   set_pixel_format(below(2), 0);
+   random_format();
    for (i = 0; i < TEXTURE_DRAWS; i++)
       tev_cells(i);
    for (n = 0; n < 4; n++)
@@ -537,6 +635,15 @@ static void write_code(void)
    branch(next);
    aim(skip);
 
+   d_form(CMPWI, 0, R_STEP, STEP_PAUSE);
+   skip = branch_if(BNE, 0);
+   li32(R_A, PAUSE_LOOPS);
+   emit(0x7c0903a6u | (R_A << 21)); /* mtctr */
+   branch_if(BDNZ, ncode);
+   d_form(ADDI, R_LIST, R_LIST, 4);
+   branch(next);
+   aim(skip);
+
    for (i = STEP_WRITE32; i <= STEP_READ16; i++)
    {
       const int is_read = i >= STEP_READ32, is_half = i == STEP_WRITE16 || i == STEP_READ16;
@@ -628,7 +735,7 @@ static int generate(const char *path, u32 seed, u32 rounds)
    {
       round_now = k;
       random_state = seed * 100003 + k * 7919 + 1;
-      switch (k % 4)
+      switch (k % 6)
       {
          case 0:
             pixels_round(k);
@@ -637,12 +744,19 @@ static int generate(const char *path, u32 seed, u32 rounds)
             pokes_round();
             break;
          case 2:
+            formats_round();
+            break;
+         case 3:
+            clears_round();
+            break;
+         case 4:
             box_round();
             break;
          default:
             counters_round();
             break;
       }
+      step(STEP_PAUSE);
    }
    step(STEP_END);
    return write_program(path);
@@ -690,16 +804,19 @@ static int is_same(u32 kind, u32 a, u32 b)
    {
       case KIND_COLOR:
       case KIND_COLOR6:
+      case KIND_COLOR565:
       case KIND_POKED_COLOR:
-         /* which are of 6 bits or 8 */
+         /* the last are of 6 bits or 8 */
          for (i = 0; i < 32; i += 8)
          {
-            if (apart(a >> i & 0xff, b >> i & 0xff) > (kind == KIND_COLOR ? 2u : 9u))
+            if (apart(a >> i & 0xff, b >> i & 0xff)
+                  > (kind == KIND_COLOR ? 3u : kind == KIND_COLOR565 ? 17u : 9u))
                return 0;
          }
          return 1;
       case KIND_DEPTH:
       case KIND_POKED_DEPTH:
+      case KIND_DEPTH16:
          return apart(a, b) <= 2;
       case KIND_COUNTER_IN:
          return 1;
@@ -735,7 +852,7 @@ static int compare(const char *path, const char *reference, int is_verbose)
          break;
       if (what == STEP_SEND)
          at += 8 + word_at(b, at + 4) * 4;
-      else if (what == STEP_WAIT)
+      else if (what == STEP_WAIT || what == STEP_PAUSE)
          at += 4;
       else if (what < STEP_READ32)
          at += 12;
@@ -771,7 +888,7 @@ int main(int argc, char **argv)
    {
       waits_idle = argc > 4 && !strcmp(argv[4], "idle");
       return generate(argv[1], argc > 2 ? (u32)atoi(argv[2]) : 1,
-            argc > 3 ? (u32)atoi(argv[3]) : 32);
+            argc > 3 ? (u32)atoi(argv[3]) : 48);
    }
    if (argc < 3)
    {
