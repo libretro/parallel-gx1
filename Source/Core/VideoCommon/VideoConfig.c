@@ -382,6 +382,7 @@ static void check_changes(void *user, void *data)
       shader_cache_reload();
       fbm_recompile_shaders();
    }
+   fbm_put_back();
 
    /* they scale with the EFB */
    if (changed_bits & CONFIG_CHANGE_BIT_TARGET_SIZE)

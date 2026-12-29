@@ -48,6 +48,10 @@ struct fbm_cache_tile
 
 struct framebuffer_manager g_fbm;
 
+/* What was in the EFB before it was made again, for fbm_put_back */
+static struct gfx_texture *s_kept_color;
+static struct gfx_texture *s_kept_depth;
+
 static void fbm_alert(const char *message)
 {
    common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__, "%s",
@@ -324,6 +328,14 @@ static bool create_efb(int efb_scale)
    return true;
 }
 
+static void drop_unless_kept(struct gfx_texture **texture)
+{
+   if (*texture == s_kept_color || *texture == s_kept_depth)
+      *texture = NULL;
+   else
+      drop_texture(texture);
+}
+
 static void destroy_efb(void)
 {
    u32 i;
@@ -347,12 +359,12 @@ static void destroy_efb(void)
    drop_framebuffer(&g_fbm.convert_framebuffer);
    drop_framebuffer(&g_fbm.resolve_color_framebuffer);
    drop_framebuffer(&g_fbm.resolve_depth_framebuffer);
-   drop_texture(&g_fbm.color);
+   drop_unless_kept(&g_fbm.color);
    drop_texture(&g_fbm.convert_color);
-   drop_texture(&g_fbm.depth);
+   drop_unless_kept(&g_fbm.depth);
    drop_texture(&g_fbm.motion_vectors);
-   drop_texture(&g_fbm.resolved_color);
-   drop_texture(&g_fbm.resolved_depth);
+   drop_unless_kept(&g_fbm.resolved_color);
+   drop_unless_kept(&g_fbm.resolved_depth);
 }
 
 bool fbm_lend(const struct gfx_rect *rect, bool depth_cleared, u32 busy, s8 *slot,
@@ -1134,15 +1146,58 @@ void fbm_free(void)
    memset(&g_fbm, 0, sizeof(g_fbm));
 }
 
+static void drop_kept(void)
+{
+   drop_texture(&s_kept_color);
+   drop_texture(&s_kept_depth);
+}
+
 void fbm_recreate(int efb_scale)
 {
+   const struct gfx_rect whole = gfx_texture_config_rect(&g_fbm.color->config, 0);
+
    fbm_flush_pokes();
    fbm_invalidate_peeks(true);
+
+   drop_kept();
+   s_kept_color = fbm_resolve_color(&whole);
+   s_kept_depth = fbm_resolve_depth(&whole, true);
+   gfx_texture_finished_rendering(s_kept_color);
+   gfx_texture_finished_rendering(s_kept_depth);
 
    destroy_caches();
    destroy_efb();
    if (!create_efb(efb_scale) || !create_caches())
       fbm_alert("Failed to recreate EFB framebuffer");
+}
+
+/* Draws the EFB from textures that may be of another size, or of one eye where there are two: it
+ * is both eyes' then, as a layer that is not there is the last one that is */
+static void restore_efb(const struct gfx_texture *color, const struct gfx_texture *depth)
+{
+   /* The linear filtering will downscale/upscale it. Depth buffer is always point sampled, since
+    * we don't want to interpolate depth values. */
+   const bool rescale =
+      color->config.width != fbm_width() || color->config.height != fbm_height();
+
+   gfx_begin_utility_drawing();
+   gfx_set_and_discard_framebuffer(g_fbm.framebuffer);
+   gfx_set_viewport_and_scissor(gfx_framebuffer_rect(g_fbm.framebuffer));
+   gfx_set_pipeline(g_fbm.restore_pipeline);
+   gfx_set_texture(0, color);
+   gfx_set_texture(1, depth);
+   gfx_set_sampler_state(0, rescale ? sampler_state_linear() : sampler_state_point());
+   gfx_set_sampler_state(1, sampler_state_point());
+   gfx_draw(0, 3);
+   gfx_end_utility_drawing();
+}
+
+void fbm_put_back(void)
+{
+   if (s_kept_color && s_kept_depth && g_fbm.framebuffer && g_fbm.restore_pipeline)
+      restore_efb(s_kept_color, s_kept_depth);
+   /* the backend keeps them until the GPU is done */
+   drop_kept();
 }
 
 void fbm_recompile_shaders(void)
@@ -1227,30 +1282,13 @@ static void load_efb(struct pointer_wrap *p)
       depth = texture_cache_deserialize_texture(p, &framebuffers[1]);
    }
 
-   /* If the stereo mode is different in the save state, throw it away. */
-   if (!color || !depth || color->config.layers != fbm_layers())
+   if (color && depth)
+      restore_efb(color, depth);
+   else
    {
       common_log(COMMON_LOG_LWARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
             "Failed to deserialize EFB contents. Clearing instead.");
       gfx_set_and_clear_framebuffer(g_fbm.framebuffer, NULL, far_depth());
-   }
-   else
-   {
-      /* Size differences are okay here, since the linear filtering will downscale/upscale it. Depth
-       * buffer is always point sampled, since we don't want to interpolate depth values. */
-      const bool rescale =
-         color->config.width != fbm_width() || color->config.height != fbm_height();
-
-      gfx_begin_utility_drawing();
-      gfx_set_and_discard_framebuffer(g_fbm.framebuffer);
-      gfx_set_viewport_and_scissor(gfx_framebuffer_rect(g_fbm.framebuffer));
-      gfx_set_pipeline(g_fbm.restore_pipeline);
-      gfx_set_texture(0, color);
-      gfx_set_texture(1, depth);
-      gfx_set_sampler_state(0, rescale ? sampler_state_linear() : sampler_state_point());
-      gfx_set_sampler_state(1, sampler_state_point());
-      gfx_draw(0, 3);
-      gfx_end_utility_drawing();
    }
 
    if (held)

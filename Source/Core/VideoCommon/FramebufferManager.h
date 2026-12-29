@@ -118,6 +118,8 @@ bool fbm_init(int efb_scale);
 void fbm_free(void);
 /* The scale changed */
 void fbm_recreate(int efb_scale);
+/* After it, with the shaders of the new settings: draws into it what the EFB had before */
+void fbm_put_back(void);
 /* What the shaders are made for changed */
 void fbm_recompile_shaders(void);
 
