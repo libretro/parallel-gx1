@@ -1,16 +1,17 @@
 #!/bin/sh
 # What the CPU reads back from the GPU has to be what the software renderer
 # gives it: pixels of the EFB and their depths, those it writes itself, the
-# bounding box and the pixel engine's counters. readback.c makes a program that
-# draws what is set by chance and reads them, in each format of the EFB's pixels
-# and with one read as another.
+# bounding box, the pixel engine's counters, and what was drawn with textures
+# that changed since. readback.c makes a program that draws what is set by chance
+# and reads them, in each format of the EFB's pixels and with one read as another.
 #
 #    [SEEDS="1 7"] [BACKEND=vulkan|gl] Tools/stutter/readback.sh <core>
 #
 # Prints PASS, or what differs, and exits 1. OUT is where it builds and writes;
 # each time it runs it makes a directory of its own in OUT, and leaves it there:
 # some 350 MB a seed. By hand, for any change to the EFB's accesses, to the
-# bounding box, to the queries or to when what is gathered is drawn.
+# bounding box, to the queries, to when what is gathered is drawn or to when
+# textures are filled.
 #
 # OpenGL ES counts only whether any pixel was drawn: its counters differ.
 
@@ -93,6 +94,7 @@ for seed in $SEEDS; do
    same uber drawn "$BACKEND" --opt dolphin_shader_compilation_mode=1
    same pixels drawn "$BACKEND" --opt dolphin_efb_access_tile_size=1
    same deferred drawn "$BACKEND" --opt dolphin_efb_access_defer_invalidation=enabled
+   same decoded drawn "$BACKEND" --opt dolphin_gpu_texture_decoding=disabled
    same true drawn "$BACKEND" --opt dolphin_force_true_color=enabled
    same scaled drawn "$BACKEND" --opt dolphin_efb_scale=2
    same smooth drawn "$BACKEND" --opt dolphin_anti_aliasing=2

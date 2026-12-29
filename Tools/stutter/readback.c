@@ -1,7 +1,8 @@
 /* readback: writes a GameCube program (.dol) that draws what is set by
  * chance and reads what the CPU gets back of it: pixels of the EFB, colors
- * and depths, some of which it writes itself, the bounding box and the
- * pixel engine's counters. And compares what two renderers gave it.
+ * and depths, some of which it writes itself, the bounding box, the
+ * pixel engine's counters, and what was drawn with textures that changed in
+ * RAM since. And compares what two renderers gave it.
  *
  *    readback <out.dol> [seed] [rounds] [idle]
  *    readback <ram> <ram of the software renderer> [-v]
@@ -15,8 +16,8 @@
  * The draws are of gxgen.c's cells, and of rectangles.
  *
  * It waits for the pixel engine to tell that all is drawn, as programs do.
- * With idle it only waits for the FIFO to be empty: on a single core what was
- * drawn has to be in what is read then, too.
+ * With idle it only waits for the FIFO to be empty, but for the textures: on a
+ * single core what was drawn has to be in what is read then, too.
  *
  * What is not told apart: colors two steps of the format off, three of 8 bits,
  * which blending over and over rounds away, and depths two off, as OpenGL ES's
@@ -37,6 +38,9 @@
 #define PAUSE_LOOPS 9000000u
 /* where the copies go */
 #define COPY_ADDRESS 0x01000000u
+/* the textures that change, and the picture that ends a frame between them */
+#define TEXTURES_ADDRESS 0x01200000u
+#define PICTURE_ADDRESS 0x01300000u
 /* the program's last word: set once it is through */
 #define DONE_ADDRESS 0x80003000u
 
@@ -77,6 +81,7 @@ static const char *const kind_names[KINDS] = {"colors", "colors of 6 bits",
 #define EFB_ADDRESS(x, y) (0xc8000000u + (x) * 4 + (y) * 0x1000u)
 #define EFB_DEPTH 0x00400000u
 #define PE_REGISTER(r) (0xcc001000u + (r))
+#define VI_REGISTER(r) (0xcc002000u + (r))
 /* what the pixel engine's control register has of the finish: clears it, and lets it be seen among
  * the causes of an interrupt, which the program has disabled */
 #define PE_FINISH_ENABLE 0x02u
@@ -172,7 +177,7 @@ static void set_pixel_format(u32 format, u32 early)
 static void random_format(void)
 {
    depth_format = below(4);
-   set_pixel_format(round_now / 6 % 3, 0);
+   set_pixel_format(round_now / 7 % 3, 0);
 }
 
 /* A rectangle of a color at a depth, in tev_cells' vertices */
@@ -459,6 +464,74 @@ static void counters_round(void)
    }
 }
 
+/* The video interface shows it, 640 by 480 in two fields: a frame is over with every new one */
+static void show_picture(void)
+{
+   static const u32 timing[6] = {
+      0x476901ad, 0x02ea5140, 0x00030018, 0x00020019, 0x410c410c, 0x40ed40ed};
+   u32 i;
+   write16(VI_REGISTER(0x00), 0x0f06);
+   for (i = 0; i < 6; i++)
+      write32(VI_REGISTER(0x04 + i * 4), timing[i]);
+   write32(VI_REGISTER(0x1c), 0x10000000 | PICTURE_ADDRESS >> 5);
+   write32(VI_REGISTER(0x24), 0x10000000 | (PICTURE_ADDRESS + 640 * 2) >> 5);
+   write16(VI_REGISTER(0x48), 0x2850);
+   write16(VI_REGISTER(0x4a), 0x0100);
+   write16(VI_REGISTER(0x02), 0x0001);
+}
+
+/* The end of a frame, as far as the renderer knows, which clears nothing */
+static void picture_copy(void)
+{
+   bpw(0x49, 0);
+   bpw(0x4a, 639 | (479 << 10));
+   bpw(0x4b, PICTURE_ADDRESS >> 5);
+   bpw(0x4d, 640 * 2 / 32);
+   bpw(0x4e, 0x100);
+   bpw(0x53, 0x595000);
+   bpw(0x54, 0x000015);
+   bpw(0x52, (1 << 14) | 3);
+}
+
+/* Textures the CPU writes over once they are drawn with, some of them after a picture that is
+ * not shown yet: what was drawn before stays what it was. Nothing is read until all are. An
+ * empty FIFO does not tell that a texture has been read, so this never goes by that. */
+static void textures_round(void)
+{
+   const int waited_idle = waits_idle;
+   u32 d, i;
+   waits_idle = 0;
+   cells_begin();
+   plain_state();
+   random_format();
+   for (d = 0; d < TEXTURE_DRAWS; d++)
+      tev_cells(d);
+   textures_begin();
+   for (d = 0; d < TEXTURE_DRAWS; d++)
+   {
+      /* of 8 by 8 or 16 by 8, in RGB5A3's blocks of 4 by 4 with a color each */
+      const u32 wide = below(2);
+      const u32 address = TEXTURES_ADDRESS + wide * 0x1000;
+      u32 block, color;
+      for (block = 0; block < 4u << wide; block++)
+      {
+         color = 0x8000 | below(0x8000);
+         for (i = 0; i < 8; i++)
+            write32(0x80000000u | (address + block * 32 + i * 4), color << 16 | color);
+      }
+      bpw(0x66, 0x1000);
+      texture_state(0, 0, 0, 5, 8u << wide, 8, address, 0);
+      texture_quad(d, 0.0f, 0.0f, 1.0f, 1.0f);
+      if (below(3))
+         picture_copy();
+      send();
+   }
+   textures_end();
+   waits_idle = waited_idle;
+   for (i = 0; i < 48; i++)
+      peek(below(32) * 20 + 10, below(16) * 30 + 15, 0);
+}
+
 /* All the registers, as gxgen has them in the log's header */
 static void initial_state(void)
 {
@@ -731,11 +804,12 @@ static int generate(const char *path, u32 seed, u32 rounds)
       return 1;
 
    initial_state();
+   show_picture();
    for (k = 0; k < rounds; k++)
    {
       round_now = k;
       random_state = seed * 100003 + k * 7919 + 1;
-      switch (k % 6)
+      switch (k % 7)
       {
          case 0:
             pixels_round(k);
@@ -752,8 +826,11 @@ static int generate(const char *path, u32 seed, u32 rounds)
          case 4:
             box_round();
             break;
-         default:
+         case 5:
             counters_round();
+            break;
+         default:
+            textures_round();
             break;
       }
       step(STEP_PAUSE);

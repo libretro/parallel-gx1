@@ -29,6 +29,7 @@ static object_pool_t *s_framebuffers;
 /* A load lent to its writer: one at a time, as they all go through the upload stream buffer */
 static struct
 {
+   VkCommandBuffer command_buffer;
    VkBufferImageCopy copy;
    uint32_t size;
 } s_lent;
@@ -193,6 +194,7 @@ vulkan_texture_t *vulkan_texture_create(const struct gfx_texture_config *config,
    texture->compute_use = VULKAN_COMPUTE_NONE;
    texture->drawn_to    = false;
    texture->copied      = gfx_rect_make(0, 0, 0, 0);
+   texture->used        = 0;
    if (!image_create(config, &info, &texture->image, &texture->alloc))
    {
       object_pool_free(texture);
@@ -216,7 +218,7 @@ void vulkan_texture_delete(struct gfx_texture *base)
       return;
    if (texture->view != VK_NULL_HANDLE)
    {
-      vulkan_unbind_view(texture->view);
+      vulkan_unbind_texture(texture);
       vulkan_defer_image_view(texture->view);
    }
    if (texture->view_2d != VK_NULL_HANDLE)
@@ -333,6 +335,13 @@ static void texture_barrier(struct texture_barriers *all, const vulkan_texture_t
    all->dst_stage |= dst_stage;
 }
 
+/* Before anything that uses it is recorded in the command buffer */
+static void texture_used_in(vulkan_texture_t *texture, VkCommandBuffer command_buffer)
+{
+   if (command_buffer == vulkan_command_buffer())
+      vulkan_texture_used(texture);
+}
+
 static void transition_add(struct texture_barriers *all, vulkan_texture_t *texture,
       VkImageLayout layout)
 {
@@ -359,6 +368,7 @@ void vulkan_texture_transition(vulkan_texture_t *texture, VkCommandBuffer comman
       VkImageLayout layout)
 {
    struct texture_barriers all;
+   texture_used_in(texture, command_buffer);
    if (texture->layout == layout)
       return;
    barriers_begin(&all);
@@ -370,6 +380,8 @@ void vulkan_textures_before_copy(vulkan_texture_t *src, vulkan_texture_t *dst,
       VkCommandBuffer command_buffer)
 {
    struct texture_barriers all;
+   texture_used_in(src, command_buffer);
+   texture_used_in(dst, command_buffer);
    barriers_begin(&all);
    transition_add(&all, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
    transition_add(&all, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -385,6 +397,7 @@ void vulkan_texture_transition_compute(vulkan_texture_t *texture, VkCommandBuffe
    VkAccessFlags src_access;
    VkPipelineStageFlags src_stage;
    VULKAN_ASSERT(use != VULKAN_COMPUTE_NONE);
+   texture_used_in(texture, command_buffer);
    if (texture->compute_use == use)
       return;
    last_use(texture, &src_access, &src_stage);
@@ -403,6 +416,7 @@ static void texture_before_pass(struct texture_barriers *all, vulkan_texture_t *
 {
    VULKAN_ASSERT(texture->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
          || texture->layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+   vulkan_texture_used(texture);
    if (!texture->drawn_to)
    {
       texture->drawn_to = true;
@@ -512,6 +526,7 @@ static void vk_texture_copy_rectangle(struct gfx_texture *base, const struct gfx
 
    vulkan_end_render_pass();
    command_buffer = vulkan_command_buffer();
+   vulkan_texture_used(texture);
    barriers_begin(&all);
    transition_add(&all, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
    transition_add(&all, texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -546,7 +561,21 @@ static void vk_texture_resolve(struct gfx_texture *base, const struct gfx_textur
    vulkan_texture_transition(src, command_buffer, src_layout);
 }
 
-/* ---- loads: in the command buffer that runs before the draws, so no render pass ends for one */
+/* ---- loads: in the command buffer that runs before the draws, so no render pass ends for one,
+ * unless one of those draws has the texture as it was */
+
+bool vulkan_texture_is_used(const vulkan_texture_t *texture)
+{
+   return texture->used == vulkan_current_fence() || vulkan_is_texture_bound(texture);
+}
+
+static VkCommandBuffer load_command_buffer(const vulkan_texture_t *texture)
+{
+   if (!vulkan_texture_is_used(texture))
+      return vulkan_init_command_buffer();
+   vulkan_end_render_pass();
+   return vulkan_command_buffer();
+}
 
 /* What a load copies, no more than the level has; where from is still to be said */
 static void load_copy(const struct gfx_texture_config *config, VkBufferImageCopy *out,
@@ -566,11 +595,10 @@ static void load_copy(const struct gfx_texture_config *config, VkBufferImageCopy
 
 /* The copy from upload memory, the image in the layout for it. With the last level the texture is
  * done, most likely: it is made ready to be read here, as it cannot be in a render pass. */
-static void load_from_buffer(vulkan_texture_t *texture, VkBuffer buffer,
-      const VkBufferImageCopy *copy)
+static void load_from_buffer(vulkan_texture_t *texture, VkCommandBuffer command_buffer,
+      VkBuffer buffer, const VkBufferImageCopy *copy)
 {
    const struct gfx_texture_config *config = &texture->base.config;
-   const VkCommandBuffer command_buffer    = vulkan_init_command_buffer();
    vkCmdCopyBufferToImage(command_buffer, buffer, texture->image,
          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, copy);
    if (copy->imageSubresource.mipLevel == config->levels - 1
@@ -594,6 +622,7 @@ static void vk_texture_load(struct gfx_texture *base, uint32_t level, uint32_t w
    vulkan_texture_t *texture      = (vulkan_texture_t*)base;
    vulkan_stream_buffer_t *stream = &g_vulkan_objects.texture_upload;
    const uint32_t block_size      = gfx_format_block_size(base->config.format);
+   const VkCommandBuffer command_buffer = load_command_buffer(texture);
    vulkan_staging_buffer_t own;
    VkBufferImageCopy copy;
    uint32_t size;
@@ -606,14 +635,13 @@ static void vk_texture_load(struct gfx_texture *base, uint32_t level, uint32_t w
 
    /* What was there is not kept, but the GPU may still read it for an earlier frame: the barrier
     * is from what it was, not from an undefined layout */
-   vulkan_texture_transition(texture, vulkan_init_command_buffer(),
-         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+   vulkan_texture_transition(texture, command_buffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
    if (load_reserve(size))
    {
       copy.bufferOffset = stream->offset;
       memcpy(vulkan_stream_buffer_pointer(stream), data, size);
       vulkan_stream_buffer_commit(stream, size);
-      load_from_buffer(texture, stream->buffer, &copy);
+      load_from_buffer(texture, command_buffer, stream->buffer, &copy);
       return;
    }
 
@@ -627,7 +655,7 @@ static void vk_texture_load(struct gfx_texture *base, uint32_t level, uint32_t w
    }
    memcpy(own.map, data, size);
    vulkan_staging_buffer_flush(&own);
-   load_from_buffer(texture, own.buffer, &copy);
+   load_from_buffer(texture, command_buffer, own.buffer, &copy);
    vulkan_staging_buffer_free(&own);
 }
 
@@ -637,7 +665,8 @@ static uint8_t *vk_texture_lend_load(struct gfx_texture *base, uint32_t level, u
    const vulkan_stream_buffer_t *stream = &g_vulkan_objects.texture_upload;
    if (!load_reserve(size))
       return NULL;
-   vulkan_texture_transition((vulkan_texture_t*)base, vulkan_init_command_buffer(),
+   s_lent.command_buffer = load_command_buffer((vulkan_texture_t*)base);
+   vulkan_texture_transition((vulkan_texture_t*)base, s_lent.command_buffer,
          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
    load_copy(&base->config, &s_lent.copy, level, width, height, row_length, layer);
    s_lent.copy.bufferOffset = stream->offset;
@@ -649,7 +678,7 @@ static void vk_texture_commit_load(struct gfx_texture *base)
 {
    vulkan_stream_buffer_t *stream = &g_vulkan_objects.texture_upload;
    vulkan_stream_buffer_commit(stream, s_lent.size);
-   load_from_buffer((vulkan_texture_t*)base, stream->buffer, &s_lent.copy);
+   load_from_buffer((vulkan_texture_t*)base, s_lent.command_buffer, stream->buffer, &s_lent.copy);
 }
 
 static void vk_texture_finished_rendering(struct gfx_texture *base)
@@ -1014,7 +1043,8 @@ static void attachment_prepare(struct texture_barriers *all, struct gfx_texture 
    vulkan_texture_t *texture = (vulkan_texture_t*)base;
    if (!texture)
       return;
-   vulkan_unbind_view(texture->view);
+   vulkan_unbind_texture(texture);
+   vulkan_texture_used(texture);
    transition_add(all, texture, layout);
 }
 

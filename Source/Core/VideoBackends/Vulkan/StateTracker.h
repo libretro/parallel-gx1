@@ -35,15 +35,17 @@ void vulkan_bind_compute_shader(const vulkan_shader_t *shader);
 void vulkan_bind_gx_uniforms(enum vulkan_uniform_buffer_binding index, VkBuffer buffer,
       uint32_t offset, uint32_t size);
 void vulkan_bind_utility_uniforms(VkBuffer buffer, uint32_t offset, uint32_t size);
-/* Textures and images: VK_NULL_HANDLE for none */
-void vulkan_bind_texture(uint32_t index, VkImageView view);
+/* NULL for none, and VK_NULL_HANDLE for an image */
+void vulkan_bind_texture(uint32_t index, vulkan_texture_t *texture);
 void vulkan_bind_image(uint32_t index, VkImageView view);
+/* Whether the next draw may have it as a texture */
+bool vulkan_is_texture_bound(const vulkan_texture_t *texture);
 void vulkan_bind_sampler(uint32_t index, VkSampler sampler);
 /* The bounding box */
 void vulkan_bind_storage_buffer(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size);
 void vulkan_bind_texel_buffer(uint32_t index, VkBufferView view);
 /* Wherever it is bound, what stands in for nothing is bound instead */
-void vulkan_unbind_view(VkImageView view);
+void vulkan_unbind_texture(vulkan_texture_t *texture);
 
 void vulkan_bind_viewport(const VkViewport *viewport);
 void vulkan_bind_scissor(const VkRect2D *scissor);

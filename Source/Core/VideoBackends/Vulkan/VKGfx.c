@@ -88,7 +88,7 @@ static void vk_set_texture(struct gfx_device *self, uint32_t index,
    (void)self;
    if (!texture)
    {
-      vulkan_bind_texture(index, VK_NULL_HANDLE);
+      vulkan_bind_texture(index, NULL);
       return;
    }
    /* it should be in this layout already, as a render pass has to end for it */
@@ -103,7 +103,7 @@ static void vk_set_texture(struct gfx_device *self, uint32_t index,
       vulkan_texture_transition(texture, vulkan_command_buffer(),
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
    }
-   vulkan_bind_texture(index, texture->view);
+   vulkan_bind_texture(index, texture);
 }
 
 static void vk_set_sampler_state(struct gfx_device *self, uint32_t index,
@@ -193,7 +193,7 @@ static void vk_set_compute_image_texture(struct gfx_device *self, uint32_t index
 static void vk_unbind_texture(struct gfx_device *self, const struct gfx_texture *texture)
 {
    (void)self;
-   vulkan_unbind_view(((const vulkan_texture_t*)texture)->view);
+   vulkan_unbind_texture((vulkan_texture_t*)texture);
 }
 
 /* ---- what they are drawn to */
@@ -352,9 +352,9 @@ static void vk_dispatch_compute_shader(struct gfx_device *self, const struct gfx
       vkCmdDispatch(vulkan_command_buffer(), groups_x, groups_y, groups_z);
 }
 
-/* All of it in the command buffer that runs before the draws: no render pass ends for it. The
- * scratch texture is used there alone, and the destination is new or from the pool, whose
- * textures this command buffer's draws do not use, so the layouts each tracks hold. */
+/* All of it in the command buffer that runs before the draws: no render pass ends for it. Not
+ * where what is recorded for those has one of the two: it is to be as it was there, and then the
+ * layouts each tracks would not hold. */
 static bool vk_decode_texture_ahead(struct gfx_device *self, const struct gfx_shader *shader,
       uint32_t groupsize_x, uint32_t groupsize_y, uint32_t groups_x, uint32_t groups_y,
       struct gfx_texture *scratch, struct gfx_texture *dst, const struct gfx_rect *rect,
@@ -367,6 +367,8 @@ static bool vk_decode_texture_ahead(struct gfx_device *self, const struct gfx_sh
    (void)self;
    (void)groupsize_x;
    (void)groupsize_y;
+   if (vulkan_texture_is_used(from) || vulkan_texture_is_used(to))
+      return false;
    vulkan_bind_image(0, from->view);
    vulkan_texture_transition_compute(from, command_buffer, VULKAN_COMPUTE_WRITE);
    vulkan_bind_compute_shader((const vulkan_shader_t*)shader);

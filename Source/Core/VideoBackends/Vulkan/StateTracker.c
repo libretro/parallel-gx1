@@ -75,6 +75,7 @@ static struct
    VkDescriptorBufferInfo utility_ubo;
    uint32_t utility_offset;
    VkDescriptorImageInfo textures[NUM_PIXEL_SAMPLERS];
+   vulkan_texture_t *bound[NUM_PIXEL_SAMPLERS]; /* whose views those are, NULL for none's */
    VkBufferView texel_buffers[NUM_COMPUTE_TEXEL_BUFFERS];
    VkDescriptorBufferInfo ssbo;
    VkDescriptorBufferInfo vertex_ssbo; /* the vertices, for shaders that load them */
@@ -252,13 +253,15 @@ void vulkan_bind_utility_uniforms(VkBuffer buffer, uint32_t offset, uint32_t siz
    }
 }
 
-void vulkan_bind_texture(uint32_t index, VkImageView view)
+void vulkan_bind_texture(uint32_t index, vulkan_texture_t *texture)
 {
-   if (view == VK_NULL_HANDLE)
-      view = s_state.dummy_texture->view;
-   if (s_state.textures[index].imageView == view)
+   if (s_state.bound[index] == texture)
       return;
-   s_state.textures[index].imageView = view;
+   /* the one it takes the place of was drawn with until now */
+   if (s_state.bound[index])
+      vulkan_texture_used(s_state.bound[index]);
+   s_state.bound[index]              = texture;
+   s_state.textures[index].imageView = texture ? texture->view : s_state.dummy_texture->view;
    s_state.dirty                    |= DIRTY_TEXTURES;
 }
 
@@ -300,16 +303,30 @@ void vulkan_bind_image(uint32_t index, VkImageView view)
    s_state.dirty   |= DIRTY_COMPUTE_BINDING;
 }
 
-void vulkan_unbind_view(VkImageView view)
+bool vulkan_is_texture_bound(const vulkan_texture_t *texture)
+{
+   uint32_t i;
+   for (i = 0; i < NUM_PIXEL_SAMPLERS; i++)
+      if (s_state.bound[i] == texture)
+         return true;
+   return false;
+}
+
+void vulkan_unbind_texture(vulkan_texture_t *texture)
 {
    /* what is written already stays good for the command buffer it is in, which keeps the view:
     * nothing is written again for this */
    uint32_t i;
    for (i = 0; i < NUM_PIXEL_SAMPLERS; i++)
-      if (s_state.textures[i].imageView == view)
-         s_state.textures[i].imageView = s_state.dummy_texture->view;
+   {
+      if (s_state.bound[i] != texture)
+         continue;
+      vulkan_texture_used(texture);
+      s_state.bound[i]              = NULL;
+      s_state.textures[i].imageView = s_state.dummy_texture->view;
+   }
    for (i = 0; i < NUM_COMPUTE_SAMPLERS; i++)
-      if (s_state.images[i].imageView == view)
+      if (s_state.images[i].imageView == texture->view)
          s_state.images[i].imageView = s_state.dummy_image->view;
 }
 

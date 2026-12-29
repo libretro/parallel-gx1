@@ -14,6 +14,7 @@
 #include <retro_common_api.h>
 #include <retro_inline.h>
 
+#include "VideoBackends/Vulkan/CommandBuffers.h"
 #include "VideoBackends/Vulkan/StagingBuffer.h"
 #include "VideoBackends/Vulkan/VulkanLoader.h"
 #include "VideoCommon/GfxBackend.h"
@@ -43,6 +44,9 @@ typedef struct vulkan_texture
    bool drawn_to; /* since the layout last changed */
    /* around all that was copied into it since a barrier: a copy into any of that is after it */
    struct gfx_rect copied;
+   /* the fence counter of the last command buffer for draws that has it: what fills it goes ahead
+    * of the draws only in a later one */
+   uint64_t used;
    vk_heap_alloc_t alloc;
 } vulkan_texture_t;
 
@@ -75,6 +79,13 @@ VkFormat vulkan_texture_format(uint32_t format);
  * made. */
 vulkan_texture_t *vulkan_texture_create(const struct gfx_texture_config *config, const char *name,
       size_t name_len);
+/* What is recorded for draws from here on has it, which transitions tell by themselves */
+static INLINE void vulkan_texture_used(vulkan_texture_t *texture)
+{
+   texture->used = vulkan_current_fence();
+}
+/* Whether what is recorded for draws has it, or the next draw may */
+bool vulkan_texture_is_used(const vulkan_texture_t *texture);
 /* Ready to be used in the layout, or by a compute shader, by what is recorded from here on. Not
  * within a render pass. */
 void vulkan_texture_transition(vulkan_texture_t *texture, VkCommandBuffer command_buffer,
