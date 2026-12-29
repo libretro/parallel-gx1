@@ -106,9 +106,8 @@ static void queries_take(struct gfx_perf_query *self, uint32_t count)
    vulkan_efb_size(&width, &height);
    for (i = 0; i < count; i++)
    {
-      uint64_t samples = gfx_query_native_count(results[i], width, height);
-      if (g_ActiveConfig.iMultisamples > 1)
-         samples /= g_ActiveConfig.iMultisamples;
+      const uint64_t samples =
+            gfx_query_pixels(gfx_query_native_count(results[i], width, height));
       gfx_query_add_result(self, s_queries.queries[s_queries.first + i].group,
             (uint32_t)samples);
    }

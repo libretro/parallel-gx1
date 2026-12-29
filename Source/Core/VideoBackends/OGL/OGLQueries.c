@@ -86,13 +86,20 @@ static void query_flush_one(struct gfx_perf_query *self)
    else
       glGetQueryObjectuiv(entry->id, GL_QUERY_RESULT, &result);
 
-   /* as the native EFB would have counted */
-   ogl_efb_size(&width, &height);
-   native_result = (uint64_t)result * GFX_NATIVE_EFB_WIDTH * GFX_NATIVE_EFB_HEIGHT
-      / (width * height);
-   /* and of pixels, not samples */
-   if (!s_queries.nv && g_ActiveConfig.iMultisamples > 1)
-      native_result /= g_ActiveConfig.iMultisamples;
+   /* GLES alone says only whether there were any: that is no count to scale */
+   native_result = result;
+   if (s_queries.nv || s_queries.type != GL_ANY_SAMPLES_PASSED)
+   {
+      /* as the native EFB would have counted */
+      ogl_efb_size(&width, &height);
+      native_result = (uint64_t)result * GFX_NATIVE_EFB_WIDTH * GFX_NATIVE_EFB_HEIGHT
+         / (width * height);
+      /* and of pixels, not samples */
+      if (!s_queries.nv)
+         native_result = gfx_query_pixels(native_result);
+      else if (g_ActiveConfig.stereo_mode != STEREO_MODE_OFF)
+         native_result /= 2;
+   }
 
    gfx_query_add_result(self, entry->group, (uint32_t)native_result);
    s_queries.first = (s_queries.first + 1) % NUM_QUERIES;

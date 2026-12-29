@@ -10,6 +10,7 @@
 #include <retro_inline.h>
 
 #include "VideoCommon/GfxBackend.h"
+#include "VideoCommon/VideoConfigC.h"
 
 /* What a draw is counted in. EFB copies are not drawn. */
 enum gfx_query_group
@@ -51,6 +52,16 @@ static INLINE uint32_t gfx_query_count(const struct gfx_perf_query *self)
 static INLINE uint64_t gfx_query_native_count(uint64_t count, uint32_t width, uint32_t height)
 {
    return count * GFX_NATIVE_EFB_WIDTH / width * GFX_NATIVE_EFB_HEIGHT / height;
+}
+
+/* That count of samples as one of pixels, which stereo draws for each eye */
+static INLINE uint64_t gfx_query_pixels(uint64_t samples)
+{
+   if (g_ActiveConfig.iMultisamples > 1)
+      samples /= g_ActiveConfig.iMultisamples;
+   if (g_ActiveConfig.stereo_mode != STEREO_MODE_OFF)
+      samples /= 2;
+   return samples;
 }
 
 static INLINE void gfx_query_add_result(struct gfx_perf_query *self, uint32_t group,

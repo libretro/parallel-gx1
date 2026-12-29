@@ -200,9 +200,7 @@ static void dx12_accumulate_queries(struct gfx_perf_query *self, uint32_t count)
       q->has_value   = false;
       if (mapped)
          memcpy(&result, mapped + index * sizeof(uint64_t), sizeof(result));
-      result = gfx_query_native_count(result, efb_width, efb_height);
-      if (g_ActiveConfig.iMultisamples > 1)
-         result /= g_ActiveConfig.iMultisamples;
+      result = gfx_query_pixels(gfx_query_native_count(result, efb_width, efb_height));
       gfx_query_add_result(self, q->group, (uint32_t)result);
    }
    write_range.Begin = 0;

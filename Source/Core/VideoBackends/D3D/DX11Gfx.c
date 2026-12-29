@@ -573,10 +573,7 @@ static void query_take(struct gfx_perf_query *self, uint64_t count)
    uint64_t native_count;
    uint32_t width, height;
    s_gfx.links.efb_size(&width, &height);
-   native_count = gfx_query_native_count(count, width, height);
-   /* of pixels, not samples */
-   if (g_ActiveConfig.iMultisamples > 1)
-      native_count /= g_ActiveConfig.iMultisamples;
+   native_count = gfx_query_pixels(gfx_query_native_count(count, width, height));
    gfx_query_add_result(self, entry->group, (uint32_t)native_count);
    s_queries.first = (s_queries.first + 1) % NUM_QUERIES;
    retro_atomic_fetch_sub_int(&self->query_count, 1);
