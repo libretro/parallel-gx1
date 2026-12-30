@@ -425,6 +425,7 @@ static void begin_config(struct gfx_pipeline_config *config,
    config->blending = blending.hex;
    config->framebuffer = framebuffer_state_color(s_post.framebuffer_format).hex;
    config->usage = GFX_PIPELINE_UTILITY;
+   config->layered = false;
 }
 
 static bool create_pipelines(void)

@@ -122,6 +122,8 @@ typedef struct backend_info
    bool bSupportsDualSourceBlend;
    bool bSupportsPrimitiveRestart;
    bool bSupportsGeometryShaders;
+   /* a vertex shader chooses the layer it draws to: stereo without geometry shaders */
+   bool bSupportsVertexLayer;
    bool bSupportsComputeShaders;
    bool bSupports3DVision;
    bool bSupportsEarlyZ;         /* needed by PixelShaderGen, so must stay in VideoCommon */
@@ -346,6 +348,13 @@ static INLINE bool video_config_vs_line_point_expand(const video_config_t *confi
    if (!g_backend_info.bSupportsGeometryShaders)
       return true;
    return config->bPreferVSForLinePointExpansion;
+}
+
+/* Whether both eyes are drawn by the vertex shader, an instance for each, rather than by a geometry
+ * shader */
+static INLINE bool video_config_stereo_by_instance(const video_config_t *config)
+{
+   return config->stereo_mode != STEREO_MODE_OFF && !g_backend_info.bSupportsGeometryShaders;
 }
 
 static INLINE bool video_config_gpu_texture_decoding(const video_config_t *config)

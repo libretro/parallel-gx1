@@ -149,6 +149,18 @@ static void fb_quad_xy(const struct shader_build *sb, uint32_t *x, uint32_t *y)
    *y = sb_con(sb, sb->f[1], 1, sb_bin(sb, RSLC_B_BAND, sb_bi(sb, "gl_VertexIndex"), sb_i(sb, 2)));
 }
 
+/* In stereo without geometry shaders the stage draws to the layer of its instance, which is z of
+ * tex0 too, NULL for none, as the passthrough geometry shader has it */
+static void fb_instance_layer(const struct shader_build *sb, const struct fb_vary *tex0)
+{
+   if (!video_config_stereo_by_instance(&g_ActiveConfig))
+      return;
+   sb_instance_layer(sb, NULL);
+   if (tex0)
+      sb_set(sb, sb_swz(sb, fb_vary_ref(sb, tex0, 0), "z"),
+            sb_con(sb, sb->f[1], 1, sb_bi(sb, "gl_InstanceIndex")));
+}
+
 /* xy * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f) */
 static uint32_t fb_quad_ndc(const struct shader_build *sb, uint32_t xy)
 {
@@ -184,6 +196,7 @@ bool fb_screen_quad_vertex_build(struct shader_build *sb, const void *arg)
    fb_vertex_decl(sb, 0, false, 1, 0, &vx);
    fb_main(sb);
    fb_quad_tex(sb, &vx.out);
+   fb_instance_layer(sb, &vx.out);
    /* We also flip in GL so that (0,0) is in the lower-left. */
    if (g_backend_info.api_type == API_TYPE_VULKAN || g_backend_info.api_type == API_TYPE_OPENGL)
       fb_flip_y(sb);
@@ -284,6 +297,7 @@ bool fb_texture_copy_vertex_build(struct shader_build *sb, const void *arg)
                      sb_bin(sb, RSLC_B_MUL, sb_ref(sb, m[1]),
                            sb_swz(sb, fb_vary_ref(sb, &vx.out, 0), "xy"))),
                sb_f(sb, 0.0)));
+   fb_instance_layer(sb, &vx.out);
    if (g_backend_info.api_type == API_TYPE_VULKAN || g_backend_info.api_type == API_TYPE_OPENGL)
       fb_flip_y(sb);
    return rslc_b_func_end(sb->b);
@@ -393,6 +407,7 @@ bool fb_clear_vertex_build(struct shader_build *sb, const void *arg)
          sb_con(sb, sb->f[4], 3, fb_quad_ndc(sb, sb_ref(sb, coord)), sb_ref(sb, m[1]),
                sb_f(sb, 1.0)));
    sb_set(sb, fb_vary_ref(sb, &vx.out, 0), sb_ref(sb, m[0]));
+   fb_instance_layer(sb, NULL);
    if (g_backend_info.api_type == API_TYPE_VULKAN)
       fb_flip_y(sb);
    return rslc_b_func_end(sb->b);
@@ -405,6 +420,7 @@ bool fb_efb_poke_vertex_build(struct shader_build *sb, const void *arg)
    fb_vertex_decl(sb, 1, true, 0, 1, &vx);
    fb_main(sb);
    sb_set(sb, fb_vary_ref(sb, &vx.out, 0), sb_ref(sb, vx.rawcolor0));
+   fb_instance_layer(sb, NULL);
    sb_set(sb, sb_bi(sb, "gl_Position"),
          sb_con(sb, sb->f[4], 2, sb_swz(sb, sb_ref(sb, vx.rawpos), "xyz"), sb_f(sb, 1.0)));
    /* a depth from 0 to 1 it is, which without it goes from -1 */

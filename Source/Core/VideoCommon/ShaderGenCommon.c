@@ -266,6 +266,30 @@ u32 sb_geometry_uniforms(
    return n;
 }
 
+void sb_instance_layer(const struct shader_build *sb, struct rslc_var *layer_out)
+{
+   sb_set(sb, sb_bi(sb, "gl_Layer"), sb_bi(sb, "gl_InstanceIndex"));
+   if (layer_out)
+      sb_set(sb, sb_ref(sb, layer_out), sb_bi(sb, "gl_InstanceIndex"));
+}
+
+void sb_instance_eye(const struct shader_build *sb, struct rslc_var *stereoparams,
+      struct rslc_var *v, int pos)
+{
+#define SP(c) sb_swz(sb, sb_ref(sb, stereoparams), c)
+#define POS(c) sb_swz(sb, sb_mem(sb, sb_ref(sb, v), (uint32_t)pos), c)
+   struct rslc_var *hoffset = rslc_b_local(sb->b, "hoffset", sb->f[1],
+         rslc_b_select(sb->b,
+               sb_bin(sb, RSLC_B_EQ, sb_bi(sb, "gl_InstanceIndex"), sb_i(sb, 0)), SP("x"),
+               SP("y")),
+         false);
+   sb_op_set(sb, RSLC_B_ADD, POS("x"),
+         sb_bin(sb, RSLC_B_MUL, sb_ref(sb, hoffset),
+               sb_bin(sb, RSLC_B_SUB, POS("w"), SP("z"))));
+#undef POS
+#undef SP
+}
+
 struct rslc_var *sb_line_offset(const struct shader_build *sb, struct rslc_var *clinept,
       sb_expr_fn pos_a, const void *a_ctx, sb_expr_fn pos_b, const void *b_ctx,
       struct rslc_var *sign, bool mirrored)

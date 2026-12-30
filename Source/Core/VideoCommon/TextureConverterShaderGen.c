@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "VideoCommon/ShaderBuild.h"
+#include "VideoCommon/ShaderGenCommon.h"
 
 #include "Common/CommonTypes.h"
 #include "VideoCommon/BPMemory.h"
@@ -325,6 +326,12 @@ bool efb_copy_vertex_shader_build(struct shader_build *sb, const void *arg)
                      sb_bin(sb, RSLC_B_MUL, sb_ref(sb, blk.m[1]),
                            sb_swz(sb, copy_tex0(sb, v, in_block), "xy"))),
                sb_f(sb, 0.0)));
+   if (video_config_stereo_by_instance(&g_ActiveConfig))
+   {
+      sb_instance_layer(sb, NULL);
+      sb_set(sb, sb_swz(sb, copy_tex0(sb, v, in_block), "z"),
+            sb_con(sb, sb->f[1], 1, sb_bi(sb, "gl_InstanceIndex")));
+   }
    /* NDC space is flipped in Vulkan */
    if (g_backend_info.api_type == API_TYPE_VULKAN)
       sb_set(sb, sb_swz(sb, sb_bi(sb, "gl_Position"), "y"),

@@ -1634,7 +1634,7 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
       ocol0 = rslc_b_local(sb->b, "ocol0", sb->f[4], 0, false);
       ocol1 = rslc_b_local(sb->b, "ocol1", sb->f[4], 0, false);
    }
-   if (host_config->backend_geometry_shaders && stereo)
+   if (stereo)
    {
       if (host_config->backend_gl_layer_in_fs)
          layer_in = rslc_b_local(sb->b, "layer", sb->i[1], sb_bi(sb, "gl_Layer"), false);

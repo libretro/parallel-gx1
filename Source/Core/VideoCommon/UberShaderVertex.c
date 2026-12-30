@@ -631,6 +631,7 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
    const bool msaa = host_config->msaa;
    const bool ssaa = host_config->ssaa;
    const bool per_pixel_lighting = host_config->per_pixel_lighting;
+   const bool by_instance = shader_host_stereo_by_instance(host_config);
    const u32 num_texgen = a->uid_data->num_texgens;
    static const char *const tex_names[8] = {
          "tex0", "tex1", "tex2", "tex3", "tex4", "tex5", "tex6", "tex7"};
@@ -642,7 +643,7 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
    const struct rslc_type *light, *vs_output;
    struct rslc_var *vs = NULL, *varying[20];
    struct rslc_var *n[3], *raw_n, *raw_t, *raw_b, *vertex_color[2];
-   struct rslc_var *clip_dist0 = NULL, *clip_dist1 = NULL;
+   struct rslc_var *clip_dist0 = NULL, *clip_dist1 = NULL, *layer_out = NULL;
    struct rslc_func *fmain;
    uint32_t then_s, else_s, e;
    u32 k, i;
@@ -668,7 +669,7 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
    if (host_config->motion_vectors)
       sb_motion_vector_block(sb, MV_BLOCK_SHORT_ROWS, v.mv);
 
-   if (v.vertex_loader)
+   if (v.vertex_loader || by_instance)
    {
       rslc_b_quals_init(&q);
       sb_ubo(sb, &q, 4);
@@ -762,6 +763,13 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
          UV_VARYING(plain.WorldPos, "WorldPos", sb->f[3]);
       }
 #undef UV_VARYING
+      if (by_instance && !host_config->backend_gl_layer_in_fs)
+      {
+         q.location = sb_varying_location(sb, counter);
+         q.quals = 0;
+         q.interp = RSLC_B_INTERP_FLAT;
+         layer_out = rslc_b_declare(sb->b, &q, "layer", sb->i[1], 0);
+      }
    }
 
    fmain = rslc_b_func(sb->b, "main", sb->v, 0, NULL, NULL, NULL);
@@ -1193,6 +1201,12 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
    {
       sb_set(sb, sb_idx(sb, sb_bi(sb, "gl_ClipDistance"), sb_i(sb, 0)), sb_ref(sb, clip_dist0));
       sb_set(sb, sb_idx(sb, sb_bi(sb, "gl_ClipDistance"), sb_i(sb, 1)), sb_ref(sb, clip_dist1));
+   }
+
+   if (by_instance)
+   {
+      sb_instance_eye(sb, v.gs[0], v.o, plain.pos);
+      sb_instance_layer(sb, layer_out);
    }
 
    /* Vulkan NDC space has Y pointing down (right-handed NDC space). */

@@ -612,6 +612,7 @@ bool vertex_shader_build(struct shader_build *sb, const void *arg)
    const bool msaa = host_config->msaa;
    const bool ssaa = host_config->ssaa;
    const bool per_pixel_lighting = host_config->per_pixel_lighting;
+   const bool by_instance = shader_host_stereo_by_instance(host_config);
    const u32 components = uid_data->components;
    static const char *const tex_names[8] = {
          "tex0", "tex1", "tex2", "tex3", "tex4", "tex5", "tex6", "tex7"};
@@ -625,7 +626,7 @@ bool vertex_shader_build(struct shader_build *sb, const void *arg)
    struct rslc_func *emulated, *process, *fmain;
    struct rslc_var *i_var = NULL, *o, *vertex_color[2], *vin, *vout;
    struct rslc_var *prev_clip = NULL, *unexpanded = NULL;
-   struct rslc_var *clip_dist0 = NULL, *clip_dist1 = NULL;
+   struct rslc_var *clip_dist0 = NULL, *clip_dist1 = NULL, *layer_out = NULL;
    u32 n, k, i;
 
    memset(&v, 0, sizeof(v));
@@ -647,14 +648,14 @@ bool vertex_shader_build(struct shader_build *sb, const void *arg)
       sb_motion_vector_block(
             sb, (components & VB_HAS_POSMTXIDX) != 0 ? MV_BLOCK_ROWS : MV_BLOCK_SHORT_ROWS, v.mv);
 
-   if (v.expand)
+   if (v.expand || by_instance)
    {
       rslc_b_quals_init(&q);
       sb_ubo(sb, &q, 4);
       n = sb_geometry_uniforms(sb, types, names, 0);
       rslc_b_block_q(sb->b, &q, "GSBlock", NULL, types, names, n, v.gs);
 
-      if (a->api_type == API_TYPE_D3D)
+      if (v.expand && a->api_type == API_TYPE_D3D)
       {
          /* D3D doesn't include the base vertex in SV_VertexID */
          types[0] = sb->u[1];
@@ -849,6 +850,13 @@ bool vertex_shader_build(struct shader_build *sb, const void *arg)
          VS_VARYING(plain.WorldPos, "WorldPos", sb->f[3]);
       }
 #undef VS_VARYING
+      if (by_instance && !host_config->backend_gl_layer_in_fs)
+      {
+         q.location = sb_varying_location(sb, counter);
+         q.quals = 0;
+         q.interp = RSLC_B_INTERP_FLAT;
+         layer_out = rslc_b_declare(sb->b, &q, "layer", sb->i[1], 0);
+      }
    }
 
    /* Note: this is done after to ensure above global variables are accessible */
@@ -1377,6 +1385,12 @@ bool vertex_shader_build(struct shader_build *sb, const void *arg)
    {
       sb_set(sb, sb_idx(sb, sb_bi(sb, "gl_ClipDistance"), sb_i(sb, 0)), sb_ref(sb, clip_dist0));
       sb_set(sb, sb_idx(sb, sb_bi(sb, "gl_ClipDistance"), sb_i(sb, 1)), sb_ref(sb, clip_dist1));
+   }
+
+   if (by_instance)
+   {
+      sb_instance_eye(sb, v.gs[0], o, plain.pos);
+      sb_instance_layer(sb, layer_out);
    }
 
    /* Vulkan NDC space has Y pointing down (right-handed NDC space). */

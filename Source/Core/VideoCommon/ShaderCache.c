@@ -551,9 +551,10 @@ static const struct gfx_shader *shader_for(enum work_kind kind, const void *uid)
    return keep_shader(kind, uid, compile_shader(kind, uid));
 }
 
-static bool copies_with_geometry_shader(void)
+/* Whether both eyes are drawn by an instance for each, and the pipelines have no geometry shader */
+static bool draws_by_instance(void)
 {
-   return s_cache.host_config.backend_geometry_shaders && s_cache.host_config.stereo;
+   return shader_host_stereo_by_instance(&s_cache.host_config);
 }
 
 /* What the pipelines for the game's draws are built with; false when a shader fails */
@@ -576,6 +577,7 @@ static bool fill_gx_config(struct gfx_pipeline_config *config,
    config->pixel_shader = ps;
    config->framebuffer = fbm_framebuffer_state().hex;
    config->usage = usage;
+   config->layered = draws_by_instance();
    return true;
 }
 
@@ -693,19 +695,21 @@ static const struct gfx_pipeline *keep_uber_pipeline(
    return kept;
 }
 
-/* What utility drawing's pipelines are built with, to an RGBA8 texture */
+/* What utility drawing's pipelines are built with, to an RGBA8 texture; eyes for one whose texture
+ * has a layer for each eye in stereo */
 static void utility_config(struct gfx_pipeline_config *config, const struct gfx_shader *vs,
-      const struct gfx_shader *gs, const struct gfx_shader *ps)
+      const struct gfx_shader *ps, bool eyes)
 {
    config->vertex_format = NULL;
    config->vertex_shader = vs;
-   config->geometry_shader = gs;
+   config->geometry_shader = eyes ? s_cache.texcoord_gs : NULL;
    config->pixel_shader = ps;
    config->rasterization = rasterization_state_no_cull(PRIMITIVE_TYPE_TRIANGLES).hex;
    config->depth = depth_state_no_test().hex;
    config->blending = blending_state_no_blend().hex;
    config->framebuffer = framebuffer_state_rgba8().hex;
    config->usage = GFX_PIPELINE_UTILITY;
+   config->layered = eyes && draws_by_instance();
 }
 
 /* A pipeline built with a shader of its own, which goes once it is built */
@@ -729,8 +733,7 @@ static struct gfx_pipeline *compile_efb_copy_to_vram(const EFBCopyFormat *format
          GFX_STAGE_PIXEL, efb_copy_pixel_shader_build, &args, "EFB copy to VRAM pixel shader");
    if (!shader)
       return NULL;
-   utility_config(&config, s_cache.efb_copy_vs,
-         copies_with_geometry_shader() ? s_cache.texcoord_gs : NULL, shader);
+   utility_config(&config, s_cache.efb_copy_vs, shader, true);
    return build_pipeline_once(&config, shader);
 }
 
@@ -746,7 +749,7 @@ static struct gfx_pipeline *compile_efb_copy_to_ram(EFBCopyFormat format)
          GFX_STAGE_PIXEL, efb_encoding_shader_build, &args, "EFB copy to RAM pixel shader");
    if (!shader)
       return NULL;
-   utility_config(&config, s_cache.screen_quad_vs, NULL, shader);
+   utility_config(&config, s_cache.screen_quad_vs, shader, false);
    config.framebuffer = framebuffer_state_color(GFX_TEXFMT_BGRA8).hex;
    return build_pipeline_once(&config, shader);
 }
@@ -1447,7 +1450,7 @@ static const struct gfx_pipeline *build_reinterpret_pipeline(const TextureFormat
    if (shader)
    {
       struct gfx_pipeline_config config;
-      utility_config(&config, s_cache.screen_quad_vs, s_cache.texcoord_gs, shader);
+      utility_config(&config, s_cache.screen_quad_vs, shader, true);
       pipeline = build_pipeline_once(&config, shader);
    }
    entry = uid_table_get(&s_cache.reinterprets, formats);
@@ -1548,7 +1551,7 @@ static bool compile_shared_pipelines(void)
    if (!s_cache.screen_quad_vs || !s_cache.texture_copy_vs || !s_cache.efb_copy_vs)
       return false;
 
-   if (copies_with_geometry_shader())
+   if (s_cache.host_config.stereo && !draws_by_instance())
    {
       s_cache.texcoord_gs = gfx_create_shader_from_build(GFX_STAGE_GEOMETRY,
             fb_passthrough_geometry_build, texcoord_varyings,
@@ -1566,7 +1569,7 @@ static bool compile_shared_pipelines(void)
    if (!s_cache.texture_copy_ps || !s_cache.color_ps)
       return false;
 
-   utility_config(&config, s_cache.texture_copy_vs, NULL, s_cache.texture_copy_ps);
+   utility_config(&config, s_cache.texture_copy_vs, s_cache.texture_copy_ps, false);
    s_cache.copy_rgba8 = gfx_create_pipeline(&config, NULL, 0);
    if (!s_cache.copy_rgba8)
       return false;
@@ -1575,9 +1578,9 @@ static bool compile_shared_pipelines(void)
    if (!s_cache.efb_copy_to_vram)
       return false;
 
-   if (copies_with_geometry_shader())
+   if (s_cache.host_config.stereo)
    {
-      config.geometry_shader = s_cache.texcoord_gs;
+      utility_config(&config, s_cache.texture_copy_vs, s_cache.texture_copy_ps, true);
       s_cache.copy_rgba8_stereo = gfx_create_pipeline(&config, NULL, 0);
       if (!s_cache.copy_rgba8_stereo)
          return false;
@@ -1597,7 +1600,7 @@ static bool compile_shared_pipelines(void)
          if (!shader)
             return false;
 
-         utility_config(&config, s_cache.screen_quad_vs, s_cache.texcoord_gs, shader);
+         utility_config(&config, s_cache.screen_quad_vs, shader, true);
          s_cache.palette_conversions[i] = build_pipeline_once(&config, shader);
          if (!s_cache.palette_conversions[i])
             return false;

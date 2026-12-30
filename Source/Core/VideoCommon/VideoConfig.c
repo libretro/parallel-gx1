@@ -215,10 +215,11 @@ void video_config_verify_validity(video_config_t *config)
          || !(g_backend_info.AAModes & backend_aa_mode_bit(config->iMultisamples)))
       config->iMultisamples = 1;
 
-   if (config->stereo_mode != STEREO_MODE_OFF && !g_backend_info.bSupportsGeometryShaders)
+   if (config->stereo_mode != STEREO_MODE_OFF && !g_backend_info.bSupportsGeometryShaders
+         && !g_backend_info.bSupportsVertexLayer)
    {
       common_log(COMMON_LOG_LNOTICE, COMMON_LOG_CORE, __FILE__, __LINE__,
-            "Stereoscopic 3D isn't supported by your GPU, support for OpenGL 3.2 is required.");
+            "Stereoscopic 3D isn't supported by your GPU, which draws to one layer at a time.");
       config->stereo_mode = STEREO_MODE_OFF;
    }
 }

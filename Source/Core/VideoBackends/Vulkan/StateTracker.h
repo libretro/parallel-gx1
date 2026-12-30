@@ -69,6 +69,9 @@ bool vulkan_in_render_area(int32_t x, int32_t y, uint32_t width, uint32_t height
 
 /* Puts what changed into the command buffer. False where there is nothing to draw with. */
 bool vulkan_bind_draw(void);
+/* How many instances the draw that was bound has: one for each layer, where the vertex shader draws
+ * to them (bSupportsVertexLayer) */
+uint32_t vulkan_draw_instances(void);
 bool vulkan_bind_dispatch(void);
 /* A dispatch's, in command_buffer, which runs before the one all else goes into: there it is
  * bound again before the next dispatch */

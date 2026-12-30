@@ -2176,6 +2176,13 @@ void pixel_inputs_build(const struct shader_build *sb, const ShaderHostConfig *h
          PS_VARYING(plain->WorldPos, "WorldPos", sb->f[3]);
       }
 #undef PS_VARYING
+      if (host_config->stereo && !host_config->backend_gl_layer_in_fs)
+      {
+         q.location = sb_varying_location(sb, counter);
+         q.quals = 0;
+         q.interp = RSLC_B_INTERP_FLAT;
+         *layer_in = rslc_b_declare(sb->b, &q, "layer", sb->i[1], 0);
+      }
    }
 }
 
@@ -2364,7 +2371,7 @@ bool pixel_shader_build(struct shader_build *sb, const void *arg)
    if (uid_data->blend_enable)
       ocol1 = rslc_b_local(sb->b, "ocol1", sb->f[4], 0, false);
 
-   if (host_config->backend_geometry_shaders && stereo)
+   if (stereo)
    {
       if (host_config->backend_gl_layer_in_fs)
          layer_in = rslc_b_local(sb->b, "layer", sb->i[1], sb_bi(sb, "gl_Layer"), false);

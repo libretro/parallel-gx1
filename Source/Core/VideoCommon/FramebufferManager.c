@@ -150,6 +150,7 @@ static struct gfx_pipeline_config utility_config(FramebufferState framebuffer)
    config.blending = blending_state_no_blend().hex;
    config.framebuffer = framebuffer.hex;
    config.usage = GFX_PIPELINE_UTILITY;
+   config.layered = video_config_stereo_by_instance(&g_ActiveConfig);
    return config;
 }
 

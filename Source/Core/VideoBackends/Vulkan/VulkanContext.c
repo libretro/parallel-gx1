@@ -101,8 +101,14 @@ void vulkan_device_info_init(vulkan_device_info_t *info, VkPhysicalDevice gpu)
    const VkPhysicalDeviceLimits *const limits         = &properties->limits;
    size_t i;
 
+   extension_list_t extensions;
+
    memset(info, 0, sizeof(*info));
    info->subgroup_size = 1;
+   list_extensions(&extensions, gpu, NULL);
+   info->has_vertex_layer =
+         has_extension(&extensions, VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME);
+   free(extensions.properties);
 
    vkGetPhysicalDeviceProperties(gpu, &properties2.properties);
    vkGetPhysicalDeviceFeatures(gpu, &features);
@@ -318,6 +324,7 @@ void vulkan_fill_backend_info(void)
    g_backend_info.bSupportsExclusiveFullscreen       = false;
    g_backend_info.bSupportsDualSourceBlend           = false;
    g_backend_info.bSupportsGeometryShaders           = false;
+   g_backend_info.bSupportsVertexLayer               = false;
    g_backend_info.bSupportsGSInstancing              = false;
    g_backend_info.bSupportsBBox                      = false;
    g_backend_info.bSupportsFragmentStoresAndAtomics  = false;
@@ -353,6 +360,7 @@ void vulkan_fill_backend_info_features(const vulkan_device_info_t *info)
          f->geometryShader && f->shaderTessellationAndGeometryPointSize;
    backend->bSupportsGSInstancing              = backend->bSupportsGeometryShaders;
    backend->bSupportsGLLayerInFS               = backend->bSupportsGeometryShaders;
+   backend->bSupportsVertexLayer               = info->has_vertex_layer;
 
    /* The temporal upscaler's motion vectors: a second target, written apart from the colour's
     * blending, the varyings through the geometry shaders' block */
@@ -523,6 +531,7 @@ static bool select_device_extensions(bool enable_surface)
 
    enable_device_extension(&list, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
    enable_device_extension(&list, "VK_KHR_portability_subset");
+   enable_device_extension(&list, VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME);
    select_dynamic_state(&list);
    select_fast_linking(&list);
 

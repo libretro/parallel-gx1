@@ -729,6 +729,12 @@ static void set_dynamic_blend(VkCommandBuffer command_buffer, uint32_t blend)
    s_state.dynamic_blend_fence = fence;
 }
 
+uint32_t vulkan_draw_instances(void)
+{
+   return gfx_pipeline_instances(
+         &s_state.pipeline->base.config, s_state.framebuffer->base.layers);
+}
+
 bool vulkan_bind_draw(void)
 {
    const vulkan_pipeline_t *pipeline = s_state.pipeline;

@@ -331,7 +331,7 @@ static void vk_draw(struct gfx_device *self, uint32_t base_vertex, uint32_t num_
 {
    (void)self;
    if (vulkan_bind_draw())
-      vkCmdDraw(vulkan_command_buffer(), num_vertices, 1, base_vertex, 0);
+      vkCmdDraw(vulkan_command_buffer(), num_vertices, vulkan_draw_instances(), base_vertex, 0);
 }
 
 static void vk_draw_indexed(struct gfx_device *self, uint32_t base_index, uint32_t num_indices,
@@ -339,7 +339,7 @@ static void vk_draw_indexed(struct gfx_device *self, uint32_t base_index, uint32
 {
    (void)self;
    if (vulkan_bind_draw())
-      vkCmdDrawIndexed(vulkan_command_buffer(), num_indices, 1, base_index,
+      vkCmdDrawIndexed(vulkan_command_buffer(), num_indices, vulkan_draw_instances(), base_index,
             (int32_t)base_vertex, 0);
 }
 

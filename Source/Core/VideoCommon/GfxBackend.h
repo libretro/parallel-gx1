@@ -138,7 +138,17 @@ struct gfx_pipeline_config
    uint32_t                        blending;
    uint32_t                        framebuffer;
    uint32_t                        usage;  /* enum gfx_pipeline_usage */
+   /* each draw is instanced, one for each of the framebuffer's layers, which the vertex shader
+    * chooses by it (bSupportsVertexLayer) */
+   bool                            layered;
 };
+
+/* How many instances a draw has */
+static INLINE uint32_t gfx_pipeline_instances(const struct gfx_pipeline_config *config,
+      uint32_t framebuffer_layers)
+{
+   return config->layered ? framebuffer_layers : 1;
+}
 
 /* The objects, as a backend makes them: these first in its own */
 

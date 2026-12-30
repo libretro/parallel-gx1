@@ -147,6 +147,19 @@ void sb_assign_vs_output(const struct shader_build *sb, const struct vs_output_l
 void sb_motion_vector_block(const struct shader_build *sb, u32 rows, struct rslc_var **mv);
 /* struct Light, the lights' uniforms */
 const struct rslc_type *sb_light_struct(const struct shader_build *sb);
+/* Whether the vertex shader draws both eyes, an instance each: stereo without geometry shaders */
+static INLINE bool shader_host_stereo_by_instance(const ShaderHostConfig *host_config)
+{
+   return host_config->stereo && !host_config->backend_geometry_shaders;
+}
+
+/* The layer a vertex shader draws to is its instance; layer_out is the pixel shader's varying of
+ * it, NULL where that reads gl_Layer */
+void sb_instance_layer(const struct shader_build *sb, struct rslc_var *layer_out);
+/* v.pos moved to where the instance's eye sees it, as the geometry shader has it */
+void sb_instance_eye(const struct shader_build *sb, struct rslc_var *stereoparams,
+      struct rslc_var *v, int pos);
+
 /* The GSBlock's members (cstereo, clinept, ctexoffset, vs_expand): their types and names at
  * types + n and names + n; returns n + 4 */
 u32 sb_geometry_uniforms(

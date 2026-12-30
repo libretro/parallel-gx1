@@ -38,6 +38,8 @@ typedef struct vulkan_device_info
    VkDriverId driver_id;              /* 0 before Vulkan 1.2 */
    VkPhysicalDeviceFeatures features; /* those that are used, which a device is made with */
    bool has_subgroup_operations;
+   /* VK_EXT_shader_viewport_index_layer */
+   bool     has_vertex_layer;
 } vulkan_device_info_t;
 
 typedef struct vulkan_gpu_list
