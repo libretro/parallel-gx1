@@ -120,6 +120,18 @@ int64_t filestream_truncate(RFILE *stream, int64_t length);
  */
 RFILE* filestream_open(const char *path, unsigned mode, unsigned hints);
 
+/* Sequential bulk writes, one open file per batch. Start *batch at
+ * NULL. Pair each successful open with filestream_close_write_cached,
+ * including on cancellation. Close consumes the stream even on error.
+ * Only storage survives close, never an open file or unwritten bytes.
+ * Release the batch after the last close, even if an open failed. */
+struct filestream_write_batch;
+RFILE *filestream_open_write_cached(const char *path,
+      struct filestream_write_batch **batch);
+int filestream_close_write_cached(RFILE *file,
+      struct filestream_write_batch *batch);
+void filestream_write_batch_free(struct filestream_write_batch *batch);
+
 /* Offer a borrowed read-only stream to consume. The callback must not
  * close or retain the wrapper. Returning true closes the stream and
  * returns NULL, as does an open error. Returning false requests an
@@ -127,6 +139,11 @@ RFILE* filestream_open(const char *path, unsigned mode, unsigned hints);
  * Use ud to distinguish successful consumption from an error. */
 RFILE *filestream_open_read_or_consume(const char *path,
       bool (*consume)(RFILE *file, void *ud), void *ud);
+
+/* Same contract with optional built-in handle storage. Start *spare at
+ * NULL and free it when done. No file stays open in the spare. */
+RFILE *filestream_open_read_cached(const char *path,
+      bool (*consume)(RFILE *file, void *ud), void *ud, void **spare);
 
 /**
  * Sets the current position of the file stream.
@@ -375,15 +392,23 @@ bool filestream_write_file_staged(const char *path, const void *data,
  * an absent one.
  *
  * Under a frontend VFS whose rename refuses an existing destination,
- * the target is removed first and the rename retried, so there the
- * replacement is not atomic.
+ * the target is moved aside while the temporary file takes its place,
+ * and put back if that fails.  The aside name is \c path with ".prev"
+ * appended, or ".2.prev" up to ".99.prev" when that is taken: an aside
+ * file already there is never touched.  When all are taken, such a
+ * write fails.
  *
  * @param path Path to the file that will be written to.
  * @param data The buffer to write to \c path.
  * @param size The size of \c data, in bytes.
  * @return \c true if the file was written successfully,
- * \c false if there was an error, in which case \c path is left as it
- * was and no temporary file remains.
+ * \c false if there was an error, in which case no temporary file
+ * remains and \c path is left as it was, unless the moved-aside copy
+ * could not be put back: then \c path is absent, its old contents are
+ * under the aside name and the new ones are left in the temporary
+ * file, \c path with ".tmp" appended.  Where the built-in rename moves
+ * the target aside itself, as "<path>.old" on most consoles, the
+ * temporary file is deleted then too.
  */
 bool filestream_write_file_atomic(const char *path, const void *data, int64_t size);
 
@@ -411,7 +436,10 @@ RFILE *filestream_open_atomic(const char *path);
  * close failed, in which case the temporary file is deleted and \c path
  * is left as it was; 1 if the contents are complete in the temporary
  * file but could not be renamed into place, in which case the temporary
- * file is left for the caller to copy or delete.
+ * file is left for the caller to copy or delete.  \c path is never
+ * removed: on 1 it keeps its old contents, which only a failure to put
+ * back the moved-aside copy (see filestream_write_file_atomic()) leaves
+ * under its aside name instead.
  */
 int filestream_commit_atomic(RFILE *file, const char *path, bool ok);
 
@@ -709,7 +737,8 @@ void filestream_set_prefetch_cb(filestream_prefetch_cb_t cb);
  * that take this path are the ones without memory mapping, which are
  * the same ones with those stacks.
  */
-#define FILESTREAM_MATCHES_BUF_WINDOW 1024
+/* Two windows share the 2 KiB comparison frame with its bookkeeping. */
+#define FILESTREAM_MATCHES_BUF_WINDOW 896
 
 /**
  * Does the file at \c path hold exactly \c len bytes equal to

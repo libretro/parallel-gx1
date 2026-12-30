@@ -79,6 +79,32 @@ bool socket_set_block(int fd, bool block);
 /* TODO: all callers should be converted to socket_set_block() */
 bool socket_nonblock(int fd);
 
+/**
+ * socket_unsent:
+ * @fd                 : a connected TCP socket.
+ *
+ * Bytes that were sent on @fd and that the peer has not acknowledged:
+ * less than before, and it is taking them.
+ *
+ * Returns: the number of bytes, -1 where the platform does not say.
+ */
+int socket_unsent(int fd);
+
+/**
+ * socket_keepalive:
+ * @idle     : seconds without traffic before the peer is asked
+ * @interval : and from then on, every so many
+ *
+ * Has the system ask the peer of a TCP connection whether it still knows
+ * of it. One that was restarted, or lost the connection otherwise, says so,
+ * and the socket fails; without it a side that only waits never finds out.
+ * One that is there, however busy, answers by itself. A peer that cannot be
+ * reached is given up on after 10 of them.
+ *
+ * Returns: false where that cannot be set for a socket.
+ **/
+bool socket_keepalive(int fd, unsigned idle, unsigned interval);
+
 int socket_select(int nfds, fd_set *readfds, fd_set *writefds,
       fd_set *errorfds, struct timeval *timeout);
 
@@ -90,16 +116,36 @@ bool socket_wait(int fd, bool *rd, bool *wr, int timeout);
 
 bool socket_send_all_blocking(int fd, const void *data_, size_t len, bool no_signal);
 
+#ifndef RETRO_DISABLE_HOST_CLOCK
 bool socket_send_all_blocking_with_timeout(int fd,
       const void *data_, size_t len, int timeout, bool no_signal);
+#endif
 
 ssize_t socket_send_all_nonblocking(int fd, const void *data_, size_t len,
       bool no_signal);
 
 bool socket_receive_all_blocking(int fd, void *data_, size_t len);
 
+#ifndef RETRO_DISABLE_HOST_CLOCK
 bool socket_receive_all_blocking_with_timeout(int fd,
       void *data_, size_t len, int timeout);
+
+/**
+ * socket_transfer_moving:
+ * @data    : what to send, or where to receive.
+ * @out     : send, or receive.
+ * @timeout : milliseconds without any movement, 0 for 5 seconds.
+ * @sent    : for a receive, bytes sent before it that may be on their way
+ *            still. Where socket_unsent() has no figure the wait is longer
+ *            by what they take on a slow link.
+ * @stop    : asked at least every 50 ms whether to give up, or NULL.
+ *
+ * All @len bytes on a non-blocking stream socket, for as long as some go
+ * through or the peer takes what was sent before: no limit to the whole.
+ */
+bool socket_transfer_moving(int fd, void *data, size_t len, bool out,
+      int timeout, size_t sent, bool (*stop)(void *userdata), void *userdata);
+#endif
 
 ssize_t socket_receive_all_nonblocking(int fd, bool *error,
       void *data_, size_t len);

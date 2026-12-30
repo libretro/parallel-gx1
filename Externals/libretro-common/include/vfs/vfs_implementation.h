@@ -31,6 +31,14 @@
 
 RETRO_BEGIN_DECLS
 
+/* Internal pair for scoped file reads and writes. Start *spare at NULL, free it
+ * after the batch. Only return handles opened with a non-NULL spare.
+ * An escaped handle may instead be closed by the ordinary close. */
+libretro_vfs_implementation_file *retro_vfs_file_open_cached_impl(
+      const char *path, unsigned mode, unsigned hints, void **spare);
+int retro_vfs_file_close_cached_impl(libretro_vfs_implementation_file *stream,
+      void **spare);
+
 libretro_vfs_implementation_file *retro_vfs_file_open_impl(const char *path, unsigned mode, unsigned hints);
 
 /* Deallocate a range of a file without changing its length; see
@@ -125,7 +133,14 @@ int retro_vfs_file_flush_impl(libretro_vfs_implementation_file *stream);
 
 int retro_vfs_file_remove_impl(const char *path);
 
+/* Removes files only. True when removed or the backend confirms absence. */
+bool retro_vfs_file_remove_if_exists_impl(const char *path);
+
 int retro_vfs_file_rename_impl(const char *old_path, const char *new_path);
+
+/* Whether that rename can move the file at @new_path aside, and so leave
+ * it as "<name>.old" or, that taken, "<name>.old2" to "<name>.old99". */
+bool retro_vfs_rename_leaves_aside_impl(void);
 
 const char *retro_vfs_file_get_path_impl(libretro_vfs_implementation_file *stream);
 
@@ -175,6 +190,9 @@ int64_t retro_vfs_file_view_impl(libretro_vfs_implementation_file *stream,
 /* Internal, read-only mapping of an atomically replaced archive.
  * The caller uses only the mapped view, size and close. */
 #define RETRO_VFS_FILE_ACCESS_HINT_IMPL_ARCHIVE (1 << 17)
+
+/* Do not fall back to a read-only mounted archive when a loose open fails. */
+#define RETRO_VFS_FILE_ACCESS_HINT_IMPL_NO_ARCHIVE (1 << 18)
 
 /* struct retro_vfs_file_identity is libretro.h's (VFS API v7) */
 
@@ -269,6 +287,10 @@ void retro_vfs_file_prefetch_impl(
 int retro_vfs_stat_impl(const char *path, int32_t *size);
 
 int retro_vfs_stat_64_impl(const char *path, int64_t *size);
+
+/* 1 when @path is there, 0 when it is not, -1 when the network share
+ * it is on did not say. */
+int retro_vfs_presence_impl(const char *path);
 #ifdef HAVE_ZIP_ASSETS
 bool retro_vfs_is_native_directory(const char *path);
 bool retro_vfs_native_path_missing(const char *path);
@@ -304,6 +326,10 @@ libretro_vfs_implementation_dir *retro_vfs_opendir_impl(const char *dir, bool in
 
 bool retro_vfs_readdir_impl(libretro_vfs_implementation_dir *dirstream);
 
+/* True once a retro_vfs_readdir_impl() on @dirstream has failed with
+ * an error rather than at the end of the directory; it stays set. */
+bool retro_vfs_dirent_error_impl(libretro_vfs_implementation_dir *dirstream);
+
 const char *retro_vfs_dirent_get_name_impl(libretro_vfs_implementation_dir *dirstream);
 
 bool retro_vfs_dirent_is_dir_impl(libretro_vfs_implementation_dir *dirstream);
@@ -314,6 +340,10 @@ bool retro_vfs_dirent_is_link_impl(libretro_vfs_implementation_dir *dirstream);
 
 /* Whether @path names a link of its own, as dirent_is_link says. */
 bool retro_vfs_path_is_link_impl(const char *path);
+
+/* 1 for a link, 0 for a non-link or confirmed absence, -1 on lookup error.
+ * Backends without native path links (such as SAF) return 0. */
+int retro_vfs_path_link_status_impl(const char *path);
 
 int retro_vfs_closedir_impl(libretro_vfs_implementation_dir *dirstream);
 

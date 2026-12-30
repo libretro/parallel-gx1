@@ -34,6 +34,11 @@
 
 #include <net/net_socket.h>
 
+#if defined(__linux__) || defined(__APPLE__) \
+   || ((defined(BSD) || defined(__FreeBSD__)) && !defined(ORBIS) && !defined(__PROSPERO__))
+#include <sys/ioctl.h>
+#endif
+
 /* Winsock's send/recv count in int: a larger request is clamped and the
  * callers' loops send or receive the rest. */
 #ifdef _WIN32
@@ -139,6 +144,7 @@ bool socket_receive_all_blocking(int fd, void *data_, size_t len)
    return true;
 }
 
+#ifndef RETRO_DISABLE_HOST_CLOCK
 bool socket_receive_all_blocking_with_timeout(int fd,
       void *data_, size_t len, int timeout)
 {
@@ -181,6 +187,54 @@ bool socket_receive_all_blocking_with_timeout(int fd,
 
    return true;
 }
+#endif
+
+/* The time to the first one goes by two names. What has neither has at
+ * most the option without the times, and those are hours. */
+#if defined(TCP_KEEPIDLE)
+#define SOCKET_KEEPIDLE TCP_KEEPIDLE
+#elif defined(__APPLE__) && defined(TCP_KEEPALIVE)
+#define SOCKET_KEEPIDLE TCP_KEEPALIVE
+#endif
+
+bool socket_keepalive(int fd, unsigned idle, unsigned interval)
+{
+#if defined(_WIN32) && !defined(_XBOX) && defined(_WSAIOW) && defined(IOC_VENDOR)
+   /* SIO_KEEPALIVE_VALS and its struct tcp_keepalive, which not every SDK
+    * has a mstcpip.h for; the socket options are only in Windows 10 */
+   struct
+   {
+      u_long onoff;
+      u_long time;       /* in ms */
+      u_long interval;
+   } vals;
+   DWORD out     = 0;
+   vals.onoff    = 1;
+   vals.time     = idle * 1000;
+   vals.interval = interval * 1000;
+   return WSAIoctl((SOCKET)fd, _WSAIOW(IOC_VENDOR, 4), &vals, sizeof(vals),
+         NULL, 0, &out, NULL, NULL) == 0;
+#elif !defined(_WIN32) && defined(SOCKET_KEEPIDLE) && defined(TCP_KEEPINTVL) \
+   && defined(TCP_KEEPCNT)
+   int on    = 1;
+   int first = (int)idle;
+   int then  = (int)interval;
+   int count = 10;
+   return setsockopt(fd, IPPROTO_TCP, SOCKET_KEEPIDLE,
+               (const char*)&first, sizeof(first)) == 0
+       && setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL,
+               (const char*)&then, sizeof(then)) == 0
+       && setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT,
+               (const char*)&count, sizeof(count)) == 0
+       && setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE,
+               (const char*)&on, sizeof(on)) == 0;
+#else
+   (void)fd;
+   (void)idle;
+   (void)interval;
+   return false;
+#endif
+}
 
 bool socket_set_block(int fd, bool block)
 {
@@ -211,6 +265,25 @@ bool socket_set_block(int fd, bool block)
 bool socket_nonblock(int fd)
 {
    return socket_set_block(fd, false);
+}
+
+int socket_unsent(int fd)
+{
+   int unsent = 0;
+#if defined(__linux__) && defined(TIOCOUTQ)
+   if (ioctl(fd, TIOCOUTQ, &unsent) == 0)
+      return unsent;
+#elif defined(__APPLE__) && defined(SO_NWRITE)
+   socklen_t len = sizeof(unsent);
+   if (getsockopt(fd, SOL_SOCKET, SO_NWRITE, &unsent, &len) == 0)
+      return unsent;
+#elif defined(FIONWRITE)
+   if (ioctl(fd, FIONWRITE, &unsent) == 0)
+      return unsent;
+#endif
+   (void)fd;
+   (void)unsent;
+   return -1;
 }
 
 int socket_close(int fd)
@@ -686,6 +759,7 @@ bool socket_send_all_blocking(int fd, const void *data_, size_t len,
    return true;
 }
 
+#ifndef RETRO_DISABLE_HOST_CLOCK
 bool socket_send_all_blocking_with_timeout(int fd,
       const void *data_, size_t len,
       int timeout, bool no_signal)
@@ -730,6 +804,7 @@ bool socket_send_all_blocking_with_timeout(int fd,
 
    return true;
 }
+#endif
 
 ssize_t socket_send_all_nonblocking(int fd, const void *data_, size_t len,
       bool no_signal)
@@ -760,6 +835,72 @@ ssize_t socket_send_all_nonblocking(int fd, const void *data_, size_t len,
 
    return (ssize_t)((size_t)data - (size_t)data_);
 }
+
+#ifndef RETRO_DISABLE_HOST_CLOCK
+/* Bytes a second of a slow link, where it can not be watched */
+#define NET_SLOW_LINK (32 * 1024)
+
+bool socket_transfer_moving(int fd, void *data_, size_t len, bool out,
+      int timeout, size_t sent, bool (*stop)(void *userdata), void *userdata)
+{
+   uint8_t     *data   = (uint8_t*)data_;
+   retro_time_t quiet  = (retro_time_t)(timeout > 0 ? timeout : 5000) * 1000;
+   retro_time_t until  = 0;
+   int          unsent = -1;
+   bool         waited = false;
+
+   while (len)
+   {
+      retro_time_t now;
+      ssize_t      n;
+      int          wait;
+      bool         ready = true, err = false;
+
+      if (stop && stop(userdata))
+         return false;
+      n = out ? socket_send_all_nonblocking(fd, data, len, true)
+              : socket_receive_all_nonblocking(fd, &err, data, len);
+      if (n < 0 || err)
+         return false;
+      data += n;
+      len  -= (size_t)n;
+      if (!len)
+         break;
+
+      now = cpu_features_get_time_usec();
+      if (n || !until)
+         until = now + quiet;
+      else if (waited)
+      {
+         int left = socket_unsent(fd);
+         if (left >= 0)
+         {
+            if (left < unsent)
+               until = now + quiet;
+            unsent   = left;
+         }
+         else if (!out && now >= until)
+         {
+            until += (retro_time_t)(sent / NET_SLOW_LINK) * 1000000;
+            sent   = 0;
+         }
+      }
+      if (now >= until)
+         return false;
+
+      /* a few looks at what is unsent before the time is up */
+      wait = (int)(quiet / 4000);
+      if (stop && wait > 50)
+         wait = 50;
+      if ((retro_time_t)wait * 1000 > until - now)
+         wait = (int)((until - now) / 1000) + 1;
+      if (!socket_wait(fd, out ? NULL : &ready, out ? &ready : NULL, wait))
+         return false;
+      waited = !ready;
+   }
+   return true;
+}
+#endif
 
 bool socket_bind(int fd, void *data)
 {

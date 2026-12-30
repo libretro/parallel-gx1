@@ -111,6 +111,14 @@ int64_t intfstream_write(intfstream_internal_t *intf,
 int intfstream_printf(intfstream_internal_t *intf,
       const char* format, ...);
 
+/* Borrow the entire writable memory binding without moving the cursor.
+ * NULL and zero capacity for other streams. Valid until resize or close. */
+uint8_t *intfstream_writable_memory(intfstream_internal_t *intf, size_t *capacity);
+
+/* Advance a writable memory stream by len and lend that region for
+ * immediate initialization. NULL leaves the cursor unchanged. */
+uint8_t *intfstream_reserve_write(intfstream_internal_t *intf, size_t len);
+
 int64_t intfstream_get_ptr(intfstream_internal_t *intf);
 
 char *intfstream_gets(intfstream_internal_t *intf,
@@ -140,6 +148,17 @@ int64_t intfstream_tell(intfstream_internal_t *intf);
  * valid until the next call on @intf and must not be written.
  */
 int64_t intfstream_view(intfstream_internal_t *intf, uint64_t len,
+      const uint8_t **ptr);
+
+/**
+ * Consume up to max_bytes (at most 256 KiB) from the current position.
+ * A positive return lends that many read-only bytes until the next
+ * operation on this stream. Consume the entire span before continuing.
+ * Sequential filters may stop at a chunk boundary and cannot seek back.
+ * Streams without a view use bounded scratch owned by the stream.
+ * Returns zero at EOF or for zero length, and -1 on failure.
+ */
+int64_t intfstream_read_chunk(intfstream_internal_t *intf, size_t max_bytes,
       const uint8_t **ptr);
 
 int intfstream_eof(intfstream_internal_t *intf);

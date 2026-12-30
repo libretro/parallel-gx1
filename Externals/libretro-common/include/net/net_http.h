@@ -37,6 +37,10 @@ struct http_connection_t;
 
 struct http_connection_t *net_http_connection_new(const char *url, const char *method, const char *data);
 
+/* Consume a malloc-owned request body, including on failure. */
+struct http_connection_t *net_http_connection_new_owned(const char *url,
+      const char *method, void *data, size_t len);
+
 /**
  * net_http_connection_iterate:
  *
@@ -62,6 +66,36 @@ void net_http_connection_take_headers(struct http_connection_t *conn, char *head
  * body), for a caller applying its own redirect rules. Followed by
  * default. */
 void net_http_connection_set_redirects(struct http_connection_t *conn, bool follow);
+
+/**
+ * net_http_connection_set_address:
+ *
+ * Connect to @address, a name or a numeric address, for a caller that
+ * resolves the URL's host by rules of its own. The Host header and the
+ * TLS server name stay the URL's. A redirect to another host leaves it
+ * behind. Such a transfer runs on a connection of its own, neither
+ * taken from the pool nor left in it. NULL: the URL's host again.
+ *
+ * @return false if there was no memory for the copy.
+ **/
+bool net_http_connection_set_address(struct http_connection_t *conn, const char *address);
+
+/* true: the request says HTTP/1.0. */
+void net_http_connection_set_http10(struct http_connection_t *conn, bool http10);
+
+/* Keep the response's head as it is received, for net_http_head(). */
+void net_http_connection_keep_head(struct http_connection_t *conn, bool keep);
+
+/**
+ * net_http_connection_set_cancel:
+ *
+ * The transfer fails, with the stage "cancelled", once @fd can be read:
+ * a socket, or net_wake_read_fd(). That ends net_http_wait() and a
+ * connect at once; a name lookup and a TLS handshake run to their end
+ * first. @fd is borrowed for as long as the transfer runs and never
+ * read. -1: none.
+ **/
+void net_http_connection_set_cancel(struct http_connection_t *conn, int fd);
 
 struct ssl_socket_retro_config;
 
@@ -302,6 +336,32 @@ bool net_http_error(struct http_t *state);
 const char *net_http_failure(struct http_t *state, int *code);
 
 /**
+ * net_http_lost:
+ *
+ * Whether a transfer that failed had a connection, which was lost before
+ * the response was whole. What it asked for may have been done. False for
+ * a server that could not be connected to.
+ **/
+bool net_http_lost(const struct http_t *state);
+
+/**
+ * net_http_silent:
+ *
+ * Whether a transfer failed for waiting on a server from which nothing
+ * came in that time, on this connection or another: it is likely gone.
+ **/
+bool net_http_silent(const struct http_t *state);
+
+/**
+ * net_http_quiet:
+ *
+ * Whether the server of @state has let requests, this one or others, wait
+ * for @ms by now without an answer to any. For the thread that drives the
+ * transfer, while it is under way.
+ **/
+bool net_http_quiet(const struct http_t *state, unsigned ms);
+
+/**
  * net_http_headers_take:
  * @accept_err : also return them when the transfer failed
  *
@@ -367,6 +427,16 @@ const char *net_http_header_value(const char *headers, const char *name);
  * field is absent.
  **/
 const char *net_http_header(struct http_t *state, const char *name);
+
+/**
+ * net_http_head:
+ *
+ * The final response's head byte for byte: the status line, the header
+ * lines and the empty line, without a NUL. Only with
+ * net_http_connection_keep_head(); NULL without, before the headers
+ * arrive and after a transport failure. The handle owns it.
+ **/
+const char *net_http_head(struct http_t *state, size_t *len);
 
 /**
  * net_http_body_is_framed:
