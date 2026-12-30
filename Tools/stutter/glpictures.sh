@@ -9,7 +9,8 @@
 #    Tools/stutter/glpictures.sh <core> [reference core]
 #
 # Exits 0 and prints PASS when every run presents its pictures and GL keeps
-# no error of the core's calls, taking the renderer down included, and,
+# no error of the core's calls, taking the renderer down included, none of them
+# reads what a shader wrote without the barrier for it, and,
 # with a reference core, when the pictures are the reference's; 1 and FAIL
 # otherwise. FRAMES (100) is the runs of each.
 
@@ -92,6 +93,7 @@ highest ${O}anti_aliasing=2 ${O}efb_scale=2
 highest ${O}gpu_texture_decoding=enabled ${O}efb_to_texture=disabled
 highest ${O}shader_compilation_mode=2 ${O}max_anisotropy=3 ${O}xfb_to_texture_enable=disabled
 es
+es ${O}gpu_texture_decoding=enabled
 es ${O}bbox_enabled=enabled ${O}per_queries_enable=enabled ${O}anti_aliasing=2
 EOF
 

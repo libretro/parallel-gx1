@@ -584,11 +584,13 @@ static void ogl_dispatch_compute_shader(struct gfx_device *self, const struct gf
    if (*s_gfx.pipeline)
       ogl_program_use(((const ogl_pipeline_t*)*s_gfx.pipeline)->program->id);
 
-   /* what it wrote can be read as a texture after */
+   /* What it wrote is copied into another texture after, by a blit where GL has no copies of
+    * textures (ogl_texture_copy_rectangle) */
    for (i = 0; i < NUM_COMPUTE_SAMPLERS; i++)
       if (s_gfx.image_textures[i])
       {
-         glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
+         glMemoryBarrier(g_ogl_config.bSupportsCopySubImage ? GL_TEXTURE_UPDATE_BARRIER_BIT
+               : GL_FRAMEBUFFER_BARRIER_BIT);
          break;
       }
 }

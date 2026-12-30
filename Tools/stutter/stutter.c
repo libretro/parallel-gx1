@@ -959,9 +959,133 @@ static int gl_wants_es(void)
 }
 
 static uintptr_t gl_current_framebuffer(void) { return gl_fbo; }
+
+/* What shaders write into a buffer or an image is only there for GL's other commands after the
+ * glMemoryBarrier that names them, and software drivers have it there without: no picture shows
+ * that one is missing. The core's calls that write so, or read or write what was, go through these:
+ * each without its barrier is counted as an error. */
+#define GLV_SHADER_STORAGE_BUFFER 0x90D2
+#define GLV_TEXTURE_UPDATE_BARRIER_BIT 0x100
+#define GLV_BUFFER_UPDATE_BARRIER_BIT 0x200
+#define GLV_FRAMEBUFFER_BARRIER_BIT 0x400
+static unsigned gl_unseen_image;  /* the barriers there were none of since a dispatch */
+static unsigned gl_unseen_buffer; /* and since a draw */
+static void (*gl_real_DispatchCompute)(unsigned, unsigned, unsigned);
+static void (*gl_real_DrawArrays)(unsigned, int, int);
+static void (*gl_real_DrawElementsBaseVertex)(unsigned, int, unsigned, const void *, int);
+static void (*gl_real_MemoryBarrier)(unsigned);
+static void (*gl_real_GetBufferSubData)(unsigned, ptrdiff_t, ptrdiff_t, void *);
+static void (*gl_real_BufferSubData)(unsigned, ptrdiff_t, ptrdiff_t, const void *);
+static void *(*gl_real_MapBufferRange)(unsigned, ptrdiff_t, ptrdiff_t, unsigned);
+static void (*gl_real_CopyImageSubData)(unsigned, unsigned, int, int, int, int, unsigned, unsigned,
+      int, int, int, int, int, int, int);
+static void (*gl_real_BlitFramebuffer)(int, int, int, int, int, int, int, int, unsigned, unsigned);
+
+static void gl_unbarriered(const char *what)
+{
+   fprintf(stderr, "frame %u: gl%s without a barrier\n", frame_no, what);
+   gl_errors++;
+}
+
+static void gl_touch_buffer(unsigned target, const char *what)
+{
+   if (target != GLV_SHADER_STORAGE_BUFFER || !gl_unseen_buffer)
+      return;
+   gl_unseen_buffer = 0;
+   gl_unbarriered(what);
+}
+
+/* the first copy after a dispatch is of what it wrote */
+static void gl_touch_image(unsigned barrier, const char *what)
+{
+   const unsigned unseen = gl_unseen_image & barrier;
+   gl_unseen_image       = 0;
+   if (unseen)
+      gl_unbarriered(what);
+}
+
+static void gl_DispatchCompute(unsigned x, unsigned y, unsigned z)
+{
+   gl_unseen_image = GLV_TEXTURE_UPDATE_BARRIER_BIT | GLV_FRAMEBUFFER_BARRIER_BIT;
+   gl_real_DispatchCompute(x, y, z);
+}
+
+static void gl_DrawArrays(unsigned mode, int first, int count)
+{
+   gl_unseen_buffer = GLV_BUFFER_UPDATE_BARRIER_BIT;
+   gl_real_DrawArrays(mode, first, count);
+}
+
+static void gl_DrawElementsBaseVertex(unsigned mode, int count, unsigned type,
+      const void *indices, int base)
+{
+   gl_unseen_buffer = GLV_BUFFER_UPDATE_BARRIER_BIT;
+   gl_real_DrawElementsBaseVertex(mode, count, type, indices, base);
+}
+
+static void gl_MemoryBarrier(unsigned barriers)
+{
+   gl_unseen_image  &= ~barriers;
+   gl_unseen_buffer &= ~barriers;
+   gl_real_MemoryBarrier(barriers);
+}
+
+static void gl_GetBufferSubData(unsigned target, ptrdiff_t offset, ptrdiff_t size, void *data)
+{
+   gl_touch_buffer(target, "GetBufferSubData");
+   gl_real_GetBufferSubData(target, offset, size, data);
+}
+
+static void gl_BufferSubData(unsigned target, ptrdiff_t offset, ptrdiff_t size, const void *data)
+{
+   gl_touch_buffer(target, "BufferSubData");
+   gl_real_BufferSubData(target, offset, size, data);
+}
+
+static void *gl_MapBufferRange(unsigned target, ptrdiff_t offset, ptrdiff_t length,
+      unsigned access)
+{
+   gl_touch_buffer(target, "MapBufferRange");
+   return gl_real_MapBufferRange(target, offset, length, access);
+}
+
+static void gl_CopyImageSubData(unsigned src, unsigned src_target, int src_level, int src_x,
+      int src_y, int src_z, unsigned dst, unsigned dst_target, int dst_level, int dst_x, int dst_y,
+      int dst_z, int width, int height, int depth)
+{
+   gl_touch_image(GLV_TEXTURE_UPDATE_BARRIER_BIT, "CopyImageSubData");
+   gl_real_CopyImageSubData(src, src_target, src_level, src_x, src_y, src_z, dst, dst_target,
+         dst_level, dst_x, dst_y, dst_z, width, height, depth);
+}
+
+static void gl_BlitFramebuffer(int src_x0, int src_y0, int src_x1, int src_y1, int dst_x0,
+      int dst_y0, int dst_x1, int dst_y1, unsigned mask, unsigned filter)
+{
+   gl_touch_image(GLV_FRAMEBUFFER_BARRIER_BIT, "BlitFramebuffer");
+   gl_real_BlitFramebuffer(src_x0, src_y0, src_x1, src_y1, dst_x0, dst_y0, dst_x1, dst_y1, mask,
+         filter);
+}
+
 static retro_proc_address_t gl_proc_address(const char *sym)
 {
-   return (retro_proc_address_t)eglGetProcAddress(sym);
+   const retro_proc_address_t fn = (retro_proc_address_t)eglGetProcAddress(sym);
+#define GLWATCH(name) \
+   if (fn && !strcmp(sym, "gl" #name)) \
+   { \
+      memcpy(&gl_real_##name, &fn, sizeof(fn)); \
+      return (retro_proc_address_t)gl_##name; \
+   }
+   GLWATCH(DispatchCompute)
+   GLWATCH(DrawArrays)
+   GLWATCH(DrawElementsBaseVertex)
+   GLWATCH(MemoryBarrier)
+   GLWATCH(GetBufferSubData)
+   GLWATCH(BufferSubData)
+   GLWATCH(MapBufferRange)
+   GLWATCH(CopyImageSubData)
+   GLWATCH(BlitFramebuffer)
+#undef GLWATCH
+   return fn;
 }
 
 #define GLFN(name) memcpy(&gl_##name, &fn, sizeof(fn) * ((fn = eglGetProcAddress("gl" #name)) != 0))
@@ -1718,8 +1842,7 @@ static void context_take_down(void)
    if (!strcmp(backend, "gl"))
    {
       /* with what the core called to take the renderer down */
-      if (check)
-         gl_take_errors();
+      gl_take_errors();
       eglMakeCurrent(gl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
       eglDestroyContext(gl_display, gl_context);
    }
@@ -2216,7 +2339,7 @@ int main(int argc, char **argv)
 
    context_take_down();
 #ifdef HAVE_EGL
-   if (check && !strcmp(backend, "gl"))
+   if (!strcmp(backend, "gl"))
    {
       printf("gl errors=%u\n", gl_errors);
       failed |= gl_errors != 0;

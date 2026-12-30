@@ -13,6 +13,9 @@
 # bounding box, to the queries, to when what is gathered is drawn or to when
 # textures are filled.
 #
+# With OpenGL it has to keep no error of the core's calls either, nor to be read
+# without the barrier for what shaders wrote.
+#
 # OpenGL ES counts only whether any pixel was drawn: its counters differ.
 
 set -e
@@ -78,6 +81,10 @@ same() {
    if ! "$OUT/readback$EXE" "$DIR/$seed-$what.ram" "$DIR/$seed-software.ram" -v > "$diff" 2>&1
    then
       echo "readback $seed $what: FAIL ($(tail -n 1 "$diff"); see $diff)"
+      status=1
+   elif grep -q "^gl errors=[1-9]" "$DIR/$seed-$what.txt"; then
+      echo "readback $seed $what: FAIL ($(grep "^gl errors" "$DIR/$seed-$what.txt"); see" \
+         "$DIR/$seed-$what.log)"
       status=1
    fi
 }

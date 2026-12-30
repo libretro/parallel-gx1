@@ -204,25 +204,27 @@ static void ogl_bounding_box_delete(struct gfx_bounding_box *self)
    gfx_default_ops.bounding_box_delete(self);
 }
 
+/* The buffer, bound, for the CPU to read or write after what the shaders wrote there */
+static void bbox_bind(void)
+{
+   glBindBuffer(GL_SHADER_STORAGE_BUFFER, s_bbox_buffer);
+   if (g_ogl_config.bSupportsImageLoadStore)
+      glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+}
+
 static void ogl_bounding_box_read(struct gfx_bounding_box *self, uint32_t index, uint32_t length,
       int32_t *values)
 {
    (void)self;
    memset(values, 0, sizeof(*values) * length);
-   glBindBuffer(GL_SHADER_STORAGE_BUFFER, s_bbox_buffer);
+   bbox_bind();
 
    /* Reading the buffer back mapped is very slow on NVIDIA's drivers, more so the higher the
     * internal resolution, and glGetBufferSubData is not. */
    if (!driver_has_bug(DRIVER_BUG_SLOW_GETBUFFERSUBDATA) && !ogl_is_gles()
          && g_ogl_config.bSupportsImageLoadStore)
-   {
-      /* The CPU must not be given values the GPU has since written, and the buffer is not
-       * coherent there: by ARB_debug_report it is moved from video to host memory, which would
-       * be why. */
-      glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
       glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, sizeof(*values) * index,
             sizeof(*values) * length, values);
-   }
    else
    {
       /* mapping is measurably faster on AMD's cards */
@@ -243,7 +245,7 @@ static void ogl_bounding_box_write(struct gfx_bounding_box *self, uint32_t index
       const int32_t *values, uint32_t length)
 {
    (void)self;
-   glBindBuffer(GL_SHADER_STORAGE_BUFFER, s_bbox_buffer);
+   bbox_bind();
    glBufferSubData(GL_SHADER_STORAGE_BUFFER, sizeof(*values) * index, sizeof(*values) * length,
          values);
    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
