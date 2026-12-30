@@ -16,6 +16,10 @@ RETRO_BEGIN_DECLS
  * (DolphinLibretro/Output.h), which it takes, at backbuffer_scale. False if out of memory. */
 bool dx11_gfx_install(struct gfx_device *self, void *output, float backbuffer_scale);
 
+/* Before someone else uses the context: a batch's buffers, which may be mapped until it is drawn,
+ * are not left bound for their draws */
+void dx11_gfx_release_context(void);
+
 /* Everything bound on the context again, after someone else used it */
 void dx11_gfx_restore_context(void);
 

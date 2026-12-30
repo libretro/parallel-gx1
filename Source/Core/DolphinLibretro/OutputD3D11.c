@@ -57,7 +57,8 @@ void libretro_d3d11_unlock(void)
 {
    if (!s_v2 || !s_depth)
       return;
-   s_depth--;
+   if (--s_depth == 0)
+      dx11_gfx_release_context();
    s_v2->unlock_context(s_v2->handle);
 }
 
@@ -142,6 +143,7 @@ static void d3d11_output_present(libretro_output_t *output)
       show(self->textures[self->current], output->width, output->height);
       return;
    }
+   dx11_gfx_release_context();
    context->lpVtbl->OMSetRenderTargets(context, 1, &no_view, NULL);
    context->lpVtbl->PSSetShaderResources(context, 0, 1,
          &((dx11_texture_t*)self->textures[0])->srv);

@@ -123,6 +123,14 @@ static void dx11_set_viewport(struct gfx_device *self, float x, float y, float w
    CTX->lpVtbl->RSSetViewports(CTX, 1, &s_gfx.viewport);
 }
 
+/* No draw is allowed with a buffer bound that is mapped, one that reads no vertices either. A batch
+ * is unmapped before its own draw, so they stay bound from one batch to the next. */
+void dx11_gfx_release_context(void)
+{
+   if (s_vm.mapped)
+      dx11_state_unbind_input_buffers();
+}
+
 void dx11_gfx_restore_context(void)
 {
    dx11_state_restore();
@@ -133,6 +141,7 @@ void dx11_gfx_restore_context(void)
 static void dx11_draw(struct gfx_device *self, uint32_t base_vertex, uint32_t num_vertices)
 {
    (void)self;
+   dx11_gfx_release_context();
    dx11_state_apply();
    CTX->lpVtbl->Draw(CTX, num_vertices, base_vertex);
 }
@@ -141,6 +150,7 @@ static void dx11_draw_indexed(struct gfx_device *self, uint32_t base_index,
       uint32_t num_indices, uint32_t base_vertex)
 {
    (void)self;
+   dx11_gfx_release_context();
    dx11_state_apply();
    CTX->lpVtbl->DrawIndexed(CTX, num_indices, base_index, (INT)base_vertex);
 }
@@ -463,7 +473,6 @@ static void dx11_reset_buffer(struct gfx_vertex_manager *self, uint32_t vertex_s
 
    /* a batch dropped unsent still holds them */
    buffers_unmap();
-   dx11_state_unbind_input_buffers();
 
    if (vertex_stride > 0 && (vertex_cursor % vertex_stride) != 0)
       vertex_cursor += vertex_stride - (vertex_cursor % vertex_stride);
@@ -579,14 +588,15 @@ static void query_take(struct gfx_perf_query *self, uint64_t count)
    retro_atomic_fetch_sub_int(&self->query_count, 1);
 }
 
-/* The oldest pending query's result, waited for */
+/* The oldest pending query's result, waited for; none where there will be none, on a device that
+ * is lost */
 static void query_flush_one(struct gfx_perf_query *self)
 {
    ID3D11Asynchronous *query =
       (ID3D11Asynchronous*)s_queries.queries[s_queries.first].query;
    UINT64 result = 0;
    HRESULT hr    = S_FALSE;
-   while (hr != S_OK)
+   while (hr == S_FALSE)
       hr = CTX->lpVtbl->GetData(CTX, query, &result, sizeof(result), 0);
    query_take(self, result);
 }

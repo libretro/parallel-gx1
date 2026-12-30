@@ -73,7 +73,9 @@
  * with a device made here, built in on Windows with -DHAVE_D3D11 and linked
  * with -ld3d11: on version 2 of the interface, or version 1 where
  * STUTTER_D3D11 is v1; where it is clear, the context is cleared after each
- * picture as a frontend that drew with it leaves it. The Direct3D 12 renderer
+ * picture as a frontend that drew with it leaves it, and where it is lost the
+ * device is as one that is lost when it is asked for a query's result. A draw
+ * with a buffer bound that is mapped fails the run. The Direct3D 12 renderer
  * draws with a device and a queue made here, built in on Windows with
  * -DHAVE_D3D12 and linked with -ld3d12: on version 2 of the interface, the
  * picture read once its fence is reached, or on version 1 where STUTTER_D3D12
@@ -522,6 +524,7 @@ static struct retro_hw_render_interface_d3d11 d3d11_iface;
 static ID3D11Texture2D *d3d11_frame;
 static unsigned d3d11_max_version = RETRO_HW_RENDER_INTERFACE_D3D11_VERSION;
 static int d3d11_used;
+static int d3d11_depth; /* how often the core has the context locked */
 
 static int d3d11_mode(const char *mode)
 {
@@ -529,15 +532,6 @@ static int d3d11_mode(const char *mode)
    return value && !strcmp(value, mode);
 }
 
-/* The context is the core's whenever it asks: true once after the frontend used it */
-static bool d3d11_lock_context(void *h)
-{
-   const int used = d3d11_used;
-   (void)h;
-   d3d11_used = 0;
-   return used != 0;
-}
-static void d3d11_unlock_context(void *h) { (void)h; }
 static void d3d11_set_texture(void *h, ID3D11Texture2D *texture)
 {
    (void)h;
@@ -546,6 +540,144 @@ static void d3d11_set_texture(void *h, ID3D11Texture2D *texture)
 static unsigned d3d11_get_sync_index(void *h) { (void)h; return 0; }
 static unsigned d3d11_get_sync_index_mask(void *h) { (void)h; return 1; }
 static void d3d11_wait_sync_index(void *h) { (void)h; }
+
+/* The core's calls of the context go through these. A draw with a buffer bound that is mapped fails
+ * the run: Windows ignores it, and Wine does not mind. Where STUTTER_D3D11 is lost the results of
+ * queries are errors from the 20th run on, as on a device that is lost. */
+static ID3D11DeviceContextVtbl d3d11_real;
+static ID3D11DeviceContextVtbl d3d11_watched;
+static ID3D11Resource *d3d11_mapped[16];
+static ID3D11Buffer *d3d11_vertex_buffer;
+static ID3D11Buffer *d3d11_index_buffer;
+static unsigned long d3d11_draws;
+static unsigned long d3d11_lost_results; /* waited for, where not only asked for */
+static unsigned long d3d11_binds; /* of a vertex or index buffer */
+
+static int d3d11_is_mapped(const void *resource)
+{
+   int i;
+   for (i = 0; i < 16; i++)
+      if (resource && (const void *)d3d11_mapped[i] == resource)
+         return 1;
+   return 0;
+}
+
+static HRESULT STDMETHODCALLTYPE d3d11_Map(ID3D11DeviceContext *self, ID3D11Resource *resource,
+      UINT subresource, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE *map)
+{
+   const HRESULT hr = d3d11_real.Map(self, resource, subresource, type, flags, map);
+   int i;
+   for (i = 0; i < 16 && SUCCEEDED(hr); i++)
+      if (!d3d11_mapped[i])
+      {
+         d3d11_mapped[i] = resource;
+         break;
+      }
+   return hr;
+}
+
+static void STDMETHODCALLTYPE d3d11_Unmap(ID3D11DeviceContext *self, ID3D11Resource *resource,
+      UINT subresource)
+{
+   int i;
+   for (i = 0; i < 16; i++)
+      if (d3d11_mapped[i] == resource)
+      {
+         d3d11_mapped[i] = NULL;
+         break;
+      }
+   d3d11_real.Unmap(self, resource, subresource);
+}
+
+static void STDMETHODCALLTYPE d3d11_IASetVertexBuffers(ID3D11DeviceContext *self, UINT first,
+      UINT count, ID3D11Buffer *const *buffers, const UINT *strides, const UINT *offsets)
+{
+   d3d11_binds++;
+   if (!first && count)
+      d3d11_vertex_buffer = buffers[0];
+   d3d11_real.IASetVertexBuffers(self, first, count, buffers, strides, offsets);
+}
+
+static void STDMETHODCALLTYPE d3d11_IASetIndexBuffer(ID3D11DeviceContext *self,
+      ID3D11Buffer *buffer, DXGI_FORMAT format, UINT offset)
+{
+   d3d11_binds++;
+   d3d11_index_buffer = buffer;
+   d3d11_real.IASetIndexBuffer(self, buffer, format, offset);
+}
+
+static void STDMETHODCALLTYPE d3d11_ClearState(ID3D11DeviceContext *self)
+{
+   d3d11_vertex_buffer = NULL;
+   d3d11_index_buffer  = NULL;
+   d3d11_real.ClearState(self);
+}
+
+static void d3d11_check_unmapped(const char *what)
+{
+   if (!d3d11_is_mapped(d3d11_vertex_buffer) && !d3d11_is_mapped(d3d11_index_buffer))
+      return;
+   fprintf(stderr, "frame %u: %s with a buffer bound that is mapped\n", frame_no, what);
+   failed = 1;
+}
+
+static void STDMETHODCALLTYPE d3d11_Draw(ID3D11DeviceContext *self, UINT count, UINT first)
+{
+   d3d11_draws++;
+   d3d11_check_unmapped("a draw");
+   d3d11_real.Draw(self, count, first);
+}
+
+static void STDMETHODCALLTYPE d3d11_DrawIndexed(ID3D11DeviceContext *self, UINT count,
+      UINT first, INT base)
+{
+   d3d11_draws++;
+   d3d11_check_unmapped("a draw");
+   d3d11_real.DrawIndexed(self, count, first, base);
+}
+
+static HRESULT STDMETHODCALLTYPE d3d11_GetData(ID3D11DeviceContext *self,
+      ID3D11Asynchronous *query, void *data, UINT size, UINT flags)
+{
+   if (d3d11_mode("lost") && frame_no >= 20 && !(flags & D3D11_ASYNC_GETDATA_DONOTFLUSH))
+   {
+      d3d11_lost_results++;
+      return (HRESULT)0x887A0005L; /* DXGI_ERROR_DEVICE_REMOVED */
+   }
+   return d3d11_real.GetData(self, query, data, size, flags);
+}
+
+static void d3d11_watch(ID3D11DeviceContext *context)
+{
+   d3d11_real                       = *context->lpVtbl;
+   d3d11_watched                    = d3d11_real;
+   d3d11_watched.Map                = d3d11_Map;
+   d3d11_watched.Unmap              = d3d11_Unmap;
+   d3d11_watched.IASetVertexBuffers = d3d11_IASetVertexBuffers;
+   d3d11_watched.IASetIndexBuffer   = d3d11_IASetIndexBuffer;
+   d3d11_watched.ClearState         = d3d11_ClearState;
+   d3d11_watched.Draw               = d3d11_Draw;
+   d3d11_watched.DrawIndexed        = d3d11_DrawIndexed;
+   d3d11_watched.GetData            = d3d11_GetData;
+   context->lpVtbl                  = &d3d11_watched;
+}
+
+/* The context is the core's whenever it asks: true once after the frontend used it */
+static bool d3d11_lock_context(void *h)
+{
+   const int used = d3d11_used;
+   (void)h;
+   d3d11_used = 0;
+   d3d11_depth++;
+   return used != 0;
+}
+
+static void d3d11_unlock_context(void *h)
+{
+   (void)h;
+   if (--d3d11_depth == 0)
+      d3d11_check_unmapped("the context given back");
+}
 
 static int d3d11_bring_up(void)
 {
@@ -559,6 +691,7 @@ static int d3d11_bring_up(void)
                D3D11_SDK_VERSION, &d3d11_iface.device, &d3d11_iface.featureLevel,
                &d3d11_iface.context)))
       return 0;
+   d3d11_watch(d3d11_iface.context);
    d3d11_iface.interface_type    = RETRO_HW_RENDER_INTERFACE_D3D11;
    d3d11_iface.interface_version = v2 ? RETRO_HW_RENDER_INTERFACE_D3D11_VERSION_2 :
          RETRO_HW_RENDER_INTERFACE_D3D11_VERSION;
@@ -581,6 +714,8 @@ static void d3d11_take_down(void)
 {
    ID3D11DeviceContext *context = d3d11_iface.context;
    unsigned long left;
+   printf("d3d11 draws=%lu buffers bound=%lu\n", d3d11_draws, d3d11_binds);
+   printf("d3d11 results lost=%lu\n", d3d11_lost_results);
    context->lpVtbl->ClearState(context);
    context->lpVtbl->Flush(context);
    context->lpVtbl->Release(context);

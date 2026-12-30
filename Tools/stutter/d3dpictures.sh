@@ -6,7 +6,8 @@
 # the rest of the renderers (multisampling, the bounding box, the queries,
 # EFB access and copies to RAM, textures decoded on the GPU, per-pixel
 # lighting), and that Direct3D 12 runs no command list early for want of
-# descriptors. The harness is built for Windows with MinGW and run under
+# descriptors and Direct3D 11 waits for no query on a device that is lost. The
+# harness is built for Windows with MinGW and run under
 # Wine, on its software devices where there is no GPU.
 #
 #    Tools/stutter/d3dpictures.sh <core.dll> [reference core.dll]
@@ -73,7 +74,7 @@ run() {
    rc=0
    (cd "$rdir" && env -i HOME="$OUT/wine" PATH="$PATH" DISPLAY="$DISPLAY" \
       WINEPREFIX="$OUT/wine/prefix" WINEDEBUG=-all STUTTER_D3D11=$mode STUTTER_D3D12=$mode \
-      $X "$WINE" "$OUT/stutter-d3d.exe" core.dll corpus.dff --backend "$api" \
+      timeout 600 $X "$WINE" "$OUT/stutter-d3d.exe" core.dll corpus.dff --backend "$api" \
       --frames "$FRAMES" --check --system system --save save \
       --opt dolphin_main_cpu_thread=disabled "$@" \
       < /dev/null > run.txt 2> log.txt) || rc=$?
@@ -145,5 +146,15 @@ elif grep -q "waiting for temporary" "$dir/log.txt"; then
    status=1
 else
    echo "d3dpictures d3d12 heaps: PASS ($(wc -l < "$dir/pictures.txt") pictures)"
+fi
+
+# A device that is lost has no more results of queries: they are not waited for
+run "$CORE" lost d3d11 lost ${O}per_queries_enable=enabled
+dir="$OUT/d3d-lost"
+if [ "$(cat "$dir/rc.txt")" != 0 ] || ! grep -q "^d3d11 results lost=[1-9]" "$dir/run.txt"; then
+   echo "d3dpictures d3d11 lost: FAIL (see $dir)"
+   status=1
+else
+   echo "d3dpictures d3d11 lost: PASS"
 fi
 exit $status
