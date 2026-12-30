@@ -44,7 +44,8 @@
  * sized arrays of samplers, gl_SampleID, more than one uniform block
  * (each at its own set and binding; the reflection tables still
  * describe only the first and the push block), dual-source fragment
- * outputs (layout index), layout(early_fragment_tests), and a vertex
+ * outputs (layout index), layout(early_fragment_tests), depth_less and
+ * depth_greater on gl_FragDepth, and a vertex
  * stage's gl_ClipDistance / gl_CullDistance (sized by the highest
  * constant element written; HLSL and MSL refuse them yet), in / out
  * interface blocks, RSLC_STAGE_GEOMETRY (SPIR-V and GLSL only), and
@@ -415,6 +416,11 @@ struct rslc_opts
     * compiled with this.  Without it the registers are those the HLSL
     * printer's stage structs get from fxc. */
    bool dx_link_by_location;
+   /* The printed destinations: the blob is the text and its NUL and
+    * nothing else, with no header or tables.  result.text is
+    * result.blob and result.refl is NULL, so a caller that wants a
+    * string keeps the blob as one. */
+   bool text_only;
 };
 
 #define RSLC_ARENA_CHUNK        (64u * 1024u)
@@ -442,6 +448,19 @@ struct rslc_result
 bool rslc_compile(const char *glsl, size_t len,
       enum rslc_stage stage,
       const struct rslc_opts *opts, struct rslc_result *result);
+
+/* rslc_compile for two destinations of one parse: @result as @opts
+ * asks and @also_result as @also does.  @also is read for its
+ * destination and what shapes that (dst, version, names, es, fb_fetch,
+ * text_only and the like) and its err; the allocator, the arena and the
+ * remap are @opts's.  Returns what rslc_compile would for @opts alone.
+ * When only the second is refused, also_result->blob is NULL and
+ * @also->err says why; it is NULL too, and nothing refused, for a stage
+ * opts->remap did not rewrite, whose text the caller has. */
+bool rslc_compile_also(const char *glsl, size_t len,
+      enum rslc_stage stage,
+      const struct rslc_opts *opts, struct rslc_result *result,
+      const struct rslc_opts *also, struct rslc_result *also_result);
 
 /* Read a SPIR-V module this compiler or glslang emitted for the slang
  * stack back to its reflection: the blocks and their members, the

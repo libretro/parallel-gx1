@@ -36,7 +36,7 @@
 
 #include <gfx/shaders/spirv_words.h>
 
-#define RSLC_INTERN_INITIAL 256u /* slots; power of two */
+#define RSLC_INTERN_INITIAL 1024u /* slots; power of two */
 
 /* Allocator wrappers */
 
@@ -578,7 +578,7 @@ bool rslc_ctx_init(struct rslc_ctx *c, const struct rslc_opts *opts,
    }
    if (stage != RSLC_STAGE_VERTEX && stage != RSLC_STAGE_FRAGMENT
 #ifdef RSLC_EXTENDED
-         && stage != RSLC_STAGE_GEOMETRY && stage != RSLC_STAGE_COMPUTE
+         && !RSLC_IS_GEOMETRY(stage) && !RSLC_IS_COMPUTE(stage)
 #endif
          )
    {
@@ -733,18 +733,36 @@ const struct rslc_type *rslc_type_array(struct rslc_ctx *c,
 struct rslc_type *rslc_type_struct(struct rslc_ctx *c, struct rslc_sym *name,
       const struct rslc_field *fields, uint32_t nfields)
 {
-   struct rslc_type *t = rslc_type_add(c, RSLC_TY_STRUCT, RSLC_BASE_VOID, 0, 0, NULL, 0);
-   if (!t)
+   uint32_t          i, end[2];
+   struct rslc_type *t   = rslc_type_add(c, RSLC_TY_STRUCT, RSLC_BASE_VOID, 0, 0, NULL, 0);
+   uint32_t         *off = t ? (uint32_t*)rslc_arena_alloc(c,
+         (nfields ? nfields : 1) * 2 * sizeof(*off)) : NULL;
+   if (!off)
       return NULL;
+   end[0] = end[1] = 0;
+   for (i = 0; i < nfields * 2; i++)
+   {
+      const struct rslc_field *f = &fields[i >> 1];
+      uint32_t fa, fs, fst;
+      rslc_layout_of_type(f->type, (i & 1) != 0, &fa, &fs, &fst);
+      off[i]     = f->offset_p1 ? f->offset_p1 - 1
+         : (end[i & 1] + fa - 1) / fa * fa;
+      end[i & 1] = off[i] + fs;
+   }
+   /* the first of a name is the one a lookup finds */
+   for (i = nfields; i--;)
+      if (fields[i].name)
+         fields[i].name->field = (uint16_t)i;
    t->name    = name;
    t->fields  = fields;
+   t->offsets = off;
    t->nfields = nfields;
    return t;
 }
 
 uint32_t rslc_node_new(struct rslc_ctx *c, enum rslc_op op,
       const struct rslc_type *type, uint32_t a, uint32_t b, uint32_t c_,
-      uint16_t aux, uint32_t line)
+      uint16_t aux, uint32_t line, uint8_t prec)
 {
    uint32_t          chunk;
    struct rslc_node *n;
@@ -783,7 +801,7 @@ uint32_t rslc_node_new(struct rslc_ctx *c, enum rslc_op op,
    n->line        = line;
    n->op          = (uint16_t)op;
    n->aux         = aux;
-   n->prec        = 0;
+   n->prec        = prec;
    n->nonconstant = 0;
    n->pad[0]      = 0;
    n->pad[1]      = 0;
@@ -1028,25 +1046,6 @@ void rslc_layout_of_type(const struct rslc_type *t, bool std140,
    rslc_layout_of(t, std140, align, size, stride);
 }
 
-/* Offset of field i of a struct under a layout. */
-uint32_t rslc_layout_field_offset(const struct rslc_type *t, uint32_t field,
-      bool std140)
-{
-   uint32_t i, off = 0;
-   for (i = 0; i <= field; i++)
-   {
-      uint32_t fa, fs, fst;
-      rslc_layout_of(t->fields[i].type, std140, &fa, &fs, &fst);
-      off = (off + fa - 1) / fa * fa;
-      if (t->fields[i].offset_p1)
-         off = t->fields[i].offset_p1 - 1;
-      if (i == field)
-         return off;
-      off += fs;
-   }
-   return off;
-}
-
 /* ------------------------------------------------------------------ */
 /* SPIR-V emitter                                                      */
 /* ------------------------------------------------------------------ */
@@ -1070,6 +1069,7 @@ enum spv_section
 #define SPV_VERSION_1_0      0x00010000u
 #define SPV_CAP_SHADER       1
 #define SPV_CAP_IMAGEQUERY   50
+#define SPV_CAP_DERIVATIVECONTROL 51
 #define SPV_CAP_STORAGEIMAGEEXTENDED 49
 #define SPV_CAP_SAMPLEDBUFFER 46
 #define SPV_CAP_SAMPLED1D    43
@@ -1150,7 +1150,7 @@ enum spv_section
 
 enum spv_op
 {
-   SpvOpUndef = 1, SpvOpSource = 3, SpvOpName = 5, SpvOpMemberName = 6,
+   SpvOpNop = 0, SpvOpUndef = 1, SpvOpSource = 3, SpvOpName = 5, SpvOpMemberName = 6,
    SpvOpExtInstImport = 11, SpvOpExtInst = 12, SpvOpMemoryModel = 14,
    SpvOpExtension = 10,
    SpvOpEntryPoint = 15, SpvOpExecutionMode = 16, SpvOpCapability = 17,
@@ -1256,17 +1256,22 @@ struct spv_tinfo
    uint32_t ptr[10];       /* by storage class */
 };
 
-struct spv_const
+struct spv_xptr
 {
    uint32_t type;   /* type id */
-   uint32_t bits;
+   uint32_t bits;   /* storage class */
    uint32_t id;
 };
 
-struct spv_vconst
+/* The constants made, each once: entries of id, type id and width words
+ * of value one after another, and a hash of them, twice as many slots
+ * as cap, each an entry's place + 1. */
+struct spv_consts
 {
-   uint32_t type, id;
-   uint32_t c[4];
+   uint32_t *v;
+   uint32_t *slots;
+   uint32_t  n, cap;
+   uint32_t  width;
 };
 
 struct spv_var
@@ -1296,17 +1301,15 @@ struct spv_emit
    struct spv_var      *vars;         /* by var id */
    uint32_t            *func_ids;     /* by func id */
    uint32_t            *func_types;
-   struct spv_const    *consts;
-   struct spv_vconst   *vconsts;   /* constant vectors made, by type and components */
-   uint32_t             nvconsts, vconsts_cap;
-   struct spv_const    *xptrs;     /* pointer types to types outside tinfo: type, class, id */
+   struct spv_consts    consts;    /* scalars of 32 bits */
+   struct spv_consts    vconsts;   /* vectors, by component, and doubles */
+   struct spv_xptr     *xptrs;     /* pointer types to types outside tinfo: type, class, id */
    uint32_t             nxptrs, xptrs_cap;
    struct rslc_wbuf     entry_iface;  /* interface ids for OpEntryPoint */
    struct rslc_wbuf     func_vars;    /* OpVariable Function words, hoisted */
    struct rslc_wbuf     fntypes;      /* interned OpTypeFunction: id, n, words[n] */
    struct spv_ctl       ctl[64];
    uint32_t             nctl;
-   uint32_t             nconsts, consts_cap;
    uint32_t             bound;
    uint32_t             ext_id;       /* GLSL.std.450 */
    uint32_t             void_id, bool_id, int_id, uint_id, float_id;
@@ -1317,6 +1320,7 @@ struct spv_emit
    uint32_t             cur_label;    /* current block's label, 0 = terminated */
    uint32_t             entry_label;
    bool                 need_imagequery;
+   bool                 need_derivativecontrol;   /* the Fine and Coarse derivatives */
    bool                 need_storageimageextended;
    bool                 need_storageimagemultisample;
    bool                 need_storageimagewritewithoutformat;
@@ -1326,7 +1330,7 @@ struct spv_emit
    bool                 need_sampledbuffer;
    bool                 need_sampled1d;
    bool                 need_sampledcubearray;
-   bool                 need_samplerateshading;
+   bool                 need_samplerateshading;   /* gl_SampleID, or a sample varying */
    bool                 need_geometry;   /* a pixel stage reading gl_Layer */
    bool                 need_clipdistance;
    bool                 writes_fragdepth;   /* the entry point declares DepthReplacing */
@@ -1347,32 +1351,32 @@ static void *spv_grow(void *user, void *old, size_t old_bytes, size_t new_bytes)
    return nv;
 }
 
-static bool spv_w(struct spv_emit *e, struct rslc_wbuf *b, uint32_t w)
+static RSLC_NOINLINE bool spv_w(struct spv_emit *e, struct rslc_wbuf *b, uint32_t w)
 {
    return spirv_words_put(&e->words, b, w);
 }
 
 /* Emits an instruction: opcode, then the given words.  n includes
  * nothing for the opcode word. */
-static bool spv_inst(struct spv_emit *e, enum spv_section s, enum spv_op op,
+static RSLC_NOINLINE bool spv_inst(struct spv_emit *e, enum spv_section s, enum spv_op op,
       const uint32_t *words, uint32_t n)
 {
    return spirv_words_op(&e->words, &e->sec[s], (uint32_t)op, words, n);
 }
 
-static bool spv_inst1(struct spv_emit *e, enum spv_section s, enum spv_op op, uint32_t a)
+static RSLC_NOINLINE bool spv_inst1(struct spv_emit *e, enum spv_section s, enum spv_op op, uint32_t a)
 {
    return spv_inst(e, s, op, &a, 1);
 }
 
-static bool spv_inst2(struct spv_emit *e, enum spv_section s, enum spv_op op, uint32_t a, uint32_t b)
+static RSLC_NOINLINE bool spv_inst2(struct spv_emit *e, enum spv_section s, enum spv_op op, uint32_t a, uint32_t b)
 {
    uint32_t w[2];
    w[0] = a; w[1] = b;
    return spv_inst(e, s, op, w, 2);
 }
 
-static bool spv_inst3(struct spv_emit *e, enum spv_section s, enum spv_op op, uint32_t a, uint32_t b, uint32_t c)
+static RSLC_NOINLINE bool spv_inst3(struct spv_emit *e, enum spv_section s, enum spv_op op, uint32_t a, uint32_t b, uint32_t c)
 {
    uint32_t w[3];
    w[0] = a; w[1] = b; w[2] = c;
@@ -1436,10 +1440,12 @@ static bool spv_mdecorate1(struct spv_emit *e, uint32_t id, uint32_t m, uint32_t
 static uint32_t spv_type(struct spv_emit *e, const struct rslc_type *t);
 
 /* The uint scalar or vector a bool one is held as in a block. */
-static const struct rslc_type *spv_laid_bool(struct spv_emit *e, const struct rslc_type *t)
+static RSLC_NOINLINE const struct rslc_type *spv_laid_bool(struct spv_emit *e, const struct rslc_type *t)
 {
    return rslc_type_basic(e->c, (enum rslc_tkind)t->kind, RSLC_BASE_UINT, t->rows, 1);
 }
+
+static uint32_t spv_const_bits(struct spv_emit *e, const struct rslc_type *t, uint32_t bits);
 
 static uint32_t spv_type_laid(struct spv_emit *e, const struct rslc_type *t, bool std140)
 {
@@ -1460,7 +1466,6 @@ static uint32_t spv_type_laid(struct spv_emit *e, const struct rslc_type *t, boo
       uint32_t elem = spv_type_laid(e, t->elem, std140);
       uint32_t len;
       uint32_t a, s, st;
-      struct spv_const *cc;
       uint32_t w[3];
       if (!elem)
          return 0;
@@ -1478,36 +1483,10 @@ static uint32_t spv_type_laid(struct spv_emit *e, const struct rslc_type *t, boo
       }
 #endif
       /* OpConstant for the length, int typed */
-      {
-         uint32_t i;
-         cc = NULL;
-         for (i = 0; i < e->nconsts; i++)
-            if (e->consts[i].type == e->int_id && e->consts[i].bits == t->array_len)
-               cc = &e->consts[i];
-      }
-      if (cc)
-         len = cc->id;
-      else
-      {
-         len = spv_id(e);
-         if (!spv_inst3(e, SPV_SEC_TYPES, SpvOpConstant, e->int_id, len, t->array_len))
-            return 0;
-         if (e->nconsts == e->consts_cap)
-         {
-            uint32_t          ncap = e->consts_cap ? e->consts_cap * 2 : 64;
-            struct spv_const *nv   = (struct spv_const*)rslc_arena_alloc(e->c, ncap * sizeof(*nv));
-            if (!nv)
-               return 0;
-            if (e->nconsts)
-               memcpy(nv, e->consts, e->nconsts * sizeof(*nv));
-            e->consts     = nv;
-            e->consts_cap = ncap;
-         }
-         e->consts[e->nconsts].type = e->int_id;
-         e->consts[e->nconsts].bits = t->array_len;
-         e->consts[e->nconsts].id   = len;
-         e->nconsts++;
-      }
+      len = spv_const_bits(e, rslc_type_basic(e->c, RSLC_TY_SCALAR, RSLC_BASE_INT, 1, 1),
+            t->array_len);
+      if (!len)
+         return 0;
       id = spv_id(e);
       w[0] = id; w[1] = elem; w[2] = len;
       if (!spv_inst(e, SPV_SEC_TYPES, SpvOpTypeArray, w, 3))
@@ -1591,11 +1570,13 @@ static uint32_t spv_type(struct spv_emit *e, const struct rslc_type *t)
                if (!spv_inst3(e, SPV_SEC_TYPES, SpvOpTypeInt, id, 32, 0))
                   return 0;
                break;
+#ifdef RSLC_EXTENDED
             case RSLC_BASE_DOUBLE:
                if (!spv_inst2(e, SPV_SEC_TYPES, SpvOpTypeFloat, id, 64))
                   return 0;
                e->need_float64 = true;
                break;
+#endif
             default:
                if (!spv_inst2(e, SPV_SEC_TYPES, SpvOpTypeFloat, id, 32))
                   return 0;
@@ -1787,7 +1768,7 @@ static uint32_t spv_ptr(struct spv_emit *e, uint32_t tid, unsigned sc)
       if (e->nxptrs == e->xptrs_cap)
       {
          uint32_t          ncap = e->xptrs_cap ? e->xptrs_cap * 2 : 32;
-         struct spv_const *nv   = (struct spv_const*)rslc_arena_alloc(e->c, ncap * sizeof(*nv));
+         struct spv_xptr  *nv   = (struct spv_xptr*)rslc_arena_alloc(e->c, ncap * sizeof(*nv));
          if (!nv)
             return 0;
          if (e->nxptrs)
@@ -1837,39 +1818,83 @@ static uint32_t spv_ptr_to(struct spv_emit *e, const struct rslc_type *t, unsign
 
 /* ---- constants ---- */
 
+/* The slot of a constant in the hash: its own, or the empty one it
+ * would take. */
+static uint32_t *spv_const_slot(const struct spv_consts *t, uint32_t tid, const uint32_t *val)
+{
+   uint32_t k, mask = t->cap * 2 - 1;
+   uint32_t h       = tid * 0x9e3779b1u;
+   for (k = 0; k < t->width; k++)
+   {
+      h  = (h ^ val[k]) * 0x85ebca6bu;
+      h ^= h >> 15;
+   }
+   for (;; h++)
+   {
+      uint32_t       *slot = &t->slots[h & mask];
+      const uint32_t *v;
+      if (!*slot)
+         return slot;
+      v = t->v + (*slot - 1) * (t->width + 2);
+      if (v[1] != tid)
+         continue;
+      for (k = 0; k < t->width && v[2 + k] == val[k]; k++) { }
+      if (k == t->width)
+         return slot;
+   }
+}
+
+/* The entry of a constant, whose id is 0 when it is new: the caller
+ * then makes it, before asking for another. */
+static uint32_t *spv_const_entry(struct spv_emit *e, struct spv_consts *t,
+      uint32_t tid, const uint32_t *val)
+{
+   uint32_t  k, *v, *slot;
+   uint32_t  size = t->width + 2;
+   if (t->n == t->cap)
+   {
+      uint32_t  ncap = t->cap ? t->cap * 2 : 64;
+      uint32_t *nv   = (uint32_t*)rslc_arena_alloc(e->c, ncap * size * sizeof(*nv));
+      uint32_t *ns   = (uint32_t*)rslc_arena_zalloc(e->c, ncap * 2 * sizeof(*ns));
+      if (!nv || !ns)
+         return NULL;
+      if (t->n)
+         memcpy(nv, t->v, t->n * size * sizeof(*nv));
+      t->v     = nv;
+      t->slots = ns;
+      t->cap   = ncap;
+      for (k = 0; k < t->n; k++)
+         *spv_const_slot(t, nv[k * size + 1], nv + k * size + 2) = k + 1;
+   }
+   slot = spv_const_slot(t, tid, val);
+   if (*slot)
+      return t->v + (*slot - 1) * size;
+   v     = t->v + t->n * size;
+   *slot = ++t->n;
+   v[0]  = 0;
+   v[1]  = tid;
+   for (k = 0; k < t->width; k++)
+      v[2 + k] = val[k];
+   return v;
+}
+
 static uint32_t spv_const_bits(struct spv_emit *e, const struct rslc_type *t, uint32_t bits)
 {
-   uint32_t tid = spv_type(e, t);
-   uint32_t i, id;
-   if (!tid)
+   uint32_t  tid = spv_type(e, t);
+   uint32_t *v   = tid ? spv_const_entry(e, &e->consts, tid, &bits) : NULL;
+   if (!v)
       return 0;
-   for (i = 0; i < e->nconsts; i++)
-      if (e->consts[i].type == tid && e->consts[i].bits == bits)
-         return e->consts[i].id;
-   id = spv_id(e);
+   if (v[0])
+      return v[0];
+   v[0] = spv_id(e);
    if (t->base == RSLC_BASE_BOOL)
    {
-      if (!spv_inst2(e, SPV_SEC_TYPES, bits ? SpvOpConstantTrue : SpvOpConstantFalse, tid, id))
+      if (!spv_inst2(e, SPV_SEC_TYPES, bits ? SpvOpConstantTrue : SpvOpConstantFalse, tid, v[0]))
          return 0;
    }
-   else if (!spv_inst3(e, SPV_SEC_TYPES, SpvOpConstant, tid, id, bits))
+   else if (!spv_inst3(e, SPV_SEC_TYPES, SpvOpConstant, tid, v[0], bits))
       return 0;
-   if (e->nconsts == e->consts_cap)
-   {
-      uint32_t          ncap = e->consts_cap ? e->consts_cap * 2 : 64;
-      struct spv_const *nv   = (struct spv_const*)rslc_arena_alloc(e->c, ncap * sizeof(*nv));
-      if (!nv)
-         return 0;
-      if (e->nconsts)
-         memcpy(nv, e->consts, e->nconsts * sizeof(*nv));
-      e->consts     = nv;
-      e->consts_cap = ncap;
-   }
-   e->consts[e->nconsts].type = tid;
-   e->consts[e->nconsts].bits = bits;
-   e->consts[e->nconsts].id   = id;
-   e->nconsts++;
-   return id;
+   return v[0];
 }
 
 static uint32_t spv_const_int(struct spv_emit *e, int32_t v)
@@ -1893,8 +1918,9 @@ static uint32_t spv_const_float(struct spv_emit *e, float f)
 static uint32_t spv_const_composite(struct spv_emit *e, const struct rslc_type *t,
       const uint32_t *bits, uint32_t *consumed)
 {
-   uint32_t words[20];
-   uint32_t n = 0, id, tid;
+   uint32_t  words[20];
+   uint32_t  n = 0, id, tid;
+   uint32_t *made = NULL;
    *consumed = 0;
    if (t->kind == RSLC_TY_SCALAR)
    {
@@ -1938,34 +1964,20 @@ static uint32_t spv_const_composite(struct spv_emit *e, const struct rslc_type *
    if (t->kind == RSLC_TY_VEC)
    {
       uint32_t i;
-      for (i = 0; i < e->nvconsts; i++)
-         if (e->vconsts[i].type == tid && !memcmp(e->vconsts[i].c, words + 2, n * sizeof(uint32_t)))
-            return e->vconsts[i].id;
+      for (i = n; i < 4; i++)
+         words[2 + i] = 0;
+      if (!(made = spv_const_entry(e, &e->vconsts, tid, words + 2)))
+         return 0;
+      if (made[0])
+         return made[0];
    }
    id = spv_id(e);
    words[0] = tid;
    words[1] = id;
    if (!spv_inst(e, SPV_SEC_TYPES, SpvOpConstantComposite, words, 2 + n))
       return 0;
-   if (t->kind == RSLC_TY_VEC)
-   {
-      if (e->nvconsts == e->vconsts_cap)
-      {
-         uint32_t           ncap = e->vconsts_cap ? e->vconsts_cap * 2 : 32;
-         struct spv_vconst *nv   = (struct spv_vconst*)rslc_arena_alloc(e->c, ncap * sizeof(*nv));
-         if (!nv)
-            return 0;
-         if (e->nvconsts)
-            memcpy(nv, e->vconsts, e->nvconsts * sizeof(*nv));
-         e->vconsts     = nv;
-         e->vconsts_cap = ncap;
-      }
-      e->vconsts[e->nvconsts].type = tid;
-      e->vconsts[e->nvconsts].id   = id;
-      memset(e->vconsts[e->nvconsts].c, 0, sizeof(e->vconsts[e->nvconsts].c));
-      memcpy(e->vconsts[e->nvconsts].c, words + 2, n * sizeof(uint32_t));
-      e->nvconsts++;
-   }
+   if (made)
+      made[0] = id;
    return id;
 }
 
@@ -2073,7 +2085,7 @@ static uint32_t spv_const_var(struct spv_emit *e, const struct rslc_var *v)
 
 /* ---- function body emission ---- */
 
-static bool spv_begin_block(struct spv_emit *e, uint32_t label)
+static RSLC_NOINLINE bool spv_begin_block(struct spv_emit *e, uint32_t label)
 {
    if (!spv_inst1(e, SPV_SEC_FUNCS, SpvOpLabel, label))
       return false;
@@ -2128,12 +2140,12 @@ static uint32_t spv_fn_result(struct spv_emit *e, enum spv_op op, uint32_t tid,
    return id;
 }
 
-static uint32_t spv_r1(struct spv_emit *e, enum spv_op op, uint32_t tid, uint32_t a, uint8_t prec)
+static RSLC_NOINLINE uint32_t spv_r1(struct spv_emit *e, enum spv_op op, uint32_t tid, uint32_t a, uint8_t prec)
 {
    return spv_fn_result(e, op, tid, &a, 1, prec);
 }
 
-static uint32_t spv_r2(struct spv_emit *e, enum spv_op op, uint32_t tid, uint32_t a, uint32_t b, uint8_t prec)
+static RSLC_NOINLINE uint32_t spv_r2(struct spv_emit *e, enum spv_op op, uint32_t tid, uint32_t a, uint32_t b, uint8_t prec)
 {
    uint32_t w[2];
    w[0] = a; w[1] = b;
@@ -2186,13 +2198,13 @@ static uint32_t spv_rvalue(struct spv_emit *e, uint32_t node);
 static uint32_t spv_lvalue(struct spv_emit *e, uint32_t node, unsigned *sc, bool *laid, bool *std140);
 static bool     spv_stmt(struct spv_emit *e, uint32_t node);
 
-static const struct rslc_type *spv_scalar_of(struct spv_emit *e, const struct rslc_type *t)
+static RSLC_NOINLINE const struct rslc_type *spv_scalar_of(struct spv_emit *e, const struct rslc_type *t)
 {
    return rslc_type_basic(e->c, RSLC_TY_SCALAR, (enum rslc_base)t->base, 1, 1);
 }
 
 /* Splat a scalar to a vector of width n. */
-static uint32_t spv_splat(struct spv_emit *e, uint32_t s, const struct rslc_type *vt, uint8_t prec)
+static RSLC_NOINLINE uint32_t spv_splat(struct spv_emit *e, uint32_t s, const struct rslc_type *vt, uint8_t prec)
 {
    uint32_t w[4];
    uint32_t i;
@@ -2239,7 +2251,7 @@ static uint32_t spv_cast(struct spv_emit *e, uint32_t v, const struct rslc_type 
       return v;
    if (to->base == RSLC_BASE_BOOL)
    {
-      const struct rslc_type *zt = rslc_type_basic(e->c, from->kind, (enum rslc_base)from->base, from->rows, 1);
+      const struct rslc_type *zt = rslc_type_basic(e->c, (enum rslc_tkind)from->kind, (enum rslc_base)from->base, from->rows, 1);
       uint32_t zero = from->base == RSLC_BASE_FLOAT ? spv_const_float(e, 0.0f)
          : from->base == RSLC_BASE_INT ? spv_const_int(e, 0) : spv_const_uint(e, 0);
       if (n > 1)
@@ -2408,7 +2420,6 @@ static uint32_t spv_var_ptr(struct spv_emit *e, const struct rslc_var *v, unsign
       bool     l140 = b->std140;
       uint32_t idx  = spv_const_int(e, (int32_t)v->member);
       uint32_t ptrt;
-      uint32_t id;
       const struct rslc_type *ft = b->type->fields[v->member].type;
       uint32_t ftid;
       *sc     = b->push ? SPV_SC_PUSHCONSTANT : SPV_SC_UNIFORM;
@@ -2421,14 +2432,7 @@ static uint32_t spv_var_ptr(struct spv_emit *e, const struct rslc_var *v, unsign
       ptrt = spv_ptr(e, ftid, *sc);
       if (!ptrt)
          return 0;
-      id   = spv_id(e);
-      {
-         uint32_t ww[4];
-         ww[0] = ptrt; ww[1] = id; ww[2] = e->block_var[v->block]; ww[3] = idx;
-         if (!spv_fn_inst(e, SpvOpAccessChain, ww, 4))
-            return 0;
-      }
-      return id;
+      return spv_r2(e, SpvOpAccessChain, ptrt, e->block_var[v->block], idx, RSLC_PREC_NONE);
    }
    if (v->storage == RSLC_ST_BLOCK)
    {
@@ -2444,7 +2448,7 @@ static uint32_t spv_var_ptr(struct spv_emit *e, const struct rslc_var *v, unsign
    {
       /* builtins are emitted on first use, so an unreferenced
        * gl_FragDepth never becomes an output */
-      if ((e->c->stage == RSLC_STAGE_VERTEX || e->c->stage == RSLC_STAGE_GEOMETRY)
+      if ((e->c->stage == RSLC_STAGE_VERTEX || RSLC_IS_GEOMETRY(e->c->stage))
             && RSLC_BI_IN_PERVERTEX(v->builtin))
       {
          if (!e->pervertex_var && !spv_pervertex(e))
@@ -2459,16 +2463,10 @@ static uint32_t spv_var_ptr(struct spv_emit *e, const struct rslc_var *v, unsign
       uint32_t idx  = spv_const_int(e, v->builtin == RSLC_BI_POSITION ? 0
             : v->builtin == RSLC_BI_POINTSIZE ? 1 : v->builtin == RSLC_BI_CLIPDISTANCE ? 2 : 3);
       uint32_t ptrt = spv_ptr_to(e, v->type, SPV_SC_OUTPUT);
-      uint32_t ww[4];
-      uint32_t id;
       if (!idx || !ptrt)
          return 0;
-      id = spv_id(e);
-      ww[0] = ptrt; ww[1] = id; ww[2] = e->pervertex_var; ww[3] = idx;
-      if (!spv_fn_inst(e, SpvOpAccessChain, ww, 4))
-         return 0;
       *sc = SPV_SC_OUTPUT;
-      return id;
+      return spv_r2(e, SpvOpAccessChain, ptrt, e->pervertex_var, idx, RSLC_PREC_NONE);
    }
    *sc = sv->sc;
    return sv->id;
@@ -2676,7 +2674,7 @@ have_tid:
 }
 
 
-static uint32_t spv_lvalue(struct spv_emit *e, uint32_t node, unsigned *sc, bool *laid, bool *std140)
+static RSLC_NOINLINE uint32_t spv_lvalue(struct spv_emit *e, uint32_t node, unsigned *sc, bool *laid, bool *std140)
 {
    struct spv_chain ch;
    uint32_t root;
@@ -2806,7 +2804,7 @@ static uint32_t spv_ext(struct spv_emit *e, uint32_t tid, uint32_t inst, const u
 }
 
 /* Short-circuit && / || and ?: via branches and a phi. */
-static uint32_t spv_phi2(struct spv_emit *e, uint32_t tid, uint32_t a, uint32_t la,
+static RSLC_NOINLINE uint32_t spv_phi2(struct spv_emit *e, uint32_t tid, uint32_t a, uint32_t la,
       uint32_t b, uint32_t lb, uint8_t prec)
 {
    uint32_t w[4];
@@ -3187,7 +3185,7 @@ static uint32_t spv_image_op(struct spv_emit *e, enum spv_op op, uint32_t tid, u
 #define SPV_IMG_CONSTOFFSET 8u
 #define SPV_IMG_SAMPLE      0x40u
 
-static uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
+static RSLC_NOINLINE uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
 {
    uint32_t nargs = rslc_list_len(e->c, n->b);
    uint32_t args[6];
@@ -3197,6 +3195,7 @@ static uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
    uint8_t  prec = n->prec;
    unsigned bfn  = n->a;
    const struct rslc_type *t0;
+   enum spv_op op = SpvOpNop;
 
    if (!tid || nargs > 6)
       return 0;
@@ -3306,10 +3305,25 @@ static uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
    }
    t0 = nargs ? atypes[0] : n->type;
 
+   /* what is measured between neighbouring pixels */
+   if (     (bfn >= RSLC_BFN_DFDX && bfn <= RSLC_BFN_FWIDTHCOARSE)
+         || bfn == RSLC_BFN_TEXTUREQUERYLOD)
+   {
+      if (e->c->stage != RSLC_STAGE_FRAGMENT)
+      {
+         rslc_err(e->c, "a derivative belongs to a fragment stage", NULL, n->line);
+         return 0;
+      }
+      if (bfn >= RSLC_BFN_DFDXFINE && bfn <= RSLC_BFN_FWIDTHCOARSE)
+         e->need_derivativecontrol = true;
+   }
+
    /* texture family */
    if (bfn >= RSLC_BFN_TEXTURESIZE && bfn <= RSLC_BFN_TEXTUREGATHEROFFSET)
    {
-      uint32_t img;
+      uint32_t img  = args[0];
+      uint32_t mask = 0, k = 0;
+      uint32_t ops[3];
       const struct rslc_type *st = rslc_type_basic(e->c, RSLC_TY_SCALAR, (enum rslc_base)t0->base, 1, 1);
       uint32_t stid = spv_type(e, st);
       uint32_t imgt;
@@ -3319,6 +3333,8 @@ static uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
        * in, or that comes after it (a cube array's, or a gather's) */
       uint32_t dref = 0;
       bool     drefarg = false;
+      /* the last argument of these is a bias, where it is there */
+      bool     bias = false;
       if (!stid || (!implicit_ok && !lod0))
          return 0;
 #ifdef RSLC_EXTENDED
@@ -3337,184 +3353,195 @@ static uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
 #endif
       /* image type id: the OpTypeImage made with the sampled image */
       imgt = e->tinfo[t0->id].img;
+      if (bfn == RSLC_BFN_TEXTURE || bfn == RSLC_BFN_TEXTUREPROJ)
+         bias = nargs == 3 && !drefarg;
+      else if (bfn == RSLC_BFN_TEXTUREOFFSET || bfn == RSLC_BFN_TEXTUREPROJOFFSET)
+         bias = nargs == 4 && !drefarg;
+      if (bias && !implicit_ok)
+      {
+         rslc_err(e->c, "a texture bias belongs to a fragment stage", NULL, n->line);
+         return 0;
+      }
+      switch (bfn)
+      {
+         case RSLC_BFN_TEXTURESIZE:
+         case RSLC_BFN_TEXTUREQUERYLEVELS:
+         case RSLC_BFN_TEXELFETCH:
+         case RSLC_BFN_TEXELFETCHOFFSET:
+            img = spv_r1(e, SpvOpImage, imgt, args[0], 0);
+            if (!img)
+               return 0;
+            break;
+         default:
+            break;
+      }
       switch (bfn)
       {
          case RSLC_BFN_TEXTURESIZE:
             e->need_imagequery = true;
-            img = spv_r1(e, SpvOpImage, imgt, args[0], 0);
-            if (!img)
-               return 0;
 #ifdef RSLC_EXTENDED
             /* multisampled and buffer images have no levels */
             if (     t0->kind == RSLC_TY_SAMPLER2DMSARRAY || t0->kind == RSLC_TY_SAMPLERBUFFER
                   || (t0->kind == RSLC_TY_SAMPLERX && (t0->cols & RSLC_SX_MS)))
                return spv_r1(e, SpvOpImageQuerySize, tid, img, prec);
 #endif
-            return spv_r2(e, SpvOpImageQuerySizeLod, tid, img, args[1], prec);
+            op = SpvOpImageQuerySizeLod;
+            break;
          case RSLC_BFN_TEXTUREQUERYLEVELS:
             e->need_imagequery = true;
-            img = spv_r1(e, SpvOpImage, imgt, args[0], 0);
-            if (!img)
-               return 0;
             return spv_r1(e, SpvOpImageQueryLevels, tid, img, prec);
          case RSLC_BFN_TEXTUREQUERYLOD:
             e->need_imagequery = true;
-            return spv_r2(e, SpvOpImageQueryLod, tid, args[0], args[1], prec);
+            op = SpvOpImageQueryLod;
+            break;
          case RSLC_BFN_TEXELFETCH:
          case RSLC_BFN_TEXELFETCHOFFSET:
-         {
-            uint32_t ops[2];
-            uint32_t mask = SPV_IMG_LOD;
-            uint32_t nops = 1;
-            img = spv_r1(e, SpvOpImage, imgt, args[0], 0);
-            if (!img)
-               return 0;
+            op = SpvOpImageFetch;
 #ifdef RSLC_EXTENDED
             /* a buffer has no level; a multisampled image takes the sample */
             if (t0->kind == RSLC_TY_SAMPLERBUFFER)
-               return spv_image_op(e, SpvOpImageFetch, tid, img, args[1], 0, 0, NULL, 0, prec);
+            {
+               dref = 0;
+               break;
+            }
             if (     t0->kind == RSLC_TY_SAMPLER2DMSARRAY
                   || (t0->kind == RSLC_TY_SAMPLERX && (t0->cols & RSLC_SX_MS)))
             {
-               ops[0] = args[2];
-               return spv_image_op(e, SpvOpImageFetch, tid, img, args[1], 0, SPV_IMG_SAMPLE, ops, 1, prec);
+               dref     = 0;
+               mask     = SPV_IMG_SAMPLE;
+               ops[k++] = args[2];
+               break;
             }
 #endif
-            ops[0] = args[2];
+            dref     = 0;
+            mask     = SPV_IMG_LOD;
+            ops[k++] = args[2];
             if (bfn == RSLC_BFN_TEXELFETCHOFFSET)
             {
-               mask |= SPV_IMG_CONSTOFFSET;
-               ops[nops++] = args[3];
+               mask    |= SPV_IMG_CONSTOFFSET;
+               ops[k++] = args[3];
             }
-            return spv_image_op(e, SpvOpImageFetch, tid, img, args[1], 0, mask, ops, nops, prec);
-         }
+            break;
          case RSLC_BFN_TEXTURE:
          case RSLC_BFN_TEXTUREOFFSET:
-         {
             /* operand order: Bias, Lod, Grad, ConstOffset */
-            uint32_t ops[2];
-            uint32_t mask = 0, k = 0;
-            bool has_bias = ((bfn == RSLC_BFN_TEXTURE && nargs == 3) || (bfn == RSLC_BFN_TEXTUREOFFSET && nargs == 4))
-               && !drefarg;
+            op = dref ? SpvOpImageSampleDrefImplicitLod : SpvOpImageSampleImplicitLod;
             if (!implicit_ok)
             {
-               mask |= SPV_IMG_LOD;
+               op       = dref ? SpvOpImageSampleDrefExplicitLod : SpvOpImageSampleExplicitLod;
+               mask     = SPV_IMG_LOD;
                ops[k++] = lod0;
             }
-            else if (has_bias)
+            else if (bias)
             {
-               mask |= SPV_IMG_BIAS;
+               mask     = SPV_IMG_BIAS;
                ops[k++] = args[nargs - 1];
             }
             if (bfn == RSLC_BFN_TEXTUREOFFSET)
             {
-               mask |= SPV_IMG_CONSTOFFSET;
+               mask    |= SPV_IMG_CONSTOFFSET;
                ops[k++] = args[2];
             }
-            if (dref)
-               return spv_image_op(e, implicit_ok ? SpvOpImageSampleDrefImplicitLod
-                     : SpvOpImageSampleDrefExplicitLod, tid, args[0], args[1], dref, mask, ops, k, prec);
-            return spv_image_op(e, implicit_ok ? SpvOpImageSampleImplicitLod : SpvOpImageSampleExplicitLod,
-                  tid, args[0], args[1], 0, mask, ops, k, prec);
-         }
+            break;
          case RSLC_BFN_TEXTURELOD:
          case RSLC_BFN_TEXTURELODOFFSET:
-         {
-            uint32_t ops[2]; uint32_t k = 0;
-            uint32_t mask = SPV_IMG_LOD;
+            op       = dref ? SpvOpImageSampleDrefExplicitLod : SpvOpImageSampleExplicitLod;
+            mask     = SPV_IMG_LOD;
             ops[k++] = args[2];
             if (bfn == RSLC_BFN_TEXTURELODOFFSET)
             {
-               mask |= SPV_IMG_CONSTOFFSET;
+               mask    |= SPV_IMG_CONSTOFFSET;
                ops[k++] = args[3];
             }
-            return spv_image_op(e, dref ? SpvOpImageSampleDrefExplicitLod : SpvOpImageSampleExplicitLod,
-                  tid, args[0], args[1], dref, mask, ops, k, prec);
-         }
+            break;
          case RSLC_BFN_TEXTUREGRAD:
          case RSLC_BFN_TEXTUREGRADOFFSET:
-         {
-            uint32_t ops[3]; uint32_t k = 0;
-            uint32_t mask = SPV_IMG_GRAD;
+            op       = dref ? SpvOpImageSampleDrefExplicitLod : SpvOpImageSampleExplicitLod;
+            mask     = SPV_IMG_GRAD;
             ops[k++] = args[2];
             ops[k++] = args[3];
             if (bfn == RSLC_BFN_TEXTUREGRADOFFSET)
             {
-               mask |= SPV_IMG_CONSTOFFSET;
+               mask    |= SPV_IMG_CONSTOFFSET;
                ops[k++] = args[4];
             }
-            return spv_image_op(e, dref ? SpvOpImageSampleDrefExplicitLod : SpvOpImageSampleExplicitLod,
-                  tid, args[0], args[1], dref, mask, ops, k, prec);
-         }
+            break;
          case RSLC_BFN_TEXTUREPROJ:
          case RSLC_BFN_TEXTUREPROJOFFSET:
          case RSLC_BFN_TEXTUREPROJLOD:
          case RSLC_BFN_TEXTUREPROJLODOFFSET:
          case RSLC_BFN_TEXTUREPROJGRAD:
          case RSLC_BFN_TEXTUREPROJGRADOFFSET:
-         {
-            uint32_t ops[3]; uint32_t k = 0;
-            uint32_t mask = 0;
-            enum spv_op op = SpvOpImageSampleProjImplicitLod;
+            dref = 0;
+            op   = SpvOpImageSampleProjExplicitLod;
             if (bfn == RSLC_BFN_TEXTUREPROJLOD || bfn == RSLC_BFN_TEXTUREPROJLODOFFSET)
             {
-               mask |= SPV_IMG_LOD; ops[k++] = args[2]; op = SpvOpImageSampleProjExplicitLod;
+               mask     = SPV_IMG_LOD;
+               ops[k++] = args[2];
             }
             else if (bfn == RSLC_BFN_TEXTUREPROJGRAD || bfn == RSLC_BFN_TEXTUREPROJGRADOFFSET)
             {
-               mask |= SPV_IMG_GRAD; ops[k++] = args[2]; ops[k++] = args[3]; op = SpvOpImageSampleProjExplicitLod;
+               mask     = SPV_IMG_GRAD;
+               ops[k++] = args[2];
+               ops[k++] = args[3];
             }
             else if (!implicit_ok)
             {
-               mask |= SPV_IMG_LOD; ops[k++] = lod0; op = SpvOpImageSampleProjExplicitLod;
+               mask     = SPV_IMG_LOD;
+               ops[k++] = lod0;
+            }
+            else
+            {
+               op = SpvOpImageSampleProjImplicitLod;
+               if (bias)
+               {
+                  mask     = SPV_IMG_BIAS;
+                  ops[k++] = args[nargs - 1];
+               }
             }
             if (bfn == RSLC_BFN_TEXTUREPROJOFFSET || bfn == RSLC_BFN_TEXTUREPROJLODOFFSET
                   || bfn == RSLC_BFN_TEXTUREPROJGRADOFFSET)
             {
-               mask |= SPV_IMG_CONSTOFFSET;
+               mask    |= SPV_IMG_CONSTOFFSET;
                ops[k++] = args[nargs - 1 - (bfn == RSLC_BFN_TEXTUREPROJOFFSET && nargs == 4 ? 1 : 0)];
             }
-            return spv_image_op(e, op, tid, args[0], args[1], 0, mask, ops, k, prec);
-         }
+            break;
          case RSLC_BFN_TEXTUREGATHER:
          case RSLC_BFN_TEXTUREGATHEROFFSET:
          {
-            uint32_t comp;
-            uint32_t ops[1];
-            uint32_t mask = 0;
+            /* a reference comes before the offset, a component after it */
+            uint32_t at = 2;
+            op = SpvOpImageGather;
             if (dref)
             {
-               /* textureGather(s, P, refZ), textureGatherOffset(s, P, refZ, offset) */
-               if (bfn == RSLC_BFN_TEXTUREGATHEROFFSET)
-               {
-                  mask = SPV_IMG_CONSTOFFSET;
-                  ops[0] = args[3];
-               }
-               return spv_image_op(e, SpvOpImageDrefGather, tid, args[0], args[1], dref, mask, ops,
-                     mask ? 1 : 0, prec);
+               op = SpvOpImageDrefGather;
+               at = 3;
             }
-            comp = (bfn == RSLC_BFN_TEXTUREGATHER && nargs == 3) ? args[2]
-               : (bfn == RSLC_BFN_TEXTUREGATHEROFFSET && nargs == 4) ? args[3] : spv_const_int(e, 0);
-            if (!comp)
-               return 0;
+            else
+            {
+               uint32_t c = bfn == RSLC_BFN_TEXTUREGATHER ? 2 : 3;
+               dref = nargs == c + 1 ? args[c] : spv_const_int(e, 0);
+               if (!dref)
+                  return 0;
+            }
             if (bfn == RSLC_BFN_TEXTUREGATHEROFFSET)
             {
-               mask = SPV_IMG_CONSTOFFSET;
-               ops[0] = args[2];
+               mask     = SPV_IMG_CONSTOFFSET;
+               ops[k++] = args[at];
             }
-            return spv_image_op(e, SpvOpImageGather, tid, args[0], args[1], comp, mask, ops, mask ? 1 : 0, prec);
+            break;
          }
          default:
             return 0;
       }
+      return spv_image_op(e, op, tid, img, args[1], dref, mask, ops, k, prec);
    }
 
    switch (bfn)
    {
       case RSLC_BFN_DOT:
-         if (t0->kind == RSLC_TY_SCALAR)
-            return spv_r2(e, SpvOpFMul, tid, args[0], args[1], prec);
-         return spv_r2(e, SpvOpDot, tid, args[0], args[1], prec);
+         op = t0->kind == RSLC_TY_SCALAR ? SpvOpFMul : SpvOpDot;
+         break;
       case RSLC_BFN_MOD:
          if (atypes[1]->kind == RSLC_TY_SCALAR && t0->kind == RSLC_TY_VEC)
          {
@@ -3522,23 +3549,25 @@ static uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
             if (!args[1])
                return 0;
          }
-         return spv_r2(e, SpvOpFMod, tid, args[0], args[1], prec);
-      case RSLC_BFN_ISNAN: return spv_r1(e, SpvOpIsNan, tid, args[0], prec);
-      case RSLC_BFN_ISINF: return spv_r1(e, SpvOpIsInf, tid, args[0], prec);
+         op = SpvOpFMod;
+         break;
+      case RSLC_BFN_ISNAN: op = SpvOpIsNan; break;
+      case RSLC_BFN_ISINF: op = SpvOpIsInf; break;
       case RSLC_BFN_FLOATBITSTOINT: case RSLC_BFN_FLOATBITSTOUINT:
       case RSLC_BFN_INTBITSTOFLOAT: case RSLC_BFN_UINTBITSTOFLOAT:
-         return spv_r1(e, SpvOpBitcast, tid, args[0], prec);
-      case RSLC_BFN_ANY: return spv_r1(e, SpvOpAny, tid, args[0], prec);
-      case RSLC_BFN_ALL: return spv_r1(e, SpvOpAll, tid, args[0], prec);
-      case RSLC_BFN_NOT: return spv_r1(e, SpvOpLogicalNot, tid, args[0], prec);
-      case RSLC_BFN_LESSTHAN: return spv_r2(e, spv_binop(t0, RSLC_BIN_LT), tid, args[0], args[1], prec);
-      case RSLC_BFN_LESSTHANEQUAL: return spv_r2(e, spv_binop(t0, RSLC_BIN_LE), tid, args[0], args[1], prec);
-      case RSLC_BFN_GREATERTHAN: return spv_r2(e, spv_binop(t0, RSLC_BIN_GT), tid, args[0], args[1], prec);
-      case RSLC_BFN_GREATERTHANEQUAL: return spv_r2(e, spv_binop(t0, RSLC_BIN_GE), tid, args[0], args[1], prec);
-      case RSLC_BFN_EQUAL: return spv_r2(e, spv_binop(t0, RSLC_BIN_EQ), tid, args[0], args[1], prec);
-      case RSLC_BFN_NOTEQUAL: return spv_r2(e, spv_binop(t0, RSLC_BIN_NE), tid, args[0], args[1], prec);
-      case RSLC_BFN_TRANSPOSE: return spv_r1(e, SpvOpTranspose, tid, args[0], prec);
-      case RSLC_BFN_OUTERPRODUCT: return spv_r2(e, SpvOpOuterProduct, tid, args[0], args[1], prec);
+         op = SpvOpBitcast;
+         break;
+      case RSLC_BFN_ANY: op = SpvOpAny; break;
+      case RSLC_BFN_ALL: op = SpvOpAll; break;
+      case RSLC_BFN_NOT: op = SpvOpLogicalNot; break;
+      case RSLC_BFN_LESSTHAN: op = spv_binop(t0, RSLC_BIN_LT); break;
+      case RSLC_BFN_LESSTHANEQUAL: op = spv_binop(t0, RSLC_BIN_LE); break;
+      case RSLC_BFN_GREATERTHAN: op = spv_binop(t0, RSLC_BIN_GT); break;
+      case RSLC_BFN_GREATERTHANEQUAL: op = spv_binop(t0, RSLC_BIN_GE); break;
+      case RSLC_BFN_EQUAL: op = spv_binop(t0, RSLC_BIN_EQ); break;
+      case RSLC_BFN_NOTEQUAL: op = spv_binop(t0, RSLC_BIN_NE); break;
+      case RSLC_BFN_TRANSPOSE: op = SpvOpTranspose; break;
+      case RSLC_BFN_OUTERPRODUCT: op = SpvOpOuterProduct; break;
       case RSLC_BFN_MATRIXCOMPMULT: return spv_mat_columnwise(e, SpvOpFMul, t0, args[0], args[1], true, prec);
 #ifdef RSLC_EXTENDED
       case RSLC_BFN_BARRIER:
@@ -3555,7 +3584,7 @@ static uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
          uint32_t sem = bfn == RSLC_BFN_BARRIER || bfn == RSLC_BFN_MEMORYBARRIERSHARED ? 0x108u
             : bfn == RSLC_BFN_MEMORYBARRIERBUFFER ? 0x48u
             : bfn == RSLC_BFN_MEMORYBARRIERIMAGE ? 0x808u : 0x948u;
-         if (bfn == RSLC_BFN_BARRIER && e->c->stage != RSLC_STAGE_COMPUTE)
+         if (bfn == RSLC_BFN_BARRIER && !RSLC_IS_COMPUTE(e->c->stage))
          {
             rslc_err(e->c, "barrier belongs to a compute stage", NULL, n->line);
             return 0;
@@ -3626,7 +3655,7 @@ static uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
          if (!img)
             return 0;
          e->need_imagequery = true;
-         return spv_r1(e, 107 /* OpImageQuerySamples */, tid, img, prec);
+         return spv_r1(e, (enum spv_op)107 /* OpImageQuerySamples */, tid, img, prec);
       }
       case RSLC_BFN_SUBGROUPELECT:
       {
@@ -3658,7 +3687,7 @@ static uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
       case RSLC_BFN_EMITVERTEX:
       case RSLC_BFN_ENDPRIMITIVE:
          /* no result: the void type's id stands for the expression */
-         if (e->c->stage != RSLC_STAGE_GEOMETRY)
+         if (!RSLC_IS_GEOMETRY(e->c->stage))
          {
             rslc_err(e->c, "EmitVertex and EndPrimitive belong to a geometry stage", NULL, n->line);
             return 0;
@@ -3668,37 +3697,41 @@ static uint32_t spv_builtin_node(struct spv_emit *e, const struct rslc_node *n)
             return 0;
          return tid;
 #endif
-      case RSLC_BFN_DFDX: return spv_r1(e, SpvOpDPdx, tid, args[0], prec);
-      case RSLC_BFN_DFDY: return spv_r1(e, SpvOpDPdy, tid, args[0], prec);
-      case RSLC_BFN_FWIDTH: return spv_r1(e, SpvOpFwidth, tid, args[0], prec);
-      case RSLC_BFN_DFDXFINE: return spv_r1(e, SpvOpDPdxFine, tid, args[0], prec);
-      case RSLC_BFN_DFDYFINE: return spv_r1(e, SpvOpDPdyFine, tid, args[0], prec);
-      case RSLC_BFN_FWIDTHFINE: return spv_r1(e, SpvOpFwidthFine, tid, args[0], prec);
-      case RSLC_BFN_DFDXCOARSE: return spv_r1(e, SpvOpDPdxCoarse, tid, args[0], prec);
-      case RSLC_BFN_DFDYCOARSE: return spv_r1(e, SpvOpDPdyCoarse, tid, args[0], prec);
-      case RSLC_BFN_FWIDTHCOARSE: return spv_r1(e, SpvOpFwidthCoarse, tid, args[0], prec);
-      case RSLC_BFN_BITCOUNT: return spv_r1(e, SpvOpBitCount, tid, args[0], prec);
-      case RSLC_BFN_BITFIELDREVERSE: return spv_r1(e, SpvOpBitReverse, tid, args[0], prec);
+      case RSLC_BFN_DFDX: op = SpvOpDPdx; break;
+      case RSLC_BFN_DFDY: op = SpvOpDPdy; break;
+      case RSLC_BFN_FWIDTH: op = SpvOpFwidth; break;
+      case RSLC_BFN_DFDXFINE: op = SpvOpDPdxFine; break;
+      case RSLC_BFN_DFDYFINE: op = SpvOpDPdyFine; break;
+      case RSLC_BFN_FWIDTHFINE: op = SpvOpFwidthFine; break;
+      case RSLC_BFN_DFDXCOARSE: op = SpvOpDPdxCoarse; break;
+      case RSLC_BFN_DFDYCOARSE: op = SpvOpDPdyCoarse; break;
+      case RSLC_BFN_FWIDTHCOARSE: op = SpvOpFwidthCoarse; break;
+      case RSLC_BFN_BITCOUNT: op = SpvOpBitCount; break;
+      case RSLC_BFN_BITFIELDREVERSE: op = SpvOpBitReverse; break;
       case RSLC_BFN_BITFIELDEXTRACT:
-         return spv_r3(e, t0->base == RSLC_BASE_INT ? SpvOpBitFieldSExtract : SpvOpBitFieldUExtract,
-               tid, args[0], args[1], args[2], prec);
+         op = t0->base == RSLC_BASE_INT ? SpvOpBitFieldSExtract : SpvOpBitFieldUExtract;
+         break;
       case RSLC_BFN_BITFIELDINSERT:
-      {
-         uint32_t w[4];
-         w[0] = args[0]; w[1] = args[1]; w[2] = args[2]; w[3] = args[3];
-         return spv_fn_result(e, SpvOpBitFieldInsert, tid, w, 4, prec);
-      }
+         op = SpvOpBitFieldInsert;
+         break;
       case RSLC_BFN_MIX:
          if (atypes[2]->base == RSLC_BASE_BOOL)
-            return spv_r3(e, SpvOpSelect, tid, args[2], args[1], args[0], prec);
+         {
+            /* OpSelect: condition, then y, then x */
+            uint32_t x = args[0];
+            args[0]    = args[2];
+            args[2]    = x;
+            op         = SpvOpSelect;
+         }
          break;
       case RSLC_BFN_ATAN:
-         if (nargs == 2)
-            return spv_ext(e, tid, GLSLstd450Atan2, args, 2, prec);
-         return spv_ext(e, tid, GLSLstd450Atan, args, 1, prec);
+         return spv_ext(e, tid, nargs == 2 ? GLSLstd450Atan2 : GLSLstd450Atan, args, nargs, prec);
       default:
          break;
    }
+
+   if (op != SpvOpNop)
+      return spv_fn_result(e, op, tid, args, nargs, prec);
 
    /* The rest are GLSL.std.450 with every argument at the result's
     * width: scalars in mixed overloads are splatted. */
@@ -3948,6 +3981,81 @@ static uint32_t spv_rvalue(struct spv_emit *e, uint32_t node)
    return r;
 }
 
+/* These two are out of line for the sake of the recursion below: a call's
+ * words and a folded value are no part of every level's frame. */
+static RSLC_NOINLINE uint32_t spv_call_node(struct spv_emit *e,
+      const struct rslc_node *n, uint8_t prec)
+{
+   const struct rslc_func *f = e->c->prog.funcs[n->a];
+   uint32_t nargs = rslc_list_len(e->c, n->b);
+   uint32_t words[3 + 64];            /* type, id, function, arguments */
+   uint32_t *temps = words + 3;
+   uint32_t i, tid, id;
+   if (nargs > 64)
+      return 0;
+   for (i = 0; i < nargs; i++)
+   {
+      uint32_t an = rslc_list_item(e->c, n->b, i);
+      const struct rslc_var *pv = f->params[i];
+      if (RSLC_TY_IS_SAMPLER(pv->type->kind))
+      {
+         unsigned sc; bool laid, std140;
+         temps[i] = spv_lvalue(e, an, &sc, &laid, &std140);
+         if (!temps[i])
+            return 0;
+         continue;
+      }
+      if (spv_param_byval(pv))
+      {
+         temps[i] = spv_rvalue(e, an);
+         if (!temps[i])
+            return 0;
+         continue;
+      }
+      temps[i] = spv_local(e, pv->type, NULL, pv->precision);
+      if (!temps[i])
+         return 0;
+      if (pv->dir != RSLC_DIR_OUT)
+      {
+         uint32_t v = spv_rvalue(e, an);
+         if (!v || !spv_store(e, temps[i], v))
+            return 0;
+      }
+   }
+   tid = spv_type(e, f->ret);
+   if (!tid)
+      return 0;
+   id = spv_id(e);
+   words[0] = tid; words[1] = id; words[2] = e->func_ids[f->id];
+   if (!spv_fn_inst(e, SpvOpFunctionCall, words, 3 + nargs))
+      return 0;
+   if (prec == RSLC_PREC_LOW || prec == RSLC_PREC_MEDIUM)
+      if (!spv_decorate(e, id, SPV_DEC_RELAXEDPRECISION))
+         return 0;
+   for (i = 0; i < nargs; i++)
+   {
+      const struct rslc_var *pv = f->params[i];
+      if (pv->dir != RSLC_DIR_IN && !RSLC_TY_IS_SAMPLER(pv->type->kind))
+      {
+         uint32_t v = spv_load(e, pv->type, temps[i], pv->precision);
+         if (!v || !spv_assign_to(e, rslc_list_item(e->c, n->b, i), v))
+            return 0;
+      }
+   }
+   return id;
+}
+
+static RSLC_NOINLINE bool spv_const_folded(struct spv_emit *e, uint32_t node,
+      const struct rslc_type *t, uint32_t *id)
+{
+   struct rslc_cval cv;
+   uint32_t consumed;
+   if (!rslc_const_eval(e->c, node, &cv))
+      return false;
+   *id = spv_const_composite(e, t, cv.v, &consumed);
+   return true;
+}
+
 static uint32_t spv_rvalue_impl(struct spv_emit *e, uint32_t node)
 {
    const struct rslc_node *n = rslc_node_at(e->c, node);
@@ -3955,55 +4063,33 @@ static uint32_t spv_rvalue_impl(struct spv_emit *e, uint32_t node)
 
    /* Constant expressions fold to constants, as glslang does; image
     * offsets in particular must be constant objects. */
-   if (n->type && n->op != RSLC_OP_CONST && n->op != RSLC_OP_VAR
+   if (n->type && !n->nonconstant
          && (n->op == RSLC_OP_CONSTRUCT || n->op == RSLC_OP_UNARY || n->op == RSLC_OP_BINARY
             || n->op == RSLC_OP_SWIZZLE || n->op == RSLC_OP_CONVERT || n->op == RSLC_OP_BUILTIN
             || n->op == RSLC_OP_MEMBER || n->op == RSLC_OP_INDEX)
          && (n->type->kind == RSLC_TY_SCALAR || n->type->kind == RSLC_TY_VEC || n->type->kind == RSLC_TY_MAT))
    {
-      struct rslc_cval cv;
-      if (rslc_const_eval(e->c, node, &cv))
-      {
-         uint32_t consumed;
-         return spv_const_composite(e, n->type, cv.v, &consumed);
-      }
+      uint32_t id;
+      if (spv_const_folded(e, node, n->type, &id))
+         return id;
    }
 
    switch (n->op)
    {
       case RSLC_OP_CONST:
-         if (n->type->base == RSLC_BASE_DOUBLE)
+         if (RSLC_IS_DOUBLE(n->type->base))
          {
             /* 64 bits, low word first; one constant for each value */
-            uint32_t dt = spv_type(e, n->type), k, id;
-            uint32_t w[4];
-            if (!dt)
+            uint32_t  dt = spv_type(e, n->type);
+            uint32_t  w[6];
+            uint32_t *v;
+            w[0] = dt; w[2] = n->b; w[3] = n->c; w[4] = w[5] = 0;
+            if (!dt || !(v = spv_const_entry(e, &e->vconsts, dt, w + 2)))
                return 0;
-            for (k = 0; k < e->nvconsts; k++)
-               if (e->vconsts[k].type == dt && e->vconsts[k].c[0] == n->b && e->vconsts[k].c[1] == n->c)
-                  return e->vconsts[k].id;
-            id   = spv_id(e);
-            w[0] = dt; w[1] = id; w[2] = n->b; w[3] = n->c;
-            if (!spv_inst(e, SPV_SEC_TYPES, SpvOpConstant, w, 4))
-               return 0;
-            if (e->nvconsts == e->vconsts_cap)
-            {
-               uint32_t           ncap = e->vconsts_cap ? e->vconsts_cap * 2 : 32;
-               struct spv_vconst *nv   = (struct spv_vconst*)rslc_arena_alloc(e->c, ncap * sizeof(*nv));
-               if (!nv)
-                  return 0;
-               if (e->nvconsts)
-                  memcpy(nv, e->vconsts, e->nvconsts * sizeof(*nv));
-               e->vconsts     = nv;
-               e->vconsts_cap = ncap;
-            }
-            memset(&e->vconsts[e->nvconsts], 0, sizeof(e->vconsts[0]));
-            e->vconsts[e->nvconsts].type = dt;
-            e->vconsts[e->nvconsts].id   = id;
-            e->vconsts[e->nvconsts].c[0] = n->b;
-            e->vconsts[e->nvconsts].c[1] = n->c;
-            e->nvconsts++;
-            return id;
+            if (v[0])
+               return v[0];
+            v[0] = w[1] = spv_id(e);
+            return spv_inst(e, SPV_SEC_TYPES, SpvOpConstant, w, 4) ? v[0] : 0;
          }
          return spv_const_bits(e, n->type, n->a);
       case RSLC_OP_VAR:
@@ -4088,67 +4174,7 @@ static uint32_t spv_rvalue_impl(struct spv_emit *e, uint32_t node)
          }
       }
       case RSLC_OP_CALL:
-      {
-         const struct rslc_func *f = e->c->prog.funcs[n->a];
-         uint32_t nargs = rslc_list_len(e->c, n->b);
-         uint32_t temps[64];
-         uint32_t words[66];
-         uint32_t i, tid, id;
-         if (nargs > 64)
-            return 0;
-         for (i = 0; i < nargs; i++)
-         {
-            uint32_t an = rslc_list_item(e->c, n->b, i);
-            const struct rslc_var *pv = f->params[i];
-            if (RSLC_TY_IS_SAMPLER(pv->type->kind))
-            {
-               unsigned sc; bool laid, std140;
-               temps[i] = spv_lvalue(e, an, &sc, &laid, &std140);
-               if (!temps[i])
-                  return 0;
-               continue;
-            }
-            if (spv_param_byval(pv))
-            {
-               temps[i] = spv_rvalue(e, an);
-               if (!temps[i])
-                  return 0;
-               continue;
-            }
-            temps[i] = spv_local(e, pv->type, NULL, pv->precision);
-            if (!temps[i])
-               return 0;
-            if (pv->dir != RSLC_DIR_OUT)
-            {
-               uint32_t v = spv_rvalue(e, an);
-               if (!v || !spv_store(e, temps[i], v))
-                  return 0;
-            }
-         }
-         tid = spv_type(e, f->ret);
-         if (!tid)
-            return 0;
-         id = spv_id(e);
-         words[0] = tid; words[1] = id; words[2] = e->func_ids[f->id];
-         for (i = 0; i < nargs; i++)
-            words[3 + i] = temps[i];
-         if (!spv_fn_inst(e, SpvOpFunctionCall, words, 3 + nargs))
-            return 0;
-         if (prec == RSLC_PREC_LOW || prec == RSLC_PREC_MEDIUM)
-            if (!spv_decorate(e, id, SPV_DEC_RELAXEDPRECISION))
-               return 0;
-         for (i = 0; i < nargs; i++)
-         {
-            const struct rslc_var *pv = f->params[i];
-            if (pv->dir != RSLC_DIR_IN && !RSLC_TY_IS_SAMPLER(pv->type->kind))
-            {
-               uint32_t v = spv_load(e, pv->type, temps[i], pv->precision);
-               if (!v || !spv_assign_to(e, rslc_list_item(e->c, n->b, i), v))
-                  return 0;
-            }
-         }
-         return id;
-      }
+         return spv_call_node(e, n, prec);
       case RSLC_OP_BUILTIN:
          return spv_builtin_node(e, n);
       case RSLC_OP_CONSTRUCT:
@@ -4187,7 +4213,7 @@ static uint32_t spv_rvalue_impl(struct spv_emit *e, uint32_t node)
                e->member_active[v->block][member] = 1;
                len = spv_id(e);
                w[0] = utid; w[1] = len; w[2] = e->block_var[v->block]; w[3] = member;
-               if (!spv_fn_inst(e, 68 /* OpArrayLength */, w, 4))
+               if (!spv_fn_inst(e, (enum spv_op)68 /* OpArrayLength */, w, 4))
                   return 0;
                return spv_r1(e, SpvOpBitcast, tid, len, 0);
             }
@@ -4994,16 +5020,22 @@ static bool spv_global_var(struct spv_emit *e, const struct rslc_var *v)
          return false;
       if (v->interp == RSLC_INTERP_NOPERSPECTIVE && !spv_decorate(e, id, SPV_DEC_NOPERSPECTIVE))
          return false;
+#ifdef RSLC_EXTENDED
       if (v->interp == RSLC_INTERP_PERVERTEX)
       {
          if (!spv_decorate(e, id, 5285u /* PerVertexKHR */))
             return false;
          e->need_barycentric = true;
       }
+#endif
       if ((v->quals & RSLC_VQ_CENTROID) && !spv_decorate(e, id, SPV_DEC_CENTROID))
          return false;
-      if ((v->quals & RSLC_VQ_SAMPLE) && !spv_decorate(e, id, SPV_DEC_SAMPLE))
-         return false;
+      if (v->quals & RSLC_VQ_SAMPLE)
+      {
+         if (!spv_decorate(e, id, SPV_DEC_SAMPLE))
+            return false;
+         e->need_samplerateshading = true;
+      }
       if ((v->quals & RSLC_VQ_INVARIANT) && !spv_decorate(e, id, SPV_DEC_INVARIANT))
          return false;
 #ifdef RSLC_EXTENDED
@@ -5045,8 +5077,12 @@ static bool spv_global_var(struct spv_emit *e, const struct rslc_var *v)
                return false;
             if ((f->quals & RSLC_VQ_CENTROID) && !spv_mdecorate(e, stid, k, SPV_DEC_CENTROID))
                return false;
-            if ((f->quals & RSLC_VQ_SAMPLE) && !spv_mdecorate(e, stid, k, SPV_DEC_SAMPLE))
-               return false;
+            if (f->quals & RSLC_VQ_SAMPLE)
+            {
+               if (!spv_mdecorate(e, stid, k, SPV_DEC_SAMPLE))
+                  return false;
+               e->need_samplerateshading = true;
+            }
          }
       }
 #endif
@@ -5070,6 +5106,7 @@ static bool spv_builtin_var(struct spv_emit *e, const struct rslc_var *v)
       : v->builtin == RSLC_BI_VERTEXINDEX ? SPV_BI_VERTEXINDEX
       : v->builtin == RSLC_BI_INSTANCEINDEX ? SPV_BI_INSTANCEINDEX
       : v->builtin == RSLC_BI_FRONTFACING ? SPV_BI_FRONTFACING
+#ifdef RSLC_EXTENDED
       : v->builtin == RSLC_BI_SAMPLEID ? SPV_BI_SAMPLEID
       : v->builtin == RSLC_BI_INVOCATIONID ? SPV_BI_INVOCATIONID
       : v->builtin == RSLC_BI_LAYER ? SPV_BI_LAYER
@@ -5083,18 +5120,24 @@ static bool spv_builtin_var(struct spv_emit *e, const struct rslc_var *v)
       : v->builtin == RSLC_BI_FRAGSTENCILREF ? 5014u /* FragStencilRefEXT */
       : v->builtin == RSLC_BI_BARYCOORD ? 5286u /* BaryCoordKHR */
       : v->builtin == RSLC_BI_BARYCOORDNOPERSP ? 5287u /* BaryCoordNoPerspKHR */
-      : v->builtin == RSLC_BI_PRIMITIVEID ? SPV_BI_PRIMITIVEID : SPV_BI_POSITION;
+      : v->builtin == RSLC_BI_PRIMITIVEID ? SPV_BI_PRIMITIVEID
+#endif
+      : SPV_BI_POSITION;
    if (!ptr)
       return false;
+#ifdef RSLC_EXTENDED
    /* reading the sample index runs the stage per sample */
    if (v->builtin == RSLC_BI_SAMPLEID)
       e->need_samplerateshading = true;
+#endif
    if (v->builtin == RSLC_BI_FRAGDEPTH)
       e->writes_fragdepth = true;
+#ifdef RSLC_EXTENDED
    if (v->builtin == RSLC_BI_FRAGSTENCILREF)
       e->writes_stencilref = true;
    if (v->builtin == RSLC_BI_BARYCOORD || v->builtin == RSLC_BI_BARYCOORDNOPERSP)
       e->need_barycentric = true;
+#endif
    id = spv_id(e);
    if (!spv_inst3(e, SPV_SEC_TYPES, SpvOpVariable, ptr, id, sc))
       return false;
@@ -5104,6 +5147,7 @@ static bool spv_builtin_var(struct spv_emit *e, const struct rslc_var *v)
       return false;
    if (!spv_decorate1(e, id, SPV_DEC_BUILTIN, bi) || !spv_w(e, &e->entry_iface, id))
       return false;
+#ifdef RSLC_EXTENDED
    /* an integer fragment input is flat, a builtin too; a pixel stage
     * reading the layer needs the geometry capability */
    if (v->builtin == RSLC_BI_LAYER && sc == SPV_SC_INPUT)
@@ -5111,6 +5155,7 @@ static bool spv_builtin_var(struct spv_emit *e, const struct rslc_var *v)
    if ((v->builtin == RSLC_BI_SAMPLEID || (v->builtin == RSLC_BI_LAYER && sc == SPV_SC_INPUT))
          && !spv_decorate(e, id, SPV_DEC_FLAT))
       return false;
+#endif
    if ((v->precision == RSLC_PREC_LOW || v->precision == RSLC_PREC_MEDIUM)
          && !spv_decorate(e, id, SPV_DEC_RELAXEDPRECISION))
       return false;
@@ -5428,6 +5473,8 @@ static bool rslc_emit_spirv(struct rslc_ctx *c, struct rslc_result *result)
    const struct rslc_prog *pr = &c->prog;
    uint32_t i;
    uint32_t main_id;
+   uint32_t caps[20];      /* the capabilities below, and one to spare */
+   uint32_t ncaps = 0;
    uint8_t *reach;
    uint8_t *used;
    struct rslc_mark mark;
@@ -5439,6 +5486,8 @@ static bool rslc_emit_spirv(struct rslc_ctx *c, struct rslc_result *result)
    e->bound = 1;
    e->words.grow = spv_grow;
    e->words.user = c;
+   e->consts.width  = 1;
+   e->vconsts.width = 4;
    e->tinfo = (struct spv_tinfo*)rslc_arena_zalloc(c, (c->ntypes + 1 + 64) * sizeof(*e->tinfo));
    e->vars  = (struct spv_var*)rslc_arena_zalloc(c, (pr->nvars + 1) * sizeof(*e->vars));
    e->func_ids   = (uint32_t*)rslc_arena_zalloc(c, (pr->nfuncs + 1) * sizeof(uint32_t));
@@ -5493,63 +5542,46 @@ static bool rslc_emit_spirv(struct rslc_ctx *c, struct rslc_result *result)
    }
 
    /* header-ish sections */
-   if (!spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_SHADER))
-      return false;
-   if ((c->stage == RSLC_STAGE_GEOMETRY || e->need_geometry)
-         && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_GEOMETRY))
-      return false;
-   if (e->need_sampledbuffer && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_SAMPLEDBUFFER))
-      return false;
-   if (e->need_sampled1d && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_SAMPLED1D))
-      return false;
-   if (e->need_sampledcubearray
-         && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_SAMPLEDCUBEARRAY))
-      return false;
-   if (e->need_samplerateshading
-         && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_SAMPLERATESHADING))
-      return false;
-   if (e->need_clipdistance && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_CLIPDISTANCE))
-      return false;
-   if (e->writes_stencilref && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, 5013u /* StencilExportEXT */))
-      return false;
-   if (e->need_barycentric && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, 5284u /* FragmentBarycentricKHR */))
-      return false;
-   if (e->need_float64 && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, 10u /* Float64 */))
-      return false;
-   if (e->need_culldistance && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_CULLDISTANCE))
-      return false;
-   if (e->need_imagequery && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_IMAGEQUERY))
-      return false;
-   if (e->need_storageimageextended &&
-         !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_STORAGEIMAGEEXTENDED))
-      return false;
-   if (e->need_storageimagewritewithoutformat
-         && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, 56u /* StorageImageWriteWithoutFormat */))
-      return false;
-   if (e->need_storageimagemultisample
-         && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, 27u /* StorageImageMultisample */))
-      return false;
+#define SPV_CAP_IF(need, cap) do { caps[ncaps] = (cap); if (need) ncaps++; } while (0)
+   caps[ncaps++] = SPV_CAP_SHADER;
 #ifdef RSLC_EXTENDED
-   if (e->need_inputattachment
-         && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_INPUTATTACHMENT))
-      return false;
-   if (e->need_groupnonuniform
-         && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_GROUPNONUNIFORM))
-      return false;
-   if (e->need_groupnonuniformarith
-         && !spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, SPV_CAP_GROUPNONUNIFORMARITHMETIC))
-      return false;
+   SPV_CAP_IF(RSLC_IS_GEOMETRY(c->stage) || e->need_geometry, SPV_CAP_GEOMETRY);
+   SPV_CAP_IF(e->need_sampledbuffer,     SPV_CAP_SAMPLEDBUFFER);
+   SPV_CAP_IF(e->need_sampled1d,         SPV_CAP_SAMPLED1D);
+   SPV_CAP_IF(e->need_sampledcubearray,  SPV_CAP_SAMPLEDCUBEARRAY);
 #endif
+   SPV_CAP_IF(e->need_samplerateshading, SPV_CAP_SAMPLERATESHADING);
+#ifdef RSLC_EXTENDED
+   SPV_CAP_IF(e->need_clipdistance,      SPV_CAP_CLIPDISTANCE);
+   SPV_CAP_IF(e->writes_stencilref,      5013u /* StencilExportEXT */);
+   SPV_CAP_IF(e->need_barycentric,       5284u /* FragmentBarycentricKHR */);
+   SPV_CAP_IF(e->need_float64,           10u /* Float64 */);
+   SPV_CAP_IF(e->need_culldistance,      SPV_CAP_CULLDISTANCE);
+#endif
+   SPV_CAP_IF(e->need_imagequery,        SPV_CAP_IMAGEQUERY);
+   SPV_CAP_IF(e->need_derivativecontrol, SPV_CAP_DERIVATIVECONTROL);
+#ifdef RSLC_EXTENDED
+   SPV_CAP_IF(e->need_storageimageextended, SPV_CAP_STORAGEIMAGEEXTENDED);
+   SPV_CAP_IF(e->need_storageimagewritewithoutformat, 56u /* StorageImageWriteWithoutFormat */);
+   SPV_CAP_IF(e->need_storageimagemultisample, 27u /* StorageImageMultisample */);
+   SPV_CAP_IF(e->need_inputattachment,   SPV_CAP_INPUTATTACHMENT);
+   SPV_CAP_IF(e->need_groupnonuniform,   SPV_CAP_GROUPNONUNIFORM);
+   SPV_CAP_IF(e->need_groupnonuniformarith, SPV_CAP_GROUPNONUNIFORMARITHMETIC);
+#endif
+#undef SPV_CAP_IF
+   for (i = 0; i < ncaps; i++)
+      if (!spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, caps[i]))
+         return false;
 #ifdef RSLC_EXTENDED
    /* what spirv_execution_mode asked for, and what SPV_KHR_float_controls'
     * modes need when it did not ask: DenormPreserve 4459 to RoundingModeRTZ
     * 4463 each take the capability of the same name, 4464 to 4468 */
    {
-      uint32_t caps[RSLC_MAX_XMODE * 2];
-      uint32_t ncaps = 0;
-      bool     fc    = false;
+      uint32_t xcaps[RSLC_MAX_XMODE * 2];
+      bool     fc = false;
+      ncaps = 0;
       for (i = 0; i < c->prog.nxcaps; i++)
-         caps[ncaps++] = c->prog.xcaps[i];
+         xcaps[ncaps++] = c->prog.xcaps[i];
       for (i = 0; i < c->prog.nxmodes; i += 1 + c->prog.xmodes[i])
       {
          uint32_t mode = c->prog.xmodes[i + 1];
@@ -5557,12 +5589,12 @@ static bool rslc_emit_spirv(struct rslc_ctx *c, struct rslc_result *result)
          if (mode < 4459 || mode > 4463)
             continue;
          fc = true;
-         for (k = 0; k < ncaps && caps[k] != mode + 5; k++) { }
+         for (k = 0; k < ncaps && xcaps[k] != mode + 5; k++) { }
          if (k == ncaps)
-            caps[ncaps++] = mode + 5;
+            xcaps[ncaps++] = mode + 5;
       }
       for (i = 0; i < ncaps; i++)
-         if (!spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, caps[i]))
+         if (!spv_inst1(e, SPV_SEC_CAPS, SpvOpCapability, xcaps[i]))
             return false;
       for (i = 0; i < c->prog.nxexts; i++)
       {
@@ -5575,13 +5607,13 @@ static bool rslc_emit_spirv(struct rslc_ctx *c, struct rslc_result *result)
                "SPV_KHR_float_controls", NULL, 0))
          return false;
    }
-#endif
    if (e->writes_stencilref && !spv_inst_str(e, SPV_SEC_CAPS, SpvOpExtension, NULL, 0,
             "SPV_EXT_shader_stencil_export", NULL, 0))
       return false;
    if (e->need_barycentric && !spv_inst_str(e, SPV_SEC_CAPS, SpvOpExtension, NULL, 0,
             "SPV_KHR_fragment_shader_barycentric", NULL, 0))
       return false;
+#endif
    if (!spv_inst_str(e, SPV_SEC_CAPS, SpvOpExtInstImport, &e->ext_id, 1, "GLSL.std.450", NULL, 0))
       return false;
    if (!spv_inst2(e, SPV_SEC_CAPS, SpvOpMemoryModel, 0 /* Logical */, 1 /* GLSL450 */))
@@ -5589,9 +5621,9 @@ static bool rslc_emit_spirv(struct rslc_ctx *c, struct rslc_result *result)
    {
       uint32_t pre[2];
       pre[0] = c->stage == RSLC_STAGE_VERTEX ? SPV_MODEL_VERTEX
-         : c->stage == RSLC_STAGE_GEOMETRY ? SPV_MODEL_GEOMETRY
+         : RSLC_IS_GEOMETRY(c->stage) ? SPV_MODEL_GEOMETRY
 #ifdef RSLC_EXTENDED
-         : c->stage == RSLC_STAGE_COMPUTE ? SPV_MODEL_GLCOMPUTE
+         : RSLC_IS_COMPUTE(c->stage) ? SPV_MODEL_GLCOMPUTE
 #endif
          : SPV_MODEL_FRAGMENT;
       pre[1] = main_id;
@@ -5608,10 +5640,14 @@ static bool rslc_emit_spirv(struct rslc_ctx *c, struct rslc_result *result)
    if (e->writes_fragdepth
          && !spv_inst2(e, SPV_SEC_ENTRY, SpvOpExecutionMode, main_id, 12u /* DepthReplacing */))
       return false;
+   if (e->writes_fragdepth && c->prog.depth_mode != RSLC_DEPTH_ANY
+         && !spv_inst2(e, SPV_SEC_ENTRY, SpvOpExecutionMode, main_id,
+            c->prog.depth_mode == RSLC_DEPTH_GREATER ? 14u /* DepthGreater */ : 15u /* DepthLess */))
+      return false;
+#ifdef RSLC_EXTENDED
    if (e->writes_stencilref
          && !spv_inst2(e, SPV_SEC_ENTRY, SpvOpExecutionMode, main_id, 5027u /* StencilRefReplacingEXT */))
       return false;
-#ifdef RSLC_EXTENDED
    for (i = 0; i < c->prog.nxmodes; i += 1 + c->prog.xmodes[i])
    {
       uint32_t w[5];
@@ -5622,7 +5658,7 @@ static bool rslc_emit_spirv(struct rslc_ctx *c, struct rslc_result *result)
       if (!spv_inst(e, SPV_SEC_ENTRY, SpvOpExecutionMode, w, 1 + c->prog.xmodes[i]))
          return false;
    }
-   if (c->stage == RSLC_STAGE_COMPUTE)
+   if (RSLC_IS_COMPUTE(c->stage))
    {
       uint32_t w[5];
       unsigned k;
@@ -5656,7 +5692,7 @@ static bool rslc_emit_spirv(struct rslc_ctx *c, struct rslc_result *result)
       }
    }
 #endif
-   if (c->stage == RSLC_STAGE_GEOMETRY)
+   if (RSLC_IS_GEOMETRY(c->stage))
    {
       /* InputPoints 19, InputLines 20, InputLinesAdjacency 21,
        * Triangles 22, InputTrianglesAdjacency 23 */
@@ -5840,6 +5876,7 @@ struct ing_id
    uint8_t        kind;      /* enum ing_kind */
    uint8_t        block;     /* Block decoration on a struct type */
    uint8_t        flat;
+   uint8_t        per_sample;
    uint8_t        builtin;   /* BuiltIn on the id or a member of it */
    uint8_t        merge;     /* a merge block or continue target */
    uint8_t        sampler;   /* a sampler variable: its index + 1 */
@@ -6065,6 +6102,8 @@ static struct rslc_var *ing_var(struct ing *g, uint32_t id, const struct rslc_ty
    v->set      = g->ids[id].set;
    v->global   = 1;
    v->interp   = g->ids[id].flat ? RSLC_INTERP_FLAT : RSLC_INTERP_NONE;
+   if (g->ids[id].per_sample)
+      v->quals |= RSLC_VQ_SAMPLE;
    (void)pr;
    return v;
 }
@@ -6224,7 +6263,8 @@ static bool ing_scan(struct ing *g)
       switch (op)
       {
          case SpvOpCapability:
-            if (w[1] != SPV_CAP_SHADER && w[1] != SPV_CAP_IMAGEQUERY)
+            if (w[1] != SPV_CAP_SHADER && w[1] != SPV_CAP_IMAGEQUERY
+                  && w[1] != SPV_CAP_DERIVATIVECONTROL && w[1] != SPV_CAP_SAMPLERATESHADING)
                return ing_fail(g, "SPIR-V capability beyond Shader");
             break;
          case SpvOpExtInstImport:
@@ -6261,6 +6301,7 @@ static bool ing_scan(struct ing *g)
                      break;
                   case SPV_DEC_BLOCK:         d->block    = 1;    break;
                   case SPV_DEC_FLAT:          d->flat     = 1;    break;
+                  case SPV_DEC_SAMPLE:        d->per_sample = 1;  break;
                   case SPV_DEC_BUILTIN:       d->builtin  = 1;    break;
                   default: break;
                }

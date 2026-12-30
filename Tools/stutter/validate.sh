@@ -72,7 +72,11 @@ valid() {
    file=$DIR/$2
    run=$DIR/$number
    shift 2
-   mkdir -p "$run"
+   mkdir -p "$run/cache"
+   # The layer keeps a list of the shaders it has seen, and says nothing of one a second time: a
+   # list for each run
+   XDG_CACHE_HOME=$run/cache
+   export XDG_CACHE_HOME
    if ! timeout 900 "$OUT/validate$EXE" "$CORE" "$file" --backend vulkan --frames 70 \
       --system "$DIR/system" --save "$run" --opt dolphin_main_cpu_thread=disabled \
       --opt dolphin_shader_compilation_mode=0 --opt dolphin_disable_copy_filter=disabled "$@" \
@@ -132,6 +136,12 @@ for what in $RUNS; do
    valid "$what in stereo, ubershaders with MSAA" "$what.dff" ${D}vr_mode=stereo \
       ${D}shader_compilation_mode=1 ${D}anti_aliasing=2
    case "$what" in
+      corpus)
+         # 4x, the one count of samples that every driver has
+         valid "$what with SSAA" "$what.dff" ${D}anti_aliasing=5
+         valid "$what in stereo, ubershaders with SSAA" "$what.dff" ${D}vr_mode=stereo \
+            ${D}shader_compilation_mode=1 ${D}anti_aliasing=5
+         ;;
       copies | xfb | fields)
          valid "$what through RAM" "$what.dff" ${D}efb_to_texture=disabled \
             ${D}xfb_to_texture_enable=disabled ${D}force_progressive=disabled
