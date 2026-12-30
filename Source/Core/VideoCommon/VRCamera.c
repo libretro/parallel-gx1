@@ -22,8 +22,38 @@ struct vr_picture
    bool has_world;
 };
 
-libretro_vr_camera_t g_libretro_vr_camera = {false, false, false, false,
-      {IDENTITY, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f}, 0.0f, 0.0f, 4.0f / 3.0f, false, false};
+/* What the frontend's thread asks for */
+struct vr_orders
+{
+   libretro_vr_pose_t pose;
+   float display_aspect;
+   u32 session; /* another each time the camera is turned on, 0 for off */
+};
+
+#define START \
+   {false, false, false, false, {IDENTITY, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f}, 0.0f, 0.0f, \
+         4.0f / 3.0f, false, false}
+
+static const libretro_vr_camera_t s_start = START;
+libretro_vr_camera_t g_libretro_vr_camera = START;
+
+/* Three places: one that is written, one that is read, and the latest between them, which either
+ * side swaps for its own. Neither waits, and what is read is whole. */
+static struct vr_orders s_mail[3];
+retro_atomic_int_t g_vr_camera_mail = RETRO_ATOMIC_INT_INITIALIZER(1);
+
+/* The frontend's thread's */
+static int s_writing = 0;
+static u32 s_sessions;
+static bool s_is_on;
+
+/* Whether the picture shown last was drawn for the headset, for that thread */
+static retro_atomic_int_t s_is_shown = RETRO_ATOMIC_INT_INITIALIZER(0);
+
+/* ---- The GPU thread's from here on */
+
+static int s_reading = 2;
+static u32 s_session;
 
 /* The field's, for the next picture */
 static libretro_vr_pose_t s_pose;
@@ -36,6 +66,57 @@ static u32 s_next;
 /* What the one shown was, as its place in the ring is used again; no size where that isn't known */
 static struct vr_picture s_shown;
 
+static void send(void)
+{
+   s_writing = retro_atomic_exchange_int(&g_vr_camera_mail, s_writing | VR_CAMERA_NEWS)
+         & ~VR_CAMERA_NEWS;
+}
+
+void vr_camera_set_pose(const libretro_vr_pose_t *pose, float display_aspect)
+{
+   struct vr_orders *const orders = &s_mail[s_writing];
+   if (!s_is_on && ++s_sessions == 0)
+      s_sessions = 1;
+   s_is_on                = true;
+   orders->pose           = *pose;
+   orders->display_aspect = display_aspect;
+   orders->session        = s_sessions;
+   send();
+}
+
+void vr_camera_disable(void)
+{
+   if (!s_is_on)
+      return;
+   s_is_on = false;
+   s_mail[s_writing].session = 0;
+   send();
+}
+
+bool vr_camera_is_shown(void)
+{
+   return retro_atomic_load_acquire_int(&s_is_shown) != 0;
+}
+
+static void forget_pictures(void)
+{
+   s_begun = s_has_world = false;
+   s_shown.size = 0;
+   memset(s_pictures, 0, sizeof(s_pictures));
+   retro_atomic_store_release_int(&s_is_shown, 0);
+}
+
+void vr_camera_reset(void)
+{
+   s_writing = 0;
+   s_reading = 2;
+   s_session = 0;
+   s_is_on   = false;
+   retro_atomic_store_release_int(&g_vr_camera_mail, 1);
+   g_libretro_vr_camera = s_start;
+   forget_pictures();
+}
+
 static void take_pose(void)
 {
    if (!memcmp(&g_libretro_vr_camera.pose, &s_pose, sizeof(s_pose)))
@@ -44,33 +125,24 @@ static void take_pose(void)
    g_libretro_vr_camera.dirty = true;
 }
 
-void vr_camera_set_pose(const libretro_vr_pose_t *pose)
+void vr_camera_read_mail(void)
 {
-   s_pose = *pose;
-   if (!g_libretro_vr_camera.enabled)
+   const struct vr_orders *orders;
+   s_reading = retro_atomic_exchange_int(&g_vr_camera_mail, s_reading) & ~VR_CAMERA_NEWS;
+   orders    = &s_mail[s_reading];
+   if (orders->session != s_session)
    {
-      g_libretro_vr_camera.enabled = true;
+      s_session = orders->session;
+      g_libretro_vr_camera.enabled = s_session != 0;
       g_libretro_vr_camera.dirty   = true;
-      s_begun = s_has_world = false;
+      forget_pictures();
    }
+   if (!s_session)
+      return;
+   s_pose = orders->pose;
+   g_libretro_vr_camera.display_aspect = orders->display_aspect;
    if (!s_begun)
       take_pose();
-}
-
-void vr_camera_disable(void)
-{
-   if (!g_libretro_vr_camera.enabled)
-      return;
-   g_libretro_vr_camera.enabled = false;
-   g_libretro_vr_camera.dirty   = true;
-   s_begun = s_has_world = false;
-   s_shown.size = 0;
-   memset(s_pictures, 0, sizeof(s_pictures));
-}
-
-bool vr_camera_is_shown(void)
-{
-   return s_shown.size != 0;
 }
 
 void vr_camera_begin_picture(void)
@@ -82,6 +154,7 @@ void vr_camera_begin_picture(void)
 void vr_camera_end_picture(u32 address, u32 size)
 {
    struct vr_picture *picture;
+   vr_camera_follow();
    if (!g_libretro_vr_camera.enabled)
       return;
 
@@ -102,10 +175,9 @@ void vr_camera_end_picture(u32 address, u32 size)
 void vr_camera_show_picture(u32 address, u32 size)
 {
    u32 i;
+   vr_camera_follow();
    s_shown.size = 0;
-   if (!g_libretro_vr_camera.enabled)
-      return;
-   for (i = 1; i <= NUM_PICTURES; i++)
+   for (i = 1; i <= NUM_PICTURES && g_libretro_vr_camera.enabled; i++)
    {
       const struct vr_picture *const picture =
             &s_pictures[(s_next + NUM_PICTURES - i) % NUM_PICTURES];
@@ -114,9 +186,10 @@ void vr_camera_show_picture(u32 address, u32 size)
       if (address < picture->address + picture->size && picture->address < address + size)
       {
          s_shown = *picture;
-         return;
+         break;
       }
    }
+   retro_atomic_store_release_int(&s_is_shown, s_shown.size != 0);
 }
 
 /* to = a * b */

@@ -49,6 +49,8 @@
  *                                pictures of WxH (output twice that): with
  *                                --check, each picture's inputs are checked
  *                                and summed up ("upscaler ..." lines)
+ *    --headset TURN              show both eyes on a headset whose head turns
+ *                                TURN radians every run
  *
  * With the stats core (make STATS=1), the counters
  * (Source/Core/VideoCommon/StutterStats.h) are read after boot and at the
@@ -188,6 +190,10 @@ static struct retro_hw_render_interface_vulkan iface;
 static const struct retro_vulkan_image *last_image;
 static unsigned sync_index, frame_no, frames_new, frames_repeat, refresh_calls, bad_runs;
 static int failed;
+
+/* A headset, and how far its head turns in a run */
+static int has_headset;
+static float head_turn;
 
 /* Running ahead */
 #define MAX_AHEAD 16
@@ -1343,6 +1349,26 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
    sync_index = (sync_index + 1) % SYNC_COUNT;
 }
 
+/* Where the head is in this run: to and fro about the up axis, within a quarter turn or so. The
+ * quaternion is not of unit length, which the core sees to. */
+static void headset_pose(struct retro_vr_frame_state *state)
+{
+   const unsigned step = frame_no % 64;
+   const float turned  = head_turn * (float)(step < 32 ? step : 64 - step);
+   int eye;
+   memset(state, 0, sizeof(*state));
+   for (eye = 0; eye < 2; eye++)
+   {
+      state->eyes[eye].orientation[1] = turned * 0.5f;
+      state->eyes[eye].orientation[3] = 1.0f;
+      state->eyes[eye].position[0]    = eye ? 0.032f : -0.032f;
+      state->eyes[eye].fov_tan[0]     = eye ? 0.85f : 1.15f;
+      state->eyes[eye].fov_tan[1]     = eye ? 1.15f : 0.85f;
+      state->eyes[eye].fov_tan[2]     = 1.0f;
+      state->eyes[eye].fov_tan[3]     = 1.0f;
+   }
+}
+
 static bool env_cb(unsigned cmd, void *data)
 {
    switch (cmd)
@@ -1523,6 +1549,17 @@ static bool env_cb(unsigned cmd, void *data)
             }
          return false;
       }
+      case RETRO_ENVIRONMENT_GET_VIDEO_VIEWS_STATUS:
+         if (has_headset)
+            *(unsigned *)data = RETRO_VIDEO_VIEWS_STATUS_PRESENTS | RETRO_VIDEO_VIEWS_STATUS_STEREO
+               | RETRO_VIDEO_VIEWS_STATUS_HMD;
+         return has_headset;
+      case RETRO_ENVIRONMENT_SET_VIDEO_VIEWS:
+         return has_headset;
+      case RETRO_ENVIRONMENT_GET_VR_FRAME_STATE:
+         if (has_headset)
+            headset_pose((struct retro_vr_frame_state *)data);
+         return has_headset;
       case RETRO_ENVIRONMENT_SET_GEOMETRY:
       case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
       case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
@@ -1931,6 +1968,11 @@ int main(int argc, char **argv)
          ram_out = v;
       else if (!strcmp(a, "--pictures"))
          picture_dir = v;
+      else if (!strcmp(a, "--headset"))
+      {
+         has_headset = 1;
+         head_turn   = (float)atof(v);
+      }
       else if (!strcmp(a, "--upscaler"))
       {
          if (sscanf(v, "%ux%u", &up_width, &up_height) != 2)

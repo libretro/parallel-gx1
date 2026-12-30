@@ -2,10 +2,10 @@
 # Data races between the core's threads: a core built with the thread
 # sanitizer plays the corpus and a FIFO log in dual core, on the software
 # renderer and on Vulkan (Mesa's lavapipe will do), with settings that change
-# while it runs. Then frontend.c changes discs, saves and loads states, runs
-# a second game and changes every option by chance, with each CPU core among
-# them, while a program runs. adapters.sh then has each adapter with a network
-# at work.
+# while it runs, and on Vulkan with a headset too. Then frontend.c changes
+# discs, saves and loads states, runs a second game and changes every option by
+# chance, with each CPU core among them, while a program runs. adapters.sh then
+# has each adapter with a network at work.
 #
 #    make SANITIZER=thread TARGET=stutter-out/tsan.so
 #    Tools/stutter/races.sh stutter-out/tsan.so
@@ -72,11 +72,18 @@ check() {
 }
 
 for backend in $BACKENDS; do
-   for log in corpus plain; do
+   for log in corpus plain headset; do
       name=$DIR/$log-$backend
       result=0
+      vr=
+      if [ $log = headset ]; then
+         # the head turns with every run, and the camera comes and goes
+         [ "$backend" = vulkan ] || continue
+         cp "$DIR/corpus.dff" "$DIR/headset.dff"
+         vr="--headset 0.01 --opt dolphin_vr_mode=immersive --turn dolphin_vr_mode=disabled"
+      fi
       LD_PRELOAD=$LIB timeout 600 "$OUT/races" "$CORE" "$DIR/$log.dff" --backend "$backend" \
-         --frames "$FRAMES" --system "$DIR/system" --save "$DIR/save" \
+         --frames "$FRAMES" --system "$DIR/system" --save "$DIR/save" $vr \
          --opt dolphin_main_cpu_thread=enabled \
          --opt dolphin_efb_access_enable=enabled --turn dolphin_efb_access_enable=disabled \
          --opt dolphin_bbox_enabled=enabled --turn dolphin_bbox_enabled=disabled \

@@ -778,6 +778,7 @@ void presenter_vi_swap(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_height,
    }
 
    /* the head has moved though the picture has not */
+   vr_camera_follow();
    if (!duplicate || !g_ActiveConfig.bSkipPresentingDuplicateXFBs || g_libretro_vr_camera.enabled)
    {
       present();
@@ -836,8 +837,13 @@ u32 presenter_lent_busy(void)
 
 void presenter_backbuffer_size(unsigned *width, unsigned *height)
 {
-   *width = s_present.active ? (unsigned)s_present.backbuffer_width : 0;
-   *height = s_present.active ? (unsigned)s_present.backbuffer_height : 0;
+   /* the frontend's thread asks, which sets the size: s_present's is the GPU thread's */
+   u32 new_width = 0;
+   u32 new_height = 0;
+   if (s_present.active && s_present.backbuffer_format != GFX_TEXFMT_UNDEFINED)
+      gfx_output_size(&new_width, &new_height);
+   *width  = new_width;
+   *height = new_height;
 }
 
 void presenter_do_state(struct pointer_wrap *p)

@@ -47,8 +47,10 @@ static bool vr_uses_screen(void)
 
 static bool vr_camera_changed(void)
 {
-   const bool camera = vr_uses_camera();
-   const bool screen = vr_uses_screen();
+   bool camera, screen;
+   vr_camera_follow();
+   camera = vr_uses_camera();
+   screen = vr_uses_screen();
    return camera != g_libretro_vr_camera.applied || screen != g_libretro_vr_camera.screen_applied
          || ((camera || screen) && g_libretro_vr_camera.dirty);
 }

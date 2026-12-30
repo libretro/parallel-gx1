@@ -266,7 +266,7 @@ uint32_t video_config_shader_precompiler_threads(const video_config_t *config)
 
 bool video_config_active_side_by_side(void)
 {
-   return g_ActiveConfig.stereo_mode == STEREO_MODE_SIDE_BY_SIDE;
+   return video_config_cpu_has(VIDEO_CPU_SIDE_BY_SIDE);
 }
 
 void video_config_activate(void)
@@ -278,7 +278,8 @@ void video_config_activate(void)
          (now->bImmediateXFB ? VIDEO_CPU_IMMEDIATE_XFB : 0)
          | (now->bPerfQueriesEnable ? VIDEO_CPU_PERF_QUERIES : 0)
          | (now->bBBoxEnable ? VIDEO_CPU_BBOX : 0)
-         | (now->bEFBAccessEnable ? VIDEO_CPU_EFB_ACCESS : 0));
+         | (now->bEFBAccessEnable ? VIDEO_CPU_EFB_ACCESS : 0)
+         | (now->stereo_mode == STEREO_MODE_SIDE_BY_SIDE ? VIDEO_CPU_SIDE_BY_SIDE : 0));
 }
 
 bool video_config_cpu_has(int setting)

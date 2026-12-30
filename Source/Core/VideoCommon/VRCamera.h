@@ -5,7 +5,9 @@
 #define VIDEOCOMMON_VR_CAMERA_H
 
 #include <boolean.h>
+#include <retro_atomic.h>
 #include <retro_common_api.h>
+#include <retro_inline.h>
 
 #include "Common/CommonTypes.h"
 #include "Common/Matrix.h"
@@ -27,7 +29,7 @@ typedef struct libretro_vr_pose
    float eye_offset_x;
 } libretro_vr_pose_t;
 
-/* Head-tracked camera for the libretro core's immersive VR mode. */
+/* Head-tracked camera for the libretro core's immersive VR mode: the GPU thread's. */
 typedef struct libretro_vr_camera
 {
    bool enabled;
@@ -52,13 +54,30 @@ typedef struct libretro_vr_camera
 /* Starts with the identity view, unit scales and a 4:3 display */
 extern libretro_vr_camera_t g_libretro_vr_camera;
 
-/* The frontend's thread, between fields: the pose of the field that is run next. A picture that
- * was begun keeps the one it has. */
-void vr_camera_set_pose(const libretro_vr_pose_t *pose);
+/* ---- The frontend's thread, also while a late field is still being drawn */
+
+/* The pose of the field that is run next, and the display's shape. A picture that was begun keeps
+ * the pose it has. */
+void vr_camera_set_pose(const libretro_vr_pose_t *pose, float display_aspect);
 /* Back to the game's own camera */
 void vr_camera_disable(void);
 /* After a field: whether the picture shown last was drawn for the headset */
 bool vr_camera_is_shown(void);
+/* With no GPU thread: as at the start */
+void vr_camera_reset(void);
+
+/* ---- The GPU thread */
+
+#define VR_CAMERA_NEWS 4 /* beside a place in the mailbox */
+extern retro_atomic_int_t g_vr_camera_mail;
+void vr_camera_read_mail(void);
+
+/* What the frontend's thread asked for last */
+static INLINE void vr_camera_follow(void)
+{
+   if (retro_atomic_load_relaxed_int(&g_vr_camera_mail) & VR_CAMERA_NEWS)
+      vr_camera_read_mail();
+}
 
 /* A projection was loaded with the camera, or with the 2D screen in front of it */
 void vr_camera_begin_picture(void);

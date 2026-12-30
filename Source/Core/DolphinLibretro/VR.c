@@ -127,7 +127,7 @@ static float vr_offset(float neg, float pos)
    return (pos - neg) / (neg + pos);
 }
 
-static bool vr_update_camera(const struct retro_vr_frame_state *state)
+static bool vr_update_camera(const struct retro_vr_frame_state *state, float display_aspect)
 {
    const float *left = state->eyes[RETRO_VR_EYE_LEFT].fov_tan;
    const float *right = state->eyes[RETRO_VR_EYE_RIGHT].fov_tan;
@@ -166,7 +166,7 @@ static bool vr_update_camera(const struct retro_vr_frame_state *state)
    to_relative = common_quat_conjugate(&relative);
    pose.view = common_mat44_from_quat(&to_relative);
 
-   vr_camera_set_pose(&pose);
+   vr_camera_set_pose(&pose, display_aspect);
    return true;
 }
 
@@ -356,13 +356,11 @@ void libretro_vr_update(float eye_aspect_ratio)
       map.num_views = 1;
    }
 
-   g_libretro_vr_camera.display_aspect = eye_aspect_ratio;
-
    memset(&frame_state, 0, sizeof(frame_state));
    if (mode == LIBRETRO_VR_IMMERSIVE && map.num_views == 2 &&
        (status & RETRO_VIDEO_VIEWS_STATUS_HMD) &&
        libretro_environ_cb(RETRO_ENVIRONMENT_GET_VR_FRAME_STATE, &frame_state) &&
-       vr_update_camera(&frame_state))
+       vr_update_camera(&frame_state, eye_aspect_ratio))
    {
       /* as the last picture was: the frontend sets the headset up for a change */
       map.flags = vr_camera_is_shown() ? RETRO_VIDEO_VIEWS_FLAG_TRACKED : 0;
@@ -391,9 +389,7 @@ void libretro_vr_finish_field(void)
 void libretro_vr_shutdown(void)
 {
    vr_disable_camera();
-   g_libretro_vr_camera.applied = false;
-   g_libretro_vr_camera.game_tan_x = 0.0f;
-   g_libretro_vr_camera.game_tan_y = 0.0f;
+   vr_camera_reset();
    s_views_sent = false;
    s_frontend_stereo_seen = false;
    s_frontend_flat = false;

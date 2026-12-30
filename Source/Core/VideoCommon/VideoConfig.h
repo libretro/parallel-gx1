@@ -23,7 +23,8 @@ enum
    VIDEO_CPU_IMMEDIATE_XFB = 1 << 0,
    VIDEO_CPU_PERF_QUERIES  = 1 << 1,
    VIDEO_CPU_BBOX          = 1 << 2,
-   VIDEO_CPU_EFB_ACCESS    = 1 << 3
+   VIDEO_CPU_EFB_ACCESS    = 1 << 3,
+   VIDEO_CPU_SIDE_BY_SIDE  = 1 << 4
 };
 bool video_config_cpu_has(int setting);
 
