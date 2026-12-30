@@ -6,9 +6,11 @@
 # the rest of the renderers (multisampling, the bounding box, the queries,
 # EFB access and copies to RAM, textures decoded on the GPU, per-pixel
 # lighting), and that Direct3D 12 runs no command list early for want of
-# descriptors and Direct3D 11 waits for no query on a device that is lost. The
-# harness is built for Windows with MinGW and run under
-# Wine, on its software devices where there is no GPU.
+# descriptors, that Direct3D 11 waits for no query on a device that is lost and
+# that both go on where the device has no memory left, with their pictures back
+# once it has, the options changed and the context reset meanwhile too. The
+# harness is built for Windows with MinGW and run under Wine, on its software
+# devices where there is no GPU.
 #
 #    Tools/stutter/d3dpictures.sh <core.dll> [reference core.dll]
 #
@@ -74,6 +76,7 @@ run() {
    rc=0
    (cd "$rdir" && env -i HOME="$OUT/wine" PATH="$PATH" DISPLAY="$DISPLAY" \
       WINEPREFIX="$OUT/wine/prefix" WINEDEBUG=-all STUTTER_D3D11=$mode STUTTER_D3D12=$mode \
+      ${FULL:+STUTTER_FULL=$FULL} \
       timeout 600 $X "$WINE" "$OUT/stutter-d3d.exe" core.dll corpus.dff --backend "$api" \
       --frames "$FRAMES" --check --system system --save save \
       --opt dolphin_main_cpu_thread=disabled "$@" \
@@ -157,4 +160,43 @@ if [ "$(cat "$dir/rc.txt")" != 0 ] || ! grep -q "^d3d11 results lost=[1-9]" "$di
 else
    echo "d3dpictures d3d11 lost: PASS"
 fi
+
+# No memory for what is made from the 20th run to the 40th: what fails is tried
+# again later, and the pictures are then the ones there would have been
+FRAMES=110
+"$OUT/gxgen" "$OUT/random.dff" 1 random 7 > /dev/null
+while read -r api STREAM options; do
+   what="$api $STREAM${options:+ $options}"
+   options="${O}shader_compilation_mode=0 $options"
+   run "$CORE" memory "$api" v2 $options
+   dir="$OUT/d3d-memory"
+   if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ]; then
+      echo "d3dpictures $what: FAIL (see $dir)"
+      status=1
+      continue
+   fi
+   sort -u "$dir/pictures.txt" > "$OUT/d3d-plain.txt"
+   for FULL in 1 4; do
+      run "$CORE" "full$FULL" "$api" v2 $options
+      dir="$OUT/d3d-full$FULL"
+      sed -n 's/^picture frame=\([0-9]*\) /\1 /p' "$dir/run.txt" \
+         | awk '$1 >= 80 { print $2, $3, $4 }' | sort -u > "$dir/late.txt"
+      if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/late.txt" ] \
+         || ! grep -q "^memory refused=[1-9]" "$dir/run.txt" \
+         || [ -n "$(comm -13 "$OUT/d3d-plain.txt" "$dir/late.txt")" ]; then
+         echo "d3dpictures $what, no memory for one in $FULL: FAIL (see $dir)"
+         status=1
+      else
+         echo "d3dpictures $what, no memory for one in $FULL: PASS"
+      fi
+   done
+   FULL=
+done <<EOF
+d3d11 textures
+d3d11 textures --reset 7
+d3d11 random ${O}efb_scale=1 --turn dolphin_efb_scale=2
+d3d12 textures
+d3d12 textures --reset 7
+d3d12 random ${O}efb_scale=1 --turn dolphin_efb_scale=2
+EOF
 exit $status

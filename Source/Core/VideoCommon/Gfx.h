@@ -131,11 +131,6 @@ static INLINE void gfx_set_compute_image_texture(u32 index, struct gfx_texture *
    g_gfx_ops->set_compute_image_texture(g_gfx, index, texture, read, write);
 }
 
-static INLINE void gfx_unbind_texture(const struct gfx_texture *texture)
-{
-   g_gfx_ops->unbind_texture(g_gfx, texture);
-}
-
 static INLINE void gfx_set_framebuffer(struct gfx_framebuffer *framebuffer)
 {
    g_gfx_ops->set_framebuffer(g_gfx, framebuffer);

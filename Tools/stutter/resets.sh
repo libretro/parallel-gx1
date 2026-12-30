@@ -140,14 +140,14 @@ case " $BACKENDS " in
          play --opt $SINGLE $options
          sort -u "$DIR/$number.sums" > "$DIR/plain.sorted"
          for every in 1 3; do
-            STUTTER_VULKAN=full$every
-            export STUTTER_VULKAN
+            STUTTER_FULL=$every
+            export STUTTER_FULL
             LIMIT=300 play --opt $SINGLE $options
-            unset STUTTER_VULKAN
+            unset STUTTER_FULL
             # from the 20th run to the 40th, and what fails is tried again later
             sed -n 's/^picture frame=\([0-9]*\) corpus=\([0-9]*\) .*hash=\(.*\)/\1 \2 \3/p' \
                "$DIR/$number.txt" | awk '$1 >= 80 { print $2, $3 }' | sort -u > "$DIR/late"
-            if ! grep -q "^vulkan memory refused=[1-9]" "$DIR/$number.txt" \
+            if ! grep -q "^memory refused=[1-9]" "$DIR/$number.txt" \
                || [ ! -s "$DIR/late" ] || [ -n "$(comm -13 "$DIR/plain.sorted" "$DIR/late")" ]; then
                echo "resets: FAIL (no memory for one in $every $options: see $DIR/$number.txt)"
                status=1
@@ -157,10 +157,10 @@ case " $BACKENDS " in
 
       # a state saved meanwhile is one that loads, or none
       FRAMES=40
-      STUTTER_VULKAN=full1
-      export STUTTER_VULKAN
+      STUTTER_FULL=1
+      export STUTTER_FULL
       play --opt $SINGLE --state-out "$DIR/state" --state-frame 30
-      unset STUTTER_VULKAN
+      unset STUTTER_FULL
       if [ -s "$DIR/state" ]; then
          play --opt $SINGLE --state-in "$DIR/state" --state-frame 5
       fi

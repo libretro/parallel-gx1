@@ -303,6 +303,7 @@ void dx12_texture_delete(struct gfx_texture *texture)
    struct dx12_texture *tex = (struct dx12_texture*)texture;
    if (!tex)
       return;
+   dx12_unbind_texture(tex);
    if (tex->uav.cpu_handle.ptr)
       dx12_defer_descriptor(dx12_heap(DX12_HEAP_SRV), tex->uav.index);
    if (tex->srv.cpu_handle.ptr)

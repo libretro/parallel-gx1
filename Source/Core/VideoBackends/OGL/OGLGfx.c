@@ -526,12 +526,6 @@ void ogl_unbind_texture(const struct gfx_texture *texture)
    }
 }
 
-static void ogl_unbind_texture_op(struct gfx_device *self, const struct gfx_texture *texture)
-{
-   (void)self;
-   ogl_unbind_texture(texture);
-}
-
 static void ogl_set_scissor_rect(struct gfx_device *self, const struct gfx_rect *rect)
 {
    (void)self;
@@ -1051,7 +1045,6 @@ static void ogl_gfx_fill_ops(struct gfx_backend_ops *ops)
    ops->set_viewport                        = ogl_set_viewport;
    ops->set_scissor_rect                    = ogl_set_scissor_rect;
    ops->set_compute_image_texture           = ogl_set_compute_image_texture;
-   ops->unbind_texture                      = ogl_unbind_texture_op;
    ops->set_framebuffer                     = ogl_set_framebuffer;
    /* EXT_discard_framebuffer could save a tiler bandwidth here */
    ops->set_and_discard_framebuffer         = ogl_set_framebuffer;

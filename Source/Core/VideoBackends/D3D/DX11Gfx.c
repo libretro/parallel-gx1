@@ -240,13 +240,6 @@ static void dx11_set_compute_image_texture(struct gfx_device *self, uint32_t ind
    dx11_state_set_compute_uav(index, texture ? ((const dx11_texture_t*)texture)->uav : NULL);
 }
 
-static void dx11_unbind_texture(struct gfx_device *self, const struct gfx_texture *texture)
-{
-   (void)self;
-   if (dx11_state_unset_texture(((const dx11_texture_t*)texture)->srv) != 0)
-      dx11_state_apply_textures();
-}
-
 static void dx11_flush(struct gfx_device *self)
 {
    (void)self;
@@ -788,7 +781,6 @@ bool dx11_gfx_install(struct gfx_device *self, void *output, float backbuffer_sc
    s_ops.set_viewport                = dx11_set_viewport;
    s_ops.set_scissor_rect            = dx11_set_scissor_rect;
    s_ops.set_compute_image_texture   = dx11_set_compute_image_texture;
-   s_ops.unbind_texture              = dx11_unbind_texture;
    s_ops.set_framebuffer             = dx11_set_framebuffer;
    s_ops.set_and_discard_framebuffer = dx11_set_framebuffer;
    s_ops.set_and_clear_framebuffer   = dx11_set_and_clear_framebuffer;

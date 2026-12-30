@@ -266,7 +266,6 @@ struct gfx_backend_ops
    /* binding and drawing */
    void (*set_compute_image_texture)(struct gfx_device *self, uint32_t index,
          struct gfx_texture *texture, bool read, bool write);
-   void (*unbind_texture)(struct gfx_device *self, const struct gfx_texture *texture);
    void (*set_framebuffer)(struct gfx_device *self, struct gfx_framebuffer *framebuffer);
    void (*set_and_discard_framebuffer)(struct gfx_device *self,
          struct gfx_framebuffer *framebuffer);

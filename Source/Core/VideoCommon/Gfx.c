@@ -515,12 +515,6 @@ static void gfx_default_set_compute_image_texture(
    (void)write;
 }
 
-static void gfx_default_unbind_texture(struct gfx_device *self, const struct gfx_texture *texture)
-{
-   (void)self;
-   (void)texture;
-}
-
 static void gfx_default_set_framebuffer(
       struct gfx_device *self, struct gfx_framebuffer *framebuffer)
 {
@@ -1102,8 +1096,8 @@ const struct gfx_backend_ops gfx_default_ops = {
       vertex_manager_default_reset_buffer, vertex_manager_default_prepare_for_additional_data,
       gfx_default_enable_query, gfx_default_disable_query, gfx_default_set_viewport,
       gfx_default_set_scissor_rect, gfx_default_set_compute_image_texture,
-      gfx_default_unbind_texture, gfx_default_set_framebuffer,
-      gfx_default_set_and_discard_framebuffer, gfx_default_set_and_clear_framebuffer,
+      gfx_default_set_framebuffer, gfx_default_set_and_discard_framebuffer,
+      gfx_default_set_and_clear_framebuffer,
       gfx_default_clear_region, gfx_default_dispatch_compute_shader,
       gfx_default_decode_texture_ahead, gfx_default_begin_utility_drawing,
       gfx_default_end_utility_drawing, gfx_default_upload_utility_uniforms,

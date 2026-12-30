@@ -75,13 +75,6 @@ static void mtl_set_compute_image_texture(struct gfx_device *self, uint32_t inde
    mtl_state_set_image(index, (struct mtl_texture*)texture);
 }
 
-static void mtl_unbind_texture(struct gfx_device *self, const struct gfx_texture *texture)
-{
-   (void)self;
-   if (texture)
-      mtl_state_unbind_texture((const struct mtl_texture*)texture);
-}
-
 static void mtl_set_viewport(struct gfx_device *self, float x, float y, float width, float height,
       float near_depth, float far_depth)
 {
@@ -573,7 +566,6 @@ bool mtl_gfx_create(void)
    s_ops.set_viewport                = mtl_set_viewport;
    s_ops.set_scissor_rect            = mtl_set_scissor_rect;
    s_ops.set_compute_image_texture   = mtl_set_compute_image_texture;
-   s_ops.unbind_texture              = mtl_unbind_texture;
    s_ops.set_framebuffer             = mtl_set_framebuffer;
    s_ops.set_and_discard_framebuffer = mtl_set_and_discard_framebuffer;
    s_ops.set_and_clear_framebuffer   = mtl_set_and_clear_framebuffer;

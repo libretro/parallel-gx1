@@ -114,6 +114,7 @@
 #endif
 
 #ifdef HAVE_D3D11
+#include <d3d11_1.h>
 #include <libretro_d3d11.h>
 #endif
 
@@ -517,6 +518,27 @@ static void dk_finish(void)
 }
 #endif
 
+/* Where STUTTER_FULL is a number there is no memory for one in that many of what the core makes
+ * with Vulkan or Direct3D, images, buffers, pipelines and so on, from the 20th run to the 40th */
+static unsigned full_every;
+static unsigned long made;
+static unsigned long made_refused;
+static int is_reading; /* the picture, which takes memory of the frontend's */
+
+static void full_init(void)
+{
+   const char *every = getenv("STUTTER_FULL");
+   full_every        = every ? (unsigned)strtoul(every, NULL, 10) : 0;
+}
+
+static int is_full(void)
+{
+   if (!full_every || is_reading || frame_no < 20 || frame_no >= 40 || ++made % full_every)
+      return 0;
+   made_refused++;
+   return 1;
+}
+
 #ifdef HAVE_D3D11
 /* Direct3D 11: a device with no window, and the picture read where the core leaves it */
 
@@ -679,6 +701,80 @@ static void d3d11_unlock_context(void *h)
       d3d11_check_unmapped("the context given back");
 }
 
+static ID3D11DeviceVtbl d3d11_device_real;
+static ID3D11Device1Vtbl d3d11_device_full;
+
+#define FULL11(name, params, args) \
+   static HRESULT STDMETHODCALLTYPE d3d11_##name params \
+   { \
+      return is_full() ? E_OUTOFMEMORY : d3d11_device_real.name args; \
+   }
+#define FULL11_VIEW(name, desc_t, view_t) \
+   FULL11(name, (ID3D11Device *d, ID3D11Resource *res, const desc_t *desc, view_t **out), \
+         (d, res, desc, out))
+#define FULL11_STATE(name, desc_t, state_t) \
+   FULL11(name, (ID3D11Device *d, const desc_t *desc, state_t **out), (d, desc, out))
+#define FULL11_SHADER(name, shader_t) \
+   FULL11(name, (ID3D11Device *d, const void *code, SIZE_T size, ID3D11ClassLinkage *linkage, \
+         shader_t **out), (d, code, size, linkage, out))
+FULL11(CreateBuffer, (ID3D11Device *d, const D3D11_BUFFER_DESC *desc,
+         const D3D11_SUBRESOURCE_DATA *data, ID3D11Buffer **out), (d, desc, data, out))
+FULL11(CreateTexture2D, (ID3D11Device *d, const D3D11_TEXTURE2D_DESC *desc,
+         const D3D11_SUBRESOURCE_DATA *data, ID3D11Texture2D **out), (d, desc, data, out))
+FULL11_VIEW(CreateShaderResourceView, D3D11_SHADER_RESOURCE_VIEW_DESC, ID3D11ShaderResourceView)
+FULL11_VIEW(CreateUnorderedAccessView, D3D11_UNORDERED_ACCESS_VIEW_DESC,
+      ID3D11UnorderedAccessView)
+FULL11_VIEW(CreateRenderTargetView, D3D11_RENDER_TARGET_VIEW_DESC, ID3D11RenderTargetView)
+FULL11_VIEW(CreateDepthStencilView, D3D11_DEPTH_STENCIL_VIEW_DESC, ID3D11DepthStencilView)
+FULL11(CreateInputLayout, (ID3D11Device *d, const D3D11_INPUT_ELEMENT_DESC *desc, UINT count,
+         const void *code, SIZE_T size, ID3D11InputLayout **out), (d, desc, count, code, size, out))
+FULL11_SHADER(CreateVertexShader, ID3D11VertexShader)
+FULL11_SHADER(CreateGeometryShader, ID3D11GeometryShader)
+FULL11_SHADER(CreatePixelShader, ID3D11PixelShader)
+FULL11_SHADER(CreateComputeShader, ID3D11ComputeShader)
+FULL11_STATE(CreateBlendState, D3D11_BLEND_DESC, ID3D11BlendState)
+FULL11_STATE(CreateDepthStencilState, D3D11_DEPTH_STENCIL_DESC, ID3D11DepthStencilState)
+FULL11_STATE(CreateRasterizerState, D3D11_RASTERIZER_DESC, ID3D11RasterizerState)
+FULL11_STATE(CreateSamplerState, D3D11_SAMPLER_DESC, ID3D11SamplerState)
+FULL11_STATE(CreateQuery, D3D11_QUERY_DESC, ID3D11Query)
+
+/* The device's functions that make something fail now and then. It is a device of version 1 as
+ * well, at the same address, whose table begins as the other does. */
+static void d3d11_fill(ID3D11Device *device)
+{
+   static const GUID iid_device1 =
+      {0xa04bfb29, 0x08ef, 0x43d6, {0xa4, 0x9c, 0xa9, 0xbd, 0xbd, 0xcb, 0xe6, 0x86}};
+   ID3D11DeviceVtbl *const table = (ID3D11DeviceVtbl *)(void *)&d3d11_device_full;
+   void *device1                 = NULL;
+   d3d11_device_real             = *device->lpVtbl;
+   *table                        = d3d11_device_real;
+   if (SUCCEEDED(device->lpVtbl->QueryInterface(device, &iid_device1, &device1)))
+   {
+      if (device1 == (void *)device)
+         d3d11_device_full = *((ID3D11Device1 *)device1)->lpVtbl;
+      device->lpVtbl->Release(device);
+   }
+#define FILL(name) table->name = d3d11_##name;
+   FILL(CreateBuffer)
+   FILL(CreateTexture2D)
+   FILL(CreateShaderResourceView)
+   FILL(CreateUnorderedAccessView)
+   FILL(CreateRenderTargetView)
+   FILL(CreateDepthStencilView)
+   FILL(CreateInputLayout)
+   FILL(CreateVertexShader)
+   FILL(CreateGeometryShader)
+   FILL(CreatePixelShader)
+   FILL(CreateComputeShader)
+   FILL(CreateBlendState)
+   FILL(CreateDepthStencilState)
+   FILL(CreateRasterizerState)
+   FILL(CreateSamplerState)
+   FILL(CreateQuery)
+#undef FILL
+   device->lpVtbl = table;
+}
+
 static int d3d11_bring_up(void)
 {
    static const D3D_FEATURE_LEVEL levels[3] = {
@@ -692,6 +788,8 @@ static int d3d11_bring_up(void)
                &d3d11_iface.context)))
       return 0;
    d3d11_watch(d3d11_iface.context);
+   if (full_every)
+      d3d11_fill(d3d11_iface.device);
    d3d11_iface.interface_type    = RETRO_HW_RENDER_INTERFACE_D3D11;
    d3d11_iface.interface_version = v2 ? RETRO_HW_RENDER_INTERFACE_D3D11_VERSION_2 :
          RETRO_HW_RENDER_INTERFACE_D3D11_VERSION;
@@ -869,6 +967,53 @@ static unsigned d3d12_get_sync_index_mask(void *h) { (void)h; return (1u << SYNC
 /* every picture is read before video_refresh returns */
 static void d3d12_wait_sync_index(void *h) { (void)h; }
 
+static ID3D12DeviceVtbl d3d12_device_real;
+static ID3D12DeviceVtbl d3d12_device_full;
+
+#define FULL12(name, params, args) \
+   static HRESULT STDMETHODCALLTYPE d3d12_##name params \
+   { \
+      return is_full() ? E_OUTOFMEMORY : d3d12_device_real.name args; \
+   }
+#define FULL12_DESC(name, desc_t) \
+   FULL12(name, (ID3D12Device *d, const desc_t *desc, REFIID iid, void **out), \
+         (d, desc, iid, out))
+FULL12(CreateCommittedResource, (ID3D12Device *d, const D3D12_HEAP_PROPERTIES *heap,
+         D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES state,
+         const D3D12_CLEAR_VALUE *clear, REFIID iid, void **out),
+      (d, heap, flags, desc, state, clear, iid, out))
+FULL12_DESC(CreateGraphicsPipelineState, D3D12_GRAPHICS_PIPELINE_STATE_DESC)
+FULL12_DESC(CreateComputePipelineState, D3D12_COMPUTE_PIPELINE_STATE_DESC)
+FULL12_DESC(CreateDescriptorHeap, D3D12_DESCRIPTOR_HEAP_DESC)
+FULL12_DESC(CreateQueryHeap, D3D12_QUERY_HEAP_DESC)
+FULL12(CreateRootSignature, (ID3D12Device *d, UINT mask, const void *code, SIZE_T size,
+         REFIID iid, void **out), (d, mask, code, size, iid, out))
+FULL12(CreateCommandAllocator, (ID3D12Device *d, D3D12_COMMAND_LIST_TYPE type, REFIID iid,
+         void **out), (d, type, iid, out))
+FULL12(CreateCommandList, (ID3D12Device *d, UINT mask, D3D12_COMMAND_LIST_TYPE type,
+         ID3D12CommandAllocator *allocator, ID3D12PipelineState *state, REFIID iid, void **out),
+      (d, mask, type, allocator, state, iid, out))
+FULL12(CreateFence, (ID3D12Device *d, UINT64 value, D3D12_FENCE_FLAGS flags, REFIID iid,
+         void **out), (d, value, flags, iid, out))
+
+static void d3d12_fill(ID3D12Device *device)
+{
+   d3d12_device_real = *device->lpVtbl;
+   d3d12_device_full = d3d12_device_real;
+#define FILL(name) d3d12_device_full.name = d3d12_##name;
+   FILL(CreateCommittedResource)
+   FILL(CreateGraphicsPipelineState)
+   FILL(CreateComputePipelineState)
+   FILL(CreateDescriptorHeap)
+   FILL(CreateQueryHeap)
+   FILL(CreateRootSignature)
+   FILL(CreateCommandAllocator)
+   FILL(CreateCommandList)
+   FILL(CreateFence)
+#undef FILL
+   device->lpVtbl = &d3d12_device_full;
+}
+
 static int d3d12_bring_up(void)
 {
    const char *mode = getenv("STUTTER_D3D12");
@@ -901,6 +1046,8 @@ static int d3d12_bring_up(void)
       return 0;
    d3d12_fence = (ID3D12Fence *)out;
    d3d12_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+   if (full_every)
+      d3d12_fill(d3d12_iface.device);
 
    d3d12_iface.interface_type    = RETRO_HW_RENDER_INTERFACE_D3D12;
    d3d12_iface.interface_version = v2 ? RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2 :
@@ -1560,7 +1707,11 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
    if (!strcmp(backend, "d3d11"))
    {
       if (check)
+      {
+         is_reading = 1;
          d3d11_check_image(w, h);
+         is_reading = 0;
+      }
       return;
    }
 #endif
@@ -1568,7 +1719,9 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
    if (!strcmp(backend, "d3d12"))
    {
       /* read either way: the next sync index is this picture's */
+      is_reading = 1;
       d3d12_check_image(w, h);
+      is_reading = 0;
       return;
    }
 #endif
@@ -1843,10 +1996,8 @@ static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
 
 /* The core's functions, with vkQueueSubmit in place of the driver's where STUTTER_VULKAN is refuse:
  * from the 20th run on every fifth of the core's submissions fails for want of memory, which leaves
- * its fence never signaled. Where it is full and a number, there is no memory for one in that many
- * of what the core makes, images, buffers, pipelines and so on, from the 20th run to the 40th.
- * Where it is plain, the device says that it has no geometry shaders, as Apple's and some phones'
- * do. */
+ * its fence never signaled. Where it is plain, the device says that it has no geometry shaders, as
+ * Apple's and some phones' do. */
 static PFN_vkQueueSubmit refusing_real;
 static PFN_vkGetDeviceProcAddr refusing_gdpa_real;
 static unsigned long submissions;
@@ -1861,18 +2012,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL refusing_submit(VkQueue q, uint32_t count,
       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
    }
    return refusing_real(q, count, submits, fence);
-}
-
-static unsigned full_every;
-static unsigned long made;
-static unsigned long made_refused;
-
-static int is_full(void)
-{
-   if (frame_no < 20 || frame_no >= 40 || ++made % full_every)
-      return 0;
-   made_refused++;
-   return 1;
 }
 
 /* A function that makes something, which fails now and then */
@@ -1924,8 +2063,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL refusing_gdpa(VkDevice device, c
 static PFN_vkVoidFunction refusing(const char *name, PFN_vkVoidFunction fn)
 {
    const char *mode = getenv("STUTTER_VULKAN");
-   if (mode && !strncmp(mode, "full", 4))
-      full_every = (unsigned)strtoul(mode + 4, NULL, 10);
+   const int is_refusing = mode && !strcmp(mode, "refuse");
    if (fn && mode && !strcmp(mode, "plain"))
    {
       if (!strcmp(name, "vkGetPhysicalDeviceFeatures"))
@@ -1938,16 +2076,15 @@ static PFN_vkVoidFunction refusing(const char *name, PFN_vkVoidFunction fn)
          plain_real_features2 = (PFN_vkGetPhysicalDeviceFeatures2)fn;
          return (PFN_vkVoidFunction)plain_features2;
       }
-      return fn;
    }
-   if (!fn || !mode || (strcmp(mode, "refuse") && !full_every))
+   if (!fn || (!is_refusing && !full_every))
       return fn;
    if (!strcmp(name, "vkGetDeviceProcAddr"))
    {
       refusing_gdpa_real = (PFN_vkGetDeviceProcAddr)fn;
       return (PFN_vkVoidFunction)refusing_gdpa;
    }
-   if (!full_every && !strcmp(name, "vkQueueSubmit"))
+   if (is_refusing && !strcmp(name, "vkQueueSubmit"))
    {
       refusing_real = (PFN_vkQueueSubmit)fn;
       return (PFN_vkVoidFunction)refusing_submit;
@@ -2051,8 +2188,6 @@ static void vulkan_take_down(void)
    VKFN(vkDestroyDevice);
    if (submissions_refused)
       printf("vulkan submissions refused=%lu\n", submissions_refused);
-   if (made_refused)
-      printf("vulkan memory refused=%lu\n", made_refused);
    p_vkDestroyDevice(dev, NULL);
    ((PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance"))(inst, NULL);
    last_image = NULL;
@@ -2064,6 +2199,7 @@ static int context_bring_up(void)
 {
    int is_up     = 1;
    const char *t = "";
+   full_init();
    if (!strcmp(backend, "vulkan"))
    {
       t     = "Vulkan device";
@@ -2113,6 +2249,8 @@ static void context_take_down(void)
 #endif
    if (hw.context_destroy)
       hw.context_destroy();
+   if (made_refused)
+      printf("memory refused=%lu\n", made_refused);
    if (!strcmp(backend, "vulkan"))
       vulkan_take_down();
 #ifdef HAVE_D3D11

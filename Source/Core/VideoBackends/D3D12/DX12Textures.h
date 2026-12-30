@@ -135,6 +135,8 @@ void dx12_framebuffer_clear_motion(const struct dx12_framebuffer *fb, const D3D1
 /* The backend interface's own (struct gfx_backend_ops) */
 struct gfx_texture *dx12_create_texture(struct gfx_device *self,
       const struct gfx_texture_config *config, const char *name, size_t name_len);
+/* Wherever it is bound, nothing is bound instead (DX12Gfx.c) */
+void dx12_unbind_texture(const struct dx12_texture *texture);
 void dx12_texture_delete(struct gfx_texture *texture);
 void dx12_texture_copy_rectangle(struct gfx_texture *texture, const struct gfx_texture *src,
       const struct gfx_rect *src_rect, uint32_t src_layer, uint32_t src_level,

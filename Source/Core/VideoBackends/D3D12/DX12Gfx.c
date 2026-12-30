@@ -502,11 +502,10 @@ static void dx12_set_compute_image_texture(struct gfx_device *self, uint32_t ind
    s_gfx.dirty |= DIRTY_COMPUTE_IMAGE_TEXTURE;
 }
 
-static void dx12_unbind_texture(struct gfx_device *self, const struct gfx_texture *texture)
+void dx12_unbind_texture(const struct dx12_texture *texture)
 {
-   const SIZE_T srv = ((const struct dx12_texture*)texture)->srv.cpu_handle.ptr;
+   const SIZE_T srv = texture->srv.cpu_handle.ptr;
    unsigned i;
-   (void)self;
    for (i = 0; i < DX12_SAMPLERS; i++)
    {
       if (s_gfx.textures[i].ptr == srv)
@@ -515,7 +514,7 @@ static void dx12_unbind_texture(struct gfx_device *self, const struct gfx_textur
          s_gfx.dirty      |= DIRTY_TEXTURES;
       }
    }
-   if (s_gfx.compute_image_texture == (const struct dx12_texture*)texture)
+   if (s_gfx.compute_image_texture == texture)
    {
       s_gfx.compute_image_texture = NULL;
       s_gfx.dirty                |= DIRTY_COMPUTE_IMAGE_TEXTURE;
@@ -1103,7 +1102,6 @@ void dx12_gfx_fill_ops(struct gfx_backend_ops *ops)
    ops->set_viewport                = dx12_set_viewport;
    ops->set_scissor_rect            = dx12_set_scissor_rect;
    ops->set_compute_image_texture   = dx12_set_compute_image_texture;
-   ops->unbind_texture              = dx12_unbind_texture;
    ops->set_framebuffer             = dx12_set_framebuffer;
    ops->set_and_discard_framebuffer = dx12_set_and_discard_framebuffer;
    ops->set_and_clear_framebuffer   = dx12_set_and_clear_framebuffer;

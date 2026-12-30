@@ -741,11 +741,13 @@ static void present(void)
       draw_xfb(&target, &source);
       if (gba_screens)
          gba_screens_draw(s_present.backbuffer_width, s_present.backbuffer_height);
+      gfx_present_backbuffer();
+      /* what the frontend shows now was drawn */
+      release_handed_entry();
    }
-   gfx_present_backbuffer();
-
-   /* what the frontend shows now was drawn */
-   release_handed_entry();
+   else
+      /* nothing to draw to: the frontend goes on showing the last picture */
+      gfx_flush();
    prune_held_entries();
 
    suggest_window_size();

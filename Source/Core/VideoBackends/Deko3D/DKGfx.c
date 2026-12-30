@@ -460,14 +460,6 @@ static void deko_set_sampler_state(struct gfx_device *self, uint32_t index,
    s_gfx.dirty         |= DIRTY_TEXTURES;
 }
 
-static void deko_unbind_texture(struct gfx_device *self, const struct gfx_texture *texture)
-{
-   unsigned i;
-   for (i = 0; i < DEKO_SAMPLERS; i++)
-      if (s_gfx.textures[i] && &s_gfx.textures[i]->base == texture)
-         deko_set_texture(self, i, NULL);
-}
-
 static void deko_set_viewport(struct gfx_device *self, float x, float y, float width,
       float height, float near_depth, float far_depth)
 {
@@ -1083,7 +1075,6 @@ static void deko_fill_ops(struct gfx_backend_ops *ops)
    ops->set_draw_state              = deko_set_draw_state;
    ops->set_texture                 = deko_set_texture;
    ops->set_sampler_state           = deko_set_sampler_state;
-   ops->unbind_texture              = deko_unbind_texture;
    ops->set_viewport                = deko_set_viewport;
    ops->set_scissor_rect            = deko_set_scissor_rect;
    ops->set_framebuffer             = deko_set_framebuffer;

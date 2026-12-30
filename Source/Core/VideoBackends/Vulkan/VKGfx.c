@@ -194,12 +194,6 @@ static void vk_set_compute_image_texture(struct gfx_device *self, uint32_t index
          ? VULKAN_COMPUTE_WRITE : write ? VULKAN_COMPUTE_READ_WRITE : VULKAN_COMPUTE_READ);
 }
 
-static void vk_unbind_texture(struct gfx_device *self, const struct gfx_texture *texture)
-{
-   (void)self;
-   vulkan_unbind_texture((vulkan_texture_t*)texture);
-}
-
 /* ---- what they are drawn to */
 
 static void bind_framebuffer(struct gfx_framebuffer *base)
@@ -789,7 +783,6 @@ static void vulkan_gfx_fill_ops(struct gfx_backend_ops *ops)
    ops->set_viewport                = vk_set_viewport;
    ops->set_scissor_rect            = vk_set_scissor_rect;
    ops->set_compute_image_texture   = vk_set_compute_image_texture;
-   ops->unbind_texture              = vk_unbind_texture;
    ops->set_framebuffer             = vk_set_framebuffer;
    ops->set_and_discard_framebuffer = vk_set_and_discard_framebuffer;
    ops->set_and_clear_framebuffer   = vk_set_and_clear_framebuffer;
