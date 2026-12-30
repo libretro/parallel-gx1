@@ -272,12 +272,14 @@ static void init_emulated_state(void)
    tmem_init();
 }
 
-/* The EFB, the copies made of it, and what goes with the objects a context has */
+/* The EFB, the copies made of it, what the stages draw with, and what goes with the objects
+ * a context has */
 static void do_kept(pointer_wrap_t *p)
 {
    u32 i;
    vertex_manager_do_state(p);
    fbm_do_state(p);
+   tmem_do_state(p);
    texture_cache_do_state(p);
    bounding_box_do_state(p);
    widescreen_do_state(p);
@@ -328,6 +330,7 @@ static void give_pictures_back(void)
       return;
    pointer_wrap_init(&p, &cursor, s_kept_size, POINTER_WRAP_READ);
    do_kept(&p);
+   texture_cache_load_binds();
    video_backend_forget_pictures();
 }
 

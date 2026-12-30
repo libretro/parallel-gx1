@@ -1,6 +1,7 @@
 #!/bin/sh
 # States from between two fields: stutter.c saves one in dual core, at each of
-# eight frames of the corpus, and starts anew in single core with it.
+# eight frames of the corpus, and of gxgen's "kept", which draws with textures
+# that are no longer in RAM, and starts anew in single core with it.
 #
 #    Tools/stutter/states.sh <core>
 #
@@ -53,7 +54,9 @@ DIR=$OUT/states-run
 rm -rf "$DIR"
 mkdir -p "$DIR/system/parallel-gx1"
 cp -r "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
-"$OUT/gxgen$EXE" "$DIR/corpus.dff" 1 > /dev/null
+for stream in corpus kept; do
+   "$OUT/gxgen$EXE" "$DIR/$stream.dff" 1 $stream > /dev/null
+done
 
 SINGLE=dolphin_main_cpu_thread=disabled
 status=0
@@ -64,11 +67,11 @@ fail() {
 
 # play <what> [arguments]: its pictures by corpus frame in <name>.sums
 play() {
-   name=$1-$backend
+   name=$stream-$1-$backend
    shift
    rm -rf "$DIR/save"
    mkdir -p "$DIR/save"
-   timeout 60 "$OUT/states$EXE" "$CORE" "$DIR/corpus.dff" --backend "$backend" --frames 20 \
+   timeout 60 "$OUT/states$EXE" "$CORE" "$DIR/$stream.dff" --backend "$backend" --frames 20 \
       --system "$DIR/system" --save "$DIR/save" --check "$@" \
       > "$DIR/$name.txt" 2> "$DIR/$name.log" || fail "the core stopped, or did not when told to"
    tr -d '\r' < "$DIR/$name.txt" |
@@ -82,19 +85,21 @@ same_pictures() {
    awk '$2 != $3 { n++ } END { exit n > 0 }' "$DIR/$name.both" || fail "other pictures"
 }
 
-for backend in $BACKENDS; do
-   play plain --opt $SINGLE
-   plain=$DIR/$name.sums
-   round=1
-   while [ $round -le "$ROUNDS" ]; do
-      for frame in 6 7 8 9 10 11 12 13; do
-         play "saved-$round-$frame" --state-out "$DIR/state" --state-frame $frame
-         same_pictures
-         play "loaded-$round-$frame" --state-in "$DIR/state" --state-frame $frame --opt $SINGLE
-         [ -n "$LATE" ] || same_pictures
-         rm -f "$DIR/state"
+for stream in corpus kept; do
+   for backend in $BACKENDS; do
+      play plain --opt $SINGLE
+      plain=$DIR/$name.sums
+      round=1
+      while [ $round -le "$ROUNDS" ]; do
+         for frame in 6 7 8 9 10 11 12 13; do
+            play "saved-$round-$frame" --state-out "$DIR/state" --state-frame $frame
+            same_pictures
+            play "loaded-$round-$frame" --state-in "$DIR/state" --state-frame $frame --opt $SINGLE
+            [ -n "$LATE" ] || same_pictures
+            rm -f "$DIR/state"
+         done
+         round=$((round + 1))
       done
-      round=$((round + 1))
    done
 done
 

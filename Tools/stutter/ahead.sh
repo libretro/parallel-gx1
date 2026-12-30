@@ -2,7 +2,7 @@
 # A state after every run, saved into memory the frontend had from the first
 # time on and loaded again, as when it runs ahead or rewinds. stutter.c does
 # it with the corpus, whose copies of the EFB make the state larger as it
-# goes.
+# goes, and with gxgen's "kept", whose textures are no longer in RAM.
 #
 #    Tools/stutter/ahead.sh <core>
 #
@@ -49,7 +49,9 @@ DIR=$OUT/ahead-run
 rm -rf "$DIR"
 mkdir -p "$DIR/system/parallel-gx1"
 cp -r "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
-"$OUT/gxgen$EXE" "$DIR/corpus.dff" 1 > /dev/null
+for stream in corpus kept; do
+   "$OUT/gxgen$EXE" "$DIR/$stream.dff" 1 $stream > /dev/null
+done
 
 status=0
 fail() {
@@ -59,11 +61,11 @@ fail() {
 
 # play <what> [arguments]: its pictures by corpus frame in <name>.sums
 play() {
-   name=$1-$backend-$scale
+   name=$stream-$1-$backend-$scale
    shift
    rm -rf "$DIR/save"
    mkdir -p "$DIR/save"
-   "$OUT/ahead$EXE" "$CORE" "$DIR/corpus.dff" --backend "$backend" --frames "$FRAMES" \
+   "$OUT/ahead$EXE" "$CORE" "$DIR/$stream.dff" --backend "$backend" --frames "$FRAMES" \
       --system "$DIR/system" --save "$DIR/save" --opt dolphin_efb_scale="$scale" --check "$@" \
       > "$DIR/$name.txt" 2> "$DIR/$name.log" || fail "the core stopped"
    tr -d '\r' < "$DIR/$name.txt" |
@@ -89,28 +91,30 @@ all_shown() {
    [ "$(wc -l < "$DIR/$name.sums")" -gt $((FRAMES / 2)) ] || fail "too few pictures"
 }
 
-for backend in $BACKENDS; do
-   for scale in 1 2; do
-      play plain
-      plain=$DIR/$name.sums
-      # there is room for 16 copies of the EFB, or 12 at twice the size, and
-      # some more: all but two are taken away
-      copies=$((18 - scale * 4))
-      for short in 0 $((scale * scale * copies * 1351680 + 4194304)); do
-         play "short-$short" --ahead 3 --ahead-back 0 --ahead-short "$short"
+for stream in corpus kept; do
+   for backend in $BACKENDS; do
+      for scale in 1 2; do
+         play plain
+         plain=$DIR/$name.sums
+         # there is room for 16 copies of the EFB, or 12 at twice the size, and
+         # some more: all but two are taken away
+         copies=$((18 - scale * 4))
+         for short in 0 $((scale * scale * copies * 1351680 + 4194304)); do
+            play "short-$short" --ahead 3 --ahead-back 0 --ahead-short "$short"
+            all_there
+            same_pictures
+         done
+         play held --ahead 3 --ahead-back 0 --ahead-managed
          all_there
          same_pictures
-      done
-      play held --ahead 3 --ahead-back 0 --ahead-managed
-      all_there
-      same_pictures
-      for back in 1 4; do
-         play "back-$back" --ahead 3 --ahead-back $back
-         all_there
-         all_shown
-         play "held-back-$back" --ahead 3 --ahead-back $back --ahead-managed
-         all_there
-         all_shown
+         for back in 1 4; do
+            play "back-$back" --ahead 3 --ahead-back $back
+            all_there
+            all_shown
+            play "held-back-$back" --ahead 3 --ahead-back $back --ahead-managed
+            all_there
+            all_shown
+         done
       done
    done
 done

@@ -1,6 +1,7 @@
 #!/bin/sh
 # The frontend takes its context away and gives a new one: stutter.c does it
-# after every run, and after every third, on gxgen's corpus.
+# after every run, and after every third, on gxgen's corpus and its "kept",
+# which draws with textures that are no longer in RAM.
 #
 #    Tools/stutter/resets.sh <core>
 #
@@ -45,7 +46,9 @@ DIR=$OUT/resets-run
 rm -rf "$DIR"
 mkdir -p "$DIR/system/parallel-gx1"
 cp -r "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
-"$OUT/gxgen" "$DIR/corpus.dff" 1 > /dev/null
+for stream in corpus kept; do
+   "$OUT/gxgen" "$DIR/$stream.dff" 1 $stream > /dev/null
+done
 
 SINGLE=dolphin_main_cpu_thread=disabled
 status=0
@@ -56,11 +59,12 @@ play() {
    number=$((number + 1))
    rm -rf "$DIR/save"
    mkdir -p "$DIR/save"
-   if ! timeout 600 "$OUT/resets" "$CORE" "$DIR/corpus.dff" --backend "$backend" --frames 40 \
+   if ! timeout 600 "$OUT/resets" "$CORE" "$DIR/$stream.dff" --backend "$backend" --frames 40 \
       --system "$DIR/system" --save "$DIR/save" --check \
       --opt dolphin_shader_compilation_mode=0 "$@" > "$DIR/$number.txt" 2> "$DIR/$number.log"
    then
-      echo "resets: FAIL ($backend $*: the core stopped, or GL has errors; see $DIR/$number.log)"
+      echo "resets: FAIL ($stream $backend $*: the core stopped, or GL has errors;" \
+         "see $DIR/$number.log)"
       status=1
    fi
    sed -n 's/^picture .*corpus=\([0-9]*\) .*hash=\(.*\)/\1 \2/p' "$DIR/$number.txt" \
@@ -82,24 +86,27 @@ same() {
    play "$@"
    plain=$DIR/$number.sums
    if [ ! -s "$plain" ]; then
-      echo "resets: FAIL ($backend $*: no pictures)"
+      echo "resets: FAIL ($stream $backend $*: no pictures)"
       status=1
    fi
    for every in 1 3; do
       play "$@" --reset $every
       if ! same_pictures "$@"; then
-         echo "resets: FAIL ($backend $* every $every: other pictures; see $DIR/$number.txt)"
+         echo "resets: FAIL ($stream $backend $* every $every: other pictures;" \
+            "see $DIR/$number.txt)"
          status=1
       fi
    done
 }
 
-for backend in $BACKENDS; do
-   same --opt $SINGLE
-   same --opt $SINGLE --opt dolphin_efb_scale=2
-   same --opt $SINGLE --opt dolphin_efb_to_texture=disabled \
-      --opt dolphin_defer_efb_copies=enabled
-   same --opt dolphin_main_cpu_thread=enabled
+for stream in corpus kept; do
+   for backend in $BACKENDS; do
+      same --opt $SINGLE
+      same --opt $SINGLE --opt dolphin_efb_scale=2
+      same --opt $SINGLE --opt dolphin_efb_to_texture=disabled \
+         --opt dolphin_defer_efb_copies=enabled
+      same --opt dolphin_main_cpu_thread=enabled
+   done
 done
 
 [ $status -eq 0 ] && echo "resets: PASS"

@@ -132,6 +132,9 @@ SamplerState texture_cache_sampler_state(u32 stage, const struct tcache_entry *e
 void texture_cache_bind(u32 used_textures, const SamplerState *samplers);
 /* The stages whose texture the console's texture memory would not hold still are let go of */
 void texture_cache_flush_stale_binds(void);
+/* After a state is loaded, RAM and all: the textures that the console's texture memory holds, where
+ * the state does not have them, are taken from RAM now, before anything writes over them there */
+void texture_cache_load_binds(void);
 
 /* The picture in an XFB, and the part of it that is shown; NULL where there is none. Lent until the
  * next copy. */

@@ -224,6 +224,11 @@ reason a reader can see.
   on. One that does not fit does without the EFB copies used longest ago.
   `Tools/stutter/ahead.sh <core>` saves and loads after every run that way;
   it must print PASS. Run it for any change to what a state has.
+- **What a stage draws with outlives RAM.** The console's texture memory
+  holds a texture after the game has written over it, and it cannot be
+  decoded again: whatever drops textures leaves those the stages have, and a
+  state or a new context brings them back. gxgen's `kept` draws with such
+  ones; `turns.sh`, `states.sh`, `resets.sh` and `ahead.sh` play it.
 - **A state the frontend manages stays on the GPU.** Where it takes
   `SET_SAVESTATE_LIFETIME`, the states it runs ahead with hold the texture
   cache's copies by reference and the EFB in textures of their own

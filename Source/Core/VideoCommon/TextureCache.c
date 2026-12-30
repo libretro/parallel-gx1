@@ -783,12 +783,13 @@ void texture_cache_flush_stale_binds(void)
    }
 }
 
+/* What the console's texture memory holds is left as it is, here and below: a state has it, and it
+ * is loaded before the cache. A stage with nothing bound looks its texture up in any case. */
 static void drop_everything(void)
 {
    u32 i;
 
    texture_cache_flush_efb_copies();
-   tmem_invalidate();
    for (i = 0; i < NUM_STAGES; i++)
       tcache_entry_set(&s_cache.bound[i], NULL);
    s_cache.xfb_copy = NULL;
@@ -806,7 +807,6 @@ static void drop_copies(void)
    u32 i;
 
    texture_cache_flush_efb_copies();
-   tmem_invalidate();
    for (i = 0; i < NUM_STAGES; i++)
       tcache_entry_set(&s_cache.bound[i], NULL);
    s_cache.xfb_copy = NULL;
@@ -2084,6 +2084,18 @@ static struct tcache_entry *load_stage(u32 stage)
    return entry;
 }
 
+void texture_cache_load_binds(void)
+{
+   u32 i;
+   if (!s_cache.initialized)
+      return;
+   for (i = 0; i < NUM_STAGES; i++)
+   {
+      if (!s_cache.bound[i] && tmem_is_cached(i))
+         load_stage(i);
+   }
+}
+
 /* Its node in the index by address, NULL where it is not in it */
 static struct texture_index_node *find_node(const struct tcache_entry *entry)
 {
@@ -3153,6 +3165,31 @@ static u32 save_references(const struct saved_entries *saved, struct pointer_wra
    return count;
 }
 
+/* A stage goes on drawing with what the console's texture memory holds of a texture when RAM has
+ * something else already, which is all that a state would have of it: it is out of the cache now
+ * rather than when it is looked up, to be saved. The entry may be one that was made for the same
+ * texture elsewhere, so it is the stage's own memory that is looked at. */
+static void drop_outdated_binds(void)
+{
+   u32 i;
+   for (i = 0; i < NUM_STAGES; i++)
+   {
+      struct tcache_entry *entry = s_cache.bound[i];
+      struct texture_index_node *node;
+      struct texture_info info;
+      if (!entry || is_saved(entry) || entry->hires_texture)
+         continue;
+      texture_info_from_stage(&info, i);
+      if (!info.valid
+            || common_hash64(info.data.data, info.size, s_cache.settings.color_samples)
+                  == entry->base_hash)
+         continue;
+      node = find_node(entry);
+      if (node)
+         drop_entry(node, false);
+   }
+}
+
 static void save_state(struct pointer_wrap *p)
 {
    struct held_state *held = held_state_current();
@@ -3172,6 +3209,7 @@ static void save_state(struct pointer_wrap *p)
    saved.stamp = ++s_cache.save_stamp;
    if (saves_cache)
    {
+      drop_outdated_binds();
       meet_index(&saved, &s_cache.by_address);
       meet_index(&saved, &s_cache.by_hash);
       for (i = 0; i < NUM_STAGES; i++)

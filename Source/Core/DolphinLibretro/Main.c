@@ -807,6 +807,8 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    held_state_select(HELD_STATE_NONE);
    if (mode == POINTER_WRAP_READ)
    {
+      if (p.mode == mode)
+         texture_cache_load_binds();
       /* run-ahead and netplay load what they ran before, a frame at a time: what is shown goes
        * on */
       if (context == RETRO_SAVESTATE_CONTEXT_NORMAL)
