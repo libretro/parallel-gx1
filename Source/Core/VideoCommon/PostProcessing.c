@@ -428,6 +428,16 @@ static void begin_config(struct gfx_pipeline_config *config,
    config->layered = false;
 }
 
+static void create_correction_pipeline(void)
+{
+   struct gfx_pipeline_config config;
+   if (!s_post.correction_shader || s_post.framebuffer_format == GFX_TEXFMT_UNDEFINED)
+      return;
+   begin_config(&config, s_post.vertex_shader, blending_state_no_blend());
+   config.pixel_shader = s_post.correction_shader;
+   s_post.correction_pipeline = gfx_create_pipeline(&config, NULL, 0);
+}
+
 static bool create_pipelines(void)
 {
    struct gfx_pipeline_config config;
@@ -437,14 +447,8 @@ static bool create_pipelines(void)
    if (s_post.framebuffer_format == GFX_TEXFMT_UNDEFINED)
       return true;
 
+   create_correction_pipeline();
    begin_config(&config, s_post.vertex_shader, blending);
-
-   if (s_post.correction_shader)
-   {
-      config.pixel_shader = s_post.correction_shader;
-      s_post.correction_pipeline = gfx_create_pipeline(&config, NULL, 0);
-   }
-
    config.pixel_shader = s_post.copy_shader;
    s_post.copy_pipeline = gfx_create_pipeline(&config, NULL, 0);
 
@@ -483,6 +487,8 @@ static const struct gfx_pipeline *warped_pipeline(bool corrects)
 
 void post_processing_recompile(void)
 {
+   /* the pictures before may still be drawn with them */
+   gfx_wait_for_gpu_idle();
    delete_pipelines();
    create_pipelines();
 }
@@ -619,7 +625,7 @@ void post_processing_blit(const struct gfx_rect *dst, const struct gfx_rect *src
       if (!s_post.correction_shader_tried)
       {
          create_correction_shader();
-         post_processing_recompile();
+         create_correction_pipeline();
       }
       pipeline = s_post.correction_pipeline ? s_post.correction_pipeline : s_post.copy_pipeline;
    }
