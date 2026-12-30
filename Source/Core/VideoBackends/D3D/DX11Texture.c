@@ -169,8 +169,7 @@ void dx11_texture_delete(struct gfx_texture *texture)
    dx11_texture_t *tex = (dx11_texture_t*)texture;
    if (!tex)
       return;
-   if (tex->srv && dx11_state_unset_texture(tex->srv) != 0)
-      dx11_state_apply_textures();
+   dx11_state_forget_texture(tex->srv, tex->uav);
    DX11_RELEASE(tex->uav);
    DX11_RELEASE(tex->srv);
    DX11_RELEASE(tex->texture);

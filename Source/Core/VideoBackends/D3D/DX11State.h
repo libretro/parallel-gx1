@@ -217,6 +217,8 @@ void dx11_state_forget_framebuffer(const dx11_framebuffer_t *framebuffer);
 void dx11_state_unbind_input_buffers(void);
 /* A texture off every slot it is in; the slots it was in, as a mask */
 uint32_t dx11_state_unset_texture(ID3D11ShaderResourceView *srv);
+/* A texture about to be deleted: out of every slot, set only or bound already */
+void dx11_state_forget_texture(ID3D11ShaderResourceView *srv, ID3D11UnorderedAccessView *uav);
 /* The textures and samplers alone */
 void dx11_state_apply_textures(void);
 /* Before a draw: what changed is bound */

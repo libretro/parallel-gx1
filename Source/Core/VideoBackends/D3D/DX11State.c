@@ -243,6 +243,34 @@ void dx11_state_set_compute_uav(uint32_t index, ID3D11UnorderedAccessView *uav)
          NULL);
 }
 
+void dx11_state_forget_texture(ID3D11ShaderResourceView *srv, ID3D11UnorderedAccessView *uav)
+{
+   struct dx11_state *s = &g_dx11_state;
+   uint32_t i;
+   if (srv)
+   {
+      /* set and not bound yet, it is held by nothing but its owner */
+      for (i = 0; i < DX11_PIXEL_SAMPLERS; i++)
+         if (s->pending.textures[i] == srv || s->current.textures[i] == srv)
+         {
+            if (s->pending.textures[i] == srv)
+               dx11_state_set_texture(i, NULL);
+            s->dirty |= DX11_DIRTY_TEXTURE(i);
+         }
+      dx11_state_apply_textures();
+      for (i = 0; i < DX11_COMPUTE_SAMPLERS; i++)
+         if (s->compute_textures[i] == srv)
+         {
+            s->compute_textures[i] = NULL;
+            CALL(CSSetShaderResources)(CTX, i, 1, &s->compute_textures[i]);
+         }
+   }
+   if (uav)
+      for (i = 0; i < DX11_COMPUTE_SAMPLERS; i++)
+         if (s->compute_images[i] == uav)
+            dx11_state_set_compute_uav(i, NULL);
+}
+
 void dx11_state_set_compute_shader(ID3D11ComputeShader *shader)
 {
    if (g_dx11_state.compute_shader == shader)
