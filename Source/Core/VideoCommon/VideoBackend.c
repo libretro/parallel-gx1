@@ -299,9 +299,10 @@ void video_backend_keep_pictures(void)
    pointer_wrap_t p;
    u8 *cursor = NULL; /* counted up from 0 */
 
-   video_backend_forget_pictures();
+   /* where the backend did not come up, those of the last that did are for the next */
    if (!s_initialized || !libretro_context_is_initialized())
       return;
+   video_backend_forget_pictures();
 
    /* what was gathered is drawn to this EFB, and counted */
    vertex_manager_flush();

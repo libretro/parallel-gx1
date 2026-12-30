@@ -522,7 +522,9 @@ static void bind_sets(uint32_t count, const VkDescriptorSet *sets, uint32_t num_
          s_state.pipeline->layout, 0, count, sets, num_offsets, offsets);
 }
 
-static void update_gx_sets(void)
+/* The sets a draw reads are up to date and bound, else false: with no memory for one it is taken
+ * again before the next draw */
+static bool update_gx_sets(void)
 {
    VkWriteDescriptorSet writes[NUM_UBO_DESCRIPTOR_SET_BINDINGS + 1 + 2];
    uint32_t num_writes        = 0;
@@ -541,6 +543,8 @@ static void update_gx_sets(void)
    {
       uint32_t i;
       sets[0] = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_STANDARD_UNIFORM_BUFFERS);
+      if (sets[0] == VK_NULL_HANDLE)
+         return false;
       for (i = 0; i < num_offsets; i++)
       {
          /* no shader of ours has the custom block: nothing is there to write */
@@ -559,8 +563,9 @@ static void update_gx_sets(void)
          slot->set   = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_STANDARD_SAMPLERS);
          slot->fence = slot->set == VK_NULL_HANDLE ? 0 : vulkan_current_fence();
          memcpy(slot->textures, s_state.textures, sizeof(slot->textures));
-         write_images(&writes[num_writes++], slot->set, 0, NUM_PIXEL_SAMPLERS,
-               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, s_state.textures);
+         if (slot->set != VK_NULL_HANDLE)
+            write_images(&writes[num_writes++], slot->set, 0, NUM_PIXEL_SAMPLERS,
+                  VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, s_state.textures);
       }
       sets[1]       = slot->set;
       s_state.dirty = (s_state.dirty & ~DIRTY_GX_SAMPLERS) | DIRTY_SETS;
@@ -569,9 +574,10 @@ static void update_gx_sets(void)
    if (ssbos && ((s_state.dirty & DIRTY_GX_SSBO) || sets[2] == VK_NULL_HANDLE))
    {
       sets[2] = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_STANDARD_SHADER_STORAGE_BUFFERS);
-      write_buffer(&writes[num_writes++], sets[2], 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            &s_state.ssbo);
-      if (g_backend_info.bSupportsDynamicVertexLoader || expand)
+      if (sets[2] != VK_NULL_HANDLE)
+         write_buffer(&writes[num_writes++], sets[2], 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+               &s_state.ssbo);
+      if (sets[2] != VK_NULL_HANDLE && (g_backend_info.bSupportsDynamicVertexLoader || expand))
          write_buffer(&writes[num_writes++], sets[2], 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                &s_state.vertex_ssbo);
       s_state.dirty = (s_state.dirty & ~DIRTY_GX_SSBO) | DIRTY_SETS;
@@ -580,14 +586,18 @@ static void update_gx_sets(void)
    if (num_writes)
       vkUpdateDescriptorSets(g_vulkan.device, num_writes, writes, 0, NULL);
 
+   if (sets[1] == VK_NULL_HANDLE || (ssbos && sets[2] == VK_NULL_HANDLE))
+      return false;
+
    if (s_state.dirty & DIRTY_SETS)
       bind_sets(ssbos ? NUM_GX_SETS : NUM_GX_SETS - 1, sets, num_offsets, s_state.gx_ubo_offsets);
    else if (s_state.dirty & DIRTY_GX_UBO_OFFSETS)
       bind_sets(1, sets, num_offsets, s_state.gx_ubo_offsets);
    s_state.dirty &= ~(DIRTY_SETS | DIRTY_GX_UBO_OFFSETS);
+   return true;
 }
 
-static void update_utility_sets(void)
+static bool update_utility_sets(void)
 {
    VkWriteDescriptorSet writes[3];
    uint32_t num_writes   = 0;
@@ -596,6 +606,8 @@ static void update_utility_sets(void)
    if ((s_state.dirty & DIRTY_UTILITY_UBO) || sets[0] == VK_NULL_HANDLE)
    {
       sets[0] = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_UTILITY_UNIFORM_BUFFER);
+      if (sets[0] == VK_NULL_HANDLE)
+         return false;
       write_buffer(&writes[num_writes++], sets[0], 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
             &s_state.utility_ubo);
       s_state.dirty = (s_state.dirty & ~DIRTY_UTILITY_UBO) | DIRTY_SETS;
@@ -604,28 +616,37 @@ static void update_utility_sets(void)
    if ((s_state.dirty & DIRTY_UTILITY_BINDING) || sets[1] == VK_NULL_HANDLE)
    {
       sets[1] = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_UTILITY_SAMPLERS);
-      write_images(&writes[num_writes++], sets[1], 0, NUM_UTILITY_PIXEL_SAMPLERS,
-            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, s_state.textures);
-      write_texel_buffers(&writes[num_writes++], sets[1], NUM_UTILITY_PIXEL_SAMPLERS, 1);
+      if (sets[1] != VK_NULL_HANDLE)
+      {
+         write_images(&writes[num_writes++], sets[1], 0, NUM_UTILITY_PIXEL_SAMPLERS,
+               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, s_state.textures);
+         write_texel_buffers(&writes[num_writes++], sets[1], NUM_UTILITY_PIXEL_SAMPLERS, 1);
+      }
       s_state.dirty = (s_state.dirty & ~DIRTY_UTILITY_BINDING) | DIRTY_SETS;
    }
 
    if (num_writes)
       vkUpdateDescriptorSets(g_vulkan.device, num_writes, writes, 0, NULL);
 
+   if (sets[1] == VK_NULL_HANDLE)
+      return false;
+
    if (s_state.dirty & DIRTY_SETS)
       bind_sets(NUM_UTILITY_SETS, sets, 1, &s_state.utility_offset);
    else if (s_state.dirty & DIRTY_UTILITY_OFFSET)
       bind_sets(1, sets, 1, &s_state.utility_offset);
    s_state.dirty &= ~(DIRTY_SETS | DIRTY_UTILITY_OFFSET);
+   return true;
 }
 
-static void update_compute_set(VkCommandBuffer command_buffer)
+static bool update_compute_set(VkCommandBuffer command_buffer)
 {
    if (s_state.dirty & DIRTY_COMPUTE_BINDING)
    {
       VkWriteDescriptorSet writes[4];
       const VkDescriptorSet set = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_COMPUTE);
+      if (set == VK_NULL_HANDLE)
+         return false;
       s_state.compute_set = set;
       write_buffer(&writes[0], set, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
             &s_state.utility_ubo);
@@ -645,6 +666,7 @@ static void update_compute_set(VkCommandBuffer command_buffer)
             &s_state.compute_set, 1, &s_state.utility_offset);
       s_state.dirty &= ~DIRTY_COMPUTE_SET;
    }
+   return true;
 }
 
 /* ---- before a draw and a dispatch */
@@ -720,10 +742,9 @@ bool vulkan_bind_draw(void)
             (uint32_t)s_state.viewport.width, (uint32_t)s_state.viewport.height))
       vulkan_end_render_pass();
 
-   if (pipeline->base.config.usage == GFX_PIPELINE_UTILITY)
-      update_utility_sets();
-   else
-      update_gx_sets();
+   if (!(pipeline->base.config.usage == GFX_PIPELINE_UTILITY ? update_utility_sets()
+            : update_gx_sets()))
+      return false;
 
    vulkan_begin_render_pass();
 
@@ -778,7 +799,8 @@ bool vulkan_bind_dispatch(void)
    if (s_state.dirty & DIRTY_COMPUTE_SHADER)
       vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
             s_state.compute_shader->compute_pipeline);
-   update_compute_set(command_buffer);
+   if (!update_compute_set(command_buffer))
+      return false;
    s_state.dirty &= ~DIRTY_COMPUTE_SHADER;
    return true;
 }
@@ -790,7 +812,8 @@ bool vulkan_bind_dispatch_in(VkCommandBuffer command_buffer)
    vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
          s_state.compute_shader->compute_pipeline);
    s_state.dirty |= DIRTY_COMPUTE_BINDING;
-   update_compute_set(command_buffer);
+   if (!update_compute_set(command_buffer))
+      return false;
    s_state.dirty |= DIRTY_COMPUTE_SHADER | DIRTY_COMPUTE_SET;
    return true;
 }

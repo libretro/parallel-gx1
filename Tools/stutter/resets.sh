@@ -12,7 +12,10 @@
 # the time they take: those there are have to be the same.
 #
 # And the driver may have no memory for what the core submits, on Vulkan: the
-# core has to go on, and wait for nothing that the GPU never got.
+# core has to go on, and wait for nothing that the GPU never got. Nor may there
+# be any for textures, buffers and pipelines for a while, as a new context is
+# given or the resolution goes up: what is drawn once there is has to be right,
+# and no savestate made meanwhile broken.
 #
 # Exits 0 and prints PASS when every check holds, 1 and a FAIL line for each
 # that does not. BACKENDS (vulkan gl) is what is run: Vulkan needs a driver,
@@ -63,7 +66,7 @@ play() {
    rm -rf "$DIR/save"
    mkdir -p "$DIR/save"
    if ! timeout "${LIMIT:-600}" "$OUT/resets" "$CORE" "$DIR/$stream.dff" \
-      --backend "$backend" --frames 40 \
+      --backend "$backend" --frames "${FRAMES:-40}" \
       --system "$DIR/system" --save "$DIR/save" --check \
       --opt dolphin_shader_compilation_mode=0 "$@" > "$DIR/$number.txt" 2> "$DIR/$number.log"
    then
@@ -127,6 +130,40 @@ case " $BACKENDS " in
             status=1
          fi
       done
+      unset STUTTER_VULKAN
+
+      stream=textures
+      "$OUT/gxgen" "$DIR/textures.dff" 1 textures 4 > /dev/null
+      FRAMES=140
+      for options in "" "--reset 7" "--opt dolphin_main_cpu_thread=enabled --reset 7" \
+         "--opt dolphin_efb_scale=1 --turn dolphin_efb_scale=2"; do
+         play --opt $SINGLE $options
+         sort -u "$DIR/$number.sums" > "$DIR/plain.sorted"
+         for every in 1 3; do
+            STUTTER_VULKAN=full$every
+            export STUTTER_VULKAN
+            LIMIT=300 play --opt $SINGLE $options
+            unset STUTTER_VULKAN
+            # from the 20th run to the 40th, and what fails is tried again later
+            sed -n 's/^picture frame=\([0-9]*\) corpus=\([0-9]*\) .*hash=\(.*\)/\1 \2 \3/p' \
+               "$DIR/$number.txt" | awk '$1 >= 80 { print $2, $3 }' | sort -u > "$DIR/late"
+            if ! grep -q "^vulkan memory refused=[1-9]" "$DIR/$number.txt" \
+               || [ ! -s "$DIR/late" ] || [ -n "$(comm -13 "$DIR/plain.sorted" "$DIR/late")" ]; then
+               echo "resets: FAIL (no memory for one in $every $options: see $DIR/$number.txt)"
+               status=1
+            fi
+         done
+      done
+
+      # a state saved meanwhile is one that loads, or none
+      FRAMES=40
+      STUTTER_VULKAN=full1
+      export STUTTER_VULKAN
+      play --opt $SINGLE --state-out "$DIR/state" --state-frame 30
+      unset STUTTER_VULKAN
+      if [ -s "$DIR/state" ]; then
+         play --opt $SINGLE --state-in "$DIR/state" --state-frame 5
+      fi
       ;;
 esac
 

@@ -1152,8 +1152,42 @@ static void drop_kept(void)
    drop_texture(&s_kept_depth);
 }
 
-void fbm_recreate(int efb_scale)
+/* Exchanges the EFB's textures, and those it is read back through, for others or for none */
+static void swap_efb(struct framebuffer_manager *other)
 {
+   const struct framebuffer_manager now = g_fbm;
+#define SWAP(member) \
+   g_fbm.member = other->member; \
+   other->member = now.member;
+   SWAP(color)
+   SWAP(convert_color)
+   SWAP(depth)
+   SWAP(motion_vectors)
+   SWAP(resolved_color)
+   SWAP(resolved_depth)
+   SWAP(framebuffer)
+   SWAP(convert_framebuffer)
+   SWAP(resolve_color_framebuffer)
+   SWAP(resolve_depth_framebuffer)
+   SWAP(lend_slots)
+   SWAP(lend_current)
+   SWAP(color_swapped)
+   SWAP(scale)
+   SWAP(num_tiles)
+   SWAP(color_cache.readback)
+   SWAP(color_cache.texture)
+   SWAP(color_cache.framebuffer)
+   SWAP(depth_cache.readback)
+   SWAP(depth_cache.texture)
+   SWAP(depth_cache.framebuffer)
+#undef SWAP
+   memcpy(g_fbm.lend, other->lend, sizeof(g_fbm.lend));
+   memcpy(other->lend, now.lend, sizeof(other->lend));
+}
+
+bool fbm_recreate(int efb_scale)
+{
+   struct framebuffer_manager old;
    const struct gfx_rect whole = gfx_texture_config_rect(&g_fbm.color->config, 0);
 
    fbm_flush_pokes();
@@ -1165,10 +1199,26 @@ void fbm_recreate(int efb_scale)
    gfx_texture_finished_rendering(s_kept_color);
    gfx_texture_finished_rendering(s_kept_depth);
 
+   memset(&old, 0, sizeof(old));
+   swap_efb(&old);
+   if (create_efb(efb_scale) && create_caches())
+   {
+      swap_efb(&old);
+      destroy_caches();
+      destroy_efb();
+      swap_efb(&old);
+      return true;
+   }
+
+   /* nothing of the old one goes: what was kept of it is its own */
+   s_kept_color = NULL;
+   s_kept_depth = NULL;
    destroy_caches();
    destroy_efb();
-   if (!create_efb(efb_scale) || !create_caches())
-      fbm_alert("Failed to recreate EFB framebuffer");
+   swap_efb(&old);
+   fbm_bind();
+   psm_redo(core_system_pixel_shader_manager(core_system_instance()));
+   return false;
 }
 
 /* Draws the EFB from textures that may be of another size, or of one eye where there are two: it
@@ -1200,11 +1250,13 @@ void fbm_put_back(void)
    drop_kept();
 }
 
-void fbm_recompile_shaders(void)
+bool fbm_recompile_shaders(void)
 {
    destroy_pipelines();
-   if (!compile_pipelines())
-      fbm_alert("Failed to recompile EFB pipelines");
+   if (compile_pipelines())
+      return true;
+   fbm_alert("Failed to recompile EFB pipelines");
+   return false;
 }
 
 /* A texture's data, not saved as a render target */

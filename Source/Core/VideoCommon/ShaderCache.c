@@ -174,6 +174,7 @@ static struct
    struct uid_table decoding_shaders; /* by u32 format, palette format */
 
    event_hook_t frame_end_hook;
+   u32 frame;
 } s_cache;
 
 static struct gfx_shader *shader_of(const struct uid_table_value *value)
@@ -184,6 +185,28 @@ static struct gfx_shader *shader_of(const struct uid_table_value *value)
 static struct gfx_pipeline *pipeline_of(const struct uid_table_value *value)
 {
    return (struct gfx_pipeline *)value->object;
+}
+
+/* What fails for want of memory may not the next time, but what the driver does not take fails for
+ * good, and each try can hold a draw up: it is tried again a few times, further apart each time,
+ * the last some two minutes on. */
+#define RETRY_FRAMES 30
+#define MOST_FAILURES 9
+
+static void count_failure(struct uid_table_value *value)
+{
+   if (value->object || value->failures == MOST_FAILURES)
+      return;
+   value->retry_frame = s_cache.frame + (RETRY_FRAMES << value->failures);
+   value->failures++;
+}
+
+/* Whether what a table has for a uid stands: the object, or that it failed */
+static bool is_settled(const struct uid_table_value *value)
+{
+   return value && !value->pending
+         && (value->object || value->failures == MOST_FAILURES
+               || (value->failures && (s32)(s_cache.frame - value->retry_frame) < 0));
 }
 
 /* Deletes every pipeline a table holds, keeping their uids as not compiling */
@@ -197,6 +220,7 @@ static void drop_pipelines(struct uid_table *pipelines)
       gfx_pipeline_delete(pipeline_of(value));
       value->object = NULL;
       value->pending = 0;
+      value->failures = 0;
    }
 }
 
@@ -514,6 +538,7 @@ static const struct gfx_shader *keep_shader(
       }
       entry->object = shader;
    }
+   count_failure(entry);
    return shader_of(entry);
 }
 
@@ -521,7 +546,7 @@ static const struct gfx_shader *keep_shader(
 static const struct gfx_shader *shader_for(enum work_kind kind, const void *uid)
 {
    const struct uid_table_value *const found = uid_table_find(&s_cache.shaders[kind].map, uid);
-   if (found && !found->pending)
+   if (is_settled(found))
       return shader_of(found);
    return keep_shader(kind, uid, compile_shader(kind, uid));
 }
@@ -639,6 +664,7 @@ static bool keep_gx_pipeline(struct uid_table *table, const void *key,
    }
    else
       entry->object = pipeline;
+   count_failure(entry);
    *kept = pipeline_of(entry);
    return pipeline && g_ActiveConfig.bShaderCache;
 }
@@ -788,11 +814,11 @@ static void queue_work(struct work_item *item)
             &s_cache.shaders[vs_kind].map, vs_uid);
       const struct uid_table_value *const ps = uid_table_find(
             &s_cache.shaders[ps_kind].map, ps_uid);
-      item->stages_ready = vs && !vs->pending && ps && !ps->pending;
+      item->stages_ready = is_settled(vs) && is_settled(ps);
       item->has_config = false;
-      if (!vs)
+      if (!vs || (!vs->pending && !is_settled(vs)))
          queue_shader(vs_kind, vs_uid, priority);
-      if (!ps)
+      if (!ps || (!ps->pending && !is_settled(ps)))
          queue_shader(ps_kind, ps_uid, priority);
    }
    if (item->stages_ready)
@@ -1431,6 +1457,7 @@ static const struct gfx_pipeline *build_reinterpret_pipeline(const TextureFormat
       return NULL;
    }
    entry->object = pipeline;
+   count_failure(entry);
    return pipeline;
 }
 
@@ -1457,6 +1484,7 @@ static const struct gfx_shader *build_decoding_shader(
       entry->object = gfx_create_shader_from_source(
             GFX_STAGE_COMPUTE, &text, "Texture decoding compute shader");
    shader_text_free(&text);
+   count_failure(entry);
    return shader_of(entry);
 }
 
@@ -1586,6 +1614,7 @@ static void retrieve_compiled(void *user, void *data)
    size_t i = 0;
    (void)user;
    (void)data;
+   s_cache.frame++;
    async_shader_compiler_retrieve();
 
    /* the cache data of those the driver has finished */
@@ -1761,15 +1790,17 @@ void shader_cache_set_host_config(const ShaderHostConfig *host_config)
    s_cache.mono_depth = g_ActiveConfig.bStereoEFBMonoDepth;
 }
 
-void shader_cache_reload(void)
+bool shader_cache_reload(void)
 {
    const bool uber_shaders = video_config_using_uber_shaders(&g_ActiveConfig);
+   bool is_whole;
 
    shader_cache_wait();
    close_uid_files();
    clear_caches();
 
-   if (!compile_shared_pipelines())
+   is_whole = compile_shared_pipelines();
+   if (!is_whole)
       common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__,
             "Failed to compile shared pipelines after reload.");
 
@@ -1787,6 +1818,7 @@ void shader_cache_reload(void)
    if (g_ActiveConfig.bWaitForShadersBeforeStarting || uber_shaders)
       shader_cache_wait();
    async_shader_compiler_resize(video_config_shader_compiler_threads(&g_ActiveConfig));
+   return is_whole;
 }
 
 void shader_cache_load_uber_shaders(void)
@@ -1827,7 +1859,7 @@ const struct gfx_pipeline *shader_cache_pipeline(
    const struct uid_table_value *found;
    pipeline_key(uid, &key, draw_state);
    found = uid_table_find(&s_cache.pipelines, &key);
-   if (found && !found->pending)
+   if (is_settled(found))
       return pipeline_of(found);
 
    {
@@ -1847,19 +1879,21 @@ bool shader_cache_pipeline_async(const struct gx_pipeline_uid *uid,
 {
    struct gx_pipeline_uid key;
    const struct uid_table_value *found;
+   bool is_known;
    pipeline_key(uid, &key, draw_state);
-   found = uid_table_find(&s_cache.pipelines, &key);
-   if (found)
+   found    = uid_table_find(&s_cache.pipelines, &key);
+   is_known = found != NULL;
+   if (is_settled(found))
    {
-      /* compiling in the background, or not */
-      if (found->pending)
-         return false;
       *pipeline = pipeline_of(found);
       return true;
    }
+   /* compiling in the background */
+   if (found && found->pending)
+      return false;
 
    /* recorded once, when it is queued: one refused is asked for again on a later draw */
-   if (queue_pipeline(&key, PRIORITY_ON_DEMAND))
+   if (queue_pipeline(&key, PRIORITY_ON_DEMAND) && !is_known)
       record_pipeline_uid(uid);
    return false;
 }
@@ -1877,7 +1911,7 @@ const struct gfx_pipeline *shader_cache_uber_pipeline(
       record_uber_pipeline_uid(uid);
    uber_pipeline_key(uid, &key, draw_state);
    found = uid_table_find(&s_cache.uber_pipelines, &key);
-   if (found && !found->pending)
+   if (is_settled(found))
       return pipeline_of(found);
 
    {
@@ -1970,7 +2004,7 @@ const struct gfx_pipeline *shader_cache_texture_reinterpret_pipeline(
    formats[0] = from;
    formats[1] = to;
    found = uid_table_find(&s_cache.reinterprets, formats);
-   if (found)
+   if (is_settled(found))
       return pipeline_of(found);
    /* every pair there is was built with the shared pipelines: this one is not one */
    {
@@ -1989,7 +2023,7 @@ const struct gfx_shader *shader_cache_texture_decoding_shader(
    u32 key[2];
    decoding_shader_key(key, format, palette_format);
    found = uid_table_find(&s_cache.decoding_shaders, key);
-   if (found)
+   if (is_settled(found))
       return shader_of(found);
    /* with GPU texture decoding, every one there is was built with the shared pipelines */
    {

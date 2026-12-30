@@ -1843,7 +1843,8 @@ static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
 
 /* The core's functions, with vkQueueSubmit in place of the driver's where STUTTER_VULKAN is refuse:
  * from the 20th run on every fifth of the core's submissions fails for want of memory, which leaves
- * its fence never signaled */
+ * its fence never signaled. Where it is full and a number, there is no memory for one in that many
+ * of what the core makes, images, buffers, pipelines and so on, from the 20th run to the 40th. */
 static PFN_vkQueueSubmit refusing_real;
 static PFN_vkGetDeviceProcAddr refusing_gdpa_real;
 static unsigned long submissions;
@@ -1860,23 +1861,83 @@ static VKAPI_ATTR VkResult VKAPI_CALL refusing_submit(VkQueue q, uint32_t count,
    return refusing_real(q, count, submits, fence);
 }
 
+static unsigned full_every;
+static unsigned long made;
+static unsigned long made_refused;
+
+static int is_full(void)
+{
+   if (frame_no < 20 || frame_no >= 40 || ++made % full_every)
+      return 0;
+   made_refused++;
+   return 1;
+}
+
+/* A function that makes something, which fails now and then */
+#define REFUSING(name, params, args) \
+   static PFN_##name full_real_##name; \
+   static VKAPI_ATTR VkResult VKAPI_CALL full_##name params \
+   { \
+      return is_full() ? VK_ERROR_OUT_OF_DEVICE_MEMORY : full_real_##name args; \
+   }
+#define REFUSING_CREATE(name, info_t, handle_t) \
+   REFUSING(name, (VkDevice d, const info_t *info, const VkAllocationCallbacks *a, handle_t *out), \
+         (d, info, a, out))
+#define REFUSING_PIPELINES(name, info_t) \
+   REFUSING(name, (VkDevice d, VkPipelineCache cache, uint32_t count, const info_t *info, \
+         const VkAllocationCallbacks *a, VkPipeline *out), (d, cache, count, info, a, out))
+REFUSING_CREATE(vkAllocateMemory, VkMemoryAllocateInfo, VkDeviceMemory)
+REFUSING_CREATE(vkCreateImage, VkImageCreateInfo, VkImage)
+REFUSING_CREATE(vkCreateImageView, VkImageViewCreateInfo, VkImageView)
+REFUSING_CREATE(vkCreateBuffer, VkBufferCreateInfo, VkBuffer)
+REFUSING_CREATE(vkCreateFramebuffer, VkFramebufferCreateInfo, VkFramebuffer)
+REFUSING_CREATE(vkCreateRenderPass, VkRenderPassCreateInfo, VkRenderPass)
+REFUSING_CREATE(vkCreateSampler, VkSamplerCreateInfo, VkSampler)
+REFUSING_CREATE(vkCreateShaderModule, VkShaderModuleCreateInfo, VkShaderModule)
+REFUSING_CREATE(vkCreateDescriptorPool, VkDescriptorPoolCreateInfo, VkDescriptorPool)
+REFUSING(vkAllocateDescriptorSets, (VkDevice d, const VkDescriptorSetAllocateInfo *info,
+         VkDescriptorSet *out), (d, info, out))
+REFUSING_PIPELINES(vkCreateGraphicsPipelines, VkGraphicsPipelineCreateInfo)
+REFUSING_PIPELINES(vkCreateComputePipelines, VkComputePipelineCreateInfo)
+
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL refusing_gdpa(VkDevice device, const char *name);
 
 static PFN_vkVoidFunction refusing(const char *name, PFN_vkVoidFunction fn)
 {
    const char *mode = getenv("STUTTER_VULKAN");
-   if (!fn || !mode || strcmp(mode, "refuse"))
+   if (mode && !strncmp(mode, "full", 4))
+      full_every = (unsigned)strtoul(mode + 4, NULL, 10);
+   if (!fn || !mode || (strcmp(mode, "refuse") && !full_every))
       return fn;
    if (!strcmp(name, "vkGetDeviceProcAddr"))
    {
       refusing_gdpa_real = (PFN_vkGetDeviceProcAddr)fn;
       return (PFN_vkVoidFunction)refusing_gdpa;
    }
-   if (!strcmp(name, "vkQueueSubmit"))
+   if (!full_every && !strcmp(name, "vkQueueSubmit"))
    {
       refusing_real = (PFN_vkQueueSubmit)fn;
       return (PFN_vkVoidFunction)refusing_submit;
    }
+#define REFUSED(function) \
+   if (full_every && !strcmp(name, #function)) \
+   { \
+      full_real_##function = (PFN_##function)fn; \
+      return (PFN_vkVoidFunction)full_##function; \
+   }
+   REFUSED(vkAllocateMemory)
+   REFUSED(vkCreateImage)
+   REFUSED(vkCreateImageView)
+   REFUSED(vkCreateBuffer)
+   REFUSED(vkCreateFramebuffer)
+   REFUSED(vkCreateRenderPass)
+   REFUSED(vkCreateSampler)
+   REFUSED(vkCreateShaderModule)
+   REFUSED(vkCreateDescriptorPool)
+   REFUSED(vkAllocateDescriptorSets)
+   REFUSED(vkCreateGraphicsPipelines)
+   REFUSED(vkCreateComputePipelines)
+#undef REFUSED
    return fn;
 }
 
@@ -1957,6 +2018,8 @@ static void vulkan_take_down(void)
    VKFN(vkDestroyDevice);
    if (submissions_refused)
       printf("vulkan submissions refused=%lu\n", submissions_refused);
+   if (made_refused)
+      printf("vulkan memory refused=%lu\n", made_refused);
    p_vkDestroyDevice(dev, NULL);
    ((PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance"))(inst, NULL);
    last_image = NULL;

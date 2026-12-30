@@ -45,7 +45,7 @@ void shader_cache_shutdown(void);
 /* What the shaders are made for, with g_ActiveConfig's mono depth; reloaded after it is set */
 void shader_cache_set_host_config(const ShaderHostConfig *host_config);
 /* Makes every shader and pipeline again */
-void shader_cache_reload(void);
+bool shader_cache_reload(void); /* false when one that utility drawing needs failed */
 /* For a game that goes on with ubershaders: those it has not drawn with yet, as at its start */
 void shader_cache_load_uber_shaders(void);
 /* Until the compiler has finished what it has in hand */

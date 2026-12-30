@@ -116,12 +116,13 @@ extern struct framebuffer_manager g_fbm;
  * where the backend makes none, and what it did make is freed by fbm_free */
 bool fbm_init(int efb_scale);
 void fbm_free(void);
-/* The scale changed */
-void fbm_recreate(int efb_scale);
+/* The scale changed, or what else its textures are made by. False where there is no memory for the
+ * new ones: the EFB is as it was then, for the settings it was made with. */
+bool fbm_recreate(int efb_scale);
 /* After it, with the shaders of the new settings: draws into it what the EFB had before */
 void fbm_put_back(void);
 /* What the shaders are made for changed */
-void fbm_recompile_shaders(void);
+bool fbm_recompile_shaders(void); /* false when one failed */
 
 /* The formats it is made in; the CPU reads the depth as the last */
 u32 fbm_color_format(void);

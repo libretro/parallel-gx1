@@ -214,6 +214,8 @@ VkSampler vulkan_get_sampler(const struct gfx_sampler_state *state)
       info.maxAnisotropy    = most < wanted ? most : wanted;
    }
    sampler = sampler_create(&info);
+   if (sampler == VK_NULL_HANDLE)
+      return VK_NULL_HANDLE; /* made the next time, perhaps */
 
    if ((s_objects.num_samplers + 1) * 2 > s_objects.sampler_capacity)
    {

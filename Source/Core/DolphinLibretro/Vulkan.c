@@ -509,10 +509,12 @@ void libretro_vulkan_drop_interface(void)
    s_iface = NULL;
 }
 
+/* What did come up goes again */
 static bool start_failed(const char *what)
 {
    common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__,
          "Failed to create %s", what);
+   g_video_backend->shutdown();
    return false;
 }
 
@@ -544,7 +546,7 @@ bool libretro_vulkan_start(float scale)
    libretro_video_output_size(&width, &height);
    output = libretro_vulkan_output_new(s_iface, width, height, threaded);
    if (!output)
-      return false;
+      return start_failed("the output");
 
    gfx = gfx_device_new();
    vulkan_gfx_install(gfx, output, scale);

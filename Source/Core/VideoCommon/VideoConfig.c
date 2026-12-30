@@ -329,6 +329,41 @@ void video_config_redo_constants(void)
    psm_set_viewport_changed(core_system_pixel_shader_manager(system));
 }
 
+/* Shaders that all else is drawn with and that failed to be made again are tried again in so many
+ * frames, 0 for not: further apart each time, and not forever, as a try holds the game up */
+#define RELOAD_FRAMES 30
+#define MOST_RELOADS 8
+static u32 s_reload_in;
+static u32 s_reloads_failed;
+
+static void reload_shaders(const ShaderHostConfig *host_config)
+{
+   bool is_whole;
+   gfx_wait_for_gpu_idle();
+   vertex_manager_invalidate_pipeline();
+   shader_cache_set_host_config(host_config);
+   is_whole = shader_cache_reload();
+   /* of the shaders there are now */
+   is_whole = fbm_recompile_shaders() && is_whole;
+   s_reload_in = 0;
+   if (is_whole)
+      s_reloads_failed = 0;
+   else if (s_reloads_failed < MOST_RELOADS)
+      s_reload_in = RELOAD_FRAMES << s_reloads_failed++;
+}
+
+/* The settings the EFB is made by, as they were: until any setting changes again */
+static void keep_efb_settings(const video_config_t *old)
+{
+   g_Config.iMultisamples = old->iMultisamples;
+   g_Config.bSSAA = old->bSSAA;
+   g_Config.stereo_mode = old->stereo_mode;
+   g_Config.iEFBScale = old->iEFBScale;
+   g_Config.bMotionVectors = old->bMotionVectors;
+   g_Config.bHDR = old->bHDR;
+   video_config_activate();
+}
+
 /* After every frame */
 static void check_changes(void *user, void *data)
 {
@@ -343,7 +378,14 @@ static void check_changes(void *user, void *data)
 
    take_changes();
    if (!memcmp(&g_ActiveConfig, &g_Config, sizeof(g_Config)))
+   {
+      if (s_reload_in && !--s_reload_in)
+      {
+         host_config = shader_host_config_current();
+         reload_shaders(&host_config);
+      }
       return;
+   }
    old_host_config = shader_host_config_current();
    old = g_ActiveConfig;
    video_config_activate();
@@ -377,18 +419,24 @@ static void check_changes(void *user, void *data)
    if (changed_bits
          & (CONFIG_CHANGE_BIT_MULTISAMPLES | CONFIG_CHANGE_BIT_STEREO_MODE
                | CONFIG_CHANGE_BIT_TARGET_SIZE | CONFIG_CHANGE_BIT_HDR))
-      fbm_recreate(g_ActiveConfig.iEFBScale);
+   {
+      if (!fbm_recreate(g_ActiveConfig.iEFBScale))
+      {
+         core_display_message("Not enough video memory for these settings, the old ones stay.");
+         keep_efb_settings(&old);
+         vertex_manager_on_config_change();
+         texture_cache_on_config_changed(&g_ActiveConfig);
+         host_config  = shader_host_config_current();
+         changed_bits = changed_bits_since(&old, old_host_config.bits, host_config.bits);
+      }
+   }
    if (old_scale != g_fbm.scale)
       psm_redo(core_system_pixel_shader_manager(core_system_instance()));
 
    if (changed_bits & (CONFIG_CHANGE_BIT_HOST_CONFIG | CONFIG_CHANGE_BIT_MULTISAMPLES))
    {
       core_display_message("Video config changed, reloading shaders.");
-      gfx_wait_for_gpu_idle();
-      vertex_manager_invalidate_pipeline();
-      shader_cache_set_host_config(&host_config);
-      shader_cache_reload();
-      fbm_recompile_shaders();
+      reload_shaders(&host_config);
    }
    if (needs_uber_shaders)
       shader_cache_load_uber_shaders();

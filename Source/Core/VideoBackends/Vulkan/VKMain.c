@@ -64,8 +64,10 @@ static void vulkan_fill_info(void)
 
 static void vulkan_shutdown(void)
 {
-   if (g_vulkan.device)
-      vkDeviceWaitIdle(g_vulkan.device);
+   /* after a start that failed it is done already */
+   if (!g_vulkan.device)
+      return;
+   vkDeviceWaitIdle(g_vulkan.device);
    vulkan_save_pipeline_cache();
 
    video_backend_shutdown_shared();

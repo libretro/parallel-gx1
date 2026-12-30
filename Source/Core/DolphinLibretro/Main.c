@@ -676,6 +676,14 @@ void retro_run(void)
          && (core_get_state(system) != CORE_STATE_STARTING || !launch(system)))
       return;
 
+   /* No video backend came up on the context there is: the game goes on from here once the frontend
+    * gives one that it does on */
+   if (!g_vertex_manager.created)
+   {
+      libretro_video_repeat_frame();
+      return;
+   }
+
 #ifdef HAS_OPENGL
    if (g_gfx && g_video_backend_kind == VIDEO_BACKEND_OGL)
       ogl_set_system_framebuffer((GLuint)libretro_hw_render.get_current_framebuffer());
@@ -782,7 +790,8 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    const bool was_cpu          = core_is_cpu_thread();
    pointer_wrap_t p;
 
-   if (!core_is_running(system))
+   /* what is on the GPU is part of it */
+   if (!core_is_running(system) || !g_vertex_manager.created)
       return false;
 
    libretro_finish_field();

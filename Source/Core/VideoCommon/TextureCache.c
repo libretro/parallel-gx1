@@ -2954,6 +2954,8 @@ void texture_cache_serialize_texture(
       if (!readback)
       {
          cache_alert("Failed to create staging texture for serialization");
+         /* no state, not one without it, which nothing behind it would be read right from */
+         p->mode = POINTER_WRAP_MEASURE;
          return;
       }
    }

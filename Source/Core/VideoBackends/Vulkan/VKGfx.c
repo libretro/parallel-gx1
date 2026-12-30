@@ -116,7 +116,11 @@ static void vk_set_sampler_state(struct gfx_device *self, uint32_t index,
       return;
    sampler = vulkan_get_sampler(state);
    if (sampler == VK_NULL_HANDLE)
+   {
+      /* and tried again as it is set again */
       sampler = g_vulkan_objects.point_sampler;
+      state   = &s_gfx.links.point_sampler;
+   }
    vulkan_bind_sampler(index, sampler);
    *bound = *state;
 }

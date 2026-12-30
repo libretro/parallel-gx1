@@ -43,6 +43,8 @@ void libretro_video_unlock(void);
 /* At the end of each retro_run: what the GPU thread finished is handed over; when nothing new was
  * shown, the frontend is told the last picture repeats, so every run reports one frame. */
 void libretro_video_end_frame(void);
+/* In its place where there is no video backend: the last picture repeats */
+void libretro_video_repeat_frame(void);
 /* A picture the frontend reads inside video_refresh (D3D11 version 1), reported at once: the first
  * of the run. */
 void libretro_video_refresh_now(unsigned width, unsigned height);

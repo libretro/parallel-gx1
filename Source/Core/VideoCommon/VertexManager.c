@@ -946,7 +946,8 @@ void vertex_manager_draw_batch(void)
       if (!skip)
       {
          update_pipeline_uids(vm);
-         if (vm->pipeline_config_changed)
+         /* one that failed is asked for again: it may be tried again by now */
+         if (vm->pipeline_config_changed || !vm->pipeline)
          {
             update_pipeline(vm);
             if (vm->pipeline)

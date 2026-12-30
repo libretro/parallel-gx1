@@ -19,6 +19,7 @@
 #include "DolphinLibretro/Common/OptionsC.h"
 #include "DolphinLibretro/GBPlayerHLE.h"
 #include "DolphinLibretro/GpuThread.h"
+#include "DolphinLibretro/Log.h"
 #include "DolphinLibretro/Output.h"
 #include "DolphinLibretro/VR.h"
 #include "DolphinLibretro/VideoContexts/ContextStatus.h"
@@ -273,8 +274,15 @@ void libretro_video_context_reset(void)
    if (start_backend())
       libretro_context_mark_initialized(true);
    else
+   {
       common_log(COMMON_LOG_LERROR, COMMON_LOG_VIDEO, __FILE__, __LINE__,
             "The video backend did not come up");
+      /* before a game's first run that is told there */
+      if (libretro_emuthread_launched)
+         libretro_log_frontend(RETRO_LOG_ERROR,
+               "The video driver failed to initialize, and the game waits for it; see the log.",
+               5000);
+   }
 }
 
 /* ---- What context there is */
@@ -495,19 +503,29 @@ void libretro_video_refresh_now(unsigned width, unsigned height)
    s_frontend_video_cb(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
 }
 
+/* Before the first picture, the size the frontend was told */
+static void find_last_size(void)
+{
+   struct retro_system_av_info info;
+   if (s_frames.last_width && s_frames.last_height)
+      return;
+   retro_get_system_av_info(&info);
+   s_frames.last_width  = info.geometry.base_width;
+   s_frames.last_height = info.geometry.base_height;
+}
+
+void libretro_video_repeat_frame(void)
+{
+   find_last_size();
+   s_frontend_video_cb(NULL, s_frames.last_width, s_frames.last_height, 0);
+}
+
 void libretro_video_end_frame(void)
 {
    libretro_output_hand_over();
    if (!s_frames.sent)
    {
-      /* before the first picture, the size the frontend was told */
-      if (!s_frames.last_width || !s_frames.last_height)
-      {
-         struct retro_system_av_info info;
-         retro_get_system_av_info(&info);
-         s_frames.last_width  = info.geometry.base_width;
-         s_frames.last_height = info.geometry.base_height;
-      }
+      find_last_size();
       libretro_output_keep_readable();
       s_frontend_video_cb(s_frames.is_drawn ? RETRO_HW_FRAME_BUFFER_VALID : NULL,
             s_frames.last_width, s_frames.last_height, 0);
