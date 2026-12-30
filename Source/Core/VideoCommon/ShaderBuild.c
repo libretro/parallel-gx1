@@ -88,8 +88,9 @@ void sb_ubo(const struct shader_build *sb, struct rslc_b_quals *q, unsigned x)
    q->std140  = true;
    if (SB_GL_NO(sb, SHADER_BUILD_GL_BINDINGS))
       return;
+   /* the vertex stage's blocks 2, 4 and 5 are its buffers 1 to 3 */
    if (sb->api == SHADER_BUILD_METAL && sb->vertex)
-      q->binding = 1 + x / 4;
+      q->binding = x / 2 + x % 2;
    else
       q->binding = sb->api == SHADER_BUILD_OPENGL ? x : x - 1;
    if (sb->api == SHADER_BUILD_VULKAN)

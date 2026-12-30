@@ -308,6 +308,8 @@ static void fill_common_info(void)
    g_backend_info.bSupportsSettingObjectNames       = true;
    g_backend_info.bSupportsDynamicVertexLoader      = true;
    g_backend_info.bSupportsVSLinePointExpand        = true;
+   g_backend_info.bSupportsMotionVectors            = true;
+   g_backend_info.bClearsMotionByDrawing            = true;
    /* and not: a multisample resolve is a render pass, over the whole of the texture */
    g_backend_info.bSupportsPartialMultisampleResolve = false;
 }

@@ -98,6 +98,8 @@ void mtl_state_set_sampler(uint32_t index, const struct gfx_sampler_state *state
 void mtl_state_reload_samplers(void);
 /* VideoCommon's constants that changed go up with the next draw of the game's */
 void mtl_state_update_constants(void);
+/* The block the next draw's motion vectors are made with */
+void mtl_state_set_motion_vectors(const struct mtl_map *map);
 void mtl_state_set_utility_uniforms(const void *data, size_t size);
 void mtl_state_set_texel_buffer(const struct mtl_map *map, size_t palette_offset);
 void mtl_state_set_vertices(mtl_buffer_t vertices, mtl_buffer_t indices);

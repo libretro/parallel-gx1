@@ -17,6 +17,7 @@
 #include "Core/SystemC.h"
 #include "VideoCommon/DriverDetails.h"
 #include "VideoCommon/FramebufferShaderGen.h"
+#include "VideoCommon/GfxState.h"
 #include "VideoCommon/HeldStates.h"
 #include "VideoCommon/PixelShaderManager.h"
 #include "VideoCommon/Present.h"
@@ -607,14 +608,26 @@ static bool compile_clear_pipelines(void)
    struct gfx_pipeline_config config = utility_config(fbm_framebuffer_state());
    struct gfx_shader *vertex_shader = gfx_create_shader_from_build(GFX_STAGE_VERTEX,
          fb_clear_vertex_build, NULL, "Clear vertex shader");
+   const u32 state = config.framebuffer;
+   const bool clears_motion = FB_MOTION(state) && g_backend_info.bClearsMotionByDrawing;
+   struct gfx_shader *still_shader = NULL;
    bool made = true;
    u32 i;
    if (!vertex_shader)
       return false;
+   if (clears_motion)
+   {
+      still_shader = gfx_create_shader_from_build(GFX_STAGE_PIXEL, fb_color_still_pixel_build,
+            NULL, "Clear pixel shader");
+      if (!still_shader)
+      {
+         gfx_shader_delete(vertex_shader);
+         return false;
+      }
+   }
 
    config.vertex_shader = vertex_shader;
    config.geometry_shader = color_geometry_shader();
-   config.pixel_shader = shader_cache_color_pixel_shader();
    for (i = 0; i < 8 && made; i++)
    {
       const u32 color = i >> 2;
@@ -628,10 +641,22 @@ static bool compile_clear_pipelines(void)
       depth.update_enable = z;
       config.blending = blending.hex;
       config.depth = depth.hex;
+      /* the motion goes with the colour or the depth it is of */
+      if (clears_motion && (color || z))
+      {
+         config.pixel_shader = still_shader;
+         config.framebuffer = state | FB_CLEARS_MOTION_BIT;
+      }
+      else
+      {
+         config.pixel_shader = shader_cache_color_pixel_shader();
+         config.framebuffer = state;
+      }
       g_fbm.clear_pipelines[color][alpha][z] = gfx_create_pipeline(&config, NULL, 0);
       made = g_fbm.clear_pipelines[color][alpha][z] != NULL;
    }
 
+   gfx_shader_delete(still_shader);
    gfx_shader_delete(vertex_shader);
    return made;
 }

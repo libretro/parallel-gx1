@@ -303,7 +303,7 @@ static void offer_negotiation(enum retro_hw_render_context_negotiation_interface
 }
 #endif
 
-#if defined(HAS_VULKAN) || defined(_WIN32)
+#if defined(HAS_VULKAN) || defined(_WIN32) || defined(HAVE_METAL)
 /* Tells the frontend to ready its temporal upscaler for the context; the interface comes after
  * context_reset */
 static void announce_upscaler(void)
@@ -351,6 +351,9 @@ static const char *finish_context(enum retro_hw_context_type type)
       case RETRO_HW_CONTEXT_DEKO3D:
          return "Deko3D";
       case RETRO_HW_CONTEXT_METAL:
+#ifdef HAVE_METAL
+         announce_upscaler();
+#endif
          return "Metal";
       case RETRO_HW_CONTEXT_OPENGL_CORE:
          return "OGL";

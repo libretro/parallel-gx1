@@ -206,10 +206,10 @@ static void note_arguments(id arguments, uint32_t *textures, uint32_t *samplers,
 /* ---- shaders */
 
 /* The stages' headers. A binding is the Metal index the resource is bound at, and has in the AIR:
- * the vertex stage's uniform blocks at buffers 1 and 2 (that of expanded lines and points), the
- * vertices it loads itself at 0; the pixel stage's blocks at 0 and 1, the bounding box at 2;
- * textures and samplers at their own; compute's block at 0, its buffers at 2 and 3, and its images
- * after the eight samplers. */
+ * the vertex stage's uniform blocks at buffers 1, 2 (that of expanded lines and points) and 3 (the
+ * motion vectors'), the vertices it loads itself at 0; the pixel stage's blocks at 0 and 1, the
+ * bounding box at 2; textures and samplers at their own; compute's block at 0, its buffers at 2 and
+ * 3, and its images after the eight samplers. */
 #define HEADER_TYPES                                                                              \
    "// hlsl to glsl function translation\n"                                                       \
    "#define API_METAL 1\n"                                                                        \
@@ -669,7 +669,7 @@ static void key_init(struct pipeline_key *key, const struct gfx_pipeline_config 
    key->vertex_shader = config->vertex_shader;
    key->pixel_shader  = config->pixel_shader;
    key->blending      = config->blending & (BS_BLEND(config->blending) ? blend : updates);
-   key->framebuffer   = config->framebuffer & 0xffffffu;
+   key->framebuffer   = config->framebuffer & (0xffffffu | FB_MOTION_BIT | FB_CLEARS_MOTION_BIT);
    key->topology      = (uint32_t)topology_of(config);
    if (config->vertex_format)
    {
@@ -729,6 +729,20 @@ static void set_blending(mtl_desc_t color, uint32_t state)
          color, BS_SUBTRACT(state) ? MTLBlendOperationReverseSubtract : MTLBlendOperationAdd);
    msg_set_alpha_operation(
          color, BS_SUBTRACT_A(state) ? MTLBlendOperationReverseSubtract : MTLBlendOperationAdd);
+}
+
+/* The motion vectors' target, never blended: the surface seen is where nothing blends over it, so
+ * a translucent draw, or one that writes no colour, leaves the motion beneath; a clear that is
+ * drawn has it still */
+static void set_motion_target(mtl_desc_t color, const struct gfx_pipeline_config *config)
+{
+   const uint32_t state = config->blending;
+   MTLColorWriteMask mask = MTLColorWriteMaskNone;
+   if (FB_CLEARS_MOTION(config->framebuffer)
+         || (config->usage == GFX_PIPELINE_GX && !BS_BLEND(state) && BS_COLOR_UPDATE(state)))
+      mask = MTLColorWriteMaskRed | MTLColorWriteMaskGreen;
+   msg_set_pixel_format(color, MTLPixelFormatRG16Float);
+   msg_set_write_mask(color, mask);
 }
 
 static void dump_blend(FILE *file, const char *name, uint32_t src, uint32_t dst, uint32_t subtract)
@@ -816,6 +830,8 @@ static void entry_make(struct pipeline_entry *entry, const struct gfx_pipeline_c
       set_blending(color, config->blending);
       msg_set_raster_sample_count(desc, FB_SAMPLES(config->framebuffer));
       msg_set_pixel_format(color, mtl_pixel_format(color_format));
+      if (FB_MOTION(config->framebuffer))
+         set_motion_target(msg_object_at(msg_color_attachments(desc), 1), config);
       msg_set_depth_pixel_format(desc, mtl_pixel_format(depth_format));
       if (gfx_format_is_stencil(depth_format))
          msg_set_stencil_pixel_format(desc, mtl_pixel_format(depth_format));

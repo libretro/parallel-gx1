@@ -42,6 +42,7 @@
 #define HAS_VERTICES       (1u << 8)
 #define HAS_TEXELS         (1u << 9)
 #define HAS_BOX            (1u << 10)
+#define HAS_MOTION         (1u << 11)
 
 /* Which draws use what is in a buffer: where each began to, the oldest first, in a ring of
  * capacity (a power of two) entries */
@@ -94,7 +95,7 @@ struct encoder_state
 {
    id                 label;
    mtl_render_state_t pipeline;
-   mtl_buffer_t       vertex_buffers[2];
+   mtl_buffer_t       vertex_buffers[4];
    mtl_buffer_t       fragment_buffers[3];
    int                width;
    int                height;
@@ -129,6 +130,8 @@ struct draw_state
    mtl_buffer_t                     texels;
    size_t                           texel_offset;
    size_t                           palette_offset;
+   mtl_buffer_t                     motion;
+   size_t                           motion_offset;
    uint32_t                         query_group;
    uint32_t                         query_id;
    size_t                           utility_size;
@@ -683,6 +686,7 @@ static void begin_pass(MTLLoadAction load_action)
    mtl_framebuffer_set_load_action(framebuffer, load_action);
    mtl_state_texture_used((struct mtl_texture*)framebuffer->base.color_attachment);
    mtl_state_texture_used((struct mtl_texture*)framebuffer->base.depth_attachment);
+   mtl_state_texture_used((struct mtl_texture*)framebuffer->base.mv_attachment);
    desc = framebuffer->pass;
    if (s_state.query)
       msg_set_visibility_buffer(desc, s_state.query->buffer);
@@ -916,6 +920,13 @@ void mtl_state_update_constants(void)
    *links->pixel.dirty    = false;
 }
 
+void mtl_state_set_motion_vectors(const struct mtl_map *map)
+{
+   s_state.next.motion        = map->buffer;
+   s_state.next.motion_offset = map->offset;
+   s_state.has &= ~HAS_MOTION;
+}
+
 void mtl_state_set_utility_uniforms(const void *data, size_t size)
 {
    if (size > UTILITY_UNIFORM_BYTES)
@@ -1094,6 +1105,11 @@ static bool bind_gx_constants(const struct mtl_pipeline *pipeline)
    {
       s_state.has |= HAS_GX_GS_UNIFORMS;
       msg_set_vertex_bytes(s_state.render, links->geometry.data, links->geometry.size, 2);
+   }
+   if (!(s_state.has & HAS_MOTION) && (pipeline->uses.vertex_buffers & (1u << 3)))
+   {
+      s_state.has |= HAS_MOTION;
+      bind_vertex_buffer(3, s_state.next.motion, s_state.next.motion_offset);
    }
    if (!(s_state.has & HAS_GX_PS_UNIFORMS))
    {

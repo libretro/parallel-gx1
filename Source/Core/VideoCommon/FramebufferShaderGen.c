@@ -325,6 +325,23 @@ bool fb_color_pixel_build(struct shader_build *sb, const void *arg)
    return rslc_b_func_end(sb->b);
 }
 
+bool fb_color_still_pixel_build(struct shader_build *sb, const void *arg)
+{
+   struct fb_vary in;
+   struct rslc_b_quals q;
+   struct rslc_var *ocol0 = fb_pixel_decl(sb, 0, 1, sb->f[4], &in);
+   struct rslc_var *omv;
+   (void)arg;
+   rslc_b_quals_init(&q);
+   q.storage  = RSLC_B_ST_OUT;
+   q.location = sb_output_location(sb, 1);
+   omv        = rslc_b_declare(sb->b, &q, "omv", sb->f[2], 0);
+   fb_main(sb);
+   sb_set(sb, sb_ref(sb, ocol0), fb_vary_ref(sb, &in, 0));
+   sb_set(sb, sb_ref(sb, omv), sb_con(sb, sb->f[2], 1, sb_f(sb, 0.0)));
+   return rslc_b_func_end(sb->b);
+}
+
 /* int layer = int(v_tex0.z); int3 coords = int3(int2(gl_FragCoord.xy), layer); */
 static struct rslc_var *fb_resolve_coords(struct shader_build *sb, const struct fb_vary *in)
 {

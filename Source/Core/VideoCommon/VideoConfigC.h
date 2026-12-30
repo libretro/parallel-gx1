@@ -160,6 +160,8 @@ typedef struct backend_info
    bool bSupportsDynamicVertexLoader;
    bool bSupportsVSLinePointExpand;
    bool bSupportsMotionVectors;
+   /* a part of a target is only cleared by drawing, the motion vectors' with the others' */
+   bool bClearsMotionByDrawing;
    bool bSupportsHDROutput;
    /* stage binaries are DXIL, not DXBC (Direct3D 12 on shader model 6.0) */
    bool bUsesDXIL;

@@ -37,6 +37,8 @@ typedef union FramebufferState
       u32 per_sample_shading : 1;
       /* a second colour target, RG16F, the temporal upscaler's motion vectors (Upscaler.h) */
       u32 motion_vectors : 1;
+      /* a clear that is drawn writes them too: nothing moves where nothing is drawn over it */
+      u32 clears_motion : 1;
    };
 } FramebufferState;
 

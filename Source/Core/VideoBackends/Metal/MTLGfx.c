@@ -109,6 +109,8 @@ static void mtl_set_framebuffer(struct gfx_device *self, struct gfx_framebuffer 
       mtl_state_unbind_texture((const struct mtl_texture*)framebuffer->color_attachment);
    if (framebuffer->depth_attachment)
       mtl_state_unbind_texture((const struct mtl_texture*)framebuffer->depth_attachment);
+   if (framebuffer->mv_attachment)
+      mtl_state_unbind_texture((const struct mtl_texture*)framebuffer->mv_attachment);
    *gfx_device_framebuffer(self) = framebuffer;
    mtl_state_set_framebuffer((struct mtl_framebuffer*)framebuffer);
 }
@@ -300,6 +302,22 @@ static void mtl_upload_uniforms(struct gfx_vertex_manager *self)
 {
    (void)self;
    mtl_state_update_constants();
+}
+
+/* The draw's motion vector block, written where the GPU reads it */
+static float (*mtl_map_motion_vectors(struct gfx_vertex_manager *self, uint32_t size))[4]
+{
+   const struct mtl_map map = mtl_state_allocate(MTL_UPLOAD_UNIFORM, size, MTL_ALIGN_UNIFORM);
+   (void)self;
+   if (map.cpu)
+      mtl_state_set_motion_vectors(&map);
+   return (float (*)[4])map.cpu;
+}
+
+static void mtl_commit_motion_vectors(struct gfx_vertex_manager *self, uint32_t size)
+{
+   (void)self;
+   (void)size;
 }
 
 /* The batch is gathered where the GPU reads it from, or where it is copied to it from */
@@ -561,6 +579,8 @@ bool mtl_gfx_create(void)
    s_ops.set_and_clear_framebuffer   = mtl_set_and_clear_framebuffer;
    s_ops.clear_region                = mtl_clear_region;
    s_ops.dispatch_compute_shader     = mtl_dispatch_compute_shader;
+   s_ops.map_motion_vectors          = mtl_map_motion_vectors;
+   s_ops.commit_motion_vectors       = mtl_commit_motion_vectors;
    s_ops.upload_utility_uniforms     = mtl_upload_utility_uniforms;
    s_ops.upload_texel_buffer         = mtl_upload_texel_buffer;
    s_ops.upload_texel_buffer_palette = mtl_upload_texel_buffer_palette;

@@ -25,6 +25,8 @@ bool fb_resolve_depth_pixel_build(struct shader_build *sb, const void *arg);
 bool fb_clear_vertex_build(struct shader_build *sb, const void *arg);
 bool fb_efb_poke_vertex_build(struct shader_build *sb, const void *arg);
 bool fb_color_pixel_build(struct shader_build *sb, const void *arg);
+/* The same with motion vectors of nothing beside it */
+bool fb_color_still_pixel_build(struct shader_build *sb, const void *arg);
 struct fb_format_conversion_args
 {
    EFBReinterpretType convtype;

@@ -30,6 +30,9 @@ enum gfx_attrib
 #define FB_SAMPLES(w)         (((w) >> 16) & 0xff)
 #define FB_PER_SAMPLE(w)      (((w) >> 24) & 1)
 #define FB_MOTION(w)          (((w) >> 25) & 1)
+#define FB_MOTION_BIT         (1u << 25)
+#define FB_CLEARS_MOTION(w)   (((w) >> 26) & 1)
+#define FB_CLEARS_MOTION_BIT  (1u << 26)
 
 /* DepthState, func a CompareMode */
 #define DS_TEST(w)            ((w) & 1)

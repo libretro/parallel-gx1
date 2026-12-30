@@ -388,6 +388,15 @@ static void mtl_staging_flush(struct gfx_staging_texture *base)
 
 /* ---- framebuffers */
 
+/* What a pass draws a colour to, and keeps */
+static void set_color_target(mtl_desc_t pass, uint32_t index, const struct gfx_texture *texture)
+{
+   const mtl_desc_t desc = msg_object_at(msg_color_attachments(pass), index);
+   msg_set_texture(desc, mtl_texture_of(texture));
+   msg_set_load_action(desc, MTLLoadActionLoad);
+   msg_set_store_action(desc, MTLStoreActionStore);
+}
+
 static struct gfx_framebuffer *mtl_create_framebuffer(struct gfx_device *self,
       struct gfx_texture *color, struct gfx_texture *depth)
 {
@@ -419,12 +428,7 @@ static struct gfx_framebuffer *mtl_create_framebuffer(struct gfx_device *self,
       if (either->config.layers > 1)
          msg_set_target_array_length(pass, either->config.layers);
       if (color)
-      {
-         const mtl_desc_t desc = msg_object_at(msg_color_attachments(pass), 0);
-         msg_set_texture(desc, mtl_texture_of(color));
-         msg_set_load_action(desc, MTLLoadActionLoad);
-         msg_set_store_action(desc, MTLStoreActionStore);
-      }
+         set_color_target(pass, 0, color);
       if (depth)
       {
          const mtl_desc_t desc = msg_depth_attachment(pass);
@@ -445,6 +449,31 @@ static struct gfx_framebuffer *mtl_create_framebuffer(struct gfx_device *self,
    return &framebuffer->base;
 }
 
+static struct gfx_framebuffer *mtl_create_framebuffer_mv(struct gfx_device *self,
+      struct gfx_texture *color, struct gfx_texture *depth, struct gfx_texture *motion)
+{
+   struct gfx_framebuffer *framebuffer;
+   void *pool;
+   /* beside the colour, as large and as sampled */
+   if (!color || !motion
+         || motion->config.width != color->config.width
+         || motion->config.height != color->config.height
+         || motion->config.layers != color->config.layers
+         || motion->config.samples != color->config.samples)
+      return NULL;
+   framebuffer = mtl_create_framebuffer(self, color, depth);
+   if (!framebuffer)
+      return NULL;
+   framebuffer->mv_attachment = motion;
+   pool = objc_autoreleasePoolPush();
+   set_color_target(((struct mtl_framebuffer*)framebuffer)->pass, 1, motion);
+   msg_set_clear_color(
+         msg_object_at(msg_color_attachments(((struct mtl_framebuffer*)framebuffer)->pass), 1),
+         MTLClearColorMake(0.0, 0.0, 0.0, 0.0));
+   objc_autoreleasePoolPop(pool);
+   return framebuffer;
+}
+
 static void mtl_framebuffer_delete(struct gfx_framebuffer *base)
 {
    struct mtl_framebuffer *const framebuffer = (struct mtl_framebuffer*)base;
@@ -463,6 +492,8 @@ void mtl_framebuffer_set_load_action(struct mtl_framebuffer *framebuffer, MTLLoa
    framebuffer->load_action = action;
    if (framebuffer->base.color_attachment)
       msg_set_load_action(msg_object_at(msg_color_attachments(pass), 0), action);
+   if (framebuffer->base.mv_attachment)
+      msg_set_load_action(msg_object_at(msg_color_attachments(pass), 1), action);
    if (framebuffer->base.depth_attachment)
       msg_set_load_action(msg_depth_attachment(pass), action);
    if (framebuffer->has_stencil)
@@ -474,6 +505,7 @@ void mtl_texture_fill_ops(struct gfx_backend_ops *ops)
    ops->create_texture            = mtl_create_texture;
    ops->create_staging_texture    = mtl_create_staging_texture;
    ops->create_framebuffer        = mtl_create_framebuffer;
+   ops->create_framebuffer_mv     = mtl_create_framebuffer_mv;
    ops->texture_delete            = mtl_texture_delete;
    ops->texture_copy_rectangle    = mtl_texture_copy_rectangle;
    ops->texture_resolve           = mtl_texture_resolve;

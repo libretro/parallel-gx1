@@ -481,7 +481,8 @@ static void update_upscaler(void)
 {
    const unsigned height = (unsigned)libretro_video_base_height();
    const bool can_upscale = g_video_backend_kind == VIDEO_BACKEND_VULKAN
-         || g_video_backend_kind == VIDEO_BACKEND_D3D12;
+         || g_video_backend_kind == VIDEO_BACKEND_D3D12
+         || g_video_backend_kind == VIDEO_BACKEND_METAL;
    int scale = 0;
    upscaler_poll(can_upscale && !libretro_vr_enabled(), EFB_WIDTH, height);
    if (upscaler_requested())
