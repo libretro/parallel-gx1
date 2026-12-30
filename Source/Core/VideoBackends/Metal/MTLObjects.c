@@ -631,14 +631,16 @@ static void mtl_vertex_format_delete(struct gfx_vertex_format *base)
 
 /* ---- pipelines */
 
-/* An ubershader's is of every primitive */
+/* An ubershader's is of every primitive; Metal wants to know it where the vertex shader chooses the
+ * layer, and all are triangles then */
 static MTLPrimitiveTopologyClass topology_of(const struct gfx_pipeline_config *config)
 {
    static const MTLPrimitiveTopologyClass classes[4] = {MTLPrimitiveTopologyClassPoint,
       MTLPrimitiveTopologyClassLine, MTLPrimitiveTopologyClassTriangle,
       MTLPrimitiveTopologyClassTriangle};
    if (config->usage == GFX_PIPELINE_GX_UBER)
-      return MTLPrimitiveTopologyClassUnspecified;
+      return config->layered ? MTLPrimitiveTopologyClassTriangle
+                             : MTLPrimitiveTopologyClassUnspecified;
    return classes[RS_PRIMITIVE(config->rasterization)];
 }
 

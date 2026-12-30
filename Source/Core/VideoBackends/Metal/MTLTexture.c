@@ -415,6 +415,9 @@ static struct gfx_framebuffer *mtl_create_framebuffer(struct gfx_device *self,
       void *const pool      = objc_autoreleasePoolPush();
       const mtl_desc_t pass = msg_new(g_mtl_api.cls.MTLRenderPassDescriptor);
       framebuffer->pass     = pass;
+      /* the vertex shader chooses between them, and a clear is of them all */
+      if (either->config.layers > 1)
+         msg_set_target_array_length(pass, either->config.layers);
       if (color)
       {
          const mtl_desc_t desc = msg_object_at(msg_color_attachments(pass), 0);

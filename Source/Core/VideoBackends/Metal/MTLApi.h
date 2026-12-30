@@ -378,7 +378,7 @@ enum
    X(set_fragment_bytes, "setFragmentBytes:length:atIndex:")                                      \
    X(set_fragment_textures, "setFragmentTextures:withRange:")                                     \
    X(set_fragment_samplers, "setFragmentSamplerStates:lodMinClamps:lodMaxClamps:withRange:")      \
-   X(draw_primitives, "drawPrimitives:vertexStart:vertexCount:")                                  \
+   X(draw_primitives, "drawPrimitives:vertexStart:vertexCount:instanceCount:")                    \
    X(draw_indexed_primitives,                                                                     \
       "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:"                 \
       "instanceCount:baseVertex:baseInstance:")                                                   \
@@ -409,6 +409,8 @@ enum
    X(set_load_action, "setLoadAction:")                                                           \
    X(set_store_action, "setStoreAction:")                                                         \
    X(set_resolve_texture, "setResolveTexture:")                                                   \
+   X(set_slice, "setSlice:")                                                                      \
+   X(set_target_array_length, "setRenderTargetArrayLength:")                                      \
    X(set_resolve_slice, "setResolveSlice:")                                                       \
    X(set_resolve_level, "setResolveLevel:")                                                       \
    X(set_clear_color, "setClearColor:")                                                           \
@@ -672,9 +674,9 @@ void mtl_api_deinit(void);
 #define msg_set_fragment_samplers(obj, states, clamps, clamps2, range)                             \
    MTL_SEND(void, (id, SEL, const id*, const float*, const float*, NSRange))                       \
       (obj, g_mtl_api.sel.set_fragment_samplers, states, clamps, clamps2, range)
-#define msg_draw_primitives(obj, primitives, start, count)                                         \
-   MTL_SEND(void, (id, SEL, NSUInteger, NSUInteger, NSUInteger))                                   \
-      (obj, g_mtl_api.sel.draw_primitives, primitives, start, count)
+#define msg_draw_primitives(obj, primitives, start, count, instances)                              \
+   MTL_SEND(void, (id, SEL, NSUInteger, NSUInteger, NSUInteger, NSUInteger))                       \
+      (obj, g_mtl_api.sel.draw_primitives, primitives, start, count, instances)
 #define msg_draw_indexed_primitives(obj, primitives, count, type, buffer, offset, count2,          \
       vertex, instance)                                                                            \
    MTL_SEND(void, (id, SEL, NSUInteger, NSUInteger, NSUInteger, id, NSUInteger, NSUInteger,        \
@@ -742,6 +744,10 @@ void mtl_api_deinit(void);
    MTL_SEND(void, (id, SEL, NSUInteger))(obj, g_mtl_api.sel.set_store_action, action)
 #define msg_set_resolve_texture(obj, texture)                                                      \
    MTL_SEND(void, (id, SEL, id))(obj, g_mtl_api.sel.set_resolve_texture, texture)
+#define msg_set_slice(obj, slice)                                                                  \
+   MTL_SEND(void, (id, SEL, NSUInteger))(obj, g_mtl_api.sel.set_slice, slice)
+#define msg_set_target_array_length(obj, length)                                                   \
+   MTL_SEND(void, (id, SEL, NSUInteger))(obj, g_mtl_api.sel.set_target_array_length, length)
 #define msg_set_resolve_slice(obj, slice)                                                          \
    MTL_SEND(void, (id, SEL, NSUInteger))(obj, g_mtl_api.sel.set_resolve_slice, slice)
 #define msg_set_resolve_level(obj, level)                                                          \

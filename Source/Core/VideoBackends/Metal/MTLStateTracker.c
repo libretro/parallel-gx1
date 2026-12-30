@@ -1268,11 +1268,18 @@ static bool prepare_compute(void)
    return true;
 }
 
+static uint32_t instances(void)
+{
+   return gfx_pipeline_instances(
+         &s_state.next.pipeline->base.config, s_state.framebuffer->base.layers);
+}
+
 void mtl_state_draw(uint32_t base_vertex, uint32_t num_vertices)
 {
    if (num_vertices && prepare_render())
       msg_draw_primitives(
-            s_state.render, s_state.next.pipeline->primitive, base_vertex, num_vertices);
+            s_state.render, s_state.next.pipeline->primitive, base_vertex, num_vertices,
+            instances());
 }
 
 void mtl_state_draw_indexed(uint32_t base_index, uint32_t num_indices, uint32_t base_vertex)
@@ -1280,7 +1287,7 @@ void mtl_state_draw_indexed(uint32_t base_index, uint32_t num_indices, uint32_t 
    /* Metroid Prime draws none at times, which the validation layer refuses */
    if (num_indices && s_state.next.indices && prepare_render())
       msg_draw_indexed_primitives(s_state.render, s_state.next.pipeline->primitive, num_indices,
-            MTLIndexTypeUInt16, s_state.next.indices, base_index * sizeof(uint16_t), 1,
+            MTLIndexTypeUInt16, s_state.next.indices, base_index * sizeof(uint16_t), instances(),
             (NSInteger)base_vertex, 0);
 }
 
@@ -1296,6 +1303,7 @@ void mtl_state_resolve(mtl_texture_t src, mtl_texture_t dst, uint32_t layer, uin
    mtl_render_t enc;
    mtl_state_end_pass();
    msg_set_texture(color, src);
+   msg_set_slice(color, layer);
    msg_set_resolve_texture(color, dst);
    msg_set_resolve_slice(color, layer);
    msg_set_resolve_level(color, level);

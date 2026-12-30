@@ -194,7 +194,7 @@ static bool draw_pixel(mtl_device_t device, const char *source, uint32_t px_in, 
       msg_set_store_action(color, MTLStoreActionStore);
       render = msg_render_encoder(cmdbuf, pass);
       msg_set_render_pipeline(render, pipeline);
-      msg_draw_primitives(render, MTLPrimitiveTypeTriangle, 0, 3);
+      msg_draw_primitives(render, MTLPrimitiveTypeTriangle, 0, 3, 1);
       msg_end_encoding(render);
       msg_release(pass);
 
@@ -323,10 +323,12 @@ static void fill_device_info(mtl_device_t device, bool probes)
 
 #if TARGET_OS_OSX
    g_backend_info.bSupportsDepthClamp   = true;
+   g_backend_info.bSupportsVertexLayer  = true;
    g_backend_info.bSupportsST3CTextures = true;
    g_backend_info.bSupportsBPTCTextures = true;
 #else
-   g_backend_info.bSupportsDepthClamp = msg_supports_family(device, MTLGPUFamilyApple4);
+   g_backend_info.bSupportsDepthClamp  = msg_supports_family(device, MTLGPUFamilyApple4);
+   g_backend_info.bSupportsVertexLayer = msg_supports_family(device, MTLGPUFamilyApple5);
    /* of iOS 16.4 */
    if (msg_responds_to(device, g_mtl_api.sel.supports_bc_textures))
    {
