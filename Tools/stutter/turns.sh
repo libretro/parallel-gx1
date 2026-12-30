@@ -1,6 +1,7 @@
 #!/bin/sh
 # Options changed while the game runs: stutter.c turns each to its other value
-# and back every five runs, on gxgen's corpus.
+# and back every five runs, on gxgen's corpus. What makes the renderer decode its
+# textures again is turned on its "kept" too, some of whose are not in RAM by then.
 #
 #    Tools/stutter/turns.sh <core>
 #
@@ -44,6 +45,7 @@ rm -rf "$DIR"
 mkdir -p "$DIR/system/parallel-gx1"
 cp -r "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
 "$OUT/gxgen" "$DIR/corpus.dff" 1 > /dev/null
+"$OUT/gxgen" "$DIR/kept.dff" 1 kept > /dev/null
 
 status=0
 
@@ -53,7 +55,7 @@ play() {
    shift
    rm -rf "$DIR/save"
    mkdir -p "$DIR/save"
-   if ! timeout 600 "$OUT/turns" "$CORE" "$DIR/corpus.dff" --backend "$backend" --frames 24 \
+   if ! timeout 600 "$OUT/turns" "$CORE" "$DIR/$stream.dff" --backend "$backend" --frames 24 \
       --system "$DIR/system" --save "$DIR/save" --check --opt dolphin_main_cpu_thread=disabled \
       "$@" > "$DIR/$name.txt" 2> "$DIR/$name.log"
    then
@@ -91,6 +93,7 @@ turn() {
 }
 
 for backend in $BACKENDS; do
+   stream=corpus
    turn dolphin_crop_overscan disabled enabled 0
    turn dolphin_crop_overscan enabled disabled 0
    turn dolphin_efb_scale 1 2 8
@@ -104,6 +107,11 @@ for backend in $BACKENDS; do
    turn dolphin_fast_depth_calculation enabled disabled 0
    turn dolphin_per_queries_enable disabled enabled 0
    turn dolphin_gpu_texture_decoding disabled enabled 0
+   stream=kept
+   turn dolphin_gpu_texture_decoding disabled enabled 0
+   turn dolphin_texture_cache_accuracy 128 0 0
+   turn dolphin_load_custom_textures disabled enabled 0
+   turn dolphin_mipmap_detection disabled enabled 0
 done
 
 [ $status -eq 0 ] && echo "turns: PASS"

@@ -2,7 +2,7 @@
  * core's FIFO player replays (.dff).
  *
  *    gxgen <out.dff> [passes]
- *       [motion | (random | textures | copies | vertices | tev | pixels |
+ *       [motion | kept | (random | textures | copies | vertices | tev | pixels |
  *       shapes | xfb | fields) [seed]]
  *
  * Each frame draws two quads in one combination of the GX state that
@@ -29,6 +29,10 @@
  * depth updated, moved 16 EFB pixels right of the frame before's through
  * position matrix 0 (back to the left every 16 frames), for the temporal
  * upscaler's motion vectors (stutter --upscaler).
+ * With "kept", each frame draws a texture from the console's texture memory
+ * in place of the one from RAM: it is loaded in every eighth, and in all the
+ * others RAM has other contents where it was, for which nothing is to be
+ * loaded again.
  * With "random" there are RANDOM_FRAMES frames, and each then draws
  * RANDOM_DRAWS strips and points with the TEV, the indirect stages, the
  * alpha test, fog, blending, depth, lighting, the texture coordinates and
@@ -543,6 +547,68 @@ static void ram_texture_draw(u32 k)
    bpw(0x31, size - 1);
    bpw(0x00, 0x11);
    bpw(0x28, (1 << 6) | (0x3f << 12) | (7 << 19));
+   bpw(0xc0, 0xfff8);
+   bpw(0xc1, 0xffc0);
+   bpw(0xf6, 1 << 2);
+   bpw(0xf7, 2 | (3 << 2));
+   bpw(0x40, 0);
+   bpw(0x41, 0x18);
+   bpw(0xf3, (7 << 16) | (7 << 19));
+   xf1(0x1008, 1 | (1 << 4));
+   xf1(0x103f, 1);
+   xf1(0x1040, 5 << 7);
+   cpw(0x60, 1);
+   cpw(0x71, 1 | (4 << 1) | (1 << 13) | (5 << 14) | (1 << 21) | (4 << 22) | (1u << 30));
+   put8(0x81);
+   be16(4);
+   for (i = 0; i < 4; i++)
+   {
+      be32(f32(quad[i][0]));
+      be32(f32(quad[i][1]));
+      be32(f32(0.0f));
+      be32(0xffffffffu);
+      be32(f32(quad[i][2]));
+      be32(f32(quad[i][3]));
+   }
+   cpw(0x60, 0);
+   xf1(0x1008, 1);
+   xf1(0x103f, 0);
+   bpw(0xf6, 0);
+   bpw(0xf7, 0);
+}
+
+static int kept;
+
+/* A 64x64 texture (RGB5A3) of map 1's, in a bank of 32 KiB of its own, over the left of the
+ * middle */
+#define KEPT_FRAMES 8
+#define KEPT_ADDR 0x00900000u
+
+static void kept_texture_draw(u32 k)
+{
+   static const float quad[4][4] = {
+      {-1.0f, 0.25f, 0.0f, 0.0f}, {-0.5f, 0.25f, 1.0f, 0.0f},
+      {-0.5f, -0.25f, 1.0f, 1.0f}, {-1.0f, -0.25f, 0.0f, 1.0f}};
+   struct ram_write *write = &frame_writes[0][k];
+   u32 i;
+
+   write->address = KEPT_ADDR;
+   write->size    = 64 * 64 * 2;
+   write->data    = random_bytes(write->size, k + 0x20000);
+   frame_nwrites[k]++;
+
+   if (k % KEPT_FRAMES == 0)
+      bpw(0x66, 0x1000);
+   bpw(0x81, 0);
+   bpw(0x85, 0);
+   bpw(0x89, 63 | (63 << 10) | (5 << 20));
+   bpw(0x8d, 0x400 | (3 << 15) | (3 << 18));
+   bpw(0x91, 0x4400 | (3 << 15) | (3 << 18));
+   bpw(0x95, KEPT_ADDR >> 5);
+   bpw(0x30, 63);
+   bpw(0x31, 63);
+   bpw(0x00, 0x11);
+   bpw(0x28, 1 | (1 << 6) | (0x3f << 12) | (7 << 19));
    bpw(0xc0, 0xfff8);
    bpw(0xc1, 0xffc0);
    bpw(0xf6, 1 << 2);
@@ -2600,7 +2666,11 @@ static void frame(u32 k, u32 combos)
    bpw(0x53, bp[0x53]);
    bpw(0x54, bp[0x54]);
    tex_copy_draw((k / 4) % TEX_COPY_CHOICES, copy_gamma[(k / 2) % COPY_CHOICES], (k / 3) & 1);
-   ram_texture_draw(k);
+   /* a palette of its own would have the others loaded again */
+   if (kept)
+      kept_texture_draw(k);
+   else
+      ram_texture_draw(k);
    frame_number(k);
    if (motion)
       motion_band(k);
@@ -2699,11 +2769,12 @@ int main(int argc, char **argv)
    if (argc < 2 || !passes)
    {
       fprintf(stderr, "usage: gxgen <out.dff> [passes]"
-                      " [motion | (random | textures | copies | vertices | tev | pixels |"
+                      " [motion | kept | (random | textures | copies | vertices | tev | pixels |"
                       " shapes | xfb | fields) [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
+   kept = argc > 3 && !strcmp(argv[3], "kept");
    for (i = 0; i < 4; i++)
       combos *= radix[i];
    nframes = combos * passes;

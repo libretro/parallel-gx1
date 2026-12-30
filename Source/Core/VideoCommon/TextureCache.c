@@ -115,7 +115,6 @@ struct cache_settings
    bool format_overlay_center;
    bool hires_textures;
    bool cache_hires_textures;
-   bool gpu_texture_decoding;
    bool disable_vram_copies;
    bool arbitrary_mipmap_detection;
    bool graphics_mods;
@@ -827,15 +826,20 @@ static void drop_copies(void)
 }
 
 /* Takes out what was decoded from RAM, which is decoded again where it is used. A copy cannot be
- * made again: the game may draw it but once, and the next picture is one. */
+ * made again: the game may draw it but once, and the next picture is one. Nor can what the
+ * console's texture memory still holds, where RAM has something else by now: a stage keeps its
+ * texture until the game has it loaded again. */
 static void drop_decoded(void)
 {
    struct texture_index_node *node;
    u32 i;
 
-   tmem_invalidate();
    for (i = 0; i < NUM_STAGES; i++)
-      tcache_entry_set(&s_cache.bound[i], NULL);
+   {
+      /* the pack it is from may go */
+      if (s_cache.bound[i] && s_cache.bound[i]->hires_texture)
+         tcache_entry_set(&s_cache.bound[i], NULL);
+   }
    for (node = texture_index_first(&s_cache.by_address); node;)
    {
       const struct tcache_entry *entry = node->entry;
@@ -952,7 +956,6 @@ static void take_settings(const video_config_t *config)
    settings->format_overlay_center = config->bTexFmtOverlayCenter;
    settings->hires_textures = config->bHiresTextures;
    settings->cache_hires_textures = config->bCacheHiresTextures;
-   settings->gpu_texture_decoding = config->bEnableGPUTextureDecoding;
    settings->disable_vram_copies = config->bDisableCopyToVRAM;
    settings->arbitrary_mipmap_detection = config->bArbitraryMipmapDetection;
    settings->graphics_mods = config->bGraphicMods;
@@ -975,7 +978,6 @@ void texture_cache_on_config_changed(const video_config_t *config)
          || config->bTexFmtOverlayEnable != old.format_overlay
          || config->bTexFmtOverlayCenter != old.format_overlay_center
          || config->bHiresTextures != old.hires_textures
-         || config->bEnableGPUTextureDecoding != old.gpu_texture_decoding
          || config->bDisableCopyToVRAM != old.disable_vram_copies
          || config->bArbitraryMipmapDetection != old.arbitrary_mipmap_detection)
       drop_decoded();
