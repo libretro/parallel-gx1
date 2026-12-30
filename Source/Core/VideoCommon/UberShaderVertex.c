@@ -762,6 +762,11 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
          UV_VARYING(plain.Normal, "Normal", sb->f[3]);
          UV_VARYING(plain.WorldPos, "WorldPos", sb->f[3]);
       }
+      if (host_config->motion_vectors)
+      {
+         UV_VARYING(plain.mvCur, "mvCur", sb->f[4]);
+         UV_VARYING(plain.mvPrev, "mvPrev", sb->f[4]);
+      }
 #undef UV_VARYING
       if (by_instance && !host_config->backend_gl_layer_in_fs)
       {
@@ -1192,6 +1197,11 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
       {
          sb_set(sb, sb_ref(sb, varying[plain.Normal]), O(plain.Normal));
          sb_set(sb, sb_ref(sb, varying[plain.WorldPos]), O(plain.WorldPos));
+      }
+      if (host_config->motion_vectors)
+      {
+         sb_set(sb, sb_ref(sb, varying[plain.mvCur]), O(plain.mvCur));
+         sb_set(sb, sb_ref(sb, varying[plain.mvPrev]), O(plain.mvPrev));
       }
       sb_set(sb, sb_ref(sb, varying[plain.colors_0]), O(plain.colors_0));
       sb_set(sb, sb_ref(sb, varying[plain.colors_1]), O(plain.colors_1));

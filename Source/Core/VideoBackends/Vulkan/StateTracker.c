@@ -535,8 +535,8 @@ static bool update_gx_sets(void)
    const bool vertices        = expand || (g_backend_info.bSupportsDynamicVertexLoader
          && s_state.pipeline->base.config.usage == GFX_PIPELINE_GX_UBER);
    const bool ssbos           = g_backend_info.bSupportsBBox || vertices;
-   /* one for each block in the layout (ObjectCache.c), the motion vectors' last: they need the
-    * geometry shaders, so theirs is there with it */
+   /* one for each block in the layout (ObjectCache.c), the motion vectors' last: the geometry
+    * shaders' is always there with it, as without them the vertex shaders expand lines */
    const uint32_t num_offsets = NUM_UBO_DESCRIPTOR_SET_BINDINGS - (mv ? 0 : gs_ubo ? 1 : 2);
 
    if ((s_state.dirty & DIRTY_GX_UBOS) || sets[0] == VK_NULL_HANDLE)

@@ -2175,6 +2175,11 @@ void pixel_inputs_build(const struct shader_build *sb, const ShaderHostConfig *h
          PS_VARYING(plain->Normal, "Normal", sb->f[3]);
          PS_VARYING(plain->WorldPos, "WorldPos", sb->f[3]);
       }
+      if (host_config->motion_vectors)
+      {
+         PS_VARYING(plain->mvCur, "mvCur", sb->f[4]);
+         PS_VARYING(plain->mvPrev, "mvPrev", sb->f[4]);
+      }
 #undef PS_VARYING
       if (host_config->stereo && !host_config->backend_gl_layer_in_fs)
       {

@@ -363,9 +363,8 @@ void vulkan_fill_backend_info_features(const vulkan_device_info_t *info)
    backend->bSupportsVertexLayer               = info->has_vertex_layer;
 
    /* The temporal upscaler's motion vectors: a second target, written apart from the colour's
-    * blending, the varyings through the geometry shaders' block */
-   backend->bSupportsMotionVectors             =
-         f->independentBlend && backend->bSupportsGeometryShaders;
+    * blending */
+   backend->bSupportsMotionVectors             = f->independentBlend != VK_FALSE;
 
    backend->bSupportsDepthClamp                = f->depthClamp && f->shaderClipDistance;
 

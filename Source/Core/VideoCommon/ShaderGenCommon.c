@@ -63,9 +63,7 @@ ShaderHostConfig shader_host_config_current(void)
    bits.backend_vs_point_line_expand = video_config_vs_line_point_expand(&g_ActiveConfig);
    bits.backend_gl_layer_in_fs = g_backend_info.bSupportsGLLayerInFS;
    bits.above_native = g_ActiveConfig.iEFBScale != 1;
-   /* (the varyings go through the geometry shaders' block) */
-   bits.motion_vectors = g_ActiveConfig.bMotionVectors && g_backend_info.bSupportsMotionVectors
-         && g_backend_info.bSupportsGeometryShaders;
+   bits.motion_vectors = g_ActiveConfig.bMotionVectors && g_backend_info.bSupportsMotionVectors;
    return bits;
 }
 

@@ -322,9 +322,9 @@ static bool set_layouts_create(void)
 
    s_objects.num_set_types = 0;
 
-   /* The motion vector block is last, and only there with motion vectors (which need geometry
-    * shaders); without it the geometry shaders' is last, and only there with them or with the
-    * vertex shaders' expansion of lines and points, which reads it */
+   /* The motion vector block is last, and only there with motion vectors; without it the geometry
+    * shaders' is last, and only there with them or with the vertex shaders' expansion of lines and
+    * points, which reads it */
    if (expand)
       gs_by = gs ? gs_by | VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_VERTEX_BIT;
    binding_set(&b[0], UBO_DESCRIPTOR_SET_BINDING_PS, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
