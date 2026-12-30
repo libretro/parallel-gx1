@@ -1841,6 +1841,56 @@ static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
    return 0;
 }
 
+/* The core's functions, with vkQueueSubmit in place of the driver's where STUTTER_VULKAN is refuse:
+ * from the 20th run on every fifth of the core's submissions fails for want of memory, which leaves
+ * its fence never signaled */
+static PFN_vkQueueSubmit refusing_real;
+static PFN_vkGetDeviceProcAddr refusing_gdpa_real;
+static unsigned long submissions;
+static unsigned long submissions_refused;
+
+static VKAPI_ATTR VkResult VKAPI_CALL refusing_submit(VkQueue q, uint32_t count,
+      const VkSubmitInfo *submits, VkFence fence)
+{
+   if (frame_no >= 20 && ++submissions % 5 == 0)
+   {
+      submissions_refused++;
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   }
+   return refusing_real(q, count, submits, fence);
+}
+
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL refusing_gdpa(VkDevice device, const char *name);
+
+static PFN_vkVoidFunction refusing(const char *name, PFN_vkVoidFunction fn)
+{
+   const char *mode = getenv("STUTTER_VULKAN");
+   if (!fn || !mode || strcmp(mode, "refuse"))
+      return fn;
+   if (!strcmp(name, "vkGetDeviceProcAddr"))
+   {
+      refusing_gdpa_real = (PFN_vkGetDeviceProcAddr)fn;
+      return (PFN_vkVoidFunction)refusing_gdpa;
+   }
+   if (!strcmp(name, "vkQueueSubmit"))
+   {
+      refusing_real = (PFN_vkQueueSubmit)fn;
+      return (PFN_vkVoidFunction)refusing_submit;
+   }
+   return fn;
+}
+
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL refusing_gdpa(VkDevice device, const char *name)
+{
+   return refusing(name, refusing_gdpa_real(device, name));
+}
+
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL refusing_gipa(VkInstance instance,
+      const char *name)
+{
+   return refusing(name, gipa(instance, name));
+}
+
 static int vulkan_bring_up(void)
 {
    static void *loader;
@@ -1872,7 +1922,8 @@ static int vulkan_bring_up(void)
    p_enum(inst, &n, &gpu);
 
    memset(&ctx, 0, sizeof(ctx));
-   if (!neg->create_device(&ctx, inst, gpu, VK_NULL_HANDLE, gipa, NULL, 0, NULL, 0, NULL))
+   if (!neg->create_device(&ctx, inst, gpu, VK_NULL_HANDLE, refusing_gipa, NULL, 0, NULL, 0,
+            NULL))
       return 0;
    dev = ctx.device;
    queue = ctx.queue;
@@ -1884,8 +1935,9 @@ static int vulkan_bring_up(void)
    iface.instance = inst;
    iface.gpu = ctx.gpu;
    iface.device = dev;
-   iface.get_device_proc_addr = (PFN_vkGetDeviceProcAddr)gipa(inst, "vkGetDeviceProcAddr");
-   iface.get_instance_proc_addr = gipa;
+   iface.get_device_proc_addr = (PFN_vkGetDeviceProcAddr)refusing_gipa(inst,
+         "vkGetDeviceProcAddr");
+   iface.get_instance_proc_addr = refusing_gipa;
    iface.queue = queue;
    iface.queue_index = qfam;
    iface.set_image = set_image;
@@ -1903,6 +1955,8 @@ static void vulkan_take_down(void)
 {
    PFN_vkGetDeviceProcAddr vgdpa = (PFN_vkGetDeviceProcAddr)gipa(inst, "vkGetDeviceProcAddr");
    VKFN(vkDestroyDevice);
+   if (submissions_refused)
+      printf("vulkan submissions refused=%lu\n", submissions_refused);
    p_vkDestroyDevice(dev, NULL);
    ((PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance"))(inst, NULL);
    last_image = NULL;

@@ -58,6 +58,7 @@ typedef struct command_buffer
    VkFence fence;
    uint64_t fence_counter;
    retro_atomic_int_t is_waiting_for_submit;
+   bool is_refused;            /* its submission failed: the fence is never signaled */
    uint32_t frame;
    bool is_init_used;          /* as it was submitted; the current one's is in g_vulkan_commands */
    /* kept after each clear: grows to what a command buffer frees, then no more */
@@ -101,6 +102,7 @@ static struct
 } s_commands;
 
 #define NEXT_COMMAND_BUFFER(index) (((index) + 1) % NUM_COMMAND_BUFFERS)
+#define PREVIOUS_COMMAND_BUFFER(index) (((index) + NUM_COMMAND_BUFFERS - 1) % NUM_COMMAND_BUFFERS)
 
 static void vulkan_commands_alert(const char *what, VkResult res)
 {
@@ -321,12 +323,30 @@ void vulkan_wait_submission_thread(void)
       work_queue_wait(&s_commands.submit_queue);
 }
 
+/* The one whose fence tells that the GPU is done with this one, which was submitted, and with those
+ * before: itself, or where that failed the last before it that the GPU got. NULL where that is
+ * known to be completed. */
+static const command_buffer_t *fenced_command_buffer(uint32_t index)
+{
+   const command_buffer_t *cb = &s_commands.command_buffers[index];
+   uint64_t counter           = cb->fence_counter;
+   while (cb->is_refused)
+   {
+      index = PREVIOUS_COMMAND_BUFFER(index);
+      cb    = &s_commands.command_buffers[index];
+      if (cb->fence_counter >= counter || cb->fence_counter <= g_vulkan_commands.completed_fence)
+         return NULL;
+      counter = cb->fence_counter;
+   }
+   return cb;
+}
+
 static void wait_for_command_buffer(uint32_t index)
 {
    command_buffer_t *const cb = &s_commands.command_buffers[index];
    const uint64_t completed   = cb->fence_counter;
+   const command_buffer_t *fenced;
    uint32_t i;
-   VkResult res;
 
    if (retro_atomic_load_acquire_int(&cb->is_waiting_for_submit))
    {
@@ -334,21 +354,25 @@ static void wait_for_command_buffer(uint32_t index)
       VULKAN_ASSERT(!retro_atomic_load_relaxed_int(&cb->is_waiting_for_submit));
    }
 
-   res = vkWaitForFences(g_vulkan.device, 1, &cb->fence, VK_TRUE, ~(uint64_t)0);
-   if (res != VK_SUCCESS)
-      LOG_VULKAN_ERROR(res, "vkWaitForFences failed: ");
+   fenced = fenced_command_buffer(index);
+   if (fenced)
+   {
+      const VkResult res = vkWaitForFences(g_vulkan.device, 1, &fenced->fence, VK_TRUE,
+            ~(uint64_t)0);
+      if (res != VK_SUCCESS)
+         LOG_VULKAN_ERROR(res, "vkWaitForFences failed: ");
+   }
 
-   /* What is kept for the command buffers from the last known completed one up to this goes: more
-    * than one, perhaps. */
-   for (i = NEXT_COMMAND_BUFFER(s_commands.current); i != s_commands.current;
-         i = NEXT_COMMAND_BUFFER(i))
+   /* What is kept for the command buffers up to this goes: more than one's, perhaps, and the
+    * current one's where it is this */
+   for (i = 0; i < NUM_COMMAND_BUFFERS; i++)
    {
       command_buffer_t *const done = &s_commands.command_buffers[i];
       uint32_t j;
       if (done->fence_counter > completed)
-         break;
-      if (done->fence_counter <= g_vulkan_commands.completed_fence)
          continue;
+      if (done->fence_counter > g_vulkan_commands.completed_fence && done->is_refused)
+         g_vulkan_commands.was_one_refused = true;
       for (j = 0; j < done->num_deferred; j++)
          destroy_deferred(&done->deferred[j]);
       done->num_deferred = 0;
@@ -377,10 +401,13 @@ void vulkan_wait_fence(uint64_t fence)
 }
 
 /* Whether the GPU is done with a command buffer that was submitted, or is to be; never waits */
-static bool is_command_buffer_done(command_buffer_t *cb)
+static bool is_command_buffer_done(uint32_t index)
 {
-   return !retro_atomic_load_acquire_int(&cb->is_waiting_for_submit)
-      && vkGetFenceStatus(g_vulkan.device, cb->fence) == VK_SUCCESS;
+   const command_buffer_t *fenced;
+   if (retro_atomic_load_acquire_int(&s_commands.command_buffers[index].is_waiting_for_submit))
+      return false;
+   fenced = fenced_command_buffer(index);
+   return !fenced || vkGetFenceStatus(g_vulkan.device, fenced->fence) == VK_SUCCESS;
 }
 
 bool vulkan_is_fence_done(uint64_t fence)
@@ -390,7 +417,7 @@ bool vulkan_is_fence_done(uint64_t fence)
       return true;
    index = find_fence(fence);
    return index != s_commands.current
-      && is_command_buffer_done(&s_commands.command_buffers[index]);
+      && is_command_buffer_done(index);
 }
 
 /* The command buffers the GPU has finished since the last look, oldest first as they were
@@ -402,10 +429,9 @@ static void take_completed(void)
    for (i = NEXT_COMMAND_BUFFER(s_commands.current); i != s_commands.current;
          i = NEXT_COMMAND_BUFFER(i))
    {
-      command_buffer_t *const cb = &s_commands.command_buffers[i];
-      if (cb->fence_counter <= g_vulkan_commands.completed_fence)
+      if (s_commands.command_buffers[i].fence_counter <= g_vulkan_commands.completed_fence)
          continue;
-      if (!is_command_buffer_done(cb))
+      if (!is_command_buffer_done(i))
          break;
       newest = i;
    }
@@ -502,8 +528,8 @@ static void begin_command_buffer(void)
    g_vulkan_commands.is_init_used  = false;
 }
 
-/* This may be on the submission thread, so it changes nothing. */
-static void submit_command_buffer(const command_buffer_t *cb)
+/* This may be on the submission thread, so it changes nothing but whether it failed. */
+static void submit_command_buffer(command_buffer_t *cb)
 {
    VkSubmitInfo info;
    VkResult res;
@@ -519,7 +545,8 @@ static void submit_command_buffer(const command_buffer_t *cb)
       info.pCommandBuffers    = &cb->buffers[1];
    }
 
-   res = vkQueueSubmit(g_vulkan.graphics_queue, 1, &info, cb->fence);
+   res            = vkQueueSubmit(g_vulkan.graphics_queue, 1, &info, cb->fence);
+   cb->is_refused = res != VK_SUCCESS;
    if (res != VK_SUCCESS)
    {
       LOG_VULKAN_ERROR(res, "vkQueueSubmit failed: ");

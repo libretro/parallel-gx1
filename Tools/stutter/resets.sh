@@ -11,6 +11,9 @@
 # GPU on a thread of its own, where which frames there is a picture of is up to
 # the time they take: those there are have to be the same.
 #
+# And the driver may have no memory for what the core submits, on Vulkan: the
+# core has to go on, and wait for nothing that the GPU never got.
+#
 # Exits 0 and prints PASS when every check holds, 1 and a FAIL line for each
 # that does not. BACKENDS (vulkan gl) is what is run: Vulkan needs a driver,
 # for which Mesa's lavapipe will do, and OpenGL is on a context of EGL's with
@@ -59,7 +62,8 @@ play() {
    number=$((number + 1))
    rm -rf "$DIR/save"
    mkdir -p "$DIR/save"
-   if ! timeout 600 "$OUT/resets" "$CORE" "$DIR/$stream.dff" --backend "$backend" --frames 40 \
+   if ! timeout "${LIMIT:-600}" "$OUT/resets" "$CORE" "$DIR/$stream.dff" \
+      --backend "$backend" --frames 40 \
       --system "$DIR/system" --save "$DIR/save" --check \
       --opt dolphin_shader_compilation_mode=0 "$@" > "$DIR/$number.txt" 2> "$DIR/$number.log"
    then
@@ -108,6 +112,23 @@ for stream in corpus kept; do
       same --opt dolphin_main_cpu_thread=enabled
    done
 done
+
+case " $BACKENDS " in
+   *" vulkan "*)
+      backend=vulkan
+      stream=corpus
+      STUTTER_VULKAN=refuse
+      export STUTTER_VULKAN
+      for options in "" "--opt dolphin_efb_to_texture=disabled" \
+         "--opt dolphin_per_queries_enable=enabled"; do
+         LIMIT=60 play --opt $SINGLE $options
+         if ! grep -q "^vulkan submissions refused=[1-9]" "$DIR/$number.txt"; then
+            echo "resets: FAIL (submissions refused $options: see $DIR/$number.txt)"
+            status=1
+         fi
+      done
+      ;;
+esac
 
 [ $status -eq 0 ] && echo "resets: PASS"
 exit $status

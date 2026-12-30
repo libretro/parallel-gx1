@@ -281,7 +281,9 @@ void dx12_wait_for_fence(uint64_t fence)
    {
       const HRESULT hr = f->lpVtbl->SetEventOnCompletion(f, fence, s_ctx->fence_event);
       DX12_CHECK_HR(hr, "Failed to set fence event on completion", "WaitForFence");
-      WaitForSingleObject(s_ctx->fence_event, INFINITE);
+      /* which is never set where that failed, as on a device that is lost */
+      if (SUCCEEDED(hr))
+         WaitForSingleObject(s_ctx->fence_event, INFINITE);
       dx12_fence.completed = f->lpVtbl->GetCompletedValue(f);
    }
 

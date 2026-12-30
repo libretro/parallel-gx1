@@ -28,6 +28,7 @@ typedef struct vulkan_commands
    uint64_t current_fence;   /* signaled once the GPU is done with the current ones */
    uint64_t completed_fence; /* the last known to be */
    bool is_init_used;
+   bool was_one_refused;     /* of the completed ones: the GPU never got what was in it */
    bool exists;
 } vulkan_commands_t;
 

@@ -92,9 +92,10 @@ static void queries_take(struct gfx_perf_query *self, uint32_t count)
    uint32_t results[NUM_QUERIES];
    uint32_t width, height;
    uint32_t i;
+   /* those the GPU never got have no result to wait for, and count as none */
    const VkResult res = vkGetQueryPoolResults(g_vulkan.device, s_queries.pool, s_queries.first,
          count, count * sizeof(results[0]), results, sizeof(results[0]),
-         VK_QUERY_RESULT_WAIT_BIT);
+         g_vulkan_commands.was_one_refused ? 0 : VK_QUERY_RESULT_WAIT_BIT);
    if (res != VK_SUCCESS)
    {
       LOG_VULKAN_ERROR(res, "vkGetQueryPoolResults failed: ");
