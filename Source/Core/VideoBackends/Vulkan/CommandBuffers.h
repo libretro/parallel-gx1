@@ -50,8 +50,9 @@ static INLINE VkCommandBuffer vulkan_init_command_buffer(void)
    return g_vulkan_commands.init;
 }
 
-/* From the pools of the frame that is recorded */
-VkDescriptorSet vulkan_allocate_descriptor_set(VkDescriptorSetLayout layout);
+/* One of the frame that is recorded, all of which is to be written: it has what a frame before
+ * had in it. NULL where there is no memory for more. */
+VkDescriptorSet vulkan_take_descriptor_set(enum vulkan_descriptor_set_layout layout);
 
 /* Fence counters tell what the GPU has done: it is done with what the current one was read for
  * once the completed one is no less. It is not to be waited for before it is submitted. */

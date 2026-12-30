@@ -15,6 +15,10 @@
 
 #define DESCRIPTOR_SETS_PER_POOL 1024
 
+/* Sets of a layout are allocated so many at once, which a pool holds a whole number of times */
+#define DESCRIPTOR_SETS_AT_ONCE 16
+#define DESCRIPTOR_SETS_START 256
+
 /* A frame that took so many sets ends with the next submission, picture or not: a game that draws
  * without showing any, while it loads, would never have them back until it does */
 #define DESCRIPTOR_SETS_PER_FRAME (8 * DESCRIPTOR_SETS_PER_POOL)
@@ -62,13 +66,23 @@ typedef struct command_buffer
    deferred_t *deferred;
 } command_buffer_t;
 
+/* A frame's sets of one layout: written again, not allocated, once the GPU is done with it */
+typedef struct frame_sets
+{
+   VkDescriptorSet *sets;
+   uint32_t num_sets;
+   uint32_t capacity;
+   uint32_t num_taken;
+} frame_sets_t;
+
 typedef struct frame
 {
-   VkDescriptorPool *pools;
+   VkDescriptorPool *pools; /* the last has room */
    uint32_t num_pools;
    uint32_t pools_capacity;
-   uint32_t current_pool;
-   uint32_t num_sets; /* taken of them */
+   uint32_t room;           /* the sets it has */
+   uint32_t num_sets;       /* taken, of any layout */
+   frame_sets_t layouts[NUM_DESCRIPTOR_SET_LAYOUTS];
 } frame_t;
 
 vulkan_commands_t g_vulkan_commands;
@@ -80,7 +94,6 @@ static struct
    uint64_t next_fence;
    uint32_t current;
    uint32_t current_frame;
-   uint32_t num_descriptor_sets; /* of the pool that takes the place of a frame's several */
    vulkan_before_submit_fn before_submit;
    void *before_submit_user;
    work_queue_t submit_queue;    /* of uint32_t, the index of the command buffer */
@@ -204,7 +217,7 @@ void vulkan_defer_framebuffer(VkFramebuffer framebuffer)
    d->object.framebuffer = framebuffer;
 }
 
-static VkDescriptorPool create_descriptor_pool(uint32_t num_sets)
+static VkDescriptorPool create_descriptor_pool(void)
 {
    /* Each type for the most of it one set of any layout holds (ObjectCache.c), so the pool runs
     * out of sets before it runs out of any type: sets of the layouts that hold more of a type than
@@ -224,7 +237,7 @@ static VkDescriptorPool create_descriptor_pool(uint32_t num_sets)
 
    memset(&info, 0, sizeof(info));
    info.sType      = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-   info.maxSets    = num_sets;
+   info.maxSets    = DESCRIPTOR_SETS_PER_POOL;
    info.pPoolSizes = sizes;
    for (i = 0; i < sizeof(types) / sizeof(types[0]); i++)
    {
@@ -232,7 +245,7 @@ static VkDescriptorPool create_descriptor_pool(uint32_t num_sets)
       if (!per_set)
          continue;
       sizes[info.poolSizeCount].type            = types[i];
-      sizes[info.poolSizeCount].descriptorCount = num_sets * per_set;
+      sizes[info.poolSizeCount].descriptorCount = DESCRIPTOR_SETS_PER_POOL * per_set;
       info.poolSizeCount++;
    }
 
@@ -245,46 +258,61 @@ static VkDescriptorPool create_descriptor_pool(uint32_t num_sets)
    return pool;
 }
 
-VkDescriptorSet vulkan_allocate_descriptor_set(VkDescriptorSetLayout layout)
+/* Room for DESCRIPTOR_SETS_AT_ONCE more in the frame's last pool */
+static bool reserve_sets(frame_t *frame)
 {
-   frame_t *const frame = &s_commands.frames[s_commands.current_frame];
-   VkDescriptorSetAllocateInfo info;
-   VkDescriptorSet set;
    VkDescriptorPool pool;
+   if (frame->room)
+      return true;
+   if (!reserve_pool(frame))
+      return false;
+   pool = create_descriptor_pool();
+   if (pool == VK_NULL_HANDLE)
+      return false;
+   frame->pools[frame->num_pools++] = pool;
+   frame->room                      = DESCRIPTOR_SETS_PER_POOL;
+   return true;
+}
 
+/* More sets of a layout for the frame */
+static bool allocate_sets(frame_t *frame, enum vulkan_descriptor_set_layout layout)
+{
+   frame_sets_t *const of = &frame->layouts[layout];
+   VkDescriptorSetLayout layouts[DESCRIPTOR_SETS_AT_ONCE];
+   VkDescriptorSetAllocateInfo info;
+   VkResult res;
+   uint32_t i;
+
+   /* the list's length is a multiple too: with room for one more it has it for them all */
+   if (!reserve((void**)&of->sets, of->num_sets, &of->capacity, sizeof(*of->sets),
+            DESCRIPTOR_SETS_START) || !reserve_sets(frame))
+      return false;
+   for (i = 0; i < DESCRIPTOR_SETS_AT_ONCE; i++)
+      layouts[i] = g_vulkan_objects.set_layouts[layout];
    info.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
    info.pNext              = NULL;
-   info.descriptorSetCount = 1;
-   info.pSetLayouts        = &layout;
+   info.descriptorPool     = frame->pools[frame->num_pools - 1];
+   info.descriptorSetCount = DESCRIPTOR_SETS_AT_ONCE;
+   info.pSetLayouts        = layouts;
+   res = vkAllocateDescriptorSets(g_vulkan.device, &info, &of->sets[of->num_sets]);
+   if (res != VK_SUCCESS)
+   {
+      LOG_VULKAN_ERROR(res, "vkAllocateDescriptorSets failed: ");
+      return false;
+   }
+   frame->room  -= DESCRIPTOR_SETS_AT_ONCE;
+   of->num_sets += DESCRIPTOR_SETS_AT_ONCE;
+   return true;
+}
+
+VkDescriptorSet vulkan_take_descriptor_set(enum vulkan_descriptor_set_layout layout)
+{
+   frame_t *const frame   = &s_commands.frames[s_commands.current_frame];
+   frame_sets_t *const of = &frame->layouts[layout];
+   if (of->num_taken == of->num_sets && !allocate_sets(frame, layout))
+      return VK_NULL_HANDLE;
    frame->num_sets++;
-
-   /* A pool that is full is not looked at again this frame. */
-   while (frame->current_pool < frame->num_pools)
-   {
-      info.descriptorPool = frame->pools[frame->current_pool];
-      if (vkAllocateDescriptorSets(g_vulkan.device, &info, &set) == VK_SUCCESS)
-         return set;
-      if (frame->current_pool + 1 == frame->num_pools)
-         break;
-      frame->current_pool++;
-   }
-
-   pool = create_descriptor_pool(DESCRIPTOR_SETS_PER_POOL);
-   if (pool == VK_NULL_HANDLE)
-      return VK_NULL_HANDLE;
-   if (!reserve_pool(frame))
-   {
-      vkDestroyDescriptorPool(g_vulkan.device, pool, NULL);
-      return VK_NULL_HANDLE;
-   }
-   s_commands.num_descriptor_sets += DESCRIPTOR_SETS_PER_POOL;
-   frame->current_pool             = frame->num_pools;
-   frame->pools[frame->num_pools++] = pool;
-
-   info.descriptorPool = pool;
-   if (vkAllocateDescriptorSets(g_vulkan.device, &info, &set) != VK_SUCCESS)
-      return VK_NULL_HANDLE;
-   return set;
+   return of->sets[of->num_taken++];
 }
 
 void vulkan_wait_submission_thread(void)
@@ -386,7 +414,7 @@ static void take_completed(void)
       wait_for_command_buffer(newest);
 }
 
-/* Whether a command buffer that allocated from the frame's descriptor pools is not yet known to be
+/* Whether a command buffer that took of the frame's descriptor sets is not yet known to be
  * finished */
 static bool is_frame_in_use(uint32_t frame)
 {
@@ -400,8 +428,8 @@ static bool is_frame_in_use(uint32_t frame)
    return false;
 }
 
-/* The next frame's descriptor pools are reset, so no command buffer the GPU has yet to finish may
- * have used them. The frame taken is one with none, found without waiting: the GPU can be a frame
+/* The next frame's descriptor sets are written again, so no command buffer the GPU has yet to finish
+ * may have used them. The frame taken is one with none, found without waiting: the GPU can be a frame
  * or more behind, and the video thread is not held for it here. There is one more frame than there
  * are command buffers, so one always has none. */
 static void advance_frame(void)
@@ -430,27 +458,9 @@ static void advance_frame(void)
    }
    s_commands.current_frame = index;
    frame                    = &s_commands.frames[index];
-   frame->current_pool      = 0;
    frame->num_sets          = 0;
-
-   if (frame->num_pools == 1)
-   {
-      const VkResult res = vkResetDescriptorPool(g_vulkan.device, frame->pools[0], 0);
-      if (res != VK_SUCCESS)
-         LOG_VULKAN_ERROR(res, "vkResetDescriptorPool failed: ");
-      return;
-   }
-
-   /* one pool for them all, where the list already has room */
-   for (i = 0; i < frame->num_pools; i++)
-      vkDestroyDescriptorPool(g_vulkan.device, frame->pools[i], NULL);
-   frame->num_pools = 0;
-   if (reserve_pool(frame))
-   {
-      const VkDescriptorPool pool = create_descriptor_pool(s_commands.num_descriptor_sets);
-      if (pool != VK_NULL_HANDLE)
-         frame->pools[frame->num_pools++] = pool;
-   }
+   for (i = 0; i < NUM_DESCRIPTOR_SET_LAYOUTS; i++)
+      frame->layouts[i].num_taken = 0;
 }
 
 /* Moves to the next command buffer. */
@@ -622,7 +632,6 @@ bool vulkan_commands_create(bool threaded_submission)
    memset(&g_vulkan_commands, 0, sizeof(g_vulkan_commands));
    work_queue_init(&s_commands.submit_queue, sizeof(uint32_t));
    s_commands.next_fence          = 1;
-   s_commands.num_descriptor_sets = DESCRIPTOR_SETS_PER_POOL;
    g_vulkan_commands.exists       = true;
 
    for (i = 0; i < NUM_COMMAND_BUFFERS; i++)
@@ -682,6 +691,8 @@ void vulkan_commands_destroy(void)
       for (j = 0; j < frame->num_pools; j++)
          vkDestroyDescriptorPool(g_vulkan.device, frame->pools[j], NULL);
       free(frame->pools);
+      for (j = 0; j < NUM_DESCRIPTOR_SET_LAYOUTS; j++)
+         free(frame->layouts[j].sets);
    }
 
    memset(&s_commands, 0, sizeof(s_commands));

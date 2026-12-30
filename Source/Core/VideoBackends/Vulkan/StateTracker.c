@@ -487,11 +487,6 @@ static void write_texel_buffers(VkWriteDescriptorSet *out, VkDescriptorSet set,
    out->pTexelBufferView = s_state.texel_buffers;
 }
 
-static VkDescriptorSet new_set(enum vulkan_descriptor_set_layout layout)
-{
-   return vulkan_allocate_descriptor_set(g_vulkan_objects.set_layouts[layout]);
-}
-
 /* The set with the bound textures and samplers, or the one to be made that: its fence is another
  * then */
 static sampler_set_t *sampler_set_slot(void)
@@ -545,7 +540,7 @@ static void update_gx_sets(void)
    if ((s_state.dirty & DIRTY_GX_UBOS) || sets[0] == VK_NULL_HANDLE)
    {
       uint32_t i;
-      sets[0] = new_set(DESCRIPTOR_SET_LAYOUT_STANDARD_UNIFORM_BUFFERS);
+      sets[0] = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_STANDARD_UNIFORM_BUFFERS);
       for (i = 0; i < num_offsets; i++)
       {
          /* no shader of ours has the custom block: nothing is there to write */
@@ -561,7 +556,7 @@ static void update_gx_sets(void)
       sampler_set_t *const slot = sampler_set_slot();
       if (slot->fence != vulkan_current_fence())
       {
-         slot->set   = new_set(DESCRIPTOR_SET_LAYOUT_STANDARD_SAMPLERS);
+         slot->set   = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_STANDARD_SAMPLERS);
          slot->fence = slot->set == VK_NULL_HANDLE ? 0 : vulkan_current_fence();
          memcpy(slot->textures, s_state.textures, sizeof(slot->textures));
          write_images(&writes[num_writes++], slot->set, 0, NUM_PIXEL_SAMPLERS,
@@ -573,7 +568,7 @@ static void update_gx_sets(void)
 
    if (ssbos && ((s_state.dirty & DIRTY_GX_SSBO) || sets[2] == VK_NULL_HANDLE))
    {
-      sets[2] = new_set(DESCRIPTOR_SET_LAYOUT_STANDARD_SHADER_STORAGE_BUFFERS);
+      sets[2] = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_STANDARD_SHADER_STORAGE_BUFFERS);
       write_buffer(&writes[num_writes++], sets[2], 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
             &s_state.ssbo);
       if (g_backend_info.bSupportsDynamicVertexLoader || expand)
@@ -600,7 +595,7 @@ static void update_utility_sets(void)
 
    if ((s_state.dirty & DIRTY_UTILITY_UBO) || sets[0] == VK_NULL_HANDLE)
    {
-      sets[0] = new_set(DESCRIPTOR_SET_LAYOUT_UTILITY_UNIFORM_BUFFER);
+      sets[0] = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_UTILITY_UNIFORM_BUFFER);
       write_buffer(&writes[num_writes++], sets[0], 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
             &s_state.utility_ubo);
       s_state.dirty = (s_state.dirty & ~DIRTY_UTILITY_UBO) | DIRTY_SETS;
@@ -608,7 +603,7 @@ static void update_utility_sets(void)
 
    if ((s_state.dirty & DIRTY_UTILITY_BINDING) || sets[1] == VK_NULL_HANDLE)
    {
-      sets[1] = new_set(DESCRIPTOR_SET_LAYOUT_UTILITY_SAMPLERS);
+      sets[1] = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_UTILITY_SAMPLERS);
       write_images(&writes[num_writes++], sets[1], 0, NUM_UTILITY_PIXEL_SAMPLERS,
             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, s_state.textures);
       write_texel_buffers(&writes[num_writes++], sets[1], NUM_UTILITY_PIXEL_SAMPLERS, 1);
@@ -630,7 +625,7 @@ static void update_compute_set(VkCommandBuffer command_buffer)
    if (s_state.dirty & DIRTY_COMPUTE_BINDING)
    {
       VkWriteDescriptorSet writes[4];
-      const VkDescriptorSet set = new_set(DESCRIPTOR_SET_LAYOUT_COMPUTE);
+      const VkDescriptorSet set = vulkan_take_descriptor_set(DESCRIPTOR_SET_LAYOUT_COMPUTE);
       s_state.compute_set = set;
       write_buffer(&writes[0], set, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
             &s_state.utility_ubo);
