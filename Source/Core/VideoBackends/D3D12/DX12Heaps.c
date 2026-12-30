@@ -317,9 +317,7 @@ bool dx12_sampler_allocator_group(struct dx12_sampler_allocator *a,
       struct dx12_sampler_heap *samplers, const struct dx12_sampler_set *sss,
       D3D12_GPU_DESCRIPTOR_HANDLE *handle)
 {
-   static const UINT source_sizes[DX12_SAMPLERS] = {
-      1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
-   };
+   static const UINT source_sizes[DX12_SAMPLERS] = {1, 1, 1, 1, 1, 1, 1, 1};
    static const UINT dest_size = DX12_SAMPLERS;
    D3D12_CPU_DESCRIPTOR_HANDLE source_handles[DX12_SAMPLERS];
    struct dx12_descriptor_handle allocation;
@@ -363,9 +361,9 @@ bool dx12_sampler_allocator_group(struct dx12_sampler_allocator *a,
 
 bool dx12_sampler_allocator_should_reset(const struct dx12_sampler_allocator *a)
 {
-   /* reset once more than half the heap is used: few sampler sets a frame
-    * then cost no copying */
-   return a->group_count >= D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE / 2;
+   /* reset once half the heap is used: few sampler sets a frame then cost no
+    * copying, and the many of another have room left without a list run for it */
+   return a->group_count >= DX12_SAMPLER_GROUPS / 2;
 }
 
 void dx12_sampler_allocator_reset(struct dx12_sampler_allocator *a)

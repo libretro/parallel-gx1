@@ -16,10 +16,25 @@
 #include "VideoCommon/VideoBackendKind.h"
 #include "VideoCommon/VideoConfigC.h"
 
-#define DX12_SAMPLER_COUNT 16
 /* TexelBufferFormat: R8, R16, RGBA8, R32G32 */
 #define DX12_TEXEL_FORMATS 4
 #define DX12_TEXEL_SIZE(format) (1u << (format))
+
+/* The textures' tables, in one of some places in a row from where a hash of the textures says: two
+ * that games swap may have the same hash. A power of two of hashes. */
+#define DX12_SRV_TABLES_LOG2 7
+#define DX12_SRV_TABLE_PLACES 4
+#define DX12_SRV_TABLES ((1 << DX12_SRV_TABLES_LOG2) + DX12_SRV_TABLE_PLACES - 1)
+
+/* A table of textures in the heap of the command list that signals this fence value. No texture's
+ * descriptor is freed before the GPU is done with that list, so in it the same descriptors are the
+ * same textures. */
+struct dx12_srv_table
+{
+   uint64_t                    fence; /* 0 for none */
+   D3D12_GPU_DESCRIPTOR_HANDLE base;
+   D3D12_CPU_DESCRIPTOR_HANDLE textures[DX12_SAMPLERS];
+};
 
 /* What is to be bound again before the next draw */
 enum
@@ -62,7 +77,7 @@ static struct
    D3D12_GPU_VIRTUAL_ADDRESS   constant_buffers[4];
    /* the draw's motion vector block */
    D3D12_GPU_VIRTUAL_ADDRESS   mv_constant_buffer;
-   D3D12_CPU_DESCRIPTOR_HANDLE textures[DX12_SAMPLER_COUNT];
+   D3D12_CPU_DESCRIPTOR_HANDLE textures[DX12_SAMPLERS];
    D3D12_CPU_DESCRIPTOR_HANDLE vs_srv;
    D3D12_CPU_DESCRIPTOR_HANDLE ps_uav;
    D3D12_GPU_DESCRIPTOR_HANDLE vertex_srv_descriptor_base;
@@ -80,6 +95,7 @@ static struct
    uint32_t                    dirty;
    bool                        using_integer_rtv;
    bool                        using_mv_target;
+   struct dx12_srv_table       srv_tables[DX12_SRV_TABLES];
 } s_gfx;
 
 static struct
@@ -139,20 +155,49 @@ static void dx12_set_descriptor_heaps(void)
    s_gfx.dirty &= ~DIRTY_DESCRIPTOR_HEAPS;
 }
 
+/* The table of the bound textures, or the one to be made that: its fence is another then */
+static struct dx12_srv_table *dx12_srv_table_slot(void)
+{
+   /* an odd number of its own for each place, as games swap two textures around */
+   uint64_t factor = 0x9E3779B97F4A7C15;
+   uint64_t hash   = 0;
+   struct dx12_srv_table *table;
+   unsigned i;
+   for (i = 0; i < DX12_SAMPLERS; i++)
+   {
+      hash   += (uint64_t)s_gfx.textures[i].ptr * factor;
+      factor += 0x632BE59BD9B4E01A;
+   }
+   hash ^= hash >> 32;
+   table = &s_gfx.srv_tables[(hash * 0x9E3779B97F4A7C15) >> (64 - DX12_SRV_TABLES_LOG2)];
+   for (i = 0; i < DX12_SRV_TABLE_PLACES; i++)
+   {
+      if (table[i].fence != dx12_fence.current
+            || !memcmp(table[i].textures, s_gfx.textures, sizeof(table->textures)))
+         return &table[i];
+   }
+   table->fence = 0;
+   return table;
+}
+
 static bool dx12_update_srv_table(void)
 {
-   static const UINT src_sizes[DX12_SAMPLER_COUNT] = {
-      1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
-   };
-   static const UINT dst_size = DX12_SAMPLER_COUNT;
-   struct dx12_descriptor_handle dst;
-   ID3D12Device *device;
-   if (!dx12_descriptor_allocator_allocate(dx12_descriptors, DX12_SAMPLER_COUNT, &dst))
-      return false;
-   device = dx12_device();
-   device->lpVtbl->CopyDescriptors(device, 1, &dst.cpu_handle, &dst_size, DX12_SAMPLER_COUNT,
-         s_gfx.textures, src_sizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-   s_gfx.srv_descriptor_base = dst.gpu_handle;
+   static const UINT src_sizes[DX12_SAMPLERS] = {1, 1, 1, 1, 1, 1, 1, 1};
+   static const UINT dst_size                 = DX12_SAMPLERS;
+   struct dx12_srv_table *const table         = dx12_srv_table_slot();
+   if (table->fence != dx12_fence.current)
+   {
+      ID3D12Device *const device = dx12_device();
+      struct dx12_descriptor_handle dst;
+      if (!dx12_descriptor_allocator_allocate(dx12_descriptors, DX12_SAMPLERS, &dst))
+         return false;
+      device->lpVtbl->CopyDescriptors(device, 1, &dst.cpu_handle, &dst_size, DX12_SAMPLERS,
+            s_gfx.textures, src_sizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+      table->fence = dx12_fence.current;
+      table->base  = dst.gpu_handle;
+      memcpy(table->textures, s_gfx.textures, sizeof(table->textures));
+   }
+   s_gfx.srv_descriptor_base = table->base;
    s_gfx.dirty = (s_gfx.dirty & ~DIRTY_TEXTURES) | DIRTY_SRV_DESCRIPTOR;
    return true;
 }
@@ -462,7 +507,7 @@ static void dx12_unbind_texture(struct gfx_device *self, const struct gfx_textur
    const SIZE_T srv = ((const struct dx12_texture*)texture)->srv.cpu_handle.ptr;
    unsigned i;
    (void)self;
-   for (i = 0; i < DX12_SAMPLER_COUNT; i++)
+   for (i = 0; i < DX12_SAMPLERS; i++)
    {
       if (s_gfx.textures[i].ptr == srv)
       {
@@ -720,7 +765,7 @@ void dx12_gfx_init(struct gfx_device *self, void *output, float backbuffer_scale
    s_gfx.root_signature     = dx12_root_signature(DX12_ROOT_GX);
    s_gfx.primitive_topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
    s_gfx.dirty              = DIRTY_ALL;
-   for (i = 0; i < DX12_SAMPLER_COUNT; i++)
+   for (i = 0; i < DX12_SAMPLERS; i++)
    {
       s_gfx.textures[i]         = dx12_null_srv();
       s_gfx.samplers.states[i] = links->point_sampler;

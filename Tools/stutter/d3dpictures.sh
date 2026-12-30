@@ -5,7 +5,8 @@
 # Direct3D 12 on each version of its interface, with the options that reach
 # the rest of the renderers (multisampling, the bounding box, the queries,
 # EFB access and copies to RAM, textures decoded on the GPU, per-pixel
-# lighting). The harness is built for Windows with MinGW and run under
+# lighting), and that Direct3D 12 runs no command list early for want of
+# descriptors. The harness is built for Windows with MinGW and run under
 # Wine, on its software devices where there is no GPU.
 #
 #    Tools/stutter/d3dpictures.sh <core.dll> [reference core.dll]
@@ -52,6 +53,9 @@ if [ -z "$DISPLAY" ] && command -v xvfb-run > /dev/null; then
    X="xvfb-run -a"
 fi
 
+# The stream that is run
+STREAM=corpus
+
 # run <core> <name> <renderer> <frontend: v2, v1 or clear> <options>: its
 # pictures in <dir>/pictures.txt, how it ended in <dir>/rc.txt
 run() {
@@ -65,7 +69,7 @@ run() {
    mkdir -p "$rdir/system/parallel-gx1" "$rdir/save"
    cp -r "$ROOT/Data/Sys" "$rdir/system/parallel-gx1/Sys"
    cp "$core" "$rdir/core.dll"
-   cp "$OUT/corpus.dff" "$rdir/corpus.dff"
+   cp "$OUT/$STREAM.dff" "$rdir/corpus.dff"
    rc=0
    (cd "$rdir" && env -i HOME="$OUT/wine" PATH="$PATH" DISPLAY="$DISPLAY" \
       WINEPREFIX="$OUT/wine/prefix" WINEDEBUG=-all STUTTER_D3D11=$mode STUTTER_D3D12=$mode \
@@ -125,4 +129,21 @@ d3d12 v2 ${O}gpu_texture_decoding=enabled ${O}efb_to_texture=disabled
 d3d12 v2 ${O}shader_compilation_mode=2 ${O}max_anisotropy=3 ${O}xfb_to_texture_enable=disabled
 d3d12 v1 ${O}bbox_enabled=enabled ${O}pixel_lighting=enabled ${O}anti_aliasing=2
 EOF
+
+# Textures with more sets of samplers than Direct3D 12's heap for a command
+# list holds: it has room for a frame's, or the list is run in the middle of it
+STREAM=textures
+"$OUT/gxgen" "$OUT/textures.dff" 1 textures 4 > /dev/null
+FRAMES=81
+run "$CORE" heaps d3d12 v2 --warnings
+dir="$OUT/d3d-heaps"
+if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ]; then
+   echo "d3dpictures d3d12 heaps: FAIL (see $dir)"
+   status=1
+elif grep -q "waiting for temporary" "$dir/log.txt"; then
+   echo "d3dpictures d3d12 heaps: FAIL (lists run for want of descriptors; see $dir)"
+   status=1
+else
+   echo "d3dpictures d3d12 heaps: PASS ($(wc -l < "$dir/pictures.txt") pictures)"
+fi
 exit $status

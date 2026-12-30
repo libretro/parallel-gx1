@@ -25,9 +25,11 @@ typedef struct sampler_set
    VkDescriptorImageInfo textures[NUM_PIXEL_SAMPLERS];
 } sampler_set_t;
 
-/* by a hash of the handles, the last one with each: a power of two */
+/* Each is in one of some places in a row from where a hash of the handles says: two that games swap
+ * may have the same hash. A power of two of hashes. */
 #define SAMPLER_SETS_LOG2 7
-#define SAMPLER_SETS (1 << SAMPLER_SETS_LOG2)
+#define SAMPLER_SET_PLACES 4
+#define SAMPLER_SETS ((1 << SAMPLER_SETS_LOG2) + SAMPLER_SET_PLACES - 1)
 
 enum
 {
@@ -490,12 +492,14 @@ static VkDescriptorSet new_set(enum vulkan_descriptor_set_layout layout)
    return vulkan_allocate_descriptor_set(g_vulkan_objects.set_layouts[layout]);
 }
 
-/* Where a set with the bound textures and samplers is, or is to be */
+/* The set with the bound textures and samplers, or the one to be made that: its fence is another
+ * then */
 static sampler_set_t *sampler_set_slot(void)
 {
    /* an odd number of its own for each place, as games swap two textures around */
    uint64_t factor = 0x9E3779B97F4A7C15;
    uint64_t hash   = 0;
+   sampler_set_t *slot;
    uint32_t i;
    for (i = 0; i < NUM_PIXEL_SAMPLERS; i++)
    {
@@ -505,7 +509,15 @@ static sampler_set_t *sampler_set_slot(void)
       factor += 0x632BE59BD9B4E01A;
    }
    hash ^= hash >> 32;
-   return &s_state.sampler_sets[(hash * 0x9E3779B97F4A7C15) >> (64 - SAMPLER_SETS_LOG2)];
+   slot = &s_state.sampler_sets[(hash * 0x9E3779B97F4A7C15) >> (64 - SAMPLER_SETS_LOG2)];
+   for (i = 0; i < SAMPLER_SET_PLACES; i++)
+   {
+      if (slot[i].fence != vulkan_current_fence()
+            || !memcmp(slot[i].textures, s_state.textures, sizeof(slot->textures)))
+         return &slot[i];
+   }
+   slot->fence = 0;
+   return slot;
 }
 
 static void bind_sets(uint32_t count, const VkDescriptorSet *sets, uint32_t num_offsets,
@@ -547,8 +559,7 @@ static void update_gx_sets(void)
    if ((s_state.dirty & DIRTY_GX_SAMPLERS) || sets[1] == VK_NULL_HANDLE)
    {
       sampler_set_t *const slot = sampler_set_slot();
-      if (slot->fence != vulkan_current_fence()
-            || memcmp(slot->textures, s_state.textures, sizeof(slot->textures)) != 0)
+      if (slot->fence != vulkan_current_fence())
       {
          slot->set   = new_set(DESCRIPTOR_SET_LAYOUT_STANDARD_SAMPLERS);
          slot->fence = slot->set == VK_NULL_HANDLE ? 0 : vulkan_current_fence();

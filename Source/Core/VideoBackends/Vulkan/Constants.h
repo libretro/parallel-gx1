@@ -83,7 +83,7 @@ enum vulkan_uniform_buffer_binding
 #define NUM_COMPUTE_TEXEL_BUFFERS 2
 
 /* Texture slots of the pixel shaders and of the compute ones, which have as many images */
-#define NUM_PIXEL_SAMPLERS 16
+#define NUM_PIXEL_SAMPLERS 8
 #define NUM_COMPUTE_SAMPLERS 8
 
 /* Where the compute layout's bindings begin, after the uniform buffer */

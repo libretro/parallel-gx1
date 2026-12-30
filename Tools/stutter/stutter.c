@@ -22,6 +22,8 @@
  *    --probe                     with --check: also give each new picture's
  *                                colour at the middle of its top and bottom
  *                                halves (a quarter and three quarters down)
+ *    --warnings                  the core's warnings on stderr too, not its
+ *                                errors alone
  *    --pictures DIR              with --check: also write each new picture to
  *                                DIR, by corpus frame, as it is in memory
  *                                (4 bytes a pixel, no header)
@@ -217,10 +219,12 @@ static VkDevice dev;
 static VkQueue queue;
 static unsigned qfam;
 
+static enum retro_log_level log_from = RETRO_LOG_ERROR;
+
 static void log_cb(enum retro_log_level level, const char *fmt, ...)
 {
    va_list ap;
-   if (level < RETRO_LOG_ERROR)
+   if (level < log_from)
       return;
    va_start(ap, fmt);
    vfprintf(stderr, fmt, ap);
@@ -1904,6 +1908,11 @@ int main(int argc, char **argv)
    {
       const char *a = argv[i];
       const char *v = i + 1 < (unsigned)argc ? argv[i + 1] : NULL;
+      if (!strcmp(a, "--warnings"))
+      {
+         log_from = RETRO_LOG_WARN;
+         continue;
+      }
       if (!strcmp(a, "--check"))
       {
          check = 1;

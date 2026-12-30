@@ -340,11 +340,9 @@ static bool set_layouts_create(void)
       return false;
 
    /* the game's eight textures are an array the ubershaders index */
-   binding_set(&b[0], 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8,
+   binding_set(&b[0], 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NUM_PIXEL_SAMPLERS,
          VK_SHADER_STAGE_FRAGMENT_BIT);
-   bindings_fill(&b[1], 8, 8, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-         VK_SHADER_STAGE_FRAGMENT_BIT);
-   if (!set_layout_create(DESCRIPTOR_SET_LAYOUT_STANDARD_SAMPLERS, b, 9))
+   if (!set_layout_create(DESCRIPTOR_SET_LAYOUT_STANDARD_SAMPLERS, b, 1))
       return false;
 
    /* the bounding box, then the dynamic vertex loader's vertices, where there is one */

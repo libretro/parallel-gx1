@@ -31,8 +31,6 @@
 #define DX12_MAX_RTVS     8192
 #define DX12_MAX_DSVS     128
 #define DX12_MAX_SAMPLERS 16384
-/* the pixel stage's samplers */
-#define DX12_PIXEL_SAMPLERS 16
 /* the per-list descriptors: 8 for each of as many draws as a frame has */
 #define DX12_TEMPORARY_SLOTS (8192 * 8)
 
@@ -568,10 +566,10 @@ static bool dx12_create_gx_root_signature(void)
    UINT n = 0;
    dx12_root_cbv(&params[n++], 0, D3D12_SHADER_VISIBILITY_PIXEL);
    dx12_root_table(&params[n], &ranges[n], D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0,
-         DX12_PIXEL_SAMPLERS, D3D12_SHADER_VISIBILITY_PIXEL);
+         DX12_SAMPLERS, D3D12_SHADER_VISIBILITY_PIXEL);
    n++;
    dx12_root_table(&params[n], &ranges[n], D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 0,
-         DX12_PIXEL_SAMPLERS, D3D12_SHADER_VISIBILITY_PIXEL);
+         DX12_SAMPLERS, D3D12_SHADER_VISIBILITY_PIXEL);
    n++;
    dx12_root_cbv(&params[n++], 0, D3D12_SHADER_VISIBILITY_VERTEX);
    dx12_root_cbv(&params[n++], 1, D3D12_SHADER_VISIBILITY_VERTEX);
