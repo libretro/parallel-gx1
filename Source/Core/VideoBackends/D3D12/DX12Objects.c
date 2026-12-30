@@ -377,6 +377,7 @@ void dx12_pipeline_delete(struct gfx_pipeline *pipeline)
    struct dx12_pipeline *p = (struct dx12_pipeline*)pipeline;
    if (!p)
       return;
+   gfx_forget_pipeline(pipeline);
    p->pipeline->lpVtbl->Release(p->pipeline);
    free(p);
 }

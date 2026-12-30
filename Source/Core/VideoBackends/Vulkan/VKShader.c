@@ -10,6 +10,7 @@
 
 #include "Common/ObjectPool.h"
 #include "VideoBackends/Vulkan/ObjectCache.h"
+#include "VideoBackends/Vulkan/StateTracker.h"
 #include "VideoBackends/Vulkan/VKTexture.h"
 #include "VideoBackends/Vulkan/VulkanContext.h"
 #include "VideoCommon/DriverDetails.h"
@@ -246,15 +247,22 @@ static VkPipeline compute_pipeline_create(VkShaderModule module)
    return VK_NULL_HANDLE;
 }
 
+static void shader_free(vulkan_shader_t *shader)
+{
+   vkDestroyShaderModule(g_vulkan.device, shader->module, NULL);
+   vkDestroyPipeline(g_vulkan.device, shader->compute_pipeline, NULL);
+   shader_binary_free(&shader->spirv);
+   object_pool_free(shader);
+}
+
 static void vk_shader_delete(struct gfx_shader *base)
 {
    vulkan_shader_t *shader = (vulkan_shader_t*)base;
    if (!shader)
       return;
-   vkDestroyShaderModule(g_vulkan.device, shader->module, NULL);
-   vkDestroyPipeline(g_vulkan.device, shader->compute_pipeline, NULL);
-   shader_binary_free(&shader->spirv);
-   object_pool_free(shader);
+   if (base->stage == GFX_STAGE_COMPUTE)
+      vulkan_forget_compute_shader(shader);
+   shader_free(shader);
 }
 
 /* Takes the SPIR-V: the shader keeps it for the disk cache, or it is given back now, for this
@@ -277,7 +285,7 @@ static struct gfx_shader *shader_create(uint32_t stage, shader_binary_t *spirv, 
    shader->spirv            = *spirv;
    if (shader->module == VK_NULL_HANDLE)
    {
-      vk_shader_delete(&shader->base);
+      shader_free(shader);
       return NULL;
    }
    if (stage != GFX_STAGE_COMPUTE)
@@ -292,7 +300,7 @@ static struct gfx_shader *shader_create(uint32_t stage, shader_binary_t *spirv, 
    shader->module = VK_NULL_HANDLE;
    if (shader->compute_pipeline == VK_NULL_HANDLE)
    {
-      vk_shader_delete(&shader->base);
+      shader_free(shader);
       return NULL;
    }
    vulkan_name_object(VK_OBJECT_TYPE_PIPELINE, (uint64_t)shader->compute_pipeline, name,

@@ -404,6 +404,10 @@ extern const struct gfx_backend_ops *g_gfx_ops;
  * it itself keeps up to date: the slots it is kept in */
 struct gfx_framebuffer **gfx_device_framebuffer(struct gfx_device *self);
 const struct gfx_pipeline **gfx_device_pipeline(struct gfx_device *self);
+/* One about to be deleted is in its slot no longer: another made at its
+ * address is not it, and is bound when it is set. Whether it was there. */
+bool gfx_forget_framebuffer(const struct gfx_framebuffer *framebuffer);
+bool gfx_forget_pipeline(const struct gfx_pipeline *pipeline);
 /* Where the vertex manager writes vertices (base, cur, end) and indices,
  * set by a backend's reset_buffer to its own memory */
 void gfx_vertex_manager_set_buffer(struct gfx_vertex_manager *self, uint8_t *base,

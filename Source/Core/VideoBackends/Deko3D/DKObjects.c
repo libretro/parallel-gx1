@@ -363,6 +363,9 @@ static struct gfx_framebuffer *deko_create_framebuffer(struct gfx_device *self,
 
 static void deko_framebuffer_delete(struct gfx_framebuffer *framebuffer)
 {
+   if (!framebuffer)
+      return;
+   gfx_forget_framebuffer(framebuffer);
    object_pool_free(framebuffer);
 }
 

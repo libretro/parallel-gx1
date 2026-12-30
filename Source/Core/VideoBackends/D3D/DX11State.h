@@ -212,6 +212,10 @@ static INLINE void dx11_state_set_integer_rtv(bool enable)
 /* A framebuffer that goes is the one drawn into no longer: another made where it was is not
  * it */
 void dx11_state_forget_framebuffer(const dx11_framebuffer_t *framebuffer);
+/* The pipeline last set goes: what it draws with is held by nothing but it where it is not bound */
+void dx11_state_forget_pipeline(void);
+/* So does a compute shader, which stays bound while it is dispatched */
+void dx11_state_forget_compute_shader(const ID3D11DeviceChild *shader);
 /* Takes the vertex and index buffers off the input assembler now, so that they can stay mapped
  * through draws that use neither */
 void dx11_state_unbind_input_buffers(void);

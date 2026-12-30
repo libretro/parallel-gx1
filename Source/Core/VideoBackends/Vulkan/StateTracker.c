@@ -348,6 +348,26 @@ void vulkan_unbind_texture(vulkan_texture_t *texture)
          s_state.images[i].imageView = s_state.dummy_image->view;
 }
 
+void vulkan_forget_framebuffer(const vulkan_framebuffer_t *framebuffer)
+{
+   if (s_state.framebuffer != framebuffer)
+      return;
+   vulkan_end_render_pass();
+   s_state.framebuffer = NULL;
+}
+
+void vulkan_forget_pipeline(const vulkan_pipeline_t *pipeline)
+{
+   if (s_state.pipeline == pipeline)
+      vulkan_bind_pipeline(NULL);
+}
+
+void vulkan_forget_compute_shader(const vulkan_shader_t *shader)
+{
+   if (s_state.compute_shader == shader)
+      vulkan_bind_compute_shader(NULL);
+}
+
 void vulkan_bind_viewport(const VkViewport *viewport)
 {
    if (memcmp(&s_state.viewport, viewport, sizeof(*viewport)) == 0)
@@ -739,7 +759,7 @@ bool vulkan_bind_draw(void)
 {
    const vulkan_pipeline_t *pipeline = s_state.pipeline;
    VkCommandBuffer command_buffer;
-   if (!pipeline)
+   if (!pipeline || !s_state.framebuffer)
       return false;
 
    /* a clear's render pass may only cover what was cleared */

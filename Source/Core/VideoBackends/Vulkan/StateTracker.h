@@ -46,6 +46,11 @@ void vulkan_bind_storage_buffer(VkBuffer buffer, VkDeviceSize offset, VkDeviceSi
 void vulkan_bind_texel_buffer(uint32_t index, VkBufferView view);
 /* Wherever it is bound, what stands in for nothing is bound instead */
 void vulkan_unbind_texture(vulkan_texture_t *texture);
+/* What is about to be deleted is bound no longer, and drawn to no longer: another made where it
+ * was is not it */
+void vulkan_forget_framebuffer(const vulkan_framebuffer_t *framebuffer);
+void vulkan_forget_pipeline(const vulkan_pipeline_t *pipeline);
+void vulkan_forget_compute_shader(const vulkan_shader_t *shader);
 
 void vulkan_bind_viewport(const VkViewport *viewport);
 void vulkan_bind_scissor(const VkRect2D *scissor);

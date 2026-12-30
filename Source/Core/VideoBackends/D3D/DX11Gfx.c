@@ -86,9 +86,9 @@ static struct
 static void dx11_set_pipeline(struct gfx_device *self, const struct gfx_pipeline *base)
 {
    const dx11_pipeline_t *pipeline = (const dx11_pipeline_t*)base;
-   (void)self;
    if (!pipeline)
       return;
+   *gfx_device_pipeline(self) = base;
    dx11_state_set_rasterizer(pipeline->rasterizer);
    dx11_state_set_depth(pipeline->depth);
    dx11_state_set_blend(pipeline->blend);

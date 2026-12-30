@@ -669,6 +669,7 @@ void dx12_framebuffer_delete(struct gfx_framebuffer *framebuffer)
    struct dx12_framebuffer *fb = (struct dx12_framebuffer*)framebuffer;
    if (!fb)
       return;
+   gfx_forget_framebuffer(framebuffer);
    if (fb->mv_rtv.cpu_handle.ptr)
       dx12_defer_descriptor(dx12_heap(DX12_HEAP_RTV), fb->mv_rtv.index);
    if (fb->dsv.cpu_handle.ptr)

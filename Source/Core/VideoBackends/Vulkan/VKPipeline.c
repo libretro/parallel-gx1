@@ -10,6 +10,7 @@
 #include "Common/MsgHandler.h"
 #include "Common/ObjectPool.h"
 #include "VideoBackends/Vulkan/ObjectCache.h"
+#include "VideoBackends/Vulkan/StateTracker.h"
 #include "VideoBackends/Vulkan/VKShader.h"
 #include "VideoBackends/Vulkan/VKTexture.h"
 #include "VideoBackends/Vulkan/VulkanContext.h"
@@ -783,6 +784,7 @@ static void vk_pipeline_delete(struct gfx_pipeline *base)
    bool last = true;
    if (!pipeline)
       return;
+   vulkan_forget_pipeline(pipeline);
    if (pipeline->shared)
    {
       last = retro_atomic_fetch_sub_int(&pipeline->shared->refs, 1) == 1;

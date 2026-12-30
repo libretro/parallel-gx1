@@ -45,6 +45,23 @@ void dx11_state_forget_framebuffer(const dx11_framebuffer_t *framebuffer)
       g_dx11_state.pending.framebuffer = NULL;
 }
 
+void dx11_state_forget_pipeline(void)
+{
+   dx11_state_set_rasterizer(NULL);
+   dx11_state_set_depth(NULL);
+   dx11_state_set_blend(NULL);
+   dx11_state_set_input_layout(NULL);
+   dx11_state_set_vertex_shader(NULL);
+   dx11_state_set_geometry_shader(NULL);
+   dx11_state_set_pixel_shader(NULL);
+}
+
+void dx11_state_forget_compute_shader(const ID3D11DeviceChild *shader)
+{
+   if ((const void*)g_dx11_state.compute_shader == (const void*)shader)
+      dx11_state_set_compute_shader(NULL);
+}
+
 void dx11_state_unbind_input_buffers(void)
 {
    struct dx11_resources *current = &g_dx11_state.current;

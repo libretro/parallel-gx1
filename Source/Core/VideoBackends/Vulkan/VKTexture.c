@@ -1033,6 +1033,8 @@ void vulkan_framebuffer_delete(struct gfx_framebuffer *framebuffer)
 {
    if (!framebuffer)
       return;
+   vulkan_forget_framebuffer((const vulkan_framebuffer_t*)framebuffer);
+   gfx_forget_framebuffer(framebuffer);
    vulkan_defer_framebuffer(((vulkan_framebuffer_t*)framebuffer)->fb);
    object_pool_free(framebuffer);
 }

@@ -586,6 +586,8 @@ static void dx12_clear_region(struct gfx_device *self, const struct gfx_rect *rc
 {
    /* without the shader where colour and alpha are both cleared */
    const bool fast_color = color_enable && alpha_enable;
+   if (!*s_gfx.framebuffer)
+      return;
    if (fast_color || z_enable)
    {
       const struct dx12_framebuffer *fb = (const struct dx12_framebuffer*)*s_gfx.framebuffer;

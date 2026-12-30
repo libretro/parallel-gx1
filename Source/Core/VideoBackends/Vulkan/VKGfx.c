@@ -248,6 +248,8 @@ static void vk_clear_region(struct gfx_device *self, const struct gfx_rect *rect
    VkClearValue color_value;
    VkClearValue depth_value;
    VkClearRect clear;
+   if (!framebuffer)
+      return;
 
    /* NVIDIA's driver hangs the GPU, or worse, where a part of a multisampled target is cleared
     * in any of these ways */

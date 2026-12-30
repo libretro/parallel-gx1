@@ -120,6 +120,8 @@ static void dx11_shader_delete(struct gfx_shader *base)
    dx11_shader_t *shader = (dx11_shader_t*)base;
    if (!shader)
       return;
+   if (base->stage == GFX_STAGE_COMPUTE)
+      dx11_state_forget_compute_shader(shader->shader);
    DX11_RELEASE(shader->shader);
    shader_binary_free(&shader->bytecode);
    free(shader);
@@ -307,6 +309,8 @@ static void dx11_pipeline_delete(struct gfx_pipeline *base)
    dx11_pipeline_t *pipeline = (dx11_pipeline_t*)base;
    if (!pipeline)
       return;
+   if (gfx_forget_pipeline(base))
+      dx11_state_forget_pipeline();
    DX11_RELEASE(pipeline->blend);
    DX11_RELEASE(pipeline->depth);
    DX11_RELEASE(pipeline->rasterizer);

@@ -34,6 +34,22 @@ const struct gfx_pipeline **gfx_device_pipeline(struct gfx_device *self)
    return &self->pipeline;
 }
 
+bool gfx_forget_framebuffer(const struct gfx_framebuffer *framebuffer)
+{
+   if (!g_gfx || g_gfx->framebuffer != framebuffer)
+      return false;
+   g_gfx->framebuffer = NULL;
+   return true;
+}
+
+bool gfx_forget_pipeline(const struct gfx_pipeline *pipeline)
+{
+   if (!g_gfx || g_gfx->pipeline != pipeline)
+      return false;
+   g_gfx->pipeline = NULL;
+   return true;
+}
+
 static void efb_size(uint32_t *width, uint32_t *height)
 {
    *width = fbm_width();
