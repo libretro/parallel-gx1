@@ -1844,7 +1844,9 @@ static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
 /* The core's functions, with vkQueueSubmit in place of the driver's where STUTTER_VULKAN is refuse:
  * from the 20th run on every fifth of the core's submissions fails for want of memory, which leaves
  * its fence never signaled. Where it is full and a number, there is no memory for one in that many
- * of what the core makes, images, buffers, pipelines and so on, from the 20th run to the 40th. */
+ * of what the core makes, images, buffers, pipelines and so on, from the 20th run to the 40th.
+ * Where it is plain, the device says that it has no geometry shaders, as Apple's and some phones'
+ * do. */
 static PFN_vkQueueSubmit refusing_real;
 static PFN_vkGetDeviceProcAddr refusing_gdpa_real;
 static unsigned long submissions;
@@ -1900,6 +1902,23 @@ REFUSING(vkAllocateDescriptorSets, (VkDevice d, const VkDescriptorSetAllocateInf
 REFUSING_PIPELINES(vkCreateGraphicsPipelines, VkGraphicsPipelineCreateInfo)
 REFUSING_PIPELINES(vkCreateComputePipelines, VkComputePipelineCreateInfo)
 
+static PFN_vkGetPhysicalDeviceFeatures plain_real_features;
+static PFN_vkGetPhysicalDeviceFeatures2 plain_real_features2;
+
+static VKAPI_ATTR void VKAPI_CALL plain_features(VkPhysicalDevice device,
+      VkPhysicalDeviceFeatures *features)
+{
+   plain_real_features(device, features);
+   features->geometryShader = VK_FALSE;
+}
+
+static VKAPI_ATTR void VKAPI_CALL plain_features2(VkPhysicalDevice device,
+      VkPhysicalDeviceFeatures2 *features)
+{
+   plain_real_features2(device, features);
+   features->features.geometryShader = VK_FALSE;
+}
+
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL refusing_gdpa(VkDevice device, const char *name);
 
 static PFN_vkVoidFunction refusing(const char *name, PFN_vkVoidFunction fn)
@@ -1907,6 +1926,20 @@ static PFN_vkVoidFunction refusing(const char *name, PFN_vkVoidFunction fn)
    const char *mode = getenv("STUTTER_VULKAN");
    if (mode && !strncmp(mode, "full", 4))
       full_every = (unsigned)strtoul(mode + 4, NULL, 10);
+   if (fn && mode && !strcmp(mode, "plain"))
+   {
+      if (!strcmp(name, "vkGetPhysicalDeviceFeatures"))
+      {
+         plain_real_features = (PFN_vkGetPhysicalDeviceFeatures)fn;
+         return (PFN_vkVoidFunction)plain_features;
+      }
+      if (!strcmp(name, "vkGetPhysicalDeviceFeatures2"))
+      {
+         plain_real_features2 = (PFN_vkGetPhysicalDeviceFeatures2)fn;
+         return (PFN_vkVoidFunction)plain_features2;
+      }
+      return fn;
+   }
    if (!fn || !mode || (strcmp(mode, "refuse") && !full_every))
       return fn;
    if (!strcmp(name, "vkGetDeviceProcAddr"))

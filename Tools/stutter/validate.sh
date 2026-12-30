@@ -123,6 +123,16 @@ for what in $RUNS; do
          valid "a state loaded at 2x" states.dff --state-in "$DIR/state" ${D}efb_scale=2
          valid "run-ahead" states.dff --ahead 2 --frames 40
          valid "the upscaler" states.dff --upscaler 1280x960
+         # on a device without geometry shaders
+         STUTTER_VULKAN=plain
+         export STUTTER_VULKAN
+         valid "no geometry shaders" states.dff
+         valid "no geometry shaders, the upscaler" states.dff --upscaler 1280x960
+         valid "no geometry shaders, the upscaler and ubershaders with MSAA" states.dff \
+            --upscaler 1280x960 ${D}shader_compilation_mode=1 ${D}anti_aliasing=2
+         valid "no geometry shaders, stereo with MSAA" states.dff ${D}vr_mode=stereo \
+            ${D}anti_aliasing=2
+         unset STUTTER_VULKAN
          valid "options in play" states.dff ${D}efb_scale=1 --turn dolphin_efb_scale=2 \
             ${D}anti_aliasing=0 --turn dolphin_anti_aliasing=2
          continue
