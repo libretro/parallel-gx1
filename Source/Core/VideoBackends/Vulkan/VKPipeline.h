@@ -36,8 +36,8 @@ RETRO_BEGIN_DECLS
 #define VK_DYNAMIC_BLEND_LOGIC_MASK 0x00f00002u
 #define VK_DYNAMIC_BLEND_LOGIC_USED (1u << 30)
 /* and the temporal upscaler's motion vector target, the second colour attachment, where the
- * pipeline has one (FB_MOTION), and whether it may write it: a GX pipeline's specialized shaders
- * do, for draws not blended that update the colour */
+ * pipeline has one (FB_MOTION), and whether it may write it: a GX pipeline does, for draws not
+ * blended that update the colour */
 #define VK_DYNAMIC_BLEND_MV_TARGET (1u << 28)
 #define VK_DYNAMIC_BLEND_MV_GX (1u << 27)
 

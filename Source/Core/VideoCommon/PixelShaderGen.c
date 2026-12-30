@@ -2191,6 +2191,30 @@ void pixel_inputs_build(const struct shader_build *sb, const ShaderHostConfig *h
    }
 }
 
+struct rslc_var *pixel_motion_output(
+      const struct shader_build *sb, const ShaderHostConfig *host_config, bool dual_source)
+{
+   struct rslc_b_quals q;
+   if (!host_config->motion_vectors || dual_source || sb->api == SHADER_BUILD_OPENGL)
+      return NULL;
+   rslc_b_quals_init(&q);
+   q.storage  = RSLC_B_ST_OUT;
+   q.location = sb_output_location(sb, 1);
+   q.index    = 0;
+   return rslc_b_declare(sb->b, &q, "omv", sb->f[2], 0);
+}
+
+void pixel_motion_write(const struct shader_build *sb, struct rslc_var *omv,
+      const struct ps_inputs *in, const struct vs_output_layout *plain)
+{
+   /* the vertex shader scaled both to pixels */
+#define MVPOS(m, c) sb_swz(sb, pi_ref(in, plain->m), c)
+   sb_set(sb, sb_ref(sb, omv),
+         sb_bin(sb, RSLC_B_SUB, sb_bin(sb, RSLC_B_DIV, MVPOS(mvPrev, "xy"), MVPOS(mvPrev, "w")),
+               sb_bin(sb, RSLC_B_DIV, MVPOS(mvCur, "xy"), MVPOS(mvCur, "w"))));
+#undef MVPOS
+}
+
 bool pixel_shader_build(struct shader_build *sb, const void *arg)
 {
    const struct pixel_shader_args *a = (const struct pixel_shader_args *)arg;
@@ -2301,16 +2325,7 @@ bool pixel_shader_build(struct shader_build *sb, const void *arg)
 
    pixel_inputs_build(sb, host_config, uid_data->genMode_numtexgens, &in, &plain, &layer_in);
 
-   /* The motion vector, the second target's: not where the first blends with a second source,
-    * which only writes the first (the pipeline does not write motion for blended draws anyway) */
-   if (host_config->motion_vectors && uid_data->no_dual_src && sb->api != SHADER_BUILD_OPENGL)
-   {
-      rslc_b_quals_init(&q);
-      q.storage = RSLC_B_ST_OUT;
-      q.location = sb_output_location(sb, 1);
-      q.index = 0;
-      omv = rslc_b_declare(sb->b, &q, "omv", sb->f[2], 0);
-   }
+   omv = pixel_motion_output(sb, host_config, !uid_data->no_dual_src);
 
    if (per_pixel_lighting)
       lighting_functions_build(
@@ -2353,14 +2368,7 @@ bool pixel_shader_build(struct shader_build *sb, const void *arg)
    rawpos = rslc_b_local(sb->b, "rawpos", sb->f[4], sb_bi(sb, "gl_FragCoord"), false);
 
    if (omv)
-   {
-      /* where the surface was, less where it is, in pixels (the vertex shader scaled both) */
-#define MVPOS(m, c) sb_swz(sb, pi_ref(&in, plain.m), c)
-      sb_set(sb, sb_ref(sb, omv),
-            sb_bin(sb, RSLC_B_SUB, sb_bin(sb, RSLC_B_DIV, MVPOS(mvPrev, "xy"), MVPOS(mvPrev, "w")),
-                  sb_bin(sb, RSLC_B_DIV, MVPOS(mvCur, "xy"), MVPOS(mvCur, "w"))));
-#undef MVPOS
-   }
+      pixel_motion_write(sb, omv, &in, &plain);
 
    if (use_framebuffer_fetch)
    {

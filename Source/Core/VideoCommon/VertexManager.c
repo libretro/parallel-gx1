@@ -731,13 +731,14 @@ static void update_constant_reads(const struct gfx_vertex_manager *vm)
    gfx_set_constant_reads(&vertex, &pixel);
 }
 
-/* The draw's motion vector block: the viewport's scale and this frame's jitter, and for a GX
- * pipeline's specialized shaders (gx) the frame before's matrices of the draw it matches */
+/* The draw's motion vector block: the viewport's scale, this frame's jitter and the matrices that
+ * the draw it matches had the frame before. An ubershader's (uber) has room for the rows of matrix
+ * indices, which it only reads where the draw has them. */
 static void upload_motion_vectors(
-      struct gfx_vertex_manager *vm, const VertexShaderConstants *c, bool gx)
+      struct gfx_vertex_manager *vm, const VertexShaderConstants *c, bool uber)
 {
-   const bool indices = gx && (c->components & VB_HAS_POSMTXIDX) != 0;
-   const u32 size = 16 * (1 + (indices ? MV_BLOCK_ROWS : MV_BLOCK_SHORT_ROWS));
+   const bool indices = (c->components & VB_HAS_POSMTXIDX) != 0;
+   const u32 size = 16 * (1 + (indices || uber ? MV_BLOCK_ROWS : MV_BLOCK_SHORT_ROWS));
    float(*const block)[4] = g_gfx_ops->map_motion_vectors(vm, size);
    float jitter_x, jitter_y;
    if (!block)
@@ -751,9 +752,7 @@ static void upload_motion_vectors(
    block[0][2] = block[0][0] != 0.0f ? jitter_x / block[0][0] : 0.0f;
    block[0][3] = block[0][1] != 0.0f ? jitter_y / block[0][1] : 0.0f;
 
-   /* mv_prev: the matrices of the frame before's draw sent alike, written in place (the
-    * ubershaders read none) */
-   if (gx)
+   /* mv_prev: the matrices of the frame before's draw sent alike, written in place */
    {
       u32 words[7];
       words[0] = c->components;
@@ -779,11 +778,10 @@ static void draw_with_pipeline(struct gfx_vertex_manager *vm, core_system_t *sys
    gsm_set_constants(core_system_geometry_shader_manager(system), vm->primitive_type);
    psm_set_constants(core_system_pixel_shader_manager(system));
    g_gfx_ops->upload_uniforms(vm);
-   /* the draw's motion vectors (a GX pipeline's specialized shaders) and jitter (the
-    * ubershaders') */
+   /* the draw's motion vectors and jitter */
    if (FB_MOTION(pipeline->config.framebuffer) && pipeline->config.usage != GFX_PIPELINE_UTILITY)
       upload_motion_vectors(vm, &core_system_vertex_shader_manager(system)->constants,
-            pipeline->config.usage == GFX_PIPELINE_GX);
+            pipeline->config.usage == GFX_PIPELINE_GX_UBER);
 
    gfx_set_pipeline(pipeline);
    if (g_backend_info.uDrawStateRasterizationBits | g_backend_info.uDrawStateDepthBits

@@ -1292,24 +1292,7 @@ bool vertex_shader_build(struct shader_build *sb, const void *arg)
                      sb_con(sb, sb->f[2], 2, sb_f(sb, 1.0), vb_negf(sb, 1.0)))));
 
    if (host_config->motion_vectors)
-   {
-      /* Both positions as the rasterizer takes this one, before the pixel center and the jitter
-       * move it (the motion is the jitter's own), x and y scaled to pixels of the viewport: the
-       * pixel shader's difference of the two after the divide is the motion in pixels */
-      const uint32_t scale = sb_bin(sb, RSLC_B_MUL,
-            sb_call(sb, "sign", 1,
-                  sb_bin(sb, RSLC_B_MUL, CC("xy"),
-                        sb_con(sb, sb->f[2], 2, sb_f(sb, 1.0), vb_negf(sb, 1.0)))),
-            sb_swz(sb, sb_ref(sb, v.mv[0]), "xy"));
-      sb_set(sb, O(plain.mvCur),
-            sb_con(sb, sb->f[4], 3,
-                  sb_bin(sb, RSLC_B_MUL, OP("xy"), sb_swz(sb, sb_ref(sb, v.mv[0]), "xy")), OP("z"),
-                  OP("w")));
-      sb_set(sb, O(plain.mvPrev),
-            sb_con(sb, sb->f[4], 3,
-                  sb_bin(sb, RSLC_B_MUL, sb_swz(sb, sb_ref(sb, prev_clip), "xy"), scale),
-                  sb_swz(sb, sb_ref(sb, prev_clip), "z"), sb_swz(sb, sb_ref(sb, prev_clip), "w")));
-   }
+      sb_motion_positions(sb, v.mv[0], v.u[SU_PIXELCENTERCORRECTION], prev_clip, o, &plain);
 
    /* The console GPU places the pixel center at 7/12 in screen space unless
     * antialiasing is enabled, while D3D and OpenGL place it at 0.5. This results

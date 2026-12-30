@@ -133,6 +133,10 @@ FramebufferState framebuffer_state_rgba8(void);
 
 /* Whether it blends with a second source */
 bool blending_state_requires_dual_src(BlendingState state);
+/* What is left to the target of a state whose blending the pixel shader does (framebuffer fetch):
+ * the masks. With motion vectors, that it blends too, in a way that keeps what the shader gives:
+ * what is blended writes none. */
+BlendingState blending_state_blended_in_shader(BlendingState state, bool motion_vectors);
 /* HACK: Replaces logical operations with blend operations. Will not be bit-correct, and in some
  * cases not even remotely in the same ballpark. */
 void blending_state_approximate_logic_op(BlendingState *state);

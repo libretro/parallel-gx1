@@ -194,6 +194,14 @@ uint32_t pi_ref(const struct ps_inputs *in, int idx);
 void pixel_inputs_build(const struct shader_build *sb, const ShaderHostConfig *host_config,
       u32 numtexgens, struct ps_inputs *in, struct vs_output_layout *plain,
       struct rslc_var **layer_in);
+/* The motion vector, the second target's, where there is one that this shader writes: its output,
+ * NULL otherwise, then what is written there, where the surface was less where it is, in pixels.
+ * Not where the first target blends with a second source, which only writes the first (what is
+ * blended writes no motion anyway). */
+struct rslc_var *pixel_motion_output(
+      const struct shader_build *sb, const ShaderHostConfig *host_config, bool dual_source);
+void pixel_motion_write(const struct shader_build *sb, struct rslc_var *omv,
+      const struct ps_inputs *in, const struct vs_output_layout *plain);
 /* What pixel_shader_build builds the stage for. */
 struct pixel_shader_args
 {

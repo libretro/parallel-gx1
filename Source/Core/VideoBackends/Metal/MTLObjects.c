@@ -739,7 +739,7 @@ static void set_motion_target(mtl_desc_t color, const struct gfx_pipeline_config
    const uint32_t state = config->blending;
    MTLColorWriteMask mask = MTLColorWriteMaskNone;
    if (FB_CLEARS_MOTION(config->framebuffer)
-         || (config->usage == GFX_PIPELINE_GX && !BS_BLEND(state) && BS_COLOR_UPDATE(state)))
+         || (config->usage != GFX_PIPELINE_UTILITY && !BS_BLEND(state) && BS_COLOR_UPDATE(state)))
       mask = MTLColorWriteMaskRed | MTLColorWriteMaskGreen;
    msg_set_pixel_format(color, MTLPixelFormatRG16Float);
    msg_set_write_mask(color, mask);

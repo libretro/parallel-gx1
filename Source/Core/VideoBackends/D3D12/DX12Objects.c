@@ -306,7 +306,7 @@ struct gfx_pipeline *dx12_create_pipeline(struct gfx_device *self,
    desc.StreamOutput.pBufferStrides   = NULL;
    desc.StreamOutput.NumStrides       = 0;
    desc.StreamOutput.RasterizedStream = 0;
-   dx12_blend_desc(&desc.BlendState, bs, mv_target, config->usage == GFX_PIPELINE_GX);
+   dx12_blend_desc(&desc.BlendState, bs, mv_target, config->usage != GFX_PIPELINE_UTILITY);
    desc.SampleMask                    = 0xFFFFFFFF;
    dx12_rasterizer_desc(&desc.RasterizerState, rs, fb);
    dx12_depth_desc(&desc.DepthStencilState, config->depth);

@@ -39,8 +39,10 @@ void uber_pixel_shader_uid_clear_unused(struct pixel_ubershader_uid_data *uid_da
    /* With fbfetch, ubershaders always blend using that and don't use dual src */
    if (host_config->backend_shader_framebuffer_fetch || !host_config->backend_dual_source_blend)
       uid_data->no_dual_src = 1;
-   /* Dual source is always enabled in the shader if this bug is not present */
-   else if (!driver_has_bug(DRIVER_BUG_BROKEN_DUAL_SOURCE_BLENDING))
+   /* Dual source is always enabled in the shader if this bug is not present, and the motion vectors
+    * are not where the second source would be */
+   else if (!driver_has_bug(DRIVER_BUG_BROKEN_DUAL_SOURCE_BLENDING)
+         && !host_config->motion_vectors)
       uid_data->no_dual_src = 0;
 
    /* OpenGL and Vulkan convert implicitly normalized color outputs to their uint representation.
@@ -1513,6 +1515,7 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
    struct rslc_func *calculate_lighting = NULL;
    struct rslc_func *fmain;
    struct rslc_var *ocol0 = NULL, *ocol1 = NULL, *real_ocol0 = NULL, *in_ocol0 = NULL;
+   struct rslc_var *omv;
    struct rslc_var *layer_in, *rawpos, *num_stages, *initial = NULL, *tevcoord, *s;
    struct rslc_var *tev_result, *zcoord, *early_zcoord;
    struct sb_access colors[2];
@@ -1595,6 +1598,7 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
    }
 
    pixel_inputs_build(sb, host_config, u->numtexgen, &u->in, &u->plain, &layer_in);
+   omv = pixel_motion_output(sb, host_config, use_dual_source);
 
    /* Uniform index -> texture coordinates
     * Quirk: when the tex coord is not less than the number of tex gens (i.e. the tex coord does
@@ -1620,6 +1624,8 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
    fmain = rslc_b_func(sb->b, "main", sb->v, 0, NULL, NULL, NULL);
    rslc_b_func_begin(sb->b, fmain);
    rawpos = rslc_b_local(sb->b, "rawpos", sb->f[4], sb_bi(sb, "gl_FragCoord"), false);
+   if (omv)
+      pixel_motion_write(sb, omv, &u->in, &u->plain);
    num_stages = rslc_b_local(
          sb->b, "num_stages", sb->u[1], UP_BFE(GenMode_numtevstages, UP_PSU(PSU_GENMODE)), false);
    if (use_framebuffer_fetch)

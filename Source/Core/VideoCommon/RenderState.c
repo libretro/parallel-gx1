@@ -41,6 +41,23 @@ bool blending_state_requires_dual_src(BlendingState state)
             || is_dual_src(state.dst_factor) || is_dual_src(state.dst_factor_alpha));
 }
 
+BlendingState blending_state_blended_in_shader(BlendingState state, bool motion_vectors)
+{
+   BlendingState left;
+   left.hex          = 0;
+   left.color_update = state.color_update;
+   left.alpha_update = state.alpha_update;
+   if (motion_vectors && state.blend_enable)
+   {
+      left.blend_enable     = true;
+      left.src_factor       = SRC_BLEND_FACTOR_ONE;
+      left.src_factor_alpha = SRC_BLEND_FACTOR_ONE;
+      left.dst_factor       = DST_BLEND_FACTOR_ZERO;
+      left.dst_factor_alpha = DST_BLEND_FACTOR_ZERO;
+   }
+   return left;
+}
+
 /* If the framebuffer format has no alpha channel, it is assumed to ONE on blending. As the
  * backends may emulate this framebuffer configuration with an alpha channel, we just drop all
  * references to the destination alpha channel. */

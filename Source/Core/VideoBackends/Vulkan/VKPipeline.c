@@ -746,7 +746,7 @@ static struct gfx_pipeline *vk_create_pipeline(struct gfx_device *self,
    pipeline->mv_bits       = 0;
    if (FB_MOTION(fb))
       pipeline->mv_bits = VK_DYNAMIC_BLEND_MV_TARGET
-         | (config->usage == GFX_PIPELINE_GX ? VK_DYNAMIC_BLEND_MV_GX : 0u);
+         | (config->usage != GFX_PIPELINE_UTILITY ? VK_DYNAMIC_BLEND_MV_GX : 0u);
 
    /* What is set per draw where the device can is left out of what is built and shared: the logic
     * op's mode too picks no pipeline then, as one with integer output draws every mode */

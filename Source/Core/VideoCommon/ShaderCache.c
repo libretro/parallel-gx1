@@ -288,15 +288,13 @@ static void apply_uber_driver_bugs(struct gx_uber_pipeline_uid *uid)
    if (g_backend_info.bSupportsFramebufferFetch)
    {
       /* Always blend in the shader */
-      const u32 color_update = uid->blending_state.color_update;
-      const u32 alpha_update = uid->blending_state.alpha_update;
-      uid->blending_state.hex = 0;
-      uid->blending_state.color_update = color_update;
-      uid->blending_state.alpha_update = alpha_update;
+      uid->blending_state = blending_state_blended_in_shader(
+            uid->blending_state, s_cache.host_config.motion_vectors);
       uid->ps_uid.no_dual_src = true;
    }
    else if (!g_backend_info.bSupportsDualSourceBlend
-         || (driver_has_bug(DRIVER_BUG_BROKEN_DUAL_SOURCE_BLENDING)
+         || ((driver_has_bug(DRIVER_BUG_BROKEN_DUAL_SOURCE_BLENDING)
+                    || s_cache.host_config.motion_vectors)
                && !blending_state_requires_dual_src(uid->blending_state)))
    {
       uid->blending_state.use_dual_src = false;

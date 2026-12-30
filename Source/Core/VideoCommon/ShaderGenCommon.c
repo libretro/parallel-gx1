@@ -199,6 +199,32 @@ void sb_motion_vector_block(const struct shader_build *sb, u32 rows, struct rslc
    rslc_b_block_q(sb->b, &q, "MVBlock", NULL, types, names, 2, mv);
 }
 
+void sb_motion_positions(const struct shader_build *sb, struct rslc_var *mv_scale,
+      struct rslc_var *correction, struct rslc_var *prev_clip, struct rslc_var *o,
+      const struct vs_output_layout *layout)
+{
+#define VS_O(k)    sb_mem(sb, sb_ref(sb, o), (uint32_t)(k))
+#define PREV(c)    sb_swz(sb, sb_ref(sb, prev_clip), c)
+#define SCALE_XY() sb_swz(sb, sb_ref(sb, mv_scale), "xy")
+   /* the position is mirrored by now where the viewport is */
+   const uint32_t scale = sb_bin(sb, RSLC_B_MUL,
+         sb_call(sb, "sign", 1,
+               sb_bin(sb, RSLC_B_MUL, sb_swz(sb, sb_ref(sb, correction), "xy"),
+                     sb_con(sb, sb->f[2], 2, sb_f(sb, 1.0),
+                           sb_un(sb, RSLC_B_NEG, sb_f(sb, 1.0))))),
+         SCALE_XY());
+   sb_set(sb, VS_O(layout->mvCur),
+         sb_con(sb, sb->f[4], 3,
+               sb_bin(sb, RSLC_B_MUL, sb_swz(sb, VS_O(layout->pos), "xy"), SCALE_XY()),
+               sb_swz(sb, VS_O(layout->pos), "z"), sb_swz(sb, VS_O(layout->pos), "w")));
+   sb_set(sb, VS_O(layout->mvPrev),
+         sb_con(sb, sb->f[4], 3, sb_bin(sb, RSLC_B_MUL, PREV("xy"), scale), PREV("z"),
+               PREV("w")));
+#undef SCALE_XY
+#undef PREV
+#undef VS_O
+}
+
 unsigned sb_interpolation_quals(bool msaa, bool ssaa)
 {
    if (!msaa)

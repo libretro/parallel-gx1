@@ -5,12 +5,12 @@
 # Direct3D 12 on each version of its interface, with the options that reach
 # the rest of the renderers (multisampling, the bounding box, the queries,
 # EFB access and copies to RAM, textures decoded on the GPU, per-pixel
-# lighting), and that Direct3D 12 runs no command list early for want of
-# descriptors, that Direct3D 11 waits for no query on a device that is lost and
-# that both go on where the device has no memory left, with their pictures back
-# once it has, the options changed and the context reset meanwhile too. The
-# harness is built for Windows with MinGW and run under Wine, on its software
-# devices where there is no GPU.
+# lighting) and for a temporal upscaler, that Direct3D 12 runs no command list
+# early for want of descriptors, that Direct3D 11 waits for no query on a
+# device that is lost and that both go on where the device has no memory left,
+# with their pictures back once it has, the options changed and the context
+# reset meanwhile too. The harness is built for Windows with MinGW and run under
+# Wine, on its software devices where there is no GPU.
 #
 #    Tools/stutter/d3dpictures.sh <core.dll> [reference core.dll]
 #
@@ -199,4 +199,22 @@ d3d12 textures
 d3d12 textures --reset 7
 d3d12 random ${O}efb_scale=1 --turn dolphin_efb_scale=2
 EOF
+
+# A temporal upscaler asked for has every target made again at its size while the
+# old ones may still be bound; the ubershaders draw what the others do
+STREAM=motion
+"$OUT/gxgen" "$OUT/motion.dff" 1 motion 20 > /dev/null
+FRAMES=16
+for shaders in 0 1; do
+   run "$CORE" "upscaler$shaders" d3d12 v2 --upscaler 1280x960 ${O}shader_compilation_mode=$shaders
+   dir="$OUT/d3d-upscaler$shaders"
+   if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] \
+         || ! cmp -s "$dir/pictures.txt" "$OUT/d3d-upscaler0/pictures.txt"; then
+      echo "d3dpictures d3d12 upscaler, shaders $shaders: FAIL (see $dir)"
+      status=1
+   else
+      pictures=$(wc -l < "$dir/pictures.txt")
+      echo "d3dpictures d3d12 upscaler, shaders $shaders: PASS ($pictures pictures)"
+   fi
+done
 exit $status

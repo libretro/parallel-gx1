@@ -644,6 +644,7 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
    struct rslc_var *vs = NULL, *varying[20];
    struct rslc_var *n[3], *raw_n, *raw_t, *raw_b, *vertex_color[2];
    struct rslc_var *clip_dist0 = NULL, *clip_dist1 = NULL, *layer_out = NULL;
+   struct rslc_var *prev_p[3] = {NULL, NULL, NULL}, *prev_clip = NULL, *unexpanded = NULL;
    struct rslc_func *fmain;
    uint32_t then_s, else_s, e;
    u32 k, i;
@@ -665,9 +666,9 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
    sb_ubo(sb, &q, 2);
    k = sb_vertex_uniforms(sb, light, types, names, 0);
    rslc_b_block_q(sb->b, &q, "VSBlock", NULL, types, names, k, v.u);
-   /* the motion vector block, for the jitter: the ubershaders draw no motion */
+   /* the motion vector block, with the rows of a draw with matrix indices, as any may be one */
    if (host_config->motion_vectors)
-      sb_motion_vector_block(sb, MV_BLOCK_SHORT_ROWS, v.mv);
+      sb_motion_vector_block(sb, MV_BLOCK_ROWS, v.mv);
 
    if (v.vertex_loader || by_instance)
    {
@@ -809,11 +810,16 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
    {
       static const char *const p_names[3] = {"P0", "P1", "P2"};
       static const char *const n_names[3] = {"N0", "N1", "N2"};
+      static const char *const prev_names[3] = {"prev_P0", "prev_P1", "prev_P2"};
       struct rslc_var *posmtx, *posidx, *normidx;
       for (k = 0; k < 3; k++)
          v.p[k] = rslc_b_local(sb->b, p_names[k], sb->f[4], 0, false);
       for (k = 0; k < 3; k++)
          n[k] = rslc_b_local(sb->b, n_names[k], sb->f[3], 0, false);
+      /* the same rows as the matched draw of the frame before had them */
+      for (k = 0; k < 3 && host_config->motion_vectors; k++)
+         prev_p[k] = rslc_b_local(sb->b, prev_names[k], sb->f[4], 0, false);
+#define MVP(row) sb_idx(sb, sb_ref(sb, v.mv[1]), (row))
 
       rslc_b_begin_block(sb->b);
       posmtx = uv_load(
@@ -826,6 +832,10 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
                sb_idx(sb, uv_u(&v, SU_TRANSFORMMATRICES),
                      k ? sb_bin(sb, RSLC_B_ADD, sb_ref(sb, posidx), sb_i(sb, (int)k)) :
                          sb_ref(sb, posidx)));
+      for (k = 0; k < 3 && host_config->motion_vectors; k++)
+         sb_set(sb, sb_ref(sb, prev_p[k]),
+               MVP(sb_bin(sb, RSLC_B_ADD, sb_ref(sb, posidx),
+                     sb_i(sb, MV_BLOCK_SHORT_ROWS + (int)k))));
       normidx = rslc_b_local(sb->b, "normidx", sb->i[1],
             rslc_b_select(sb->b, sb_bin(sb, RSLC_B_GE, sb_ref(sb, posidx), sb_i(sb, 32)),
                   sb_bin(sb, RSLC_B_SUB, sb_ref(sb, posidx), sb_i(sb, 32)), sb_ref(sb, posidx)),
@@ -842,6 +852,8 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
       /* One shared matrix */
       for (k = 0; k < 3; k++)
          sb_set(sb, sb_ref(sb, v.p[k]), sb_idx(sb, uv_u(&v, SU_POSNORMALMATRIX), sb_i(sb, (int)k)));
+      for (k = 0; k < 3 && host_config->motion_vectors; k++)
+         sb_set(sb, sb_ref(sb, prev_p[k]), MVP(sb_i(sb, 4 + (int)k)));
       for (k = 0; k < 3; k++)
          sb_set(sb, sb_ref(sb, n[k]),
                sb_swz(sb, sb_idx(sb, uv_u(&v, SU_POSNORMALMATRIX), sb_i(sb, 3 + (int)k)), "xyz"));
@@ -862,6 +874,26 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
                sb_ref(sb, v.pos));
       sb_set(sb, O(plain.pos), sb_con(sb, sb->f[4], 4, d[0], d[1], d[2], d[3]));
    }
+   if (host_config->motion_vectors)
+   {
+      /* Where the vertex was, through the matrices of the frame before (VertexShaderGen.c) */
+      uint32_t d[4];
+      struct rslc_var *prev_pos = rslc_b_local(sb->b, "prev_pos", sb->f[4],
+            sb_con(sb, sb->f[4], 4,
+                  sb_call(sb, "dot", 2, sb_ref(sb, prev_p[0]), sb_ref(sb, v.rawpos)),
+                  sb_call(sb, "dot", 2, sb_ref(sb, prev_p[1]), sb_ref(sb, v.rawpos)),
+                  sb_call(sb, "dot", 2, sb_ref(sb, prev_p[2]), sb_ref(sb, v.rawpos)),
+                  sb_f(sb, 1.0)),
+            false);
+      for (k = 0; k < 4; k++)
+         d[k] = sb_call(sb, "dot", 2, MVP(sb_i(sb, (int)k)), sb_ref(sb, prev_pos));
+      prev_clip = rslc_b_local(sb->b, "prev_clip", sb->f[4],
+            sb_con(sb, sb->f[4], 4, d[0], d[1], d[2], d[3]), false);
+      /* the position before a line or point is widened, which moves the frame before's too */
+      if (host_config->backend_vs_point_line_expand)
+         unexpanded = rslc_b_local(sb->b, "unexpanded_pos", sb->f[4], O(plain.pos), false);
+   }
+#undef MVP
 
    raw_n = rslc_b_local(sb->b, "_rawnormal", sb->f[3], 0, false);
    raw_t = rslc_b_local(sb->b, "_rawtangent", sb->f[3], 0, false);
@@ -1026,6 +1058,9 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
                   rslc_b_if(sb->b,
                         sb_bin(sb, RSLC_B_EQ, sb_ref(sb, v.gs[3]), sb_u(sb, VS_EXPAND_POINT)),
                         point_s, 0)));
+      if (unexpanded)
+         sb_op_set(sb, RSLC_B_ADD, sb_ref(sb, prev_clip),
+               sb_bin(sb, RSLC_B_SUB, O(plain.pos), sb_ref(sb, unexpanded)));
    }
 
    if (per_pixel_lighting)
@@ -1124,6 +1159,9 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
                      sb_con(
                            sb, sb->f[2], 2, sb_f(sb, 1.0), sb_un(sb, RSLC_B_NEG, sb_f(sb, 1.0))))));
 
+   if (host_config->motion_vectors)
+      sb_motion_positions(sb, v.mv[0], v.u[SU_PIXELCENTERCORRECTION], prev_clip, v.o, &plain);
+
    /* The console GPU places the pixel center at 7/12 in screen space unless
     * antialiasing is enabled, while D3D and OpenGL place it at 0.5. This results
     * in some primitives being placed one pixel too far to the bottom-right,
@@ -1168,13 +1206,6 @@ bool uber_vertex_shader_build(struct shader_build *sb, const void *arg)
       rslc_b_stmt(
             sb->b, rslc_b_if(sb->b, sb_bin(sb, RSLC_B_EQ, OP("w"), sb_f(sb, 1.0)), then_s, 0));
 #undef HALF_VP
-   }
-
-   if (host_config->motion_vectors)
-   {
-      /* the ubershaders draw no motion: the two positions alike, the vector nought */
-      sb_set(sb, O(plain.mvCur), O(plain.pos));
-      sb_set(sb, O(plain.mvPrev), O(plain.pos));
    }
 
    if (host_config->backend_geometry_shaders)

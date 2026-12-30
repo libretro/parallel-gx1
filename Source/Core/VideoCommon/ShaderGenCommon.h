@@ -145,6 +145,13 @@ void sb_assign_vs_output(const struct shader_build *sb, const struct vs_output_l
 #define MV_BLOCK_SHORT_ROWS 7
 #define MV_BLOCK_ROWS (MV_BLOCK_SHORT_ROWS + 64)
 void sb_motion_vector_block(const struct shader_build *sb, u32 rows, struct rslc_var **mv);
+/* o.mvCur and o.mvPrev, of o.pos and the clip space position prev_clip of the frame before: both as
+ * the rasterizer takes this one, before the pixel center (correction) and the jitter move it (the
+ * motion is the jitter's own), x and y scaled to pixels of the viewport. The pixel shader's
+ * difference of the two after the divide is the motion in pixels. */
+void sb_motion_positions(const struct shader_build *sb, struct rslc_var *mv_scale,
+      struct rslc_var *correction, struct rslc_var *prev_clip, struct rslc_var *o,
+      const struct vs_output_layout *layout);
 /* struct Light, the lights' uniforms */
 const struct rslc_type *sb_light_struct(const struct shader_build *sb);
 /* Whether the vertex shader draws both eyes, an instance each: stereo without geometry shaders */

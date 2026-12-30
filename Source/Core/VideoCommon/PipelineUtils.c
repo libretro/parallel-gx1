@@ -102,7 +102,8 @@ void gx_pipeline_uid_apply_driver_bugs(struct gx_pipeline_uid *uid)
             ps->blend_dst_factor_alpha = blend.dst_factor_alpha;
             ps->blend_subtract = blend.subtract;
             ps->blend_subtract_alpha = blend.subtract_alpha;
-            blend.blend_enable = false;
+            blend = blending_state_blended_in_shader(
+                  blend, shader_host_config_current().motion_vectors);
          }
       }
    }

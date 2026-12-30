@@ -123,6 +123,8 @@ for what in $RUNS; do
          valid "a state loaded at 2x" states.dff --state-in "$DIR/state" ${D}efb_scale=2
          valid "run-ahead" states.dff --ahead 2 --frames 40
          valid "the upscaler" states.dff --upscaler 1280x960
+         valid "the upscaler and ubershaders" states.dff --upscaler 1280x960 \
+            ${D}shader_compilation_mode=1
          # on a device without geometry shaders
          STUTTER_VULKAN=plain
          export STUTTER_VULKAN
