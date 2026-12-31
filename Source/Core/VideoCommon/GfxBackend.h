@@ -308,6 +308,9 @@ struct gfx_backend_ops
          const struct gfx_rect *source_rect);
    struct gfx_surface_info (*get_surface_info)(const struct gfx_device *self);
    void (*on_config_changed)(struct gfx_device *self, uint32_t changed_bits);
+   /* Every shader and pipeline is about to be made again, for the settings
+    * there are now: nothing runs on the GPU and nothing compiles */
+   void (*before_shader_reload)(struct gfx_device *self);
    bool (*is_headless)(const struct gfx_device *self);
    bool (*supports_utility_drawing)(const struct gfx_device *self);
    bool (*compiles_shaders_on_its_own_threads)(const struct gfx_device *self);

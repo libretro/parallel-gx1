@@ -741,10 +741,16 @@ static void dx12_on_config_changed(struct gfx_device *self, uint32_t bits)
       dx12_sampler_heap_clear(dx12_sampler_cache);
       dx12_reset_sampler_allocators();
    }
-   /* the host config (bounding box, per-pixel lighting) shapes the root
-    * signature */
-   if (bits & CONFIG_CHANGE_BIT_HOST_CONFIG)
-      dx12_recreate_gx_root_signature();
+}
+
+/* The settings (bounding box, per-pixel lighting) shape the root signature,
+ * which the pipelines are made with */
+static void dx12_before_shader_reload(struct gfx_device *self)
+{
+   (void)self;
+   dx12_recreate_gx_root_signature();
+   s_gfx.root_signature = dx12_root_signature(DX12_ROOT_GX);
+   s_gfx.dirty          = DIRTY_ALL;
 }
 
 static bool dx12_is_headless(const struct gfx_device *self)
@@ -1120,6 +1126,7 @@ void dx12_gfx_fill_ops(struct gfx_backend_ops *ops)
    ops->wait_for_gpu_idle           = dx12_wait_for_gpu_idle;
    ops->get_surface_info            = dx12_get_surface_info;
    ops->on_config_changed           = dx12_on_config_changed;
+   ops->before_shader_reload        = dx12_before_shader_reload;
    ops->is_headless                 = dx12_is_headless;
    ops->create_texture              = dx12_create_texture;
    ops->create_staging_texture      = dx12_create_staging_texture;

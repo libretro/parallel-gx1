@@ -341,6 +341,7 @@ static void reload_shaders(const ShaderHostConfig *host_config)
 {
    bool is_whole;
    gfx_wait_for_gpu_idle();
+   gfx_before_shader_reload();
    vertex_manager_invalidate_pipeline();
    shader_cache_set_host_config(host_config);
    is_whole = shader_cache_reload();

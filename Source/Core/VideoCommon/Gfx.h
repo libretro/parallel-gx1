@@ -228,6 +228,11 @@ static INLINE void gfx_wait_for_gpu_idle(void)
    g_gfx_ops->wait_for_gpu_idle(g_gfx);
 }
 
+static INLINE void gfx_before_shader_reload(void)
+{
+   g_gfx_ops->before_shader_reload(g_gfx);
+}
+
 static INLINE void gfx_select_left_buffer(void)
 {
    g_gfx_ops->select_left_buffer(g_gfx);

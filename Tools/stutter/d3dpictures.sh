@@ -217,4 +217,21 @@ for shaders in 0 1; do
       echo "d3dpictures d3d12 upscaler, shaders $shaders: PASS ($pictures pictures)"
    fi
 done
+
+# The bounding box turned on and off in play is another root signature, which
+# the ubershaders' pipelines are made with again at once: the pictures stay
+# what they are
+STREAM=random
+FRAMES=24
+O1="${O}bbox_enabled=disabled ${O}shader_compilation_mode=1"
+run "$CORE" bbox-off d3d12 v2 $O1
+run "$CORE" bbox d3d12 v2 $O1 --turn dolphin_bbox_enabled=enabled
+dir="$OUT/d3d-bbox"
+if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] \
+      || ! cmp -s "$dir/pictures.txt" "$OUT/d3d-bbox-off/pictures.txt"; then
+   echo "d3dpictures d3d12 bounding box in play: FAIL (see $dir)"
+   status=1
+else
+   echo "d3dpictures d3d12 bounding box in play: PASS"
+fi
 exit $status

@@ -768,6 +768,11 @@ static struct gfx_surface_info gfx_default_get_surface_info(const struct gfx_dev
    return info;
 }
 
+static void gfx_default_before_shader_reload(struct gfx_device *self)
+{
+   (void)self;
+}
+
 static void gfx_default_on_config_changed(struct gfx_device *self, uint32_t changed_bits)
 {
    (void)self;
@@ -1122,7 +1127,8 @@ const struct gfx_backend_ops gfx_default_ops = {
       gfx_default_present_texture, gfx_default_is_texture_held, gfx_default_flush,
       gfx_default_wait_for_gpu_idle, gfx_default_select_left_buffer,
       gfx_default_select_right_buffer, gfx_default_select_main_buffer, gfx_default_show_image,
-      gfx_default_get_surface_info, gfx_default_on_config_changed, gfx_default_is_headless,
+      gfx_default_get_surface_info, gfx_default_on_config_changed,
+      gfx_default_before_shader_reload, gfx_default_is_headless,
       gfx_default_supports_utility_drawing, gfx_default_compiles_shaders_on_its_own_threads,
       gfx_default_create_texture, gfx_default_create_staging_texture,
       gfx_default_create_framebuffer, gfx_default_create_shader_from_source,
