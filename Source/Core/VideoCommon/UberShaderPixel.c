@@ -1164,17 +1164,17 @@ static void up_texturing(const struct up_build *u, struct rslc_var *s, struct rs
                            sb_bin(sb, RSLC_B_ADD, up_r(sb, wrapped), up_r(sb, indtevtrans)))),
                up_set_stmt(sb, sb_swz(sb, up_r(sb, tevcoord), "xy"),
                      sb_bin(sb, RSLC_B_ADD, up_r(sb, wrapped), up_r(sb, indtevtrans)))));
-   /* Emulate s24 overflows */
-   sb_set(sb, sb_swz(sb, up_r(sb, tevcoord), "xy"),
-         sb_bin(sb, RSLC_B_SHR,
-               sb_bin(sb, RSLC_B_SHL, sb_swz(sb, up_r(sb, tevcoord), "xy"), sb_i(sb, 8)),
-               sb_i(sb, 8)));
    then_s = rslc_b_end_block(sb->b);
    rslc_b_begin_block(sb->b);
    sb_set(sb, sb_swz(sb, up_r(sb, tevcoord), "xy"), up_r(sb, uv));
    else_s = rslc_b_end_block(sb->b);
    rslc_b_stmt(sb->b,
          rslc_b_if(sb->b, sb_bin(sb, RSLC_B_NE, up_r(sb, tevind), sb_u(sb, 0)), then_s, else_s));
+   /* Emulate s24 overflows, without an indirect stage too */
+   sb_set(sb, sb_swz(sb, up_r(sb, tevcoord), "xy"),
+         sb_bin(sb, RSLC_B_SHR,
+               sb_bin(sb, RSLC_B_SHL, sb_swz(sb, up_r(sb, tevcoord), "xy"), sb_i(sb, 8)),
+               sb_i(sb, 8)));
 
    /* Sample texture for stage */
    rslc_b_begin_block(sb->b);

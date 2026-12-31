@@ -12,9 +12,9 @@
 # llvmpipe has the ubershaders blend by themselves, as they do on a tile-based
 # GPU: not in whole steps as the driver does it, so values up to NEAR (12)
 # apart are the same there, and colors of fewer bits, of which a step makes
-# more, are left out. FAR (100) pixels of a frame may differ, where the
-# compiler's rounding of the two puts a coordinate or a color on either side
-# of a step.
+# more, are left out. There, and with the lighting done for each pixel, FAR
+# (100) pixels of a frame may differ, where the compiler's rounding of the two
+# puts a color on either side of a step; elsewhere none may.
 #
 # Exits 0 and prints PASS when every check holds, 1 and a FAIL line for each
 # that does not. SEEDS (1) are the runs of chance, a few of them for more. Each
@@ -31,8 +31,10 @@ SEEDS=${SEEDS:-1}
 BACKEND=${BACKEND:-vulkan}
 if [ "$BACKEND" = gl ]; then
    NEAR=${NEAR:-12}
+   EXACT=${FAR:-100}
 else
    NEAR=${NEAR:-0}
+   EXACT=0
 fi
 FAR=${FAR:-100}
 OUT=${OUT:-$PWD/stutter-out}
@@ -94,10 +96,10 @@ play() {
 begin() {
    name=$seed-$1
    stream=$((stream + 1))
-   "$OUT/gxgen$EXE" "$DIR/$name.dff" 1 random "$seed$stream" > /dev/null
+   "$OUT/gxgen$EXE" "$DIR/$name.dff" 1 random "${chance:-$seed$stream}" > /dev/null
 }
 
-# same <what> [arguments]: no more than FAR pixels of a frame may differ
+# same <what> [arguments]: no more than <most> pixels of a frame may differ
 same() {
    begin "$1"
    shift
@@ -127,19 +129,28 @@ same() {
             }
             { d = value($2) - value($3); if (d > near || -d > near) n++ }
             END { print n + 0 }')
-         [ "$bytes" -le $((FAR * 3)) ] || fail "${picture##*/}: $((bytes)) bytes differ"
+         [ "$bytes" -le $((most * 3)) ] || fail "${picture##*/}: $((bytes)) bytes differ"
       fi
    done
 }
 
 for seed in $SEEDS; do
    stream=0
+   most=$EXACT
    same native
    same twice --opt dolphin_efb_scale=2
    same depth --opt dolphin_fast_depth_calculation=disabled
-   same lighting --opt dolphin_pixel_lighting=enabled
    [ "$BACKEND" = gl ] || same colors --opt dolphin_force_true_color=disabled \
       --opt dolphin_efb_emulate_format_changes=enabled
+   most=$FAR
+   same lighting --opt dolphin_pixel_lighting=enabled
+done
+
+# Texture coordinates of more than the 24 bits that the console has
+seed=0
+most=$EXACT
+for chance in 6 7 17; do
+   same "large$chance"
 done
 
 [ $status -eq 0 ] && echo "shaders: PASS"
