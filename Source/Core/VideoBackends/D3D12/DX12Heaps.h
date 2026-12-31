@@ -83,7 +83,7 @@ struct dx12_sampler_heap
    uint32_t                         sampler_count;
 };
 
-/* A shader-visible heap handed out in runs, emptied whole */
+/* A shader-visible heap, or a part of one, handed out in runs, emptied whole */
 struct dx12_descriptor_allocator
 {
    D3D12_CPU_DESCRIPTOR_HANDLE heap_base_cpu;
@@ -157,6 +157,9 @@ void dx12_sampler_heap_clear(struct dx12_sampler_heap *h);
 bool dx12_descriptor_allocator_create(struct dx12_descriptor_allocator *a,
       ID3D12Device *device, D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t num_descriptors);
 void dx12_descriptor_allocator_destroy(struct dx12_descriptor_allocator *a);
+/* One of the count parts of whole, which stays the heap's owner */
+void dx12_descriptor_allocator_part(struct dx12_descriptor_allocator *a,
+      const struct dx12_descriptor_allocator *whole, uint32_t part, uint32_t count);
 /* num_handles descriptors in a run, the first in *out_base_handle */
 bool dx12_descriptor_allocator_allocate(struct dx12_descriptor_allocator *a,
       uint32_t num_handles, struct dx12_descriptor_handle *out_base_handle);

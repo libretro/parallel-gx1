@@ -78,6 +78,9 @@ struct dx12_context
    HANDLE                             fence_event;
    struct dx12_command_list_resources lists[DX12_COMMAND_LISTS];
    uint32_t                           current;
+   /* the shader-visible heap that each list has a part of: some drivers make every one as large
+    * as one can be */
+   struct dx12_descriptor_allocator   descriptors;
    struct dx12_descriptor_heap        srv_heap;
    struct dx12_descriptor_heap        rtv_heap;
    struct dx12_descriptor_heap        dsv_heap;
@@ -417,6 +420,9 @@ static bool dx12_create_command_lists(void)
 {
    ID3D12Device *device = s_ctx->device;
    unsigned i;
+   if (!dx12_descriptor_allocator_create(&s_ctx->descriptors, device,
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, DX12_TEMPORARY_SLOTS * DX12_COMMAND_LISTS))
+      return false;
    for (i = 0; i < DX12_COMMAND_LISTS; i++)
    {
       struct dx12_command_list_resources *res = &s_ctx->lists[i];
@@ -441,9 +447,9 @@ static bool dx12_create_command_lists(void)
       if (FAILED(hr))
          return false;
 
-      if (!dx12_descriptor_allocator_create(&res->descriptor_allocator, device,
-               D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, DX12_TEMPORARY_SLOTS)
-            || !dx12_sampler_allocator_create(&res->sampler_allocator, device))
+      dx12_descriptor_allocator_part(&res->descriptor_allocator, &s_ctx->descriptors, i,
+            DX12_COMMAND_LISTS);
+      if (!dx12_sampler_allocator_create(&res->sampler_allocator, device))
          return false;
    }
    dx12_move_to_next_command_list();
@@ -673,9 +679,9 @@ void dx12_context_destroy(void)
          dx12_destroy_pending(res);
          free(res->pending_resources);
          free(res->pending_descriptors);
-         dx12_descriptor_allocator_destroy(&res->descriptor_allocator);
          dx12_descriptor_allocator_destroy(&res->sampler_allocator.base);
       }
+      dx12_descriptor_allocator_destroy(&ctx->descriptors);
       dx12_stream_buffer_destroy(&ctx->upload_buffer);
       dx12_cmdlist        = NULL;
       dx12_descriptors    = NULL;

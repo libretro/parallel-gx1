@@ -285,6 +285,16 @@ void dx12_descriptor_allocator_destroy(struct dx12_descriptor_allocator *a)
    dx12_heap_release(&a->heap);
 }
 
+void dx12_descriptor_allocator_part(struct dx12_descriptor_allocator *a,
+      const struct dx12_descriptor_allocator *whole, uint32_t part, uint32_t count)
+{
+   *a                    = *whole;
+   a->num_descriptors    = whole->num_descriptors / count;
+   a->current_offset     = 0;
+   a->heap_base_cpu.ptr += (SIZE_T)part * a->num_descriptors * a->increment_size;
+   a->heap_base_gpu.ptr += (UINT64)part * a->num_descriptors * a->increment_size;
+}
+
 bool dx12_descriptor_allocator_allocate(struct dx12_descriptor_allocator *a,
       uint32_t num_handles, struct dx12_descriptor_handle *out_base_handle)
 {
