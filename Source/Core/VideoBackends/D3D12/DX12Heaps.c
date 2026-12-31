@@ -242,14 +242,7 @@ bool dx12_sampler_heap_lookup(struct dx12_sampler_heap *h, const struct gfx_samp
    }
 
    if (h->current_offset == h->num_descriptors)
-   {
-      /* the descriptors are copied before a command list runs, so the heap
-       * can be emptied at any time */
-      common_log(COMMON_LOG_LWARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
-            "Out of samplers, resetting CPU heap");
-      dx12_sampler_heap_clear(h);
-      low = 0;
-   }
+      return false;
 
    dx12_sampler_desc(&desc, ss);
    made.ptr = h->heap_base_cpu.ptr + (SIZE_T)h->current_offset * h->increment_size;
@@ -343,6 +336,14 @@ bool dx12_sampler_allocator_group(struct dx12_sampler_allocator *a,
       return false;
    if (!dx12_descriptor_allocator_allocate(&a->base, DX12_SAMPLERS, &allocation))
       return false;
+   if (samplers->num_descriptors - samplers->current_offset < DX12_SAMPLERS)
+   {
+      /* the descriptors are copied before a command list runs, so the heap
+       * can be emptied between two groups, not within one */
+      common_log(COMMON_LOG_LWARNING, COMMON_LOG_VIDEO, __FILE__, __LINE__,
+            "Out of samplers, resetting CPU heap");
+      dx12_sampler_heap_clear(samplers);
+   }
    for (i = 0; i < DX12_SAMPLERS; i++)
       if (!dx12_sampler_heap_lookup(samplers, &sss->states[i], &source_handles[i]))
          return false;
