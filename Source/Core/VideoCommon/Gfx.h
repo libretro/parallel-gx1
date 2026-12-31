@@ -549,6 +549,16 @@ static INLINE bool gfx_is_query_flushed(void)
    return g_gfx_ops->is_flushed(g_perf_query);
 }
 
+static INLINE void gfx_save_query(u32 *counts)
+{
+   g_gfx_ops->save_query(g_perf_query, counts);
+}
+
+static INLINE void gfx_load_query(const u32 *counts)
+{
+   g_gfx_ops->load_query(g_perf_query, counts);
+}
+
 RETRO_END_DECLS
 
 #endif

@@ -9,12 +9,15 @@
 #
 # Prints PASS, or what differs, and exits 1. OUT is where it builds and writes;
 # each time it runs it makes a directory of its own in OUT, and leaves it there:
-# some 350 MB a seed. By hand, for any change to the EFB's accesses, to the
+# some 450 MB a seed. By hand, for any change to the EFB's accesses, to the
 # bounding box, to the queries, to when what is gathered is drawn or to when
 # textures are filled.
 #
 # With OpenGL it has to keep no error of the core's calls either, nor to be read
 # without the barrier for what shaders wrote.
+#
+# A frontend that runs ahead, and takes a frame back after each, changes nothing
+# of it: a state has all there was.
 #
 # OpenGL ES counts only whether any pixel was drawn: its counters differ.
 
@@ -95,9 +98,13 @@ for seed in $SEEDS; do
    play software drawn software
    same software-idle idle software
    same software-dual drawn software --opt dolphin_main_cpu_thread=enabled
+   same software-ahead drawn software --ahead 3
    same own drawn "$BACKEND"
    same idle idle "$BACKEND"
    same dual drawn "$BACKEND" --opt dolphin_main_cpu_thread=enabled
+   same ahead drawn "$BACKEND" --ahead 3
+   same ahead-held drawn "$BACKEND" --ahead 3 --ahead-managed
+   same ahead-dual drawn "$BACKEND" --ahead 3 --opt dolphin_main_cpu_thread=enabled
    same uber drawn "$BACKEND" --opt dolphin_shader_compilation_mode=1
    same pixels drawn "$BACKEND" --opt dolphin_efb_access_tile_size=1
    same deferred drawn "$BACKEND" --opt dolphin_efb_access_defer_invalidation=enabled

@@ -36,6 +36,9 @@ void sw_save_efb(struct gfx_texture *color, struct gfx_texture *depth);
 void sw_load_efb(const struct gfx_texture *color, const struct gfx_texture *depth);
 void sw_reset_queries(void);
 uint32_t sw_query_result(uint32_t type);
+/* The counters, and what of a quad each has */
+void sw_save_queries(uint32_t *counts);
+void sw_load_queries(const uint32_t *counts);
 
 RETRO_END_DECLS
 

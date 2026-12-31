@@ -590,3 +590,19 @@ void sw_reset_queries(void)
    memset(s_queries, 0, sizeof(s_queries));
    memset(s_quad_pixels, 0, sizeof(s_quad_pixels));
 }
+
+/* one after the other */
+typedef char queries_fit[sizeof(s_queries) + sizeof(s_quad_pixels)
+      == GFX_QUERY_COUNTS * sizeof(uint32_t) ? 1 : -1];
+
+void sw_save_queries(uint32_t *counts)
+{
+   memcpy(counts, s_queries, sizeof(s_queries));
+   memcpy(counts + GFX_QUERY_TYPES, s_quad_pixels, sizeof(s_quad_pixels));
+}
+
+void sw_load_queries(const uint32_t *counts)
+{
+   memcpy(s_queries, counts, sizeof(s_queries));
+   memcpy(s_quad_pixels, counts + GFX_QUERY_TYPES, sizeof(s_quad_pixels));
+}

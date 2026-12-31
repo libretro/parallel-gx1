@@ -224,6 +224,7 @@ struct gfx_bounding_box;
 /* The queries pending and each group's result
  * (enum gfx_query_group), counted on the GPU thread and read on the CPU one */
 #define GFX_PERF_QUERY_GROUPS 3
+#define GFX_QUERY_COUNTS 12
 struct gfx_perf_query
 {
    retro_atomic_int_t query_count;
@@ -384,6 +385,10 @@ struct gfx_backend_ops
    uint32_t (*get_query_result)(struct gfx_perf_query *self, uint32_t type);
    void (*flush_results)(struct gfx_perf_query *self);
    bool (*is_flushed)(const struct gfx_perf_query *self);
+   /* What was counted, but for what is pending, as it is, and in its place what was so before:
+    * GFX_QUERY_COUNTS words that are the backend's own */
+   void (*save_query)(struct gfx_perf_query *self, uint32_t *counts);
+   void (*load_query)(struct gfx_perf_query *self, const uint32_t *counts);
 
    /* A framebuffer with a second colour target, the temporal upscaler's
     * motion vectors (FramebufferState::motion_vectors); NULL where the

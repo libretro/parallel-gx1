@@ -447,6 +447,22 @@ static uint32_t mtl_get_query_result(struct gfx_perf_query *self, uint32_t type)
    return result / 4;
 }
 
+static void mtl_save_query(struct gfx_perf_query *self, uint32_t *counts)
+{
+   unsigned i;
+   (void)self;
+   for (i = 0; i < MTL_PROGRESS_GROUPS; i++)
+      counts[i] = mtl_progress_query_sum(mtl_state_progress(), i);
+}
+
+static void mtl_load_query(struct gfx_perf_query *self, const uint32_t *counts)
+{
+   unsigned i;
+   mtl_reset_query(self);
+   for (i = 0; i < MTL_PROGRESS_GROUPS; i++)
+      mtl_progress_add_query(mtl_state_progress(), i, s_gfx.query_id, counts[i]);
+}
+
 static bool mtl_is_flushed(const struct gfx_perf_query *self)
 {
    (void)self;
@@ -594,6 +610,8 @@ bool mtl_gfx_create(void)
    s_ops.get_query_result            = mtl_get_query_result;
    s_ops.flush_results               = mtl_flush_results;
    s_ops.is_flushed                  = mtl_is_flushed;
+   s_ops.save_query                  = mtl_save_query;
+   s_ops.load_query                  = mtl_load_query;
    mtl_texture_fill_ops(&s_ops);
    mtl_objects_fill_ops(&s_ops);
    g_gfx_ops            = &s_ops;

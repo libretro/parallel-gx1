@@ -443,6 +443,18 @@ static uint32_t sw_get_query_result(struct gfx_perf_query *self, uint32_t type)
    return sw_query_result(type);
 }
 
+static void sw_save_query(struct gfx_perf_query *self, uint32_t *counts)
+{
+   (void)self;
+   sw_save_queries(counts);
+}
+
+static void sw_load_query(struct gfx_perf_query *self, const uint32_t *counts)
+{
+   (void)self;
+   sw_load_queries(counts);
+}
+
 void sw_gfx_install(void)
 {
    s_sw_ops                             = gfx_default_ops;
@@ -476,6 +488,8 @@ void sw_gfx_install(void)
    s_sw_ops.bounding_box_write          = sw_bounding_box_write;
    s_sw_ops.reset_query                 = sw_reset_query;
    s_sw_ops.get_query_result            = sw_get_query_result;
+   s_sw_ops.save_query                  = sw_save_query;
+   s_sw_ops.load_query                  = sw_load_query;
    g_gfx_ops                            = &s_sw_ops;
    g_video_backend_kind                 = VIDEO_BACKEND_SOFTWARE;
 }

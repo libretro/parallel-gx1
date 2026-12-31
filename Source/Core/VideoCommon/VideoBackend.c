@@ -85,6 +85,8 @@ const struct video_backend *g_video_backend;
 
 /* The video code is up for the CPU thread to ask things of */
 static bool s_initialized;
+/* The game reads the performance counters */
+static bool s_reads_queries;
 
 /* What the game drew that is on the GPU alone, between a context and the next */
 static u8 *s_kept;
@@ -193,6 +195,7 @@ u32 video_query_result(u32 type)
    core_system_t *const system = core_system_instance();
    if (!video_config_cpu_has(VIDEO_CPU_PERF_QUERIES))
       return 0;
+   s_reads_queries = true;
    fifo_sync_gpu(core_system_fifo(system), true);
    /* on a single core what was gathered last may be yet to be drawn */
    if (!gfx_is_query_flushed() || !core_system_is_dual_core(system))
@@ -256,6 +259,29 @@ void video_do_state(pointer_wrap_t *p)
       video_state_do(p);
 }
 
+static void do_queries(pointer_wrap_t *p)
+{
+   u32 counts[GFX_QUERY_COUNTS] = {0};
+   if (!pointer_wrap_is_read(p))
+      gfx_save_query(counts);
+   pointer_wrap_do(p, counts, sizeof(counts));
+   if (pointer_wrap_is_read(p))
+      gfx_load_query(counts);
+}
+
+void video_do_query_state(pointer_wrap_t *p)
+{
+   /* To have all of them takes the GPU to be done: not each time a frontend runs ahead, in a game
+    * that does not read them */
+   bool is_whole = s_reads_queries;
+   pointer_wrap_do_bool(p, &is_whole);
+   if (!is_whole && p->mode != POINTER_WRAP_MEASURE)
+      return;
+   if (p->mode == POINTER_WRAP_WRITE)
+      gfx_flush_query_results();
+   do_queries(p);
+}
+
 /* The emulated state, set up once: a context given back in the middle of a game keeps it */
 static void init_emulated_state(void)
 {
@@ -276,15 +302,13 @@ static void init_emulated_state(void)
  * a context has */
 static void do_kept(pointer_wrap_t *p)
 {
-   u32 i;
    vertex_manager_do_state(p);
    fbm_do_state(p);
    tmem_do_state(p);
    texture_cache_do_state(p);
    bounding_box_do_state(p);
    widescreen_do_state(p);
-   for (i = 0; i < GFX_PERF_QUERY_GROUPS; i++)
-      pointer_wrap_do_atomic_int(p, &g_perf_query->results[i]);
+   do_queries(p);
 }
 
 void video_backend_forget_pictures(void)
@@ -360,6 +384,7 @@ bool video_backend_init_shared(struct gfx_device *gfx, struct gfx_perf_query *pe
 
    if (!game_goes_on)
    {
+      s_reads_queries = false;
       memset(&g_main_cp_state, 0, sizeof(g_main_cp_state));
       memset(&g_preprocess_cp_state, 0, sizeof(g_preprocess_cp_state));
       memset(s_tex_mem, 0, sizeof(s_tex_mem));

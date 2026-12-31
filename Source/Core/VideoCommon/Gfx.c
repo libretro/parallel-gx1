@@ -1110,6 +1110,22 @@ static bool gfx_default_is_flushed(const struct gfx_perf_query *self)
    return true;
 }
 
+static void gfx_default_save_query(struct gfx_perf_query *self, uint32_t *counts)
+{
+   uint32_t i;
+   for (i = 0; i < GFX_PERF_QUERY_GROUPS; i++)
+      counts[i] = (uint32_t)retro_atomic_load_acquire_int(&self->results[i]);
+}
+
+static void gfx_default_load_query(struct gfx_perf_query *self, const uint32_t *counts)
+{
+   uint32_t i;
+   /* which drops those pending */
+   g_gfx_ops->reset_query(self);
+   for (i = 0; i < GFX_PERF_QUERY_GROUPS; i++)
+      retro_atomic_store_release_int(&self->results[i], (int)counts[i]);
+}
+
 const struct gfx_backend_ops gfx_default_ops = {
       gfx_default_set_pipeline, gfx_default_set_draw_state, gfx_default_set_texture,
       gfx_default_set_sampler_state, gfx_default_upload_uniforms, gfx_default_commit_buffer,
@@ -1147,9 +1163,10 @@ const struct gfx_backend_ops gfx_default_ops = {
       gfx_default_bounding_box_initialize, gfx_default_bounding_box_read,
       gfx_default_bounding_box_write, gfx_default_perf_query_delete,
       gfx_default_perf_query_initialize, gfx_default_reset_query, gfx_default_get_query_result,
-      gfx_default_flush_results, gfx_default_is_flushed, NULL, /* create_framebuffer_mv */
-      NULL,                                                    /* map_motion_vectors */
-      NULL                                                     /* commit_motion_vectors */
+      gfx_default_flush_results, gfx_default_is_flushed, gfx_default_save_query,
+      gfx_default_load_query, NULL, /* create_framebuffer_mv */
+      NULL,                         /* map_motion_vectors */
+      NULL                          /* commit_motion_vectors */
 };
 
 const struct gfx_backend_ops *g_gfx_ops = &gfx_default_ops;

@@ -457,6 +457,9 @@ static void counters_round(void)
          bpw(0x57, 0xaaa);
       random_rectangles(below(6), 1);
       send();
+      /* a frame may end before they are read, and a frontend that runs ahead go back there */
+      if (n % 2)
+         step(STEP_PAUSE);
       /* two for each test, of what goes in and what comes out, then what is blended */
       for (i = 0; i < 10; i++)
          read_step(STEP_READ16, PE_COUNTERS + i * 2,

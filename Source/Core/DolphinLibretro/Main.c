@@ -53,6 +53,7 @@
 #include "VideoCommon/Upscaler.h"
 #include "VideoCommon/VertexManager.h"
 #include "VideoCommon/VideoBackendKind.h"
+#include "VideoCommon/VideoC.h"
 #include "VideoCommon/VideoCommon.h"
 #include "VideoCommon/VideoConfig.h"
 #include "VideoCommon/Widescreen.h"
@@ -758,10 +759,11 @@ static int savestate_context(void)
 }
 
 #define SOUND_MAGIC 0x444e4f53u
+#define QUERY_MAGIC 0x59524551u
 
-/* Behind the rest, for states of this very core that are gone back to in play. Others have the
- * same as ever, and the sound goes on from where the game is. */
-static void do_sound_state(core_system_t *system, pointer_wrap_t *p, int context)
+/* Behind the rest, for states of this very core that are gone back to in play: the sound and the
+ * GPU's counters. Others have the same as ever, and both go on from where the game is. */
+static void do_state_in_play(core_system_t *system, pointer_wrap_t *p, int context)
 {
    uint32_t magic = SOUND_MAGIC;
    if (context == RETRO_SAVESTATE_CONTEXT_NORMAL
@@ -776,6 +778,10 @@ static void do_sound_state(core_system_t *system, pointer_wrap_t *p, int context
       core_field_audio_do_state(p);
    else
       core_restart_field_audio(system);
+   magic = QUERY_MAGIC;
+   POINTER_WRAP_DO(p, magic);
+   if (magic == QUERY_MAGIC)
+      video_do_query_state(p);
 }
 
 /* The whole state goes through data in mode, on this thread, which is the CPU thread meanwhile and
@@ -813,7 +819,7 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    else
       core_do_state(system, &p);
    if (p.mode == mode)
-      do_sound_state(system, &p, context);
+      do_state_in_play(system, &p, context);
    held_state_select(HELD_STATE_NONE);
    if (mode == POINTER_WRAP_READ)
    {

@@ -26,6 +26,9 @@ u16 video_bounding_box(u32 side);
 
 /* The CPU thread, or with it parked: in dual core the GPU's thread does it, and this waits */
 void video_do_state(struct pointer_wrap *p);
+/* The same for what the performance counters are at, which video_do_state has nothing of. The
+ * thread is the one that saves and loads, with the others parked. */
+void video_do_query_state(struct pointer_wrap *p);
 
 /* The format of the vertices being loaded, NULL before any */
 const struct gfx_vertex_format *vertex_loader_current_format(void);
