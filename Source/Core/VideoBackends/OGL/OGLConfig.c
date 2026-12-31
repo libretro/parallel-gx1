@@ -717,3 +717,14 @@ bool ogl_fill_backend_info(const gl_context_t *context)
    /* false where the context lacks an extension the calls to come would crash without */
    return ogl_populate_config(context);
 }
+
+bool ogl_out_of_memory(void)
+{
+   bool is_out = false;
+   GLenum error;
+   int i;
+   /* one kept of each kind at most; a lost context has one each time */
+   for (i = 0; i < 8 && (error = glGetError()) != GL_NO_ERROR; i++)
+      is_out |= error == GL_OUT_OF_MEMORY;
+   return is_out;
+}

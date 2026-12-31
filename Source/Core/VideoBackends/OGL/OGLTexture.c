@@ -160,6 +160,16 @@ static bool staging_is_persistent(void)
 
 /* ---- textures */
 
+static void ogl_texture_delete(struct gfx_texture *base)
+{
+   ogl_texture_t *texture = (ogl_texture_t*)base;
+   if (!texture)
+      return;
+   ogl_unbind_texture(base);
+   glDeleteTextures(1, &texture->id);
+   free(texture);
+}
+
 static struct gfx_texture *ogl_create_texture(struct gfx_device *self,
       const struct gfx_texture_config *config, const char *name, size_t name_len)
 {
@@ -222,17 +232,12 @@ static struct gfx_texture *ogl_create_texture(struct gfx_device *self,
                MAX(config->height >> level, 1u), config->layers, 0, data_format(config->format),
                data_type(config->format), NULL);
    }
+   if (ogl_out_of_memory())
+   {
+      ogl_texture_delete(&texture->base);
+      return NULL;
+   }
    return &texture->base;
-}
-
-static void ogl_texture_delete(struct gfx_texture *base)
-{
-   ogl_texture_t *texture = (ogl_texture_t*)base;
-   if (!texture)
-      return;
-   ogl_unbind_texture(base);
-   glDeleteTextures(1, &texture->id);
-   free(texture);
 }
 
 static void texture_blit(ogl_texture_t *dst, const ogl_texture_t *src,
@@ -494,6 +499,12 @@ static struct gfx_staging_texture *ogl_create_staging_texture(struct gfx_device 
       glBufferData(target, buffer_size, NULL,
             type == GFX_STAGING_READBACK ? GL_STREAM_READ : GL_STREAM_DRAW);
    glBindBuffer(target, 0);
+   if (ogl_out_of_memory() || (!pointer && staging_is_persistent()))
+   {
+      glDeleteBuffers(1, &staging->buffer);
+      free(staging);
+      return NULL;
+   }
 
    staging->base.type           = type;
    staging->base.config         = *config;

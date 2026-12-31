@@ -948,6 +948,9 @@ static void InitExtensionList(const gl_context_t *context)
 static void InitVersion(void)
 {
    GLint major, minor;
+   int i;
+   /* an error the frontend left is not this question's; a lost context has one each time */
+   for (i = 0; i < 8 && glGetError() != GL_NO_ERROR; i++) {}
    glGetIntegerv(GL_MAJOR_VERSION, &major);
    glGetIntegerv(GL_MINOR_VERSION, &minor);
    if (glGetError() == GL_NO_ERROR)

@@ -30,7 +30,7 @@ enum ogl_stream_kind
 
 typedef struct ogl_stream_buffer
 {
-   uint8_t *pointer; /* what the CPU writes to, when not mapped each time */
+   uint8_t *pointer; /* what the CPU writes to, when not mapped each time or when that failed */
    GLsync fences[OGL_STREAM_SYNC_POINTS];
    GLuint buffer;
    uint32_t type;
@@ -41,6 +41,7 @@ typedef struct ogl_stream_buffer
    int bit_per_slot;
    uint8_t kind; /* enum ogl_stream_kind */
    bool coherent;
+   bool mapped; /* a part of it is, for the kinds mapped each time */
 } ogl_stream_buffer_t;
 
 /* Of size bytes at least, bound to type; NULL when out of memory */

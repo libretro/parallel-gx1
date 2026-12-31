@@ -10,7 +10,8 @@
 #
 # Exits 0 and prints PASS when every run presents its pictures and GL keeps
 # no error of the core's calls, taking the renderer down included, none of them
-# reads what a shader wrote without the barrier for it, and,
+# reads what a shader wrote without the barrier for it, it goes on where there is
+# no memory left with its pictures back once there is, and,
 # with a reference core, when the pictures are the reference's; 1 and FAIL
 # otherwise. FRAMES (100) is the runs of each.
 
@@ -50,7 +51,8 @@ run() {
    rm -rf "$rdir"
    mkdir -p "$rdir/system/parallel-gx1" "$rdir/save"
    cp -r "$ROOT/Data/Sys" "$rdir/system/parallel-gx1/Sys"
-   STUTTER_GL_VERSION=$version "$OUT/stutter-gl" "$core" "$OUT/corpus.dff" --backend gl \
+   STUTTER_GL_VERSION=$version STUTTER_GL_WITHOUT=$WITHOUT STUTTER_FULL=$FULL "$OUT/stutter-gl" \
+      "$core" "$OUT/$STREAM.dff" --backend gl \
       --frames "$FRAMES" --check --system "$rdir/system" --save "$rdir/save" \
       --opt dolphin_main_cpu_thread=disabled "$@" > "$rdir/run.txt" 2> "$rdir/log.txt" || true
    grep '^picture ' "$rdir/run.txt" | sed 's/^picture frame=[0-9]* //' > "$rdir/pictures.txt"
@@ -58,6 +60,9 @@ run() {
 
 # a GL version, highest or es, and the core options of each run
 O="--opt dolphin_"
+STREAM=corpus
+WITHOUT=
+FULL=
 status=0
 n=0
 while read -r version options; do
@@ -114,4 +119,38 @@ else
    echo "glpictures: FAIL (another option set the resolution back; see $OUT/gl-scale-and-more)"
    status=1
 fi
+
+# No memory for what is made from the 20th run to the 40th, with buffers mapped
+# for good and mapped each time: what fails is tried again later, and the
+# pictures are then the ones there would have been
+FRAMES=110
+"$OUT/gxgen" "$OUT/textures.dff" 1 textures 4 > /dev/null
+"$OUT/gxgen" "$OUT/random.dff" 1 random 7 > /dev/null
+while read -r version WITHOUT STREAM options; do
+   what="$version without $WITHOUT $STREAM${options:+ $options}"
+   [ "$version" = highest ] && version=
+   options="${O}shader_compilation_mode=0 $options"
+   run "$CORE" memory "$version" $options
+   sort -u "$OUT/gl-memory/pictures.txt" > "$OUT/gl-plain.txt"
+   for FULL in 1 4; do
+      run "$CORE" "full$FULL" "$version" $options
+      dir="$OUT/gl-full$FULL"
+      sed -n 's/^picture frame=\([0-9]*\) /\1 /p' "$dir/run.txt" \
+         | awk '$1 >= 80 { print $2, $3, $4 }' | sort -u > "$dir/late.txt"
+      if [ ! -s "$dir/late.txt" ] || ! grep -q "^memory refused=[1-9]" "$dir/run.txt" \
+         || ! grep -q "^gl errors=0" "$dir/run.txt" || grep -q "^gl errors=[1-9]" "$dir/run.txt" \
+         || [ -n "$(comm -13 "$OUT/gl-plain.txt" "$dir/late.txt")" ]; then
+         echo "glpictures $what, no memory for one in $FULL: FAIL (see $dir)"
+         status=1
+      else
+         echo "glpictures $what, no memory for one in $FULL: PASS"
+      fi
+   done
+   FULL=
+done <<EOF
+highest nothing textures ${O}efb_scale=1 ${T}efb_scale=2
+highest nothing textures --reset 7
+es GL_EXT_buffer_storage random ${O}efb_scale=1 ${T}efb_scale=2
+es GL_EXT_buffer_storage random --reset 7
+EOF
 exit $status

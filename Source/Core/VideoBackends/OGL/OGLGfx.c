@@ -441,6 +441,20 @@ static void ogl_set_sampler_state(struct gfx_device *self, uint32_t index,
 
 /* ---- the device: what draws are made with */
 
+/* Its program in use; one still linking is waited for, the first time it is drawn with */
+static void program_use(const ogl_pipeline_t *pipeline)
+{
+   if (ogl_program_finish_link(pipeline->program, true))
+      ogl_program_use(pipeline->program->id);
+}
+
+/* What to draw with, or NULL where it could not be made: there is no draw then */
+static const ogl_pipeline_t *drawn_with(void)
+{
+   const ogl_pipeline_t *pipeline = (const ogl_pipeline_t*)*s_gfx.pipeline;
+   return pipeline && !pipeline->program->link_failed ? pipeline : NULL;
+}
+
 static void ogl_set_pipeline(struct gfx_device *self, const struct gfx_pipeline *base)
 {
    const ogl_pipeline_t *pipeline = (const ogl_pipeline_t*)base;
@@ -454,9 +468,7 @@ static void ogl_set_pipeline(struct gfx_device *self, const struct gfx_pipeline 
       depth_apply(base->config.depth);
       blending_apply(base->config.blending);
       ogl_bind_vertex_format(base->config.vertex_format);
-      /* a program still linking is waited for here, the first time it is drawn with */
-      ogl_program_finish_link(pipeline->program, true);
-      ogl_program_use(pipeline->program->id);
+      program_use(pipeline);
    }
    else
    {
@@ -545,20 +557,25 @@ static void ogl_set_viewport(struct gfx_device *self, float x, float y, float wi
 
 static void ogl_draw(struct gfx_device *self, uint32_t base_vertex, uint32_t num_vertices)
 {
+   const ogl_pipeline_t *pipeline = drawn_with();
    (void)self;
-   glDrawArrays(((const ogl_pipeline_t*)*s_gfx.pipeline)->primitive, base_vertex, num_vertices);
+   if (pipeline)
+      glDrawArrays(pipeline->primitive, base_vertex, num_vertices);
 }
 
 static void ogl_draw_indexed(struct gfx_device *self, uint32_t base_index, uint32_t num_indices,
       uint32_t base_vertex)
 {
-   const GLenum primitive = ((const ogl_pipeline_t*)*s_gfx.pipeline)->primitive;
-   const void *offset     = (const void*)((uintptr_t)base_index * sizeof(uint16_t));
+   const ogl_pipeline_t *pipeline = drawn_with();
+   const void *offset = (const void*)((uintptr_t)base_index * sizeof(uint16_t));
    (void)self;
+   if (!pipeline)
+      return;
    if (g_ogl_config.bSupportsGLBaseVertex)
-      glDrawElementsBaseVertex(primitive, num_indices, GL_UNSIGNED_SHORT, offset, base_vertex);
+      glDrawElementsBaseVertex(pipeline->primitive, num_indices, GL_UNSIGNED_SHORT, offset,
+            base_vertex);
    else
-      glDrawElements(primitive, num_indices, GL_UNSIGNED_SHORT, offset);
+      glDrawElements(pipeline->primitive, num_indices, GL_UNSIGNED_SHORT, offset);
 }
 
 static void ogl_dispatch_compute_shader(struct gfx_device *self, const struct gfx_shader *shader,
@@ -576,7 +593,7 @@ static void ogl_dispatch_compute_shader(struct gfx_device *self, const struct gf
    /* the pipeline's program is bound again */
    ogl_program_forget();
    if (*s_gfx.pipeline)
-      ogl_program_use(((const ogl_pipeline_t*)*s_gfx.pipeline)->program->id);
+      program_use((const ogl_pipeline_t*)*s_gfx.pipeline);
 
    /* What it wrote is copied into another texture after, by a blit where GL has no copies of
     * textures (ogl_texture_copy_rectangle) */
@@ -1146,7 +1163,7 @@ void ogl_gfx_install(struct gfx_device *self, const gl_context_t *context,
       common_gl_enable_primitive_restart(&s_gfx.context);
 }
 
-void ogl_gfx_create_caches(void)
+bool ogl_gfx_create_caches(void)
 {
    const struct gfx_links *links = &s_gfx.links;
    uint32_t alignment;
@@ -1163,6 +1180,7 @@ void ogl_gfx_create_caches(void)
 
    ogl_shaders_create_header();
    samplers_init();
+   return s_vm.uniforms != NULL;
 }
 
 void ogl_gfx_destroy_caches(void)

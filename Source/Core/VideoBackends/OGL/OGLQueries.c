@@ -193,7 +193,7 @@ static bool ogl_bounding_box_initialize(struct gfx_bounding_box *self)
    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(initial_values), initial_values,
          GL_DYNAMIC_DRAW);
    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, s_bbox_buffer);
-   return true;
+   return !ogl_out_of_memory();
 }
 
 static void ogl_bounding_box_delete(struct gfx_bounding_box *self)

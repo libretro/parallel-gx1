@@ -86,9 +86,9 @@ static struct
 static void dx11_set_pipeline(struct gfx_device *self, const struct gfx_pipeline *base)
 {
    const dx11_pipeline_t *pipeline = (const dx11_pipeline_t*)base;
+   *gfx_device_pipeline(self) = base;
    if (!pipeline)
       return;
-   *gfx_device_pipeline(self) = base;
    dx11_state_set_rasterizer(pipeline->rasterizer);
    dx11_state_set_depth(pipeline->depth);
    dx11_state_set_blend(pipeline->blend);
@@ -140,7 +140,9 @@ void dx11_gfx_restore_context(void)
 
 static void dx11_draw(struct gfx_device *self, uint32_t base_vertex, uint32_t num_vertices)
 {
-   (void)self;
+   /* one that could not be made */
+   if (!*gfx_device_pipeline(self))
+      return;
    dx11_gfx_release_context();
    dx11_state_apply();
    CTX->lpVtbl->Draw(CTX, num_vertices, base_vertex);
@@ -149,7 +151,8 @@ static void dx11_draw(struct gfx_device *self, uint32_t base_vertex, uint32_t nu
 static void dx11_draw_indexed(struct gfx_device *self, uint32_t base_index,
       uint32_t num_indices, uint32_t base_vertex)
 {
-   (void)self;
+   if (!*gfx_device_pipeline(self))
+      return;
    dx11_gfx_release_context();
    dx11_state_apply();
    CTX->lpVtbl->DrawIndexed(CTX, num_indices, base_index, (INT)base_vertex);

@@ -99,6 +99,9 @@ void ogl_init_driver_info(void);
 bool ogl_populate_config(const gl_context_t *main_gl_context);
 /* What the backend can do, of the context: its extensions are loaded first */
 bool ogl_fill_backend_info(const gl_context_t *context);
+/* Whether there was no memory for something since this was asked last: GL says nothing of it and
+ * keeps the error */
+bool ogl_out_of_memory(void);
 
 RETRO_END_DECLS
 

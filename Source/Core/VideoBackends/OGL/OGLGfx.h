@@ -23,7 +23,7 @@ RETRO_BEGIN_DECLS
 void ogl_gfx_install(struct gfx_device *self, const gl_context_t *context,
       float backbuffer_scale);
 /* What the objects are made with: the programs' table, the constants' stream, the samplers */
-void ogl_gfx_create_caches(void);
+bool ogl_gfx_create_caches(void);
 void ogl_gfx_destroy_caches(void);
 
 /* The frontend's framebuffer, which can be another each frame */

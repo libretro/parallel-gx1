@@ -119,6 +119,8 @@ static ogl_stream_buffer_t *stream_create(enum ogl_stream_kind kind, uint32_t ty
    ogl_stream_buffer_t *stream = (ogl_stream_buffer_t*)calloc(1, sizeof(*stream));
    if (!stream)
       return NULL;
+   /* what there was no memory for before is not this buffer */
+   ogl_out_of_memory();
    glGenBuffers(1, &stream->buffer);
    stream->type         = type;
    stream->size         = common_next_pow2(size);
@@ -171,6 +173,12 @@ static ogl_stream_buffer_t *stream_create(enum ogl_stream_kind kind, uint32_t ty
          stream->pointer = (uint8_t*)malloc(stream->size);
          break;
    }
+   if (ogl_out_of_memory() || (!stream->pointer && kind != OGL_STREAM_MAP_AND_ORPHAN
+         && kind != OGL_STREAM_MAP_AND_SYNC))
+   {
+      ogl_stream_buffer_destroy(stream);
+      return NULL;
+   }
    return stream;
 }
 
@@ -180,8 +188,6 @@ void ogl_stream_buffer_destroy(ogl_stream_buffer_t *stream)
       return;
    switch (stream->kind)
    {
-      case OGL_STREAM_MAP_AND_ORPHAN:
-         break;
       case OGL_STREAM_MAP_AND_SYNC:
          fences_delete(stream);
          break;
@@ -189,7 +195,8 @@ void ogl_stream_buffer_destroy(ogl_stream_buffer_t *stream)
          fences_delete(stream);
          /* whichever buffer the last use of its kind left bound */
          glBindBuffer(stream->type, stream->buffer);
-         glUnmapBuffer(stream->type);
+         if (stream->pointer)
+            glUnmapBuffer(stream->type);
          glBindBuffer(stream->type, 0);
          break;
       case OGL_STREAM_PINNED_MEMORY:
@@ -199,7 +206,7 @@ void ogl_stream_buffer_destroy(ogl_stream_buffer_t *stream)
          glFinish();
          common_free_aligned_memory(stream->pointer);
          break;
-      default: /* BUFFER_SUB_DATA, BUFFER_DATA */
+      default: /* MAP_AND_ORPHAN, BUFFER_SUB_DATA, BUFFER_DATA */
          free(stream->pointer);
          break;
    }
@@ -207,27 +214,61 @@ void ogl_stream_buffer_destroy(ogl_stream_buffer_t *stream)
    free(stream);
 }
 
+/* The part last mapped is no more, with used_size bytes of it for the GPU */
+static void part_unmap(ogl_stream_buffer_t *stream, uint32_t used_size)
+{
+   if (stream->pointer)
+   {
+      if (used_size)
+         glBufferSubData(stream->type, stream->iterator, used_size, stream->pointer);
+      free(stream->pointer);
+      stream->pointer = NULL;
+   }
+   else
+   {
+      if (used_size)
+         glFlushMappedBufferRange(stream->type, 0, used_size);
+      glUnmapBuffer(stream->type);
+   }
+   stream->mapped = false;
+}
+
+/* Before anything is done with the buffer: a batch that is not drawn leaves its part mapped */
+static void part_drop(ogl_stream_buffer_t *stream)
+{
+   if (stream->mapped)
+      part_unmap(stream, 0);
+}
+
+/* The part of the buffer to write, mapped; where that fails, memory it is uploaded from after */
+static uint8_t *part_map(ogl_stream_buffer_t *stream, uint32_t size)
+{
+   uint8_t *pointer = (uint8_t*)glMapBufferRange(stream->type, stream->iterator, size,
+         GL_MAP_WRITE_BIT | GL_MAP_FLUSH_EXPLICIT_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+   if (!pointer)
+      pointer = stream->pointer = (uint8_t*)malloc(size);
+   stream->mapped = true;
+   return pointer;
+}
+
 uint8_t *ogl_stream_buffer_map(ogl_stream_buffer_t *stream, uint32_t size, uint32_t *offset)
 {
-   uint8_t *pointer;
    switch (stream->kind)
    {
       case OGL_STREAM_MAP_AND_ORPHAN:
+         part_drop(stream);
          if (stream->iterator + size >= stream->size)
          {
             glBufferData(stream->type, stream->size, NULL, GL_STREAM_DRAW);
             stream->iterator = 0;
          }
-         pointer = (uint8_t*)glMapBufferRange(stream->type, stream->iterator, size,
-               GL_MAP_WRITE_BIT | GL_MAP_FLUSH_EXPLICIT_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
          *offset = stream->iterator;
-         return pointer;
+         return part_map(stream, size);
       case OGL_STREAM_MAP_AND_SYNC:
+         part_drop(stream);
          memory_alloc(stream, size);
-         pointer = (uint8_t*)glMapBufferRange(stream->type, stream->iterator, size,
-               GL_MAP_WRITE_BIT | GL_MAP_FLUSH_EXPLICIT_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
          *offset = stream->iterator;
-         return pointer;
+         return part_map(stream, size);
       case OGL_STREAM_BUFFER_STORAGE:
       case OGL_STREAM_PINNED_MEMORY:
          memory_alloc(stream, size);
@@ -254,8 +295,7 @@ void ogl_stream_buffer_unmap(ogl_stream_buffer_t *stream, uint32_t used_size)
    {
       case OGL_STREAM_MAP_AND_ORPHAN:
       case OGL_STREAM_MAP_AND_SYNC:
-         glFlushMappedBufferRange(stream->type, 0, used_size);
-         glUnmapBuffer(stream->type);
+         part_unmap(stream, used_size);
          stream->iterator += used_size;
          break;
       case OGL_STREAM_BUFFER_STORAGE:
@@ -327,5 +367,10 @@ static enum ogl_stream_kind kind_choose(uint32_t type)
 
 ogl_stream_buffer_t *ogl_stream_buffer_create(uint32_t type, uint32_t size)
 {
-   return stream_create(kind_choose(type), type, size, true, false);
+   const enum ogl_stream_kind kind = kind_choose(type);
+   ogl_stream_buffer_t *stream     = stream_create(kind, type, size, true, false);
+   /* mapping all of it for good takes more than mapping what is written */
+   if (!stream && kind == OGL_STREAM_BUFFER_STORAGE)
+      stream = stream_create(OGL_STREAM_MAP_AND_SYNC, type, size, true, false);
+   return stream;
 }

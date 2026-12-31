@@ -68,7 +68,8 @@
  * -DHAVE_DEKO3D (Tools/deko3d/pictures.sh). The OpenGL renderer draws into a
  * context of EGL's with no window, built in with -DHAVE_EGL and linked with
  * -lEGL, at the highest version the driver has, at the one STUTTER_GL_VERSION
- * names (3.3) or on OpenGL ES (es); with --check, the errors GL keeps of the
+ * names (3.3) or on OpenGL ES (es), and as if without the extension
+ * STUTTER_GL_WITHOUT names; with --check, the errors GL keeps of the
  * core's calls are counted and fail the run. The Direct3D 11 renderer draws
  * with a device made here, built in on Windows with -DHAVE_D3D11 and linked
  * with -ld3d11: on version 2 of the interface, or version 1 where
@@ -519,7 +520,8 @@ static void dk_finish(void)
 #endif
 
 /* Where STUTTER_FULL is a number there is no memory for one in that many of what the core makes
- * with Vulkan or Direct3D, images, buffers, pipelines and so on, from the 20th run to the 40th */
+ * with OpenGL, Vulkan or Direct3D, images, buffers, pipelines and so on, from the 20th run to the
+ * 40th */
 static unsigned full_every;
 static unsigned long made;
 static unsigned long made_refused;
@@ -1263,6 +1265,100 @@ static void (*gl_real_CopyImageSubData)(unsigned, unsigned, int, int, int, int, 
       int, int, int, int, int, int, int);
 static void (*gl_real_BlitFramebuffer)(int, int, int, int, int, int, int, int, unsigned, unsigned);
 
+/* Where there is no memory, GL keeps an error for whoever asks and makes nothing */
+#define GLV_OUT_OF_MEMORY 0x0505
+#define GLV_LINK_STATUS 0x8B82
+static int gl_is_refused;
+static unsigned (*gl_real_GetError)(void);
+static void (*gl_real_GetProgramiv)(unsigned, unsigned, int *);
+static void (*gl_real_BufferStorage)(unsigned, ptrdiff_t, const void *, unsigned);
+static void (*gl_real_BufferData)(unsigned, ptrdiff_t, const void *, unsigned);
+static void (*gl_real_TexStorage2D)(unsigned, int, unsigned, int, int);
+static void (*gl_real_TexStorage3D)(unsigned, int, unsigned, int, int, int);
+static void (*gl_real_TexStorage2DMultisample)(unsigned, int, unsigned, int, int, unsigned char);
+static void (*gl_real_TexStorage3DMultisample)(unsigned, int, unsigned, int, int, int,
+      unsigned char);
+
+static int gl_refuses(void)
+{
+   if (!is_full())
+      return 0;
+   gl_is_refused = 1;
+   return 1;
+}
+
+static unsigned gl_core_GetError(void)
+{
+   const unsigned error = gl_real_GetError();
+   if (error)
+   {
+      /* mapping what was not made is one, and not the core's */
+      gl_errors += !gl_is_refused;
+      return error;
+   }
+   if (!gl_is_refused)
+      return 0;
+   gl_is_refused = 0;
+   return GLV_OUT_OF_MEMORY;
+}
+
+static void gl_GetProgramiv(unsigned program, unsigned what, int *value)
+{
+   gl_real_GetProgramiv(program, what, value);
+   if (what == GLV_LINK_STATUS && *value && gl_refuses())
+      *value = 0;
+}
+
+static void gl_BufferStorage(unsigned target, ptrdiff_t size, const void *data, unsigned flags)
+{
+   if (!gl_refuses())
+      gl_real_BufferStorage(target, size, data, flags);
+}
+
+static void gl_BufferData(unsigned target, ptrdiff_t size, const void *data, unsigned usage)
+{
+   if (!gl_refuses())
+      gl_real_BufferData(target, size, data, usage);
+}
+
+static void gl_TexStorage2D(unsigned target, int levels, unsigned format, int w, int h)
+{
+   if (!gl_refuses())
+      gl_real_TexStorage2D(target, levels, format, w, h);
+}
+
+static void gl_TexStorage3D(unsigned target, int levels, unsigned format, int w, int h, int d)
+{
+   if (!gl_refuses())
+      gl_real_TexStorage3D(target, levels, format, w, h, d);
+}
+
+static void gl_TexStorage2DMultisample(unsigned target, int samples, unsigned format, int w,
+      int h, unsigned char is_fixed)
+{
+   if (!gl_refuses())
+      gl_real_TexStorage2DMultisample(target, samples, format, w, h, is_fixed);
+}
+
+static void gl_TexStorage3DMultisample(unsigned target, int samples, unsigned format, int w,
+      int h, int d, unsigned char is_fixed)
+{
+   if (!gl_refuses())
+      gl_real_TexStorage3DMultisample(target, samples, format, w, h, d, is_fixed);
+}
+
+/* The driver without the extension STUTTER_GL_WITHOUT names, for the way the core does without */
+static const unsigned char *(*gl_real_GetStringi)(unsigned, unsigned);
+
+static const unsigned char *gl_GetStringi(unsigned name, unsigned index)
+{
+   const char *without        = getenv("STUTTER_GL_WITHOUT");
+   const unsigned char *value = gl_real_GetStringi(name, index);
+   if (without && value && !strcmp((const char *)value, without))
+      return (const unsigned char *)"GL_none";
+   return value;
+}
+
 static void gl_unbarriered(const char *what)
 {
    fprintf(stderr, "frame %u: gl%s without a barrier\n", frame_no, what);
@@ -1328,6 +1424,8 @@ static void *gl_MapBufferRange(unsigned target, ptrdiff_t offset, ptrdiff_t leng
       unsigned access)
 {
    gl_touch_buffer(target, "MapBufferRange");
+   if (gl_refuses())
+      return NULL;
    return gl_real_MapBufferRange(target, offset, length, access);
 }
 
@@ -1366,6 +1464,22 @@ static retro_proc_address_t gl_proc_address(const char *sym)
    GLWATCH(MapBufferRange)
    GLWATCH(CopyImageSubData)
    GLWATCH(BlitFramebuffer)
+   GLWATCH(GetStringi)
+   if (full_every)
+   {
+      GLWATCH(GetProgramiv)
+      GLWATCH(BufferStorage)
+      GLWATCH(BufferData)
+      GLWATCH(TexStorage2D)
+      GLWATCH(TexStorage3D)
+      GLWATCH(TexStorage2DMultisample)
+      GLWATCH(TexStorage3DMultisample)
+      if (fn && !strcmp(sym, "glGetError"))
+      {
+         memcpy(&gl_real_GetError, &fn, sizeof(fn));
+         return (retro_proc_address_t)gl_core_GetError;
+      }
+   }
 #undef GLWATCH
    return fn;
 }
