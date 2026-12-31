@@ -11,11 +11,13 @@
 # than the core asked for, where the state has to do without older copies, and
 # where the frontend says when it is done with a state, whose copies stay on
 # the GPU then. With runs in between, which are taken back, one and several at
-# a time, none may fail.
+# a time, none may fail, and where it is one, the pictures have to be those of
+# a log without the frames that were taken back: none leaves anything behind.
 #
 # Exits 0 and prints PASS when every check holds, 1 and a FAIL line for
-# each that does not. BACKENDS (software vulkan) and FRAMES (60) are what is
-# run; Vulkan needs a driver, for which Mesa's lavapipe will do. By hand, for
+# each that does not. BACKENDS (software vulkan, and gl where asked for, on a
+# context of EGL's with no window) and FRAMES (60) are what is run; Vulkan
+# needs a driver, for which Mesa's lavapipe will do. By hand, for
 # any change to what a state has or how large it is said to be.
 
 set -e
@@ -39,7 +41,9 @@ case "$(uname -s)" in
    MINGW*|MSYS*) EXE=.exe; LIBS= ;;
    *) EXE=; LIBS="-ldl -lpthread" ;;
 esac
-$CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 -DSTUTTER_NO_ALLOCS \
+EGL=
+case " $BACKENDS " in *" gl "*) EGL=-DHAVE_EGL; LIBS="$LIBS -lEGL" ;; esac
+$CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 -DSTUTTER_NO_ALLOCS $EGL \
    -isystem "$ROOT/Externals/libretro-common/include" \
    -isystem "$ROOT/Externals/Vulkan-Headers/include" \
    -o "$OUT/ahead$EXE" "$HERE/stutter.c" "$HERE/allocs.c" $LIBS
@@ -51,6 +55,8 @@ mkdir -p "$DIR/system/parallel-gx1"
 cp -r "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
 for stream in corpus kept; do
    "$OUT/gxgen$EXE" "$DIR/$stream.dff" 1 $stream > /dev/null
+   # the fourth frame is the first that is run ahead of
+   "$OUT/gxgen$EXE" --without 4 "$DIR/$stream-without.dff" 1 $stream > /dev/null
 done
 
 status=0
@@ -60,12 +66,13 @@ fail() {
 }
 
 # play <what> [arguments]: its pictures by corpus frame in <name>.sums
+log=
 play() {
    name=$stream-$1-$backend-$scale
    shift
    rm -rf "$DIR/save"
    mkdir -p "$DIR/save"
-   "$OUT/ahead$EXE" "$CORE" "$DIR/$stream.dff" --backend "$backend" --frames "$FRAMES" \
+   "$OUT/ahead$EXE" "$CORE" "$DIR/$stream$log.dff" --backend "$backend" --frames "$FRAMES" \
       --system "$DIR/system" --save "$DIR/save" --opt dolphin_efb_scale="$scale" --check "$@" \
       > "$DIR/$name.txt" 2> "$DIR/$name.log" || fail "the core stopped"
    tr -d '\r' < "$DIR/$name.txt" |
@@ -107,13 +114,19 @@ for stream in corpus kept; do
          play held --ahead 3 --ahead-back 0 --ahead-managed
          all_there
          same_pictures
+         log=-without
+         play without
+         log=
+         plain=$DIR/$name.sums
          for back in 1 4; do
             play "back-$back" --ahead 3 --ahead-back $back
             all_there
             all_shown
+            [ $back = 4 ] || same_pictures
             play "held-back-$back" --ahead 3 --ahead-back $back --ahead-managed
             all_there
             all_shown
+            [ $back = 4 ] || same_pictures
          done
       done
    done

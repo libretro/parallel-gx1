@@ -10,6 +10,7 @@
 
 #include "VideoBackends/Software/Rasterizer.h"
 #include "VideoBackends/Software/SWBoundingBox.h"
+#include "VideoBackends/Software/SWEfbInterface.h"
 #include "VideoCommon/BoundingBox.h"
 #include "VideoCommon/Gfx.h"
 #include "VideoCommon/GfxFormat.h"
@@ -41,6 +42,30 @@ static uint8_t *sw_texture_data(const struct gfx_texture *texture, uint32_t laye
 {
    const struct sw_texture *sw = (const struct sw_texture*)texture;
    return sw->data + layer * sw->layer_size + sw->level_offsets[level];
+}
+
+/* How many times the EFB's size a texture is; 0 for one that is not of its shape */
+static uint32_t efb_multiple(const struct gfx_texture *texture)
+{
+   const uint32_t scale = texture->config.width / EFB_WIDTH;
+   return texture->config.width == scale * EFB_WIDTH
+      && texture->config.height == scale * EFB_HEIGHT ? scale : 0;
+}
+
+void sw_save_efb(struct gfx_texture *color, struct gfx_texture *depth)
+{
+   const uint32_t scale = efb_multiple(color);
+   if (scale && scale == efb_multiple(depth))
+      sw_efb_write_texels(sw_texture_data(color, 0, 0), (float*)sw_texture_data(depth, 0, 0),
+            color->config.width, scale);
+}
+
+void sw_load_efb(const struct gfx_texture *color, const struct gfx_texture *depth)
+{
+   const uint32_t scale = efb_multiple(color);
+   if (scale && scale == efb_multiple(depth))
+      sw_efb_read_texels(sw_texture_data(color, 0, 0), (const float*)sw_texture_data(depth, 0, 0),
+            color->config.width, scale);
 }
 
 static size_t level_stride(const struct gfx_texture_config *config, uint32_t level)

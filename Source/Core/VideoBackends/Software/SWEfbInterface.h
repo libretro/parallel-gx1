@@ -26,6 +26,11 @@ void sw_efb_blend(u16 x, u16 y, u8 *color);
  * the end */
 const u8 *sw_efb_pixels(int x, int y, bool depth);
 
+/* All of it, as texels of RGBA8 and depths from 0 (far) to 1, of a picture whose rows are width
+ * texels and which is scale times as large */
+void sw_efb_write_texels(u8 *color, float *depth, u32 width, u32 scale);
+void sw_efb_read_texels(const u8 *color, const float *depth, u32 width, u32 scale);
+
 /* What the copy filter's weights are for the row above, the pixel's own and the one below */
 void sw_efb_filter_rows(u32 weights[3]);
 

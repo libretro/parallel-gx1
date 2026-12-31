@@ -30,6 +30,10 @@ uint32_t sw_peek_color(uint32_t x, uint32_t y);
 uint32_t sw_peek_depth(uint32_t x, uint32_t y);
 void sw_poke_color(uint32_t x, uint32_t y, uint32_t color);
 void sw_poke_depth(uint32_t x, uint32_t y, uint32_t depth);
+/* The EFB as the other renderers have it in a savestate, a texture of RGBA8 and one of floats for
+ * the depths, which may be a multiple of its size: written into them, and read back */
+void sw_save_efb(struct gfx_texture *color, struct gfx_texture *depth);
+void sw_load_efb(const struct gfx_texture *color, const struct gfx_texture *depth);
 void sw_reset_queries(void);
 uint32_t sw_query_result(uint32_t type);
 

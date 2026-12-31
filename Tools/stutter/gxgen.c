@@ -1,9 +1,13 @@
 /* gxgen: writes the stutter harness's synthetic corpus, FIFO logs the
  * core's FIFO player replays (.dff).
  *
- *    gxgen <out.dff> [passes]
+ *    gxgen [--without N] <out.dff> [passes]
  *       [motion | kept | (random | textures | copies | vertices | tev | pixels |
  *       shapes | xfb | fields) [seed]]
+ *
+ * With --without, frame N and every second one after it are left out, and the
+ * others are as they were: the log of a frontend that runs one frame ahead and
+ * takes it back (ahead.sh).
  *
  * Each frame draws two quads in one combination of the GX state that
  * decides which pipeline a draw needs, copied from the EFB to the XFB:
@@ -2755,20 +2759,33 @@ static void gxgen_registers(u32 lines)
    bp[0x54] = 0x000015;
 }
 
+/* Frame 0 is never one, which the log starts with */
+static int is_left_out(u32 k, u32 without)
+{
+   return without && k >= without && (k - without) % 2 == 0;
+}
+
 int main(int argc, char **argv)
 {
    const unsigned long hdr = 128, frame_info = 8 + 4 + 4 + 4 + 8 + 4 + 32;
    unsigned long off, bp_off, cp_off, xfm_off, xfr_off, tex_off, fl_off;
-   u32 passes = argc > 2 ? (u32)atoi(argv[2]) : 2;
+   u32 passes, without = 0, nlisted = 0;
    u32 combos = 1, nframes, k, i;
    unsigned long *data_off, *mu_off;
    size_t *data_len;
    u8 **data;
    FILE *f;
 
+   if (argc > 2 && !strcmp(argv[1], "--without"))
+   {
+      without = (u32)atoi(argv[2]);
+      argc   -= 2;
+      argv   += 2;
+   }
+   passes = argc > 2 ? (u32)atoi(argv[2]) : 2;
    if (argc < 2 || !passes)
    {
-      fprintf(stderr, "usage: gxgen <out.dff> [passes]"
+      fprintf(stderr, "usage: gxgen [--without N] <out.dff> [passes]"
                       " [motion | kept | (random | textures | copies | vertices | tev | pixels |"
                       " shapes | xfb | fields) [seed]]\n");
       return 2;
@@ -2821,6 +2838,9 @@ int main(int argc, char **argv)
       data_len[k] = len;
    }
 
+   for (k = 0; k < nframes; k++)
+      nlisted += !is_left_out(k, without);
+
    off = hdr;
    bp_off = off; off += 256 * 4;
    cp_off = off; off += 256 * 4;
@@ -2854,7 +2874,7 @@ int main(int argc, char **argv)
    le64(f, cp_off); le32(f, 256);
    le64(f, xfm_off); le32(f, 4096);
    le64(f, xfr_off); le32(f, 88);
-   le64(f, fl_off); le32(f, nframes); le32(f, 0);
+   le64(f, fl_off); le32(f, nlisted); le32(f, 0);
    le64(f, tex_off); le32(f, 1024 * 1024);
    le32(f, 0x01800000);
    le32(f, 0x04000000);
@@ -2870,6 +2890,8 @@ int main(int argc, char **argv)
    zeros(f, 1024 * 1024);
    for (k = 0; k < nframes; k++)
    {
+      if (is_left_out(k, without))
+         continue;
       le64(f, data_off[k]);
       le32(f, (u32)data_len[k]);
       le32(f, 0x00300000);
@@ -2878,6 +2900,7 @@ int main(int argc, char **argv)
       le32(f, frame_nwrites[k]);
       zeros(f, 32);
    }
+   zeros(f, frame_info * (nframes - nlisted));
    for (k = 0; k < nframes; k++)
    {
       fwrite(data[k], 1, data_len[k], f);

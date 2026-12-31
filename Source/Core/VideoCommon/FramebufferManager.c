@@ -15,6 +15,7 @@
 #include "Common/PointerWrap.h"
 #include "Core/Config/GraphicsSettings.h"
 #include "Core/SystemC.h"
+#include "VideoBackends/Software/SWGfx.h"
 #include "VideoCommon/DriverDetails.h"
 #include "VideoCommon/FramebufferShaderGen.h"
 #include "VideoCommon/GfxState.h"
@@ -25,6 +26,7 @@
 #include "VideoCommon/ShaderGenCommon.h"
 #include "VideoCommon/TextureCache.h"
 #include "VideoCommon/VertexManager.h"
+#include "VideoCommon/VideoBackendKind.h"
 #include "VideoCommon/VideoConfigC.h"
 #include "VideoCommon/VideoEvents.h"
 
@@ -1310,6 +1312,8 @@ static void save_efb(struct pointer_wrap *p)
    {
       color = fbm_resolve_color(&whole);
       depth = fbm_resolve_depth(&whole, true);
+      if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
+         sw_save_efb(color, depth);
    }
    save_texture(color, fbm_color_format(), p);
    save_texture(depth, fbm_depth_copy_format(), p);
@@ -1332,6 +1336,11 @@ static bool hold_efb(struct held_state *held)
    if (!color || !depth)
       return false;
 
+   if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
+   {
+      sw_save_efb(color->color_attachment, depth->color_attachment);
+      return true;
+   }
    draw_over(color, g_fbm.color_cache.copy_pipeline, fbm_resolve_color(&whole), whole);
    draw_over(depth, is_multisampled() ? g_fbm.resolve_depth_pipeline
          : g_fbm.depth_cache.copy_pipeline, g_fbm.depth, whole);
@@ -1360,7 +1369,9 @@ static void load_efb(struct pointer_wrap *p)
       depth = texture_cache_deserialize_texture(p, &framebuffers[1]);
    }
 
-   if (color && depth)
+   if (color && depth && g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
+      sw_load_efb(color, depth);
+   else if (color && depth)
       restore_efb(color, depth);
    else
    {

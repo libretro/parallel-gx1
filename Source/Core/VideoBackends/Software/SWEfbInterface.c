@@ -504,6 +504,73 @@ void sw_poke_depth(uint32_t x, uint32_t y, uint32_t depth)
       store24(depth_at(x, y), kept_depth(depth), 0xffffff);
 }
 
+/* ---- what a savestate has. No bit of a pixel is lost: a channel of six bits is widened as the
+ * other renderers have it, and 24 bits of depth are a float's. */
+
+void sw_efb_write_texels(u8 *color, float *depth, u32 width, u32 scale)
+{
+   const bool alpha = has_alpha();
+   u32 x, y, i;
+   for (y = 0; y < EFB_HEIGHT * scale; y++, color += (size_t)width * 4, depth += width)
+   {
+      const u8 *colors = color_at(0, y / scale);
+      const u8 *depths = depth_at(0, y / scale);
+      for (x = 0; x < EFB_WIDTH; x++)
+      {
+         const u32 value = load24(&colors[x * SW_EFB_PIXEL]);
+         const u32 z     = load24(&depths[x * SW_EFB_PIXEL]) & 0xffffff;
+         const float d   = (float)(0x1000000 - z) * (1.0f / 16777216.0f);
+         u8 texel[4];
+         if (alpha)
+         {
+            texel[0] = Convert6To8((value >> 18) & 0x3f);
+            texel[1] = Convert6To8((value >> 12) & 0x3f);
+            texel[2] = Convert6To8((value >> 6) & 0x3f);
+            texel[3] = Convert6To8(value & 0x3f);
+         }
+         else
+         {
+            texel[0] = (u8)(value >> 16);
+            texel[1] = (u8)(value >> 8);
+            texel[2] = (u8)value;
+            texel[3] = 0xff;
+         }
+         for (i = x * scale; i < (x + 1) * scale; i++)
+         {
+            memcpy(&color[i * 4], texel, 4);
+            depth[i] = d;
+         }
+      }
+   }
+}
+
+void sw_efb_read_texels(const u8 *color, const float *depth, u32 width, u32 scale)
+{
+   const bool alpha = has_alpha();
+   u32 x, y;
+   for (y = 0; y < EFB_HEIGHT; y++, color += (size_t)width * scale * 4,
+         depth += (size_t)width * scale)
+   {
+      u8 *colors = color_at(0, y);
+      u8 *depths = depth_at(0, y);
+      for (x = 0; x < EFB_WIDTH; x++)
+      {
+         const u8 *texel = &color[x * scale * 4];
+         const float d   = depth[x * scale];
+         /* none of a state's is taken to be in range */
+         const u32 z     = d > 0.0f && d <= 1.0f ? (u32)((1.0f - d) * 16777216.0f) : 0xffffff;
+         u32 value;
+         if (alpha)
+            value = (u32)(texel[0] >> 2) << 18 | (u32)(texel[1] >> 2) << 12
+                  | (u32)(texel[2] >> 2) << 6 | texel[3] >> 2;
+         else
+            value = (u32)texel[0] << 16 | (u32)texel[1] << 8 | texel[2];
+         store24(&colors[x * SW_EFB_PIXEL], value, 0xffffff);
+         store24(&depths[x * SW_EFB_PIXEL], MIN(z, 0xffffff), 0xffffff);
+      }
+   }
+}
+
 void sw_count_quad_pixel(u32 type)
 {
    /* The console draws quads, and here it is pixels: a fourth one counts as one */
