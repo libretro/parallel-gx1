@@ -31,6 +31,11 @@ void video_state_do(pointer_wrap_t *p)
    core_system_t *const system = core_system_instance();
    bool software = false;
 
+   /* What was gathered is drawn first: the state has nothing of it but the EFB, and it is from
+    * before one that is loaded */
+   if (p->mode != POINTER_WRAP_MEASURE)
+      vertex_manager_flush();
+
    pointer_wrap_do_bool(p, &software);
 
    if (pointer_wrap_is_read(p) && software)

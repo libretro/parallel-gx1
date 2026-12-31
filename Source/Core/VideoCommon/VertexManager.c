@@ -963,10 +963,6 @@ void vertex_manager_draw_batch(void)
 
 void vertex_manager_do_state(struct pointer_wrap *p)
 {
-   /* What was gathered is from before the state that is loaded */
-   if (pointer_wrap_is_read(p))
-      vertex_manager_flush();
-
    POINTER_WRAP_DO(p, g_vertex_manager.zslope);
    POINTER_WRAP_DO(p, vlm_normal_cache);
    POINTER_WRAP_DO(p, vlm_tangent_cache);
