@@ -12,7 +12,12 @@
 # reset meanwhile too. The harness is built for Windows with MinGW and run under
 # Wine, on its software devices where there is no GPU.
 #
-#    Tools/stutter/d3dpictures.sh <core.dll> [reference core.dll]
+#    [NATIVE=core.so] Tools/stutter/d3dpictures.sh <core.dll> [reference core.dll]
+#
+# With the core for this system too in NATIVE, what is drawn by chance (gxgen.c)
+# is to be the same on Direct3D 12 as there on Vulkan. That goes where Wine's
+# Direct3D 12 is on the same driver, as with Mesa's lavapipe for both, and for
+# all but copies of depth, whose lowest bits are not.
 #
 # Exits 0 and prints PASS when every run ends well and presents its
 # pictures and, with a reference core, when the pictures are the
@@ -233,5 +238,32 @@ if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] \
    status=1
 else
    echo "d3dpictures d3d12 bounding box in play: PASS"
+fi
+
+if [ -n "$NATIVE" ]; then
+   case "$NATIVE" in /*) ;; *) NATIVE=$PWD/$NATIVE ;; esac
+   $CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 -DSTUTTER_NO_ALLOCS $INC \
+      -o "$OUT/stutter-native" "$HERE/stutter.c" "$HERE/allocs.c" -ldl -lpthread
+   FRAMES=16
+   for STREAM in random tev pixels textures xfb fields; do
+      "$OUT/gxgen" "$OUT/$STREAM.dff" 1 "$STREAM" 5 > /dev/null
+      run "$CORE" "$STREAM" d3d12 v2 ${O}shader_compilation_mode=0
+      dir="$OUT/d3d-$STREAM"
+      # its settings are the ones the other run began with
+      rm -rf "$dir/save" && mkdir "$dir/save"
+      timeout 600 "$OUT/stutter-native" "$NATIVE" "$dir/corpus.dff" --backend vulkan \
+         --frames "$FRAMES" --check --system "$dir/system" --save "$dir/save" \
+         --opt dolphin_main_cpu_thread=disabled ${O}shader_compilation_mode=0 \
+         < /dev/null 2> "$dir/native.log" | sed -n 's/^picture frame=[0-9]* //p' \
+         > "$dir/native.txt"
+      tr -d '\r' < "$dir/pictures.txt" > "$dir/unix.txt"
+      if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/unix.txt" ] \
+            || ! cmp -s "$dir/unix.txt" "$dir/native.txt"; then
+         echo "d3dpictures d3d12 as vulkan, $STREAM: FAIL (see $dir)"
+         status=1
+      else
+         echo "d3dpictures d3d12 as vulkan, $STREAM: PASS"
+      fi
+   done
 fi
 exit $status

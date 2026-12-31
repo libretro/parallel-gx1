@@ -2630,12 +2630,15 @@ bool pixel_shader_build(struct shader_build *sb, const void *arg)
       if (uid_data->useDstAlpha)
          sb_set(sb, pb_swz(&p, p.prev, "a"), sb_swz(sb, PSU(PSU_ALPHA), "a"));
       sb_set(sb, sb_ref(sb, ocol0), sb_con(sb, sb->u[4], 1, sb_ref(sb, p.prev)));
-      /* 6 bits are held as 8 that repeat them, which is so of what a logic op makes of two */
-      if (uid_data->rgba6_format)
-         sb_set(sb, sb_ref(sb, ocol0),
+      /* 6 bits are held as 8 that repeat them, which is so of what a logic op makes of two: an
+       * alpha's always, as below */
+      {
+         const char *const c = uid_data->rgba6_format ? "rgba" : "a";
+         sb_set(sb, sb_swz(sb, sb_ref(sb, ocol0), c),
                sb_bin(sb, RSLC_B_BOR,
-                     sb_bin(sb, RSLC_B_BAND, sb_ref(sb, ocol0), sb_u(sb, 0xFCu)),
-                     sb_bin(sb, RSLC_B_SHR, sb_ref(sb, ocol0), sb_i(sb, 6))));
+                     sb_bin(sb, RSLC_B_BAND, sb_swz(sb, sb_ref(sb, ocol0), c), sb_u(sb, 0xFCu)),
+                     sb_bin(sb, RSLC_B_SHR, sb_swz(sb, sb_ref(sb, ocol0), c), sb_i(sb, 6))));
+      }
    }
    else
    {

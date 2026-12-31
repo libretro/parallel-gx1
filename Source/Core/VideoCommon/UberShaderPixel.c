@@ -2028,14 +2028,16 @@ bool uber_pixel_shader_build(struct shader_build *sb, const void *arg)
                         sb_con(sb, sb->u[1], 1,
                               UP_BFE(ConstantAlpha_alpha, UP_PSU(PSU_DSTALPHA)))),
                   0));
-      /* 6 bits are held as 8 that repeat them, which is so of what a logic op makes of two */
-      rslc_b_stmt(sb->b,
-            rslc_b_if(sb->b, UP_PSU(PSU_RGBA6_FORMAT),
-                  up_set_stmt(sb, up_r(sb, ocol0),
-                        sb_bin(sb, RSLC_B_BOR,
-                              sb_bin(sb, RSLC_B_BAND, up_r(sb, ocol0), sb_u(sb, 0xFCu)),
-                              sb_bin(sb, RSLC_B_SHR, up_r(sb, ocol0), sb_i(sb, 6)))),
-                  0));
+      /* 6 bits are held as 8 that repeat them, which is so of what a logic op makes of two: an
+       * alpha's always, as below */
+#define OCOL6(c)                                                                                   \
+   up_set_stmt(sb, sb_swz(sb, up_r(sb, ocol0), c),                                                 \
+         sb_bin(sb, RSLC_B_BOR,                                                                    \
+               sb_bin(sb, RSLC_B_BAND, sb_swz(sb, up_r(sb, ocol0), c), sb_u(sb, 0xFCu)),           \
+               sb_bin(sb, RSLC_B_SHR, sb_swz(sb, up_r(sb, ocol0), c), sb_i(sb, 6))))
+      rslc_b_stmt(sb->b, rslc_b_if(sb->b, UP_PSU(PSU_RGBA6_FORMAT), OCOL6("rgb"), 0));
+      rslc_b_stmt(sb->b, OCOL6("a"));
+#undef OCOL6
    }
    else
    {
