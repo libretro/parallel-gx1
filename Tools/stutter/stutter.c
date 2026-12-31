@@ -69,7 +69,8 @@
  * context of EGL's with no window, built in with -DHAVE_EGL and linked with
  * -lEGL, at the highest version the driver has, at the one STUTTER_GL_VERSION
  * names (3.3) or on OpenGL ES (es), and as if without the extension
- * STUTTER_GL_WITHOUT names; with --check, the errors GL keeps of the
+ * STUTTER_GL_WITHOUT names, or as one that links on threads of its own,
+ * done STUTTER_GL_THREADS runs later; with --check, the errors GL keeps of the
  * core's calls are counted and fail the run. The Direct3D 11 renderer draws
  * with a device made here, built in on Windows with -DHAVE_D3D11 and linked
  * with -ld3d11: on version 2 of the interface, or version 1 where
@@ -1302,9 +1303,34 @@ static unsigned gl_core_GetError(void)
    return GLV_OUT_OF_MEMORY;
 }
 
+/* Where STUTTER_GL_THREADS is a number, a driver by a name the core does not know as a software
+ * one's, which has each program linked on threads of its own that many runs later */
+#define GLV_RENDERER 0x1F01
+#define GLV_COMPLETION_STATUS 0x91B1
+#define GL_PROGRAMS 65536
+static unsigned gl_linked[GL_PROGRAMS]; /* the run each is linked in, by its id */
+static const unsigned char *(*gl_real_GetString)(unsigned);
+static void (*gl_real_LinkProgram)(unsigned);
+
+static const unsigned char *gl_GetString(unsigned name)
+{
+   if (name == GLV_RENDERER && getenv("STUTTER_GL_THREADS"))
+      return (const unsigned char *)"stutter";
+   return gl_real_GetString(name);
+}
+
+static void gl_LinkProgram(unsigned program)
+{
+   const char *runs = getenv("STUTTER_GL_THREADS");
+   gl_linked[program % GL_PROGRAMS] = frame_no + (runs ? (unsigned)strtoul(runs, NULL, 10) : 0);
+   gl_real_LinkProgram(program);
+}
+
 static void gl_GetProgramiv(unsigned program, unsigned what, int *value)
 {
    gl_real_GetProgramiv(program, what, value);
+   if (what == GLV_COMPLETION_STATUS && frame_no < gl_linked[program % GL_PROGRAMS])
+      *value = 0;
    if (what == GLV_LINK_STATUS && *value && gl_refuses())
       *value = 0;
 }
@@ -1465,9 +1491,11 @@ static retro_proc_address_t gl_proc_address(const char *sym)
    GLWATCH(CopyImageSubData)
    GLWATCH(BlitFramebuffer)
    GLWATCH(GetStringi)
+   GLWATCH(GetString)
+   GLWATCH(LinkProgram)
+   GLWATCH(GetProgramiv)
    if (full_every)
    {
-      GLWATCH(GetProgramiv)
       GLWATCH(BufferStorage)
       GLWATCH(BufferData)
       GLWATCH(TexStorage2D)

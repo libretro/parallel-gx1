@@ -111,6 +111,12 @@ static void ogl_vertex_format_delete(struct gfx_vertex_format *base)
 
 /* ---- programs */
 
+/* A program that did not link on the driver's threads, for want of memory it may be, is linked
+ * again when it has been asked for this often, twice as often each time it fails again; one the
+ * driver does not take is left at that after the last */
+#define LINK_RETRY 32u
+#define MOST_LINK_FAILURES 12
+
 static bool program_reference(ogl_program_t *program)
 {
    for (;;)
@@ -148,6 +154,13 @@ static void program_discard(ogl_program_t *program)
 
 bool ogl_program_finish_link(ogl_program_t *program, bool wait)
 {
+   /* its stages and bindings are still there */
+   if (program->link_failed && program->link_retry && --program->link_retry == 0)
+   {
+      program->link_failed  = false;
+      program->link_pending = true;
+      glLinkProgram(program->id);
+   }
    if (!program->link_pending)
       return !program->link_failed;
    if (!wait)
@@ -161,6 +174,8 @@ bool ogl_program_finish_link(ogl_program_t *program, bool wait)
    if (!ogl_program_check_link(program->id, NULL, NULL, NULL))
    {
       program->link_failed = true;
+      if (program->link_failures < MOST_LINK_FAILURES)
+         program->link_retry = LINK_RETRY << program->link_failures++;
       return false;
    }
    ogl_program_set_variables(program->id);

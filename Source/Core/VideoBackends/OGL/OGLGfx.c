@@ -442,17 +442,18 @@ static void ogl_set_sampler_state(struct gfx_device *self, uint32_t index,
 /* ---- the device: what draws are made with */
 
 /* Its program in use; one still linking is waited for, the first time it is drawn with */
-static void program_use(const ogl_pipeline_t *pipeline)
+static bool program_use(const ogl_pipeline_t *pipeline)
 {
-   if (ogl_program_finish_link(pipeline->program, true))
-      ogl_program_use(pipeline->program->id);
+   if (!ogl_program_finish_link(pipeline->program, true))
+      return false;
+   ogl_program_use(pipeline->program->id);
+   return true;
 }
 
 /* What to draw with, or NULL where it could not be made: there is no draw then */
 static const ogl_pipeline_t *drawn_with(void)
 {
-   const ogl_pipeline_t *pipeline = (const ogl_pipeline_t*)*s_gfx.pipeline;
-   return pipeline && !pipeline->program->link_failed ? pipeline : NULL;
+   return (const ogl_pipeline_t*)*s_gfx.pipeline;
 }
 
 static void ogl_set_pipeline(struct gfx_device *self, const struct gfx_pipeline *base)
@@ -468,7 +469,9 @@ static void ogl_set_pipeline(struct gfx_device *self, const struct gfx_pipeline 
       depth_apply(base->config.depth);
       blending_apply(base->config.blending);
       ogl_bind_vertex_format(base->config.vertex_format);
-      program_use(pipeline);
+      /* one that did not link is none, and asked for again by the next draw */
+      if (!program_use(pipeline))
+         base = NULL;
    }
    else
    {

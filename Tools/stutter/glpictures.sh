@@ -51,6 +51,11 @@ run() {
    rm -rf "$rdir"
    mkdir -p "$rdir/system/parallel-gx1" "$rdir/save"
    cp -r "$ROOT/Data/Sys" "$rdir/system/parallel-gx1/Sys"
+   if [ -n "$THREADS" ]; then
+      export STUTTER_GL_THREADS="$THREADS"
+   else
+      unset STUTTER_GL_THREADS
+   fi
    STUTTER_GL_VERSION=$version STUTTER_GL_WITHOUT=$WITHOUT STUTTER_FULL=$FULL "$OUT/stutter-gl" \
       "$core" "$OUT/$STREAM.dff" --backend gl \
       --frames "$FRAMES" --check --system "$rdir/system" --save "$rdir/save" \
@@ -62,6 +67,7 @@ run() {
 O="--opt dolphin_"
 STREAM=corpus
 WITHOUT=
+THREADS=
 FULL=
 status=0
 n=0
@@ -120,24 +126,29 @@ else
    status=1
 fi
 
-# No memory for what is made from the 20th run to the 40th, with buffers mapped
-# for good and mapped each time: what fails is tried again later, and the
+# No memory for one in so many of what is made from the 20th run to the 40th, or
+# enough of it all along (0), with buffers mapped for good and mapped each time, and with
+# programs linked before they are drawn with and on the driver's threads, where
+# draws are left out until theirs is: what fails is tried again later, and the
 # pictures are then the ones there would have been
-FRAMES=110
+FRAMES=130
 "$OUT/gxgen" "$OUT/textures.dff" 1 textures 4 > /dev/null
 "$OUT/gxgen" "$OUT/random.dff" 1 random 7 > /dev/null
-while read -r version WITHOUT STREAM options; do
-   what="$version without $WITHOUT $STREAM${options:+ $options}"
+"$OUT/gxgen" "$OUT/copies.dff" 1 copies 3 > /dev/null
+while read -r version WITHOUT threads fulls STREAM options; do
+   what="$version without $WITHOUT, threads $threads, $STREAM${options:+ $options}"
    [ "$version" = highest ] && version=
    options="${O}shader_compilation_mode=0 $options"
-   run "$CORE" memory "$version" $options
+   run "$CORE" memory "$version" $(echo "$options" | sed 's/ --opt [a-z_]*mode=3//')
    sort -u "$OUT/gl-memory/pictures.txt" > "$OUT/gl-plain.txt"
-   for FULL in 1 4; do
+   [ "$threads" = none ] || THREADS=$threads
+   for FULL in $(echo "$fulls" | tr , ' '); do
       run "$CORE" "full$FULL" "$version" $options
       dir="$OUT/gl-full$FULL"
       sed -n 's/^picture frame=\([0-9]*\) /\1 /p' "$dir/run.txt" \
-         | awk '$1 >= 80 { print $2, $3, $4 }' | sort -u > "$dir/late.txt"
-      if [ ! -s "$dir/late.txt" ] || ! grep -q "^memory refused=[1-9]" "$dir/run.txt" \
+         | awk '$1 >= 110 { print $2, $3, $4 }' | sort -u > "$dir/late.txt"
+      if [ ! -s "$dir/late.txt" ] \
+         || { [ "$FULL" != 0 ] && ! grep -q "^memory refused=[1-9]" "$dir/run.txt"; } \
          || ! grep -q "^gl errors=0" "$dir/run.txt" || grep -q "^gl errors=[1-9]" "$dir/run.txt" \
          || [ -n "$(comm -13 "$OUT/gl-plain.txt" "$dir/late.txt")" ]; then
          echo "glpictures $what, no memory for one in $FULL: FAIL (see $dir)"
@@ -146,11 +157,14 @@ while read -r version WITHOUT STREAM options; do
          echo "glpictures $what, no memory for one in $FULL: PASS"
       fi
    done
+   THREADS=
    FULL=
 done <<EOF
-highest nothing textures ${O}efb_scale=1 ${T}efb_scale=2
-highest nothing textures --reset 7
-es GL_EXT_buffer_storage random ${O}efb_scale=1 ${T}efb_scale=2
-es GL_EXT_buffer_storage random --reset 7
+highest nothing none 1,4 textures ${O}efb_scale=1 ${T}efb_scale=2
+highest nothing none 1,4 textures --reset 7
+es GL_EXT_buffer_storage none 1,4 random ${O}efb_scale=1 ${T}efb_scale=2
+es GL_EXT_buffer_storage none 1,4 random --reset 7
+es GL_EXT_buffer_storage 0 0,1 copies ${O}shader_compilation_mode=3
+highest nothing 3 0,1 copies ${O}shader_compilation_mode=3
 EOF
 exit $status

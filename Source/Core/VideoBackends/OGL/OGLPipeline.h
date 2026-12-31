@@ -31,6 +31,8 @@ typedef struct ogl_program
    uint64_t key[3];     /* the vertex, geometry and pixel shaders' ids */
    retro_atomic_int_t refs;
    GLuint id;
+   uint32_t link_retry; /* how often it is asked for before it is linked again; 0 for never */
+   uint8_t link_failures;
    bool binary_retrieved;
    /* linked on the driver's threads: checked, and its variables set, once done */
    bool link_pending;
@@ -49,7 +51,8 @@ void ogl_pipelines_init(void);
 void ogl_pipelines_shutdown(void);
 
 /* A program linked on the driver's threads, checked once its link is done: true when it can be
- * drawn with. With wait, waits for the link; without, false while it runs. */
+ * drawn with. With wait, waits for the link; without, false while it runs. One that failed is
+ * linked again now and then. */
 bool ogl_program_finish_link(ogl_program_t *program, bool wait);
 
 /* The vertex array of format, or of none for NULL, bound where it is not */
