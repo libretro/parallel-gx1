@@ -67,12 +67,13 @@ fail() {
 
 # play <what> [arguments]: its pictures by corpus frame in <name>.sums
 log=
+ram=
 play() {
    name=$stream-$1-$backend-$scale
    shift
    rm -rf "$DIR/save"
    mkdir -p "$DIR/save"
-   "$OUT/ahead$EXE" "$CORE" "$DIR/$stream$log.dff" --backend "$backend" --frames "$FRAMES" \
+   "$OUT/ahead$EXE" "$CORE" "$DIR/$stream$log.dff" $ram --backend "$backend" --frames "$FRAMES" \
       --system "$DIR/system" --save "$DIR/save" --opt dolphin_efb_scale="$scale" --check "$@" \
       > "$DIR/$name.txt" 2> "$DIR/$name.log" || fail "the core stopped"
    tr -d '\r' < "$DIR/$name.txt" |
@@ -114,6 +115,14 @@ for stream in corpus kept; do
          play held --ahead 3 --ahead-back 0 --ahead-managed
          all_there
          same_pictures
+         # copies of the EFB drawn for RAM alone, after which others are not of all of it
+         ram="--opt dolphin_efb_to_texture=disabled --opt dolphin_xfb_to_texture_enable=disabled"
+         play ram
+         plain=$DIR/$name.sums
+         play held-ram --ahead 3 --ahead-back 0 --ahead-managed
+         all_there
+         same_pictures
+         ram=
          log=-without
          play without
          log=

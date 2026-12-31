@@ -9,8 +9,9 @@
 # early for want of descriptors, that Direct3D 11 waits for no query on a
 # device that is lost and that both go on where the device has no memory left,
 # with their pictures back once it has, the options changed and the context
-# reset meanwhile too. The harness is built for Windows with MinGW and run under
-# Wine, on its software devices where there is no GPU.
+# reset meanwhile too, and that a state saved and loaded after each frame, on
+# the GPU or in memory, changes no picture. The harness is built for Windows
+# with MinGW and run under Wine, on its software devices where there is no GPU.
 #
 #    [NATIVE=core.so] Tools/stutter/d3dpictures.sh <core.dll> [reference core.dll]
 #
@@ -239,6 +240,36 @@ if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] \
 else
    echo "d3dpictures d3d12 bounding box in play: PASS"
 fi
+
+# A state after each run changes no picture, and with a run in between that is
+# taken back they are those of a log without its frame (ahead.sh)
+FRAMES=40
+"$OUT/gxgen" "$OUT/kept.dff" 1 kept > /dev/null
+"$OUT/gxgen" --without 4 "$OUT/without.dff" 1 kept > /dev/null
+for api in d3d11 d3d12; do
+   for options in "" "${O}efb_to_texture=disabled"; do
+      for back in 0 1; do
+         STREAM=kept
+         [ $back = 0 ] || STREAM=without
+         run "$CORE" "states-plain" "$api" v2 ${O}shader_compilation_mode=0 $options
+         STREAM=kept
+         for managed in "" --ahead-managed; do
+            run "$CORE" states "$api" v2 ${O}shader_compilation_mode=0 $options \
+               --ahead 3 --ahead-back $back $managed
+            dir="$OUT/d3d-states"
+            what="$api states, $back taken back${managed:+, on the GPU}${options:+ $options}"
+            if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] \
+                  || ! grep -q "^ahead_failed 0" "$dir/run.txt" \
+                  || ! cmp -s "$dir/pictures.txt" "$OUT/d3d-states-plain/pictures.txt"; then
+               echo "d3dpictures $what: FAIL (see $dir)"
+               status=1
+            else
+               echo "d3dpictures $what: PASS"
+            fi
+         done
+      done
+   done
+done
 
 if [ -n "$NATIVE" ]; then
    case "$NATIVE" in /*) ;; *) NATIVE=$PWD/$NATIVE ;; esac

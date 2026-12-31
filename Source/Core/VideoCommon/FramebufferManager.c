@@ -453,8 +453,18 @@ bool fbm_lent(s8 slot, u32 generation, struct gfx_texture **depth,
 static void draw_over(struct gfx_framebuffer *dst, const struct gfx_pipeline *pipeline,
       struct gfx_texture *src, struct gfx_rect region)
 {
+   /* where the copy shader reads: the last draw's place otherwise */
+   const float rcp_width = 1.0f / src->config.width;
+   const float rcp_height = 1.0f / src->config.height;
+   float uniforms[4];
+   uniforms[0] = region.left * rcp_width;
+   uniforms[1] = region.top * rcp_height;
+   uniforms[2] = gfx_rect_width(&region) * rcp_width;
+   uniforms[3] = gfx_rect_height(&region) * rcp_height;
+
    gfx_begin_utility_drawing();
    gfx_texture_finished_rendering(src);
+   vertex_manager_upload_utility_uniforms(uniforms, sizeof(uniforms));
    gfx_set_and_discard_framebuffer(dst);
    gfx_set_pipeline(pipeline);
    gfx_set_texture(0, src);
