@@ -163,6 +163,9 @@ static void ogl_disable_query(struct gfx_perf_query *self, uint32_t group)
 
 static void ogl_reset_query(struct gfx_perf_query *self)
 {
+   /* on to others: the GPU may be counting in those that are pending still, which some drivers
+    * then have in what is counted next */
+   s_queries.first = (s_queries.first + gfx_query_count(self)) % NUM_QUERIES;
    gfx_query_reset(self);
 }
 

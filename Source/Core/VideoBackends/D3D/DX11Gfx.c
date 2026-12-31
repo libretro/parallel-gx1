@@ -648,6 +648,8 @@ static void dx11_disable_query(struct gfx_perf_query *self, uint32_t group)
 
 static void dx11_reset_query(struct gfx_perf_query *self)
 {
+   /* on to others: the GPU may be counting in those that are pending still */
+   s_queries.first = (s_queries.first + gfx_query_count(self)) % NUM_QUERIES;
    gfx_query_reset(self);
 }
 
