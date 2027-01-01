@@ -1401,7 +1401,8 @@ static void add_uber_pipelines_of(const struct gfx_vertex_format *vertex_format,
       add_uber_pipeline(vertex_format, vs_uid, gs_uid, ps_uid, blend);
       blend.use_dual_src = false;
    }
-   if (!g_backend_info.bSupportsDynamicVertexLoader)
+   /* OpenGL's, whose programs are keyed on none of the state, are made when drawn with */
+   if (!g_backend_info.bSupportsDynamicVertexLoader || async_shader_compiler_is_deferred())
       return;
 
    /* Not all GPUs need all the pipeline state compiled into shaders, so they tend to key compiled
@@ -1821,12 +1822,14 @@ void shader_cache_free(void)
    s_cache.free_work = NULL;
 }
 
-/* The ones this game drew with before first, then where there are threads for it every one there
- * can be */
+/* The ones this game drew with before first, then every one there can be: where there are threads
+ * for it, or where the driver has them and one for every texgen draws (uber_pipeline_key), which
+ * leaves it a few programs to link */
 static void build_uber_pipelines(void)
 {
    queue_missing_uber_pipelines();
-   if (async_shader_compiler_has_workers())
+   if (async_shader_compiler_has_workers()
+         || g_ActiveConfig.iShaderCompilationMode == SHADER_COMPILATION_ASYNCHRONOUS_UBERSHADERS)
    {
       add_all_uber_pipelines();
       queue_missing_uber_pipelines();
@@ -1855,9 +1858,8 @@ void shader_cache_load(void)
     * compiles, which is set per draw. The specialized ones known go on building in the background
     * while it runs. Without threads to build on, the asynchronous modes draw as Synchronous does
     * (the vertex manager), and nothing more is built before the game starts than that would. Where
-    * the driver compiles on threads of its own instead, a few a frame (deferred), every ubershader
-    * pipeline there can be is not built: each still costs the frontend's thread the start of its
-    * compile. */
+    * the driver compiles on threads of its own instead (deferred), their links are started before
+    * the game and go on while it does. */
    ram_copy_encoders = queue_efb_copy_to_ram_pipelines();
    if (uber_shaders && shader_cache_can_compile_in_background())
       build_uber_pipelines();

@@ -1308,7 +1308,9 @@ static unsigned gl_core_GetError(void)
 #define GLV_RENDERER 0x1F01
 #define GLV_COMPLETION_STATUS 0x91B1
 #define GL_PROGRAMS 65536
+static int gl_is_playing; /* from the first run on */
 static unsigned gl_linked[GL_PROGRAMS]; /* the run each is linked in, by its id */
+static unsigned gl_link_waits;          /* how often one was asked for sooner */
 static const unsigned char *(*gl_real_GetString)(unsigned);
 static void (*gl_real_LinkProgram)(unsigned);
 
@@ -1322,7 +1324,9 @@ static const unsigned char *gl_GetString(unsigned name)
 static void gl_LinkProgram(unsigned program)
 {
    const char *runs = getenv("STUTTER_GL_THREADS");
-   gl_linked[program % GL_PROGRAMS] = frame_no + (runs ? (unsigned)strtoul(runs, NULL, 10) : 0);
+   /* those from before the game are done when it starts */
+   gl_linked[program % GL_PROGRAMS] = gl_is_playing && runs
+         ? frame_no + (unsigned)strtoul(runs, NULL, 10) : 0;
    gl_real_LinkProgram(program);
 }
 
@@ -1331,6 +1335,8 @@ static void gl_GetProgramiv(unsigned program, unsigned what, int *value)
    gl_real_GetProgramiv(program, what, value);
    if (what == GLV_COMPLETION_STATUS && frame_no < gl_linked[program % GL_PROGRAMS])
       *value = 0;
+   if (what == GLV_LINK_STATUS && frame_no < gl_linked[program % GL_PROGRAMS])
+      gl_link_waits++;
    if (what == GLV_LINK_STATUS && *value && gl_refuses())
       *value = 0;
 }
@@ -2787,6 +2793,9 @@ int main(int argc, char **argv)
       return 1;
    t_load = now_ms() - t0;
 
+#ifdef HAVE_EGL
+   gl_is_playing = 1;
+#endif
    for (frame_no = 0; frame_no < frames; frame_no++)
    {
       double t;
@@ -2907,6 +2916,7 @@ int main(int argc, char **argv)
    if (!strcmp(backend, "gl"))
    {
       printf("gl errors=%u\n", gl_errors);
+      printf("programs waited for=%u\n", gl_link_waits);
       failed |= gl_errors != 0;
    }
 #endif

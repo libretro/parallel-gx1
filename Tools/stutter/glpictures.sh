@@ -192,4 +192,25 @@ done <<EOF
 copies 60 20
 cut 130 75
 EOF
+
+# Where ubershaders draw until a draw's own shader is there, none is waited for
+# while the driver links it. What is drawn is the same with the copies; of the
+# random draws shaders.sh tells how near it is.
+FRAMES=25
+for STREAM in random copies; do
+   THREADS=
+   run "$CORE" memory "" ${O}shader_compilation_mode=0
+   sort -u "$OUT/gl-memory/pictures.txt" > "$OUT/gl-plain.txt"
+   THREADS=2
+   run "$CORE" uber "" ${O}shader_compilation_mode=2
+   dir="$OUT/gl-uber"
+   waits=$(sed -n 's/^programs waited for=//p' "$dir/run.txt")
+   if [ "$waits" != 0 ] || [ ! -s "$dir/pictures.txt" ] || { [ $STREAM = copies ] \
+      && grep -qvxFf "$OUT/gl-plain.txt" "$dir/pictures.txt"; }; then
+      echo "glpictures ubershaders, $STREAM: FAIL (${waits:-?} programs waited for; see $dir)"
+      status=1
+   else
+      echo "glpictures ubershaders, $STREAM: PASS"
+   fi
+done
 exit $status
