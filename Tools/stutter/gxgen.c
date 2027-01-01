@@ -3,7 +3,7 @@
  *
  *    gxgen [--without N] <out.dff> [passes]
  *       [motion | kept | (random | textures | copies | vertices | tev | pixels |
- *       shapes | xfb | fields) [seed]]
+ *       shapes | xfb | fields | cut) [seed]]
  *
  * With --without, frame N and every second one after it are left out, and the
  * others are as they were: the log of a frontend that runs one frame ahead and
@@ -66,6 +66,8 @@
  * is set by chance is what a pixel goes through: up to sixteen stages with
  * their inputs, constants and swaps, the indirect stages and matrices, the
  * depth texture, the fog, the alpha test and the depth test.
+ * With "cut" the frames are those of "tev", and from CUT_FRAME on all are that
+ * one: a scene that stays, after one where nothing is drawn twice alike.
  * With "pixels" the cells are drawn over one another, and what is set by
  * chance is how a color, an alpha and a depth go into the EFB: the blending,
  * the logic ops, the constant alpha, what is updated, the two tests and which
@@ -969,6 +971,8 @@ static void random_frame(u32 k)
 }
 
 #define TEXTURE_FRAMES 64
+#define CUT_FRAMES 240
+#define CUT_FRAME 24
 static int textures;
 /* the textures are copies */
 static int copies;
@@ -2771,6 +2775,7 @@ int main(int argc, char **argv)
    unsigned long off, bp_off, cp_off, xfm_off, xfr_off, tex_off, fl_off;
    u32 passes, without = 0, nlisted = 0;
    u32 combos = 1, nframes, k, i;
+   int cut;
    unsigned long *data_off, *mu_off;
    size_t *data_len;
    u8 **data;
@@ -2787,7 +2792,7 @@ int main(int argc, char **argv)
    {
       fprintf(stderr, "usage: gxgen [--without N] <out.dff> [passes]"
                       " [motion | kept | (random | textures | copies | vertices | tev | pixels |"
-                      " shapes | xfb | fields) [seed]]\n");
+                      " shapes | xfb | fields | cut) [seed]]\n");
       return 2;
    }
    motion = argc > 3 && !strcmp(argv[3], "motion");
@@ -2798,7 +2803,8 @@ int main(int argc, char **argv)
    random_draws = argc > 3 && !strcmp(argv[3], "random");
    copies = argc > 3 && !strcmp(argv[3], "copies");
    vertices = argc > 3 && !strcmp(argv[3], "vertices");
-   tevs = argc > 3 && !strcmp(argv[3], "tev");
+   cut = argc > 3 && !strcmp(argv[3], "cut");
+   tevs = cut || (argc > 3 && !strcmp(argv[3], "tev"));
    pixels = argc > 3 && !strcmp(argv[3], "pixels");
    xfbs = argc > 3 && !strcmp(argv[3], "xfb");
    fields = argc > 3 && !strcmp(argv[3], "fields");
@@ -2807,7 +2813,7 @@ int main(int argc, char **argv)
          || (argc > 3 && !strcmp(argv[3], "textures"));
    if (random_draws || textures)
    {
-      nframes = textures ? TEXTURE_FRAMES : RANDOM_FRAMES;
+      nframes = cut ? CUT_FRAMES : textures ? TEXTURE_FRAMES : RANDOM_FRAMES;
       if (argc > 4)
          random_seed = (u32)atoi(argv[4]);
    }
@@ -2833,7 +2839,11 @@ int main(int argc, char **argv)
    {
       buf = NULL;
       len = cap = 0;
-      frame(k, combos);
+      /* what the cut's frame has in RAM stays there */
+      if (cut && k > CUT_FRAME)
+         put(data[CUT_FRAME], data_len[CUT_FRAME]);
+      else
+         frame(k, combos);
       data[k] = buf;
       data_len[k] = len;
    }

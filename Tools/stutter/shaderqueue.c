@@ -6,9 +6,10 @@
  *
  * Between two looks of the video thread a worker has enough to do, an item that
  * waits for a busy worker is taken by an idle one, what a draw waits for is not
- * behind much that is less urgent, and each item comes back once, compiled or
- * not, with workers started and stopped meanwhile. Prints PASS, or what was
- * wrong; one that waits for ever is what shaderqueue.sh stops.
+ * behind much that is less urgent, what is not wanted any more is not compiled,
+ * and each item comes back once, compiled or not, with workers started and
+ * stopped meanwhile. Prints PASS, or what was wrong; one that waits for ever is
+ * what shaderqueue.sh stops.
  *
  * C89: builds on Linux and Windows. */
 #include "../../Source/Core/VideoCommon/AsyncShaderCompiler.c"
@@ -161,6 +162,31 @@ static void test_idle(void)
    finish("an idle worker takes what waits for a busy one", 7, items[0].order == 0);
 }
 
+static bool is_odd(struct async_shader_work *work)
+{
+   return ((struct item *)work - items) % 2 != 0;
+}
+
+/* Those that wait and are not wanted do not compile, and the others do */
+static void test_drop(void)
+{
+   int is_right = 1;
+   int i;
+   start(1);
+   queue_gate(&items[0]);
+   for (i = 1; i <= 100; i++)
+      async_shader_compiler_queue(&items[i].work, URGENT);
+   async_shader_compiler_drop(is_odd);
+   /* the worker has the first few, whatever they are */
+   for (i = 1 + WORKER_SLOTS; i <= 100; i++)
+      is_right &= items[i].given_back == i % 2;
+   retro_atomic_store_release_int(&gate, 1);
+   async_shader_compiler_wait();
+   for (i = 1 + WORKER_SLOTS; i <= 100; i++)
+      is_right &= (items[i].order == 0) == i % 2;
+   finish("what is not wanted is dropped", 101, is_right);
+}
+
 static void test_once(void)
 {
    u32 seed = 1;
@@ -188,6 +214,7 @@ int main(void)
    test_ahead();
    test_urgent();
    test_idle();
+   test_drop();
    test_once();
    return failures != 0;
 }

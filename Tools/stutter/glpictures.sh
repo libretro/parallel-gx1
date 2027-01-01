@@ -168,21 +168,28 @@ es GL_EXT_buffer_storage 0 0,1 copies ${O}shader_compilation_mode=3
 highest nothing 3 0,1 copies ${O}shader_compilation_mode=3
 EOF
 
-# Where draws are left out until their shaders are there, they are there soon:
-# of 60 pictures not more than the first 20 or so lack something
-FRAMES=60
-STREAM=copies
+# Where draws are left out until their shaders are there, they are there soon,
+# also in a scene that comes after one that has asked for many: no more
+# pictures than this lack something
 WITHOUT=
-run "$CORE" memory "" ${O}shader_compilation_mode=0
-sort -u "$OUT/gl-memory/pictures.txt" > "$OUT/gl-plain.txt"
-THREADS=0
-run "$CORE" soon "" ${O}shader_compilation_mode=3
-pictures=$(wc -l < "$OUT/gl-soon/pictures.txt")
-lacking=$(grep -cvxFf "$OUT/gl-plain.txt" "$OUT/gl-soon/pictures.txt" || true)
-if [ "$pictures" -lt 50 ] || [ "$lacking" -gt 20 ]; then
-   echo "glpictures draws left out: FAIL (in $lacking of $pictures pictures; see $OUT/gl-soon)"
-   status=1
-else
-   echo "glpictures draws left out: PASS (in $lacking of $pictures pictures)"
-fi
+"$OUT/gxgen" "$OUT/cut.dff" 1 cut 2 > /dev/null
+while read -r STREAM FRAMES most; do
+   THREADS=
+   run "$CORE" memory "" ${O}shader_compilation_mode=0
+   sort -u "$OUT/gl-memory/pictures.txt" > "$OUT/gl-plain.txt"
+   THREADS=0
+   run "$CORE" soon "" ${O}shader_compilation_mode=3
+   pictures=$(wc -l < "$OUT/gl-soon/pictures.txt")
+   lacking=$(grep -cvxFf "$OUT/gl-plain.txt" "$OUT/gl-soon/pictures.txt" || true)
+   if [ "$pictures" -lt $((FRAMES - 10)) ] || [ "$lacking" -gt "$most" ]; then
+      echo "glpictures draws left out, $STREAM: FAIL (in $lacking of $pictures pictures; see" \
+         "$OUT/gl-soon)"
+      status=1
+   else
+      echo "glpictures draws left out, $STREAM: PASS (in $lacking of $pictures pictures)"
+   fi
+done <<EOF
+copies 60 20
+cut 130 75
+EOF
 exit $status

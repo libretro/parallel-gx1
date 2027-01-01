@@ -17,7 +17,8 @@ struct uid_table_value
    void         *object;
    unsigned char pending;
    unsigned char failures;    /* the owner's: how often making the object failed */
-   unsigned int  retry_frame; /* and when it is to be tried again */
+   unsigned int  retry_frame; /* and when it is to be tried again; while pending, when it was
+                               * asked for last */
 };
 
 /* An open-addressed table from fixed-size uids, compared byte for byte

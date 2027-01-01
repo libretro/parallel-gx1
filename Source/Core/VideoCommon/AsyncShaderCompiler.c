@@ -321,6 +321,27 @@ void async_shader_compiler_poll(void)
    feed_workers();
 }
 
+size_t async_shader_compiler_num_waiting(void)
+{
+   return s_compiler.num_pending;
+}
+
+void async_shader_compiler_drop(bool (*is_unwanted)(struct async_shader_work *work))
+{
+   const size_t count = s_compiler.num_pending;
+   size_t i;
+   /* pushed again one by one, which never goes past the one looked at */
+   s_compiler.num_pending = 0;
+   for (i = 0; i < count; i++)
+   {
+      struct async_shader_work *const work = s_compiler.pending[i];
+      if (is_unwanted(work))
+         work->discard(work);
+      else
+         pending_push(work);
+   }
+}
+
 void async_shader_compiler_clear(void)
 {
    u32 w;
