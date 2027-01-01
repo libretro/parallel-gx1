@@ -15,12 +15,15 @@
 
 #include "AudioCommon/FieldAudio.h"
 #include "Common/Logging/LogC.h"
+#include "Common/PointerWrap.h"
 #include "Core/IOS/USB/Emulated/Skylanders/SkylanderPortal.h"
 
 /* What the portal says in an interrupt transfer */
 #define REPLY_SIZE 32
 /* What is longer is sound for its speaker, up to this */
 #define SOUND_SIZE 64
+/* The replies a state has: there is rarely more than one */
+#define NUM_SAVED 16
 
 typedef struct skylander_reply
 {
@@ -222,6 +225,38 @@ static int skylander_submit(usb_device_t *device, const usb_transfer_t *transfer
    return IPC_SUCCESS;
 }
 
+static void skylander_do_registers(usb_device_t *device, pointer_wrap_t *p, ios_kernel_t *kernel,
+      bool is_rewound)
+{
+   skylander_replies_t *const replies = &((skylander_device_t*)device)->replies;
+   uint32_t count                     = (uint32_t)skylander_replies_count(replies);
+   uint32_t i;
+
+   (void)is_rewound;
+   sky_portal_do_registers(core_system_skylander_portal(kernel->system), p);
+   if (count > NUM_SAVED)
+      count = NUM_SAVED;
+   POINTER_WRAP_DO(p, count);
+   if (pointer_wrap_is_read(p))
+      skylander_replies_clear(replies);
+   for (i = 0; i < NUM_SAVED; i++)
+   {
+      skylander_reply_t reply;
+      memset(&reply, 0, sizeof(reply));
+      if (!pointer_wrap_is_read(p) && i < count)
+         reply = *skylander_replies_at(replies, i);
+      pointer_wrap_do(p, reply.bytes, REPLY_SIZE);
+      if (pointer_wrap_is_read(p) && i < count)
+         skylander_replies_push_back_growing(replies, &reply);
+   }
+}
+
+/* They are to what the title asked before */
+static void skylander_resume(usb_device_t *device)
+{
+   skylander_replies_clear(&((skylander_device_t*)device)->replies);
+}
+
 static void skylander_destroy(usb_device_t *device)
 {
    skylander_device_t *const skylander = (skylander_device_t*)device;
@@ -232,7 +267,8 @@ static void skylander_destroy(usb_device_t *device)
 usb_device_t *skylander_device_new(uint64_t id)
 {
    static const usb_device_ops_t ops = {
-      skylander_destroy, NULL, NULL, NULL, NULL, NULL, NULL, NULL, skylander_submit, NULL
+      skylander_destroy, NULL, NULL, NULL, NULL, NULL, NULL, NULL, skylander_submit, NULL,
+      skylander_do_registers, skylander_resume
    };
    skylander_device_t *const skylander = (skylander_device_t*)calloc(1, sizeof(*skylander));
 

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 
 #include "Common/Logging/LogC.h"
+#include "Common/PointerWrap.h"
 #include "Core/IOS/USB/Emulated/UsbMicrophone.h"
 
 #define AUDIO_IN 0x81
@@ -212,8 +213,8 @@ static int wii_speak_submit(usb_device_t *device, const usb_transfer_t *transfer
    }
    if (transfer->endpoint == AUDIO_IN)
    {
-      /* A state does not have the registers. A title that listens without having switched this one
-       * on is that of a state, and did so before it was saved. */
+      /* Earlier states do not have the registers. A title that listens without having switched this
+       * one on is that of such a state, and did so before it was saved. */
       if (!speak->was_switched)
       {
          speak->was_switched = true;
@@ -243,8 +244,38 @@ static int wii_speak_submit(usb_device_t *device, const usb_transfer_t *transfer
 
 static bool wii_speak_attach(usb_device_t *device)
 {
-   usb_microphone_open(&((wii_speak_t*)device)->microphone, DEFAULT_RATE, ROOM);
+   wii_speak_t *const speak = (wii_speak_t*)device;
+   usb_microphone_open(&speak->microphone, rates[speak->rate], ROOM);
    return true;
+}
+
+static void wii_speak_do_registers(usb_device_t *device, pointer_wrap_t *p, ios_kernel_t *kernel,
+      bool is_rewound)
+{
+   wii_speak_t *const speak = (wii_speak_t*)device;
+   bool is_attached         = device->is_attached;
+
+   (void)kernel;
+   pointer_wrap_do_bool(p, &is_attached);
+   POINTER_WRAP_DO(p, device->interface_number);
+   pointer_wrap_do_bool(p, &speak->has_descriptor);
+   pointer_wrap_do_bool(p, &speak->was_switched);
+   POINTER_WRAP_DO(p, speak->rate);
+   POINTER_WRAP_DO(p, speak->gain);
+   pointer_wrap_do_bool(p, &speak->echo_reset);
+   usb_microphone_do_registers(&speak->microphone, p, is_rewound);
+   if (!pointer_wrap_is_read(p))
+      return;
+   if (speak->rate > 3 || !rates[speak->rate])
+      speak->rate = 3;
+   device->is_attached |= is_attached;
+   if (device->is_attached)
+      wii_speak_attach(device);
+}
+
+static void wii_speak_resume(usb_device_t *device)
+{
+   ((wii_speak_t*)device)->was_switched = false;
 }
 
 static void wii_speak_destroy(usb_device_t *device)
@@ -258,7 +289,7 @@ usb_device_t *wii_speak_device_new(uint64_t id)
 {
    static const usb_device_ops_t ops = {
       wii_speak_destroy, NULL, NULL, NULL, NULL, wii_speak_attach, NULL, NULL, wii_speak_submit,
-      NULL
+      NULL, wii_speak_do_registers, wii_speak_resume
    };
    wii_speak_t *const speak = (wii_speak_t*)calloc(1, sizeof(*speak));
 

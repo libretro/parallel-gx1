@@ -1,0 +1,58 @@
+#!/bin/sh
+# The emulated USB devices on their own: the Wii Speak, the Logitech microphone,
+# the Skylanders portal and the Infinity base. usbdev.c sends them transfers as
+# titles do, and looks at whether they go on from a savestate as they did after
+# it was made, and at what the microphones have when frames are run ahead.
+#
+#    Tools/stutter/usbdev.sh [seeds]
+#
+# Exits 0 and prints PASS when every check holds. By hand, for any change to
+# Core/IOS/USB/Emulated or to UsbScan.c. No core is needed.
+# CFLAGS="-fsanitize=address,undefined" and the like work, CC builds for
+# another machine and RUN runs it there.
+
+set -e
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+SEEDS=${1:-20}
+OUT=${OUT:-$PWD/stutter-out}
+CC=${CC:-cc}
+
+mkdir -p "$OUT"
+MACHINE=$($CC -dumpmachine 2>/dev/null || uname -m)
+case "$MACHINE" in
+   *mingw*) EXE=.exe; LIBS= ;;
+   *) EXE=; LIBS="-lpthread -lm" ;;
+esac
+case "$MACHINE" in
+   arm64*|aarch64*) ARCH="-D_M_ARM_64 -D_ARCH_64" ;;
+   *) ARCH="-D_M_X86_64 -D_ARCH_64" ;;
+esac
+CORE=$ROOT/Source/Core
+RETRO=$ROOT/Externals/libretro-common
+USB=$CORE/Core/IOS/USB
+$CC -std=gnu89 -Wall -O1 -g $ARCH $CFLAGS -DHAVE_THREADS \
+   -DHAVE_THREAD_STORAGE -I"$CORE" -isystem "$RETRO/include" \
+   -o "$OUT/usbdev$EXE" "$HERE/usbdev.c" "$USB"/Emulated/*.c \
+   "$USB"/Emulated/Skylanders/*.c "$USB/UsbDevice.c" "$USB/UsbScan.c" "$USB/UsbTransfer.c" \
+   "$CORE/Common/CallGate.c" "$CORE/Common/FrameClock.c" "$CORE/Common/PointerWrap.c" \
+   "$CORE/Common/ParallelFor.c" "$CORE/Common/Quiesce.c" "$CORE/Common/RFile.c" \
+   "$CORE/Common/Thread.c" \
+   "$RETRO/crypto/crypto.c" "$RETRO/hash/lrc_hash.c" "$RETRO/streams/file_stream.c" \
+   "$RETRO/vfs/vfs_implementation.c" "$RETRO/file/file_path.c" \
+   "$RETRO/file/file_path_io.c" "$RETRO/utils/md5.c" "$RETRO/string/rstrtod.c" \
+   "$RETRO/encodings/encoding_utf.c" "$RETRO/compat/fopen_utf8.c" \
+   "$RETRO/compat/compat_strl.c" "$RETRO/time/rtime.c" "$RETRO/string/stdstring.c" \
+   "$RETRO/rthreads/rthreads.c" "$RETRO/rthreads/retro_eventcount.c" \
+   "$RETRO/queues/retro_spsc.c" "$RETRO/features/features_cpu.c" $LIBS
+
+status=0
+seed=1
+while [ "$seed" -le "$SEEDS" ]; do
+   $RUN "$OUT/usbdev$EXE" "$seed" || { echo "FAIL seed $seed"; status=1; }
+   seed=$((seed + 1))
+done
+
+[ $status -eq 0 ] && echo "usbdev: PASS"
+exit $status

@@ -5,10 +5,12 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "Common/CallGate.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MathUtil.h"
+#include "Common/PointerWrap.h"
 #include "Common/Swap.h"
 #include "DolphinLibretro/Common/GlobalsC.h"
 
@@ -42,6 +44,9 @@ void usb_microphone_open(usb_microphone_t *microphone, uint32_t rate, uint32_t r
       retro_spsc_free(&microphone->samples);
    microphone->has_samples  = retro_spsc_init(&microphone->samples, room * sizeof(int16_t));
    microphone->is_recording = false;
+   /* What was read had another rate: no state goes back to it */
+   microphone->num_taken += 2 * USB_MICROPHONE_TAKEN_SIZE;
+   microphone->num_read   = microphone->num_taken;
    for (i = 0; i < LIBRETRO_MAX_ACTIVE_MICROPHONES; i++)
    {
       if (retro_atomic_cas_ptr(&libretro_active_microphones[i], NULL, microphone))
@@ -73,6 +78,38 @@ void usb_microphone_free(usb_microphone_t *microphone)
    microphone->has_samples = false;
 }
 
+static size_t num_waiting(const usb_microphone_t *microphone)
+{
+   return !microphone->has_samples ? 0 : retro_spsc_read_avail(&microphone->samples)
+      + (microphone->num_taken - microphone->num_read);
+}
+
+/* The next of the samples, or past them for NULL. No more than there are. */
+static void take(usb_microphone_t *microphone, uint8_t *out, uint32_t size)
+{
+   while (size)
+   {
+      const uint32_t at = microphone->num_read % USB_MICROPHONE_TAKEN_SIZE;
+      uint32_t count    = USB_MICROPHONE_TAKEN_SIZE - at;
+      if (count > size)
+         count = size;
+      if (microphone->num_taken == microphone->num_read)
+      {
+         retro_spsc_read(&microphone->samples, &microphone->taken[at], count);
+         microphone->num_taken += count;
+      }
+      else if (count > microphone->num_taken - microphone->num_read)
+         count = microphone->num_taken - microphone->num_read;
+      if (out)
+      {
+         memcpy(out, &microphone->taken[at], count);
+         out += count;
+      }
+      microphone->num_read += count;
+      size                 -= count;
+   }
+}
+
 bool usb_microphone_transfer(usb_microphone_t *microphone, const usb_transfer_t *transfer)
 {
    uint8_t *const out = mem_get_pointer_for_range(transfer->kernel->memory, transfer->address,
@@ -83,8 +120,11 @@ bool usb_microphone_transfer(usb_microphone_t *microphone, const usb_transfer_t 
 
    if (!out)
       return false;
-   if (microphone->has_samples && retro_spsc_read_avail(&microphone->samples) >= wanted)
-      size = (uint16_t)retro_spsc_read(&microphone->samples, out, wanted);
+   if (num_waiting(microphone) >= wanted)
+   {
+      size = wanted;
+      take(microphone, out, size);
+   }
    lost = usb_transfer_fill_packets(transfer, size);
    if (lost)
       common_log(COMMON_LOG_LWARNING, COMMON_LOG_IOS_USB, __FILE__, __LINE__,
@@ -94,8 +134,21 @@ bool usb_microphone_transfer(usb_microphone_t *microphone, const usb_transfer_t 
 
 void usb_microphone_drop(usb_microphone_t *microphone)
 {
-   if (microphone->has_samples)
-      retro_spsc_skip(&microphone->samples, retro_spsc_read_avail(&microphone->samples));
+   /* A state that is gone back to can have them still */
+   take(microphone, NULL, (uint32_t)num_waiting(microphone));
+}
+
+void usb_microphone_do_registers(usb_microphone_t *microphone, pointer_wrap_t *p, bool is_rewound)
+{
+   pointer_wrap_do_atomic_int(p, &microphone->is_on);
+   pointer_wrap_do_atomic_int(p, &microphone->is_muted);
+   POINTER_WRAP_DO(p, microphone->num_read);
+   if (!pointer_wrap_is_read(p))
+      return;
+   if (!is_rewound)
+      usb_microphone_drop(microphone);
+   else if (microphone->num_taken - microphone->num_read > USB_MICROPHONE_TAKEN_SIZE)
+      microphone->num_read = microphone->num_taken;
 }
 
 uint16_t usb_microphone_loudness(usb_microphone_t *microphone)

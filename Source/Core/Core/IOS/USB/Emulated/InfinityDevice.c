@@ -9,10 +9,13 @@
 #include <queues/retro_deque.h>
 
 #include "Common/Logging/LogC.h"
+#include "Common/PointerWrap.h"
 #include "Core/IOS/USB/Emulated/InfinityBase.h"
 
 /* All it sends and is sent is of this size */
 #define PACKET_SIZE 32
+/* The replies, and the transfers that wait, a state has: there is rarely more than one */
+#define NUM_SAVED 16
 
 RETRO_DEQUE_DEFINE(infinity_waiting, usb_transfer_t);
 
@@ -156,6 +159,63 @@ static int infinity_submit(usb_device_t *device, const usb_transfer_t *transfer)
    return IPC_SUCCESS;
 }
 
+static void infinity_do_registers(usb_device_t *device, pointer_wrap_t *p, ios_kernel_t *kernel,
+      bool is_rewound)
+{
+   infinity_queries_t *const replies = &((infinity_device_t*)device)->replies;
+   infinity_waiting_t *const waiting = &((infinity_device_t*)device)->waiting;
+   uint32_t num_replies              = (uint32_t)infinity_queries_count(replies);
+   uint32_t num_waiting              = (uint32_t)infinity_waiting_count(waiting);
+   uint32_t i;
+
+   (void)is_rewound;
+   infinity_base_do_registers(core_system_infinity_base(kernel->system), p);
+   if (num_replies > NUM_SAVED)
+      num_replies = NUM_SAVED;
+   if (num_waiting > NUM_SAVED)
+      num_waiting = NUM_SAVED;
+   POINTER_WRAP_DO(p, num_replies);
+   POINTER_WRAP_DO(p, num_waiting);
+   if (pointer_wrap_is_read(p))
+   {
+      infinity_queries_clear(replies);
+      infinity_waiting_clear(waiting);
+   }
+   for (i = 0; i < NUM_SAVED; i++)
+   {
+      infinity_query_t reply;
+      usb_transfer_t transfer;
+      memset(&reply, 0, sizeof(reply));
+      memset(&transfer, 0, sizeof(transfer));
+      if (!pointer_wrap_is_read(p))
+      {
+         if (i < num_replies)
+            reply = *infinity_queries_at(replies, i);
+         if (i < num_waiting)
+            transfer = *infinity_waiting_at(waiting, i);
+      }
+      POINTER_WRAP_DO(p, reply);
+      POINTER_WRAP_DO(p, transfer.request);
+      POINTER_WRAP_DO(p, transfer.address);
+      if (!pointer_wrap_is_read(p))
+         continue;
+      transfer.kernel = kernel;
+      transfer.length = PACKET_SIZE;
+      transfer.kind   = USB_INTERRUPT_TRANSFER;
+      if (i < num_replies)
+         infinity_queries_push_back_growing(replies, &reply);
+      if (i < num_waiting)
+         infinity_waiting_push_back_growing(waiting, &transfer);
+   }
+}
+
+/* They are the title's from before: a reply would go to where it has something else now */
+static void infinity_resume(usb_device_t *device)
+{
+   infinity_queries_clear(&((infinity_device_t*)device)->replies);
+   infinity_waiting_clear(&((infinity_device_t*)device)->waiting);
+}
+
 static void infinity_destroy(usb_device_t *device)
 {
    infinity_device_t *const infinity = (infinity_device_t*)device;
@@ -167,7 +227,8 @@ static void infinity_destroy(usb_device_t *device)
 usb_device_t *infinity_device_new(uint64_t id)
 {
    static const usb_device_ops_t ops = {
-      infinity_destroy, NULL, NULL, NULL, NULL, NULL, NULL, NULL, infinity_submit, NULL
+      infinity_destroy, NULL, NULL, NULL, NULL, NULL, NULL, NULL, infinity_submit, NULL,
+      infinity_do_registers, infinity_resume
    };
    infinity_device_t *const infinity = (infinity_device_t*)calloc(1, sizeof(*infinity));
 

@@ -13,6 +13,7 @@
 
 #include "Common/FrameClock.h"
 #include "Common/Logging/LogC.h"
+#include "Common/PointerWrap.h"
 #include "Common/Thread.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/IOS/USB/Emulated/InfinityDevice.h"
@@ -84,6 +85,96 @@ const usb_device_list_t *usb_scan_lend(usb_scan_t *scan)
 void usb_scan_return(usb_scan_t *scan)
 {
    quiesce_exit(&scan->readers);
+}
+
+/* The registers: each device's behind its ID and how much they are, and an ID of 0 behind all */
+#define REGISTERS_MAGIC 0x52425355u
+#define HEADER_SIZE 12
+
+static void save_registers(const usb_device_list_t *list, pointer_wrap_t *p, ios_kernel_t *kernel,
+      bool is_rewound)
+{
+   uint32_t magic = REGISTERS_MAGIC;
+   uint64_t end   = 0;
+   uint32_t i;
+
+   for (i = 0; i < list->count; i++)
+   {
+      usb_device_t *const device = list->devices[i];
+      uint8_t *header;
+      uint32_t size;
+      if (!device->ops->do_registers)
+         continue;
+      if (magic)
+         POINTER_WRAP_DO(p, magic);
+      magic  = 0;
+      header = pointer_wrap_skip(p, HEADER_SIZE);
+      device->ops->do_registers(device, p, kernel, is_rewound);
+      if (p->mode != POINTER_WRAP_WRITE)
+         continue;
+      size = (uint32_t)(*p->ptr_current - header - HEADER_SIZE);
+      memcpy(header, &device->id, sizeof(device->id));
+      memcpy(header + sizeof(device->id), &size, sizeof(size));
+   }
+   if (!magic)
+      POINTER_WRAP_DO(p, end);
+}
+
+static void load_registers(const usb_device_list_t *list, pointer_wrap_t *p, ios_kernel_t *kernel,
+      bool is_rewound)
+{
+   bool is_loaded[USB_MAX_DEVICES] = { false };
+   uint32_t magic                  = 0;
+   uint32_t i;
+
+   if ((size_t)(p->ptr_end - *p->ptr_current) >= sizeof(magic))
+      memcpy(&magic, *p->ptr_current, sizeof(magic));
+   if (magic == REGISTERS_MAGIC)
+   {
+      pointer_wrap_skip(p, sizeof(magic));
+      for (;;)
+      {
+         uint64_t id   = 0;
+         uint32_t size = 0;
+         uint8_t *end;
+         POINTER_WRAP_DO(p, id);
+         if (!id)
+            break;
+         POINTER_WRAP_DO(p, size);
+         if (!pointer_wrap_is_read(p) || size > (size_t)(p->ptr_end - *p->ptr_current))
+         {
+            p->mode = POINTER_WRAP_MEASURE;
+            break;
+         }
+         end = *p->ptr_current + size;
+         for (i = 0; list && i < list->count; i++)
+         {
+            usb_device_t *const device = list->devices[i];
+            if (list->ids[i] != id || !device->ops->do_registers)
+               continue;
+            device->ops->do_registers(device, p, kernel, is_rewound);
+            is_loaded[i] = true;
+         }
+         *p->ptr_current = end;
+      }
+   }
+   for (i = 0; list && i < list->count; i++)
+   {
+      usb_device_t *const device = list->devices[i];
+      if (!is_loaded[i] && device->ops->resume)
+         device->ops->resume(device);
+   }
+}
+
+void usb_scan_do_registers(usb_scan_t *scan, pointer_wrap_t *p, ios_kernel_t *kernel,
+      bool is_rewound)
+{
+   const usb_device_list_t *const list = usb_scan_lend(scan);
+   if (pointer_wrap_is_read(p))
+      load_registers(list, p, kernel, is_rewound);
+   else if (list)
+      save_registers(list, p, kernel, is_rewound);
+   usb_scan_return(scan);
 }
 
 /* The thread */

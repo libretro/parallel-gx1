@@ -13,6 +13,8 @@
 
 RETRO_BEGIN_DECLS
 
+struct pointer_wrap;
+
 /* The status is 32 bits, 2 per figure */
 #define SKY_MAX_FIGURES 16
 
@@ -61,6 +63,9 @@ bool sky_portal_is_activated(const sky_portal_t *portal);
 /* side: 0 right, 1 left and right, 2 left, 3 trap */
 void sky_portal_set_leds(sky_portal_t *portal, uint8_t side, uint8_t red, uint8_t green,
       uint8_t blue);
+
+/* What a title told it, to a savestate or from it: the figures are as the user has them */
+void sky_portal_do_registers(sky_portal_t *portal, struct pointer_wrap *p);
 
 /* out: 64 octets, the status interrupt response */
 void sky_portal_get_status(sky_portal_t *portal, uint8_t *out);

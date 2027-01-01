@@ -79,6 +79,8 @@ void usb_endpoint_descriptor_swap(usb_endpoint_descriptor_t *descriptor);
 
 #define USB_CLASS_HID 0x03
 
+struct pointer_wrap;
+
 typedef struct usb_device usb_device_t;
 
 /* What there is of a device. NULL is one of the emulated ones, which has the descriptors of its
@@ -101,6 +103,12 @@ typedef struct usb_device_ops
    /* It replies to the transfer, then or later, or returns an error, which a caller does */
    int (*submit)(usb_device_t *device, const usb_transfer_t *transfer);
    const char *(*error_name)(int error);
+   /* What a title told it, to a savestate or from it, always of one size. is_rewound is for a
+    * state that is gone back to in play. NULL for what has none, or is not ours to say. */
+   void (*do_registers)(usb_device_t *device, struct pointer_wrap *p, ios_kernel_t *kernel,
+         bool is_rewound);
+   /* A state was loaded that has none of it */
+   void (*resume)(usb_device_t *device);
 } usb_device_ops_t;
 
 /* The tables of an emulated device, which has one configuration */

@@ -16,7 +16,12 @@
 
 RETRO_BEGIN_DECLS
 
+struct pointer_wrap;
 struct retro_microphone;
+
+/* What was read of the samples last, for a state to be gone back to in play: a power of two, and
+ * more than a few fields' worth */
+#define USB_MICROPHONE_TAKEN_SIZE 0x4000u
 
 /* The frontend's microphone as an emulated one has it: signed 16-bit samples of one channel. The
  * frontend's thread records them and the emulation thread, which has the rest, reads them. */
@@ -35,6 +40,11 @@ typedef struct usb_microphone
    uint32_t rate;
    retro_spsc_t samples; /* set up from the first time it is opened on */
    bool has_samples;
+   /* The emulation thread's: how many bytes it took from there, the last of them, and how many the
+    * title has had. It has less where it went back, and gets those first. */
+   uint32_t num_taken;
+   uint32_t num_read;
+   uint8_t taken[USB_MICROPHONE_TAKEN_SIZE];
    /* The recording thread's, from when it is opened on */
    bool is_recording;
    double due; /* the part of a sample the fields so far had over */
@@ -61,6 +71,11 @@ uint16_t usb_microphone_loudness(usb_microphone_t *microphone);
 
 /* What was recorded and not read goes */
 void usb_microphone_drop(usb_microphone_t *microphone);
+
+/* Whether it is on and muted, and with is_rewound (usb_device_ops_t) what was read, to or from a
+ * savestate */
+void usb_microphone_do_registers(usb_microphone_t *microphone, struct pointer_wrap *p,
+      bool is_rewound);
 
 /* Records one field's, with so many fields a second, on the frontend's thread, inside
  * libretro_microphone_poll_gate */

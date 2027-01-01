@@ -53,6 +53,11 @@ int usb_scan_generation(usb_scan_t *scan);
 const usb_device_list_t *usb_scan_lend(usb_scan_t *scan);
 void usb_scan_return(usb_scan_t *scan);
 
+/* What titles told the emulated devices (usb_device_ops_t), behind all the rest of a state, where
+ * there are any: with none it has nothing more. After the hosts, whose loading starts the scan. */
+void usb_scan_do_registers(usb_scan_t *scan, struct pointer_wrap *p, ios_kernel_t *kernel,
+      bool is_rewound);
+
 RETRO_END_DECLS
 
 #endif

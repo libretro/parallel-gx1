@@ -7,6 +7,7 @@
 #include <crypto/crypto.h>
 #include <lrc_hash.h>
 
+#include "Common/PointerWrap.h"
 #include "Common/RFile.h"
 #include "Core/IOS/USB/Emulated/InfinityBase.h"
 
@@ -271,6 +272,14 @@ void infinity_base_pop_added_removed(infinity_base_t *base, uint8_t *reply)
 {
    memcpy(reply, infinity_queries_front(&base->added_removed)->bytes, 32);
    infinity_queries_pop_front(&base->added_removed);
+}
+
+void infinity_base_do_registers(infinity_base_t *base, pointer_wrap_t *p)
+{
+   POINTER_WRAP_DO(p, base->random_a);
+   POINTER_WRAP_DO(p, base->random_b);
+   POINTER_WRAP_DO(p, base->random_c);
+   POINTER_WRAP_DO(p, base->random_d);
 }
 
 void infinity_base_blank_response(uint8_t sequence, uint8_t *reply)

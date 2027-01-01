@@ -30,6 +30,7 @@
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/HW/SI/SI.h"
 #include "Core/HW/VideoInterface.h"
+#include "Core/IOS/USB/UsbScan.h"
 #include "Core/State.h"
 #include "Core/SystemC.h"
 #include "DiscIO/Enums.h"
@@ -807,6 +808,8 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    core_system_t *const system = core_system_instance();
    const bool is_dual_core     = core_system_is_dual_core(system);
    const bool was_cpu          = core_is_cpu_thread();
+   const bool is_rewound       = is_held
+         || context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
    pointer_wrap_t p;
 
    /* what is on the GPU is part of it */
@@ -831,8 +834,9 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    else
       core_do_state(system, &p);
    if (p.mode == mode)
-      exi_do_registers(core_system_exi(system), &p,
-            context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE);
+      exi_do_registers(core_system_exi(system), &p, is_rewound);
+   if (p.mode == mode && core_system_ios(system))
+      usb_scan_do_registers(core_system_usb_scan(system), &p, core_system_ios(system), is_rewound);
    if (p.mode == mode)
       do_state_in_play(system, &p, context);
    if (p.mode == POINTER_WRAP_READ && context == RETRO_SAVESTATE_CONTEXT_NORMAL)

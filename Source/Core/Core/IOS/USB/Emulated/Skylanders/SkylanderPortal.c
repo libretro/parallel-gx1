@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "Common/PointerWrap.h"
 #include "Core/IOS/USB/Emulated/Skylanders/SkylanderPortal.h"
 
 void sky_portal_init(sky_portal_t *portal)
@@ -94,6 +95,15 @@ void sky_portal_set_leds(sky_portal_t *portal, uint8_t side, uint8_t red, uint8_
       default:
          break;
    }
+}
+
+void sky_portal_do_registers(sky_portal_t *portal, pointer_wrap_t *p)
+{
+   POINTER_WRAP_DO(p, portal->color_right);
+   POINTER_WRAP_DO(p, portal->color_left);
+   POINTER_WRAP_DO(p, portal->color_trap);
+   POINTER_WRAP_DO(p, portal->interrupt_counter);
+   pointer_wrap_do_bool(p, &portal->activated);
 }
 
 void sky_portal_get_status(sky_portal_t *portal, uint8_t *out)

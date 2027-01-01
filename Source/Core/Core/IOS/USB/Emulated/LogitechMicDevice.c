@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 #include "Common/Logging/LogC.h"
+#include "Common/PointerWrap.h"
 #include "Core/IOS/USB/Emulated/UsbMicrophone.h"
 
 #define AUDIO_IN 0x84
@@ -385,9 +386,29 @@ static uint8_t logitech_mic_num_alt_settings(const usb_device_t *device, uint8_t
 
 static bool logitech_mic_attach(usb_device_t *device)
 {
-   usb_microphone_open(&((logitech_mic_t*)device)->microphone, DEFAULT_RATE,
-         room_for(DEFAULT_RATE));
+   logitech_mic_t *const mic = (logitech_mic_t*)device;
+   usb_microphone_open(&mic->microphone, mic->rate, room_for(mic->rate));
    return true;
+}
+
+static void logitech_mic_do_registers(usb_device_t *device, pointer_wrap_t *p,
+      ios_kernel_t *kernel, bool is_rewound)
+{
+   logitech_mic_t *const mic = (logitech_mic_t*)device;
+   bool is_attached          = device->is_attached;
+
+   (void)kernel;
+   pointer_wrap_do_bool(p, &is_attached);
+   POINTER_WRAP_DO(p, device->interface_number);
+   POINTER_WRAP_DO(p, mic->volume);
+   POINTER_WRAP_DO(p, mic->rate);
+   usb_microphone_do_registers(&mic->microphone, p, is_rewound);
+   if (!pointer_wrap_is_read(p))
+      return;
+   mic->rate           &= 0xffffff;
+   device->is_attached |= is_attached;
+   if (device->is_attached)
+      logitech_mic_attach(device);
 }
 
 static void logitech_mic_destroy(usb_device_t *device)
@@ -401,7 +422,8 @@ usb_device_t *logitech_mic_device_new(uint64_t id)
 {
    static const usb_device_ops_t ops = {
       logitech_mic_destroy, NULL, NULL, logitech_mic_endpoint, logitech_mic_num_alt_settings,
-      logitech_mic_attach, NULL, NULL, logitech_mic_submit, NULL
+      logitech_mic_attach, NULL, NULL, logitech_mic_submit, NULL,
+      logitech_mic_do_registers, NULL
    };
    logitech_mic_t *const mic = (logitech_mic_t*)calloc(1, sizeof(*mic));
    const uint8_t number      = (uint8_t)((uint8_t)id - 1);

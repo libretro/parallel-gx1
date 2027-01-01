@@ -13,6 +13,8 @@
 
 RETRO_BEGIN_DECLS
 
+struct pointer_wrap;
+
 #define INFINITY_NUM_BLOCKS 0x14
 #define INFINITY_BLOCK_SIZE 0x10
 #define INFINITY_FIGURE_SIZE (INFINITY_NUM_BLOCKS * INFINITY_BLOCK_SIZE)
@@ -74,6 +76,9 @@ const char *infinity_base_find_figure(uint32_t number);
 /* A figure placed or removed: its response, popped into reply (32 octets) */
 bool infinity_base_has_added_removed(const infinity_base_t *base);
 void infinity_base_pop_added_removed(infinity_base_t *base, uint8_t *reply);
+
+/* What a title told it, to a savestate or from it: the figures are as the user has them */
+void infinity_base_do_registers(infinity_base_t *base, struct pointer_wrap *p);
 
 /* Each answers a command into reply, 32 octets */
 void infinity_base_blank_response(uint8_t sequence, uint8_t *reply);
