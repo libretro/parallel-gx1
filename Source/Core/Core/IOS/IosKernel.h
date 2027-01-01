@@ -175,6 +175,9 @@ void ios_kernel_add_devices(ios_kernel_t *ios);
 void ios_load_mios(core_system_t *system);
 void ios_sockets_free(struct ios_sockets *sockets);
 void ios_sockets_do_state(struct ios_sockets *sockets, struct pointer_wrap *p);
+/* And what the title waits for from the network, behind the end of a state, where older ones have
+ * nothing. is_rewound is for one that is gone back to in play. */
+void ios_network_do_state(ios_kernel_t *kernel, struct pointer_wrap *p, bool is_rewound);
 
 RETRO_END_DECLS
 

@@ -119,6 +119,8 @@ enum
 
 /* NULL when out of memory. The kernel, which has it, frees it with its state in IosKernel.h. */
 ios_sockets_t *ios_sockets_new(ios_kernel_t *kernel);
+/* A number none had before in this run, for what a state has to tell from another */
+uint32_t ios_sockets_serial(ios_sockets_t *sockets);
 /* Tries what is queued and replies to what is done */
 void ios_sockets_update(ios_sockets_t *sockets);
 

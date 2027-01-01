@@ -12,12 +12,15 @@
 
 #include "Common/Logging/LogC.h"
 #include "Common/Network.h"
+#include "Common/PointerWrap.h"
 #include "Common/SocketContext.h"
+#include "Common/Swap.h"
 #include "Common/WorkQueue.h"
 #include "Core/IOS/Network/IP/HostNetwork.h"
 #include "Core/IOS/Network/IosSockets.h"
 #include "Core/IOS/Network/MacAddress.h"
 #include "Core/Wc24Patches.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 /* Those that wait for a socket are in IosSockets.h */
 enum
@@ -56,20 +59,60 @@ enum
 #define SO_ERROR_INVALID_REQUEST -51
 #define SO_ERROR_HOST_NOT_FOUND -305
 
-/* What is looked up can take long, so the network worker does it. The request stays where it is in
- * emulated memory until it is replied to. */
+/* The names a host can have are at most this long */
+#define MAX_TEXT_SIZE 1025
+
+/* The struct IOCTL_SO_GETHOSTBYNAME replies, whose parts the software expects right there: the
+ * name, the addresses and the pointers to them */
+#define HOST_ENTRY_SIZE 0x460u
+#define HOST_ENTRY_NAME 0x10u
+#define HOST_ENTRY_ADDRESSES 0x110u
+#define HOST_ENTRY_POINTERS 0x340u
+#define HOST_ENTRY_MAX_ADDRESSES 71u
+
+/* Each in the list IOCTLV_SO_GETADDRINFO replies, and where the addresses they have are behind
+ * them: as many as its buffer has room for */
+#define ADDRESS_INFO_SIZE 0x20u
+#define ADDRESS_INFO_NAMES 0x460u
+#define ADDRESS_INFO_NAME_SIZE 0x1cu
+#define ADDRESS_INFO_MAX 35u
+#define ADDRESS_INFO_BUFFER_SIZE 0x834u
+
+/* What is looked up can take long, so the network worker does it, on a copy of what it takes. The
+ * request stays where it is in emulated memory until it is replied to. */
 typedef struct lookup
 {
-   ios_request_t request;
+   uint32_t serial;
    uint32_t type; /* IOCTL_SO_* or IOCTLV_SO_* */
+   uint32_t out;  /* where the reply goes */
+   uint32_t hints[5];
+   bool has_name;
+   bool has_service;
+   bool has_hints;
+   char name[MAX_TEXT_SIZE];
+   char service[MAX_TEXT_SIZE];
 } lookup_t;
 
 typedef struct lookup_reply
 {
    mpsc_stack_node_t link; /* first: the drained chain is cast back */
-   ios_request_t request;
+   uint32_t serial;
    int32_t value;
+   uint32_t out;
+   uint32_t size;       /* of what goes there */
+   uint32_t names_size; /* and behind that, of the addresses in a list */
+   uint8_t data[ADDRESS_INFO_BUFFER_SIZE];
 } lookup_reply_t;
+
+/* One the title waits for, as states have it */
+typedef struct waiting_lookup
+{
+   uint32_t address; /* the request's */
+   uint32_t type;
+   uint32_t serial; /* 0 until it is begun */
+} waiting_lookup_t;
+
+#define MAX_LOOKUPS 32
 
 typedef struct ip_top_device
 {
@@ -78,10 +121,10 @@ typedef struct ip_top_device
    work_queue_t lookups;
    /* From the worker, for the CPU thread to pass on */
    mpsc_stack_t replies;
+   /* In the order they came */
+   waiting_lookup_t waiting[MAX_LOOKUPS];
+   uint32_t num_waiting;
 } ip_top_device_t;
-
-/* The names a host can have are at most this long */
-#define MAX_TEXT_SIZE 1025
 
 /* Text in emulated memory, terminated or, when size is not 0, at most that long, into out of
  * MAX_TEXT_SIZE chars */
@@ -435,50 +478,37 @@ static int32_t get_interface_option(ios_kernel_t *kernel, const ios_ioctlv_reque
    return 0;
 }
 
-/* Lookups, on the network worker */
+/* Lookups, on the network worker, which has no business in emulated memory: the reply has what
+ * goes there */
 
-static int32_t find_address(memory_manager_t *memory, const ios_ioctl_request_t *request)
+static void put_address(uint8_t *out, const void *address)
 {
-   char name[MAX_TEXT_SIZE];
-   const struct hostent *host;
+   memcpy(out, address, 4);
+}
 
-   copy_text(memory, request->buffer_in, 0, name);
-   host = gethostbyname(name);
+static int32_t find_address(const lookup_t *lookup, lookup_reply_t *reply)
+{
+   const struct hostent *const host = gethostbyname(lookup->name);
    common_log(COMMON_LOG_LINFO, COMMON_LOG_IOS_NET, __FILE__, __LINE__,
-         "IOCTL_SO_INETATON %s, found: %d", name, host != NULL);
+         "IOCTL_SO_INETATON %s, found: %d", lookup->name, host != NULL);
    if (!host || !host->h_addr_list || !host->h_addr_list[0])
       return 0;
-   mem_copy_to_emu(memory, request->buffer_out, host->h_addr_list[0], 4);
+   put_address(reply->data, host->h_addr_list[0]);
+   reply->size = 4;
    return 1;
 }
 
-/* The struct it replies, whose parts the software expects right there: the name, the addresses and
- * the pointers to them */
-#define HOST_ENTRY_SIZE 0x460u
-#define HOST_ENTRY_NAME 0x10u
-#define HOST_ENTRY_ADDRESSES 0x110u
-#define HOST_ENTRY_POINTERS 0x340u
-#define HOST_ENTRY_MAX_ADDRESSES 71u
-
-static int32_t find_host(memory_manager_t *memory, const ios_ioctl_request_t *request)
+static int32_t find_host(const lookup_t *lookup, lookup_reply_t *reply)
 {
-   const uint32_t out      = request->buffer_out;
+   const uint32_t out      = lookup->out;
    const uint32_t pointers = out + HOST_ENTRY_POINTERS;
-   char name[MAX_TEXT_SIZE];
-   const struct hostent *host;
+   uint8_t *const data     = reply->data;
+   const struct hostent *const host = gethostbyname(lookup->name);
    size_t name_size;
    uint32_t i;
 
-   if (request->buffer_out_size != HOST_ENTRY_SIZE)
-   {
-      common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_NET, __FILE__, __LINE__,
-            "Bad buffer size for IOCTL_SO_GETHOSTBYNAME");
-      return -1;
-   }
-   copy_text(memory, request->buffer_in, 0, name);
-   host = gethostbyname(name);
    common_log(COMMON_LOG_LINFO, COMMON_LOG_IOS_NET, __FILE__, __LINE__,
-         "IOCTL_SO_GETHOSTBYNAME %s, found: %d", name, host != NULL);
+         "IOCTL_SO_GETHOSTBYNAME %s, found: %d", lookup->name, host != NULL);
    if (!host || host->h_addrtype != AF_INET || host->h_length != 4)
       return -1;
    name_size = strlen(host->h_name) + 1;
@@ -489,63 +519,49 @@ static int32_t find_host(memory_manager_t *memory, const ios_ioctl_request_t *re
       return -1;
    }
 
-   mem_write_u32(memory, out + HOST_ENTRY_NAME, out);
-   mem_copy_to_emu(memory, out + HOST_ENTRY_NAME, host->h_name, name_size);
+   common_write_be32(data, out + HOST_ENTRY_NAME);
+   memcpy(data + HOST_ENTRY_NAME, host->h_name, name_size);
    for (i = 0; i < HOST_ENTRY_MAX_ADDRESSES && host->h_addr_list[i]; i++)
    {
-      mem_copy_to_emu(memory, out + HOST_ENTRY_ADDRESSES + i * 4, host->h_addr_list[i], 4);
-      mem_write_u32(memory, out + HOST_ENTRY_ADDRESSES + i * 4, pointers + i * 4);
+      put_address(data + HOST_ENTRY_ADDRESSES + i * 4, host->h_addr_list[i]);
+      common_write_be32(data + HOST_ENTRY_POINTERS + i * 4, out + HOST_ENTRY_ADDRESSES + i * 4);
    }
-   mem_write_u32(memory, 0, pointers + i * 4);
    /* No aliases, as on hardware */
-   mem_write_u32(memory, pointers + i * 4, out + 4);
-   mem_write_u16(memory, AF_INET, out + 8);
-   mem_write_u16(memory, 4, out + 10);
-   mem_write_u32(memory, pointers, out + 12);
+   common_write_be32(data + 4, pointers + i * 4);
+   common_write_be16(data + 8, AF_INET);
+   common_write_be16(data + 10, 4);
+   common_write_be32(data + 12, pointers);
+   reply->size = HOST_ENTRY_SIZE;
    return 0;
 }
 
-/* Each in the list it replies, and where the addresses they have are behind them */
-#define ADDRESS_INFO_SIZE 0x20u
-#define ADDRESS_INFO_NAMES 0x460u
-#define ADDRESS_INFO_NAME_SIZE 0x1cu
-
-static int32_t find_address_info(memory_manager_t *memory, const ios_ioctlv_request_t *request)
+static int32_t find_address_info(const lookup_t *lookup, lookup_reply_t *reply)
 {
-   const mem_buffer_t *const node_text    = &request->in_vectors[0];
-   const mem_buffer_t *const service_text = &request->in_vectors[1];
-   const mem_buffer_t *const hints_buffer = &request->in_vectors[2];
-   char node[MAX_TEXT_SIZE];
-   char service[MAX_TEXT_SIZE];
-   const char *node_name = NULL;
+   const char *const service = lookup->has_service ? lookup->service : NULL;
+   const char *node          = NULL;
    struct addrinfo hints;
    struct addrinfo *infos = NULL;
    const struct addrinfo *info;
-   uint32_t out      = request->io_vectors[0].address;
-   uint32_t name_out = out + ADDRESS_INFO_NAMES;
+   uint32_t count = 0;
    int error;
 
-   if (hints_buffer->size)
+   if (lookup->has_hints)
    {
       memset(&hints, 0, sizeof(hints));
-      hints.ai_flags    = (int)mem_read_u32(memory, hints_buffer->address);
-      hints.ai_family   = (int)mem_read_u32(memory, hints_buffer->address + 4);
-      hints.ai_socktype = (int)mem_read_u32(memory, hints_buffer->address + 8);
-      hints.ai_protocol = (int)mem_read_u32(memory, hints_buffer->address + 0xc);
-      hints.ai_addrlen  = (socklen_t)mem_read_u32(memory, hints_buffer->address + 0x10);
+      hints.ai_flags    = (int)lookup->hints[0];
+      hints.ai_family   = (int)lookup->hints[1];
+      hints.ai_socktype = (int)lookup->hints[2];
+      hints.ai_protocol = (int)lookup->hints[3];
+      hints.ai_addrlen  = (socklen_t)lookup->hints[4];
    }
-   if (node_text->size)
+   if (lookup->has_name)
    {
-      copy_text(memory, node_text->address, node_text->size, node);
-      node_name = wc24_patch_domain(node, strlen(node), false);
-      if (!node_name)
-         node_name = node;
+      node = wc24_patch_domain(lookup->name, strlen(lookup->name), false);
+      if (!node)
+         node = lookup->name;
    }
-   if (service_text->size)
-      copy_text(memory, service_text->address, service_text->size, service);
 
-   error = getaddrinfo(node_name, service_text->size ? service : NULL,
-         hints_buffer->size ? &hints : NULL, &infos);
+   error = getaddrinfo(node, service, lookup->has_hints ? &hints : NULL, &infos);
    if (error)
    {
       /* gai_strerror isn't thread safe on Windows. Elsewhere these are not errno's errors. */
@@ -556,76 +572,222 @@ static int32_t find_address_info(memory_manager_t *memory, const ios_ioctlv_requ
 #endif
       common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_NET, __FILE__, __LINE__,
             "getaddrinfo failed with error %d: %s - hostname: %s, service: %s", error, message,
-            node_name ? node_name : "(null)", service_text->size ? service : "(null)");
+            node ? node : "(null)", service ? service : "(null)");
       return SO_ERROR_HOST_NOT_FOUND;
    }
 
-   for (info = infos; info; info = info->ai_next)
+   for (info = infos; info && count < ADDRESS_INFO_MAX; info = info->ai_next, count++)
    {
-      mem_write_u32(memory, (uint32_t)info->ai_flags, out);
-      mem_write_u32(memory, (uint32_t)info->ai_family, out + 0x04);
-      mem_write_u32(memory, (uint32_t)info->ai_socktype, out + 0x08);
-      mem_write_u32(memory, (uint32_t)info->ai_protocol, out + 0x0c);
-      mem_write_u32(memory, (uint32_t)info->ai_addrlen, out + 0x10);
-      /* The canonical name: the buffer of 0x834 has no space for it */
-      mem_write_u32(memory, 0, out + 0x14);
-      mem_write_u32(memory, info->ai_addr ? name_out : 0, out + 0x18);
-      mem_write_u32(memory, info->ai_next ? out + ADDRESS_INFO_SIZE : 0, out + 0x1c);
+      const uint32_t at      = count * ADDRESS_INFO_SIZE;
+      const uint32_t name_at = ADDRESS_INFO_NAMES + count * ADDRESS_INFO_NAME_SIZE;
+      const bool has_next    = info->ai_next && count + 1 < ADDRESS_INFO_MAX;
+      uint8_t *const entry   = reply->data + at;
+      uint8_t *const name    = reply->data + name_at;
+
+      common_write_be32(entry, (uint32_t)info->ai_flags);
+      common_write_be32(entry + 0x04, (uint32_t)info->ai_family);
+      common_write_be32(entry + 0x08, (uint32_t)info->ai_socktype);
+      common_write_be32(entry + 0x0c, (uint32_t)info->ai_protocol);
+      common_write_be32(entry + 0x10, (uint32_t)info->ai_addrlen);
+      /* The canonical name, at 0x14: the buffer of 0x834 has no space for it */
+      common_write_be32(entry + 0x18, info->ai_addr ? lookup->out + name_at : 0);
+      common_write_be32(entry + 0x1c, has_next ? lookup->out + at + ADDRESS_INFO_SIZE : 0);
       if (info->ai_addr)
       {
-         mem_write_u8(memory, (uint8_t)info->ai_addrlen, name_out);
-         mem_write_u8(memory, (uint8_t)info->ai_addr->sa_family, name_out + 1);
-         mem_copy_to_emu(memory, name_out + 2, info->ai_addr->sa_data,
-               sizeof(info->ai_addr->sa_data));
-         name_out += ADDRESS_INFO_NAME_SIZE;
+         name[0] = (uint8_t)info->ai_addrlen;
+         name[1] = (uint8_t)info->ai_addr->sa_family;
+         memcpy(name + 2, info->ai_addr->sa_data, sizeof(info->ai_addr->sa_data));
       }
-      out += ADDRESS_INFO_SIZE;
    }
    freeaddrinfo(infos);
+   reply->size       = count * ADDRESS_INFO_SIZE;
+   reply->names_size = count * ADDRESS_INFO_NAME_SIZE;
    return 0;
 }
 
 static void run_lookup(void *user, void *item)
 {
-   ip_top_device_t *const device  = (ip_top_device_t*)user;
-   const lookup_t *const lookup   = (const lookup_t*)item;
-   memory_manager_t *const memory = device->base.kernel->memory;
-   const uint32_t address         = lookup->request.address;
-   lookup_reply_t *reply;
-   int32_t value;
+   ip_top_device_t *const device = (ip_top_device_t*)user;
+   const lookup_t *const lookup  = (const lookup_t*)item;
+   lookup_reply_t *const reply   = (lookup_reply_t*)calloc(1, sizeof(*reply));
 
+   if (!reply)
+      return;
+   reply->serial = lookup->serial;
+   reply->out    = lookup->out;
+   if (lookup->type == IOCTLV_SO_GETADDRINFO)
+      reply->value = find_address_info(lookup, reply);
+   else if (lookup->type == IOCTL_SO_INETATON)
+      reply->value = find_address(lookup, reply);
+   else
+      reply->value = find_host(lookup, reply);
+   mpsc_stack_push(&device->replies, &reply->link);
+}
+
+/* What the request asks for, off emulated memory */
+static void read_lookup(const memory_manager_t *memory, uint32_t address, lookup_t *lookup)
+{
+   lookup->has_name    = true;
+   lookup->has_service = false;
+   lookup->has_hints   = false;
    if (lookup->type == IOCTLV_SO_GETADDRINFO)
    {
       ios_ioctlv_request_t request;
+      const mem_buffer_t *name;
+      const mem_buffer_t *service;
+      const mem_buffer_t *hints;
+      uint32_t i;
+
       ios_read_ioctlv_request(&request, memory, address);
-      value = find_address_info(memory, &request);
+      name                = &request.in_vectors[0];
+      service             = &request.in_vectors[1];
+      hints               = &request.in_vectors[2];
+      lookup->out         = request.io_vectors[0].address;
+      lookup->has_name    = name->size != 0;
+      lookup->has_service = service->size != 0;
+      lookup->has_hints   = hints->size != 0;
+      if (lookup->has_name)
+         copy_text(memory, name->address, name->size, lookup->name);
+      if (lookup->has_service)
+         copy_text(memory, service->address, service->size, lookup->service);
+      for (i = 0; lookup->has_hints && i < 5; i++)
+         lookup->hints[i] = mem_read_u32(memory, hints->address + i * 4);
    }
    else
    {
       const ios_ioctl_request_t request = ios_ioctl_request_at(memory, address);
-      value = lookup->type == IOCTL_SO_INETATON ? find_address(memory, &request)
-                                                : find_host(memory, &request);
+      lookup->out                       = request.buffer_out;
+      copy_text(memory, request.buffer_in, 0, lookup->name);
    }
+}
 
-   reply = (lookup_reply_t*)malloc(sizeof(*reply));
-   if (!reply)
+static void begin_lookup(ip_top_device_t *device, waiting_lookup_t *waiting)
+{
+   lookup_t *const lookup = (lookup_t*)work_queue_item(&device->lookups);
+   if (!lookup)
       return;
-   reply->request = lookup->request;
-   reply->value   = value;
-   mpsc_stack_push(&device->replies, &reply->link);
+   waiting->serial = ios_sockets_serial(device->base.kernel->sockets);
+   lookup->serial  = waiting->serial;
+   lookup->type    = waiting->type;
+   read_lookup(device->base.kernel->memory, waiting->address, lookup);
+   work_queue_push(&device->lookups, lookup);
 }
 
 static ios_reply_t queue_lookup(ip_top_device_t *device, const ios_request_t *request,
       uint32_t type)
 {
-   lookup_t *const lookup = (lookup_t*)work_queue_item(&device->lookups);
-   if (lookup)
+   waiting_lookup_t *waiting;
+
+   if (type == IOCTL_SO_GETHOSTBYNAME && ios_ioctl_request_at(device->base.kernel->memory,
+            request->address).buffer_out_size != HOST_ENTRY_SIZE)
    {
-      lookup->request = *request;
-      lookup->type    = type;
-      work_queue_push(&device->lookups, lookup);
+      common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_NET, __FILE__, __LINE__,
+            "Bad buffer size for IOCTL_SO_GETHOSTBYNAME");
+      return ios_reply(-1);
    }
+   if (device->num_waiting == MAX_LOOKUPS)
+      return ios_reply(-SO_ENOMEM);
+   waiting          = &device->waiting[device->num_waiting++];
+   waiting->address = request->address;
+   waiting->type    = type;
+   waiting->serial  = 0;
+   begin_lookup(device, waiting);
    return ios_reply_none();
+}
+
+/* What the title still waits for is passed on */
+static void finish_lookup(ip_top_device_t *device, const lookup_reply_t *reply)
+{
+   memory_manager_t *const memory = device->base.kernel->memory;
+   uint32_t i                     = 0;
+
+   while (i < device->num_waiting && device->waiting[i].serial != reply->serial)
+      i++;
+   if (i == device->num_waiting)
+      return;
+   if (reply->size)
+      mem_copy_to_emu(memory, reply->out, reply->data, reply->size);
+   if (reply->names_size)
+      mem_copy_to_emu(memory, reply->out + ADDRESS_INFO_NAMES, reply->data + ADDRESS_INFO_NAMES,
+            reply->names_size);
+   ios_kernel_reply_at(device->base.kernel, device->waiting[i].address, reply->value, CT_FROM_CPU);
+   device->num_waiting--;
+   memmove(&device->waiting[i], &device->waiting[i + 1],
+         (device->num_waiting - i) * sizeof(device->waiting[0]));
+}
+
+void ios_ip_top_do_network(ios_device_t *device, pointer_wrap_t *p, bool is_same)
+{
+   ip_top_device_t *const top = (ip_top_device_t*)device;
+   waiting_lookup_t had[MAX_LOOKUPS];
+   uint32_t num_had = top ? top->num_waiting : 0;
+   uint32_t count   = num_had;
+   uint32_t i;
+   uint32_t j;
+
+   if (num_had)
+      memcpy(had, top->waiting, num_had * sizeof(had[0]));
+   POINTER_WRAP_DO(p, count);
+   if (count > MAX_LOOKUPS)
+   {
+      p->mode = POINTER_WRAP_MEASURE;
+      return;
+   }
+   for (i = 0; i < count; i++)
+   {
+      waiting_lookup_t waiting;
+      memset(&waiting, 0, sizeof(waiting));
+      if (!pointer_wrap_is_read(p))
+         waiting = had[i];
+      POINTER_WRAP_DO(p, waiting);
+      if (!top || !pointer_wrap_is_read(p))
+         continue;
+      /* One whose answer is not on its way is looked up again */
+      for (j = 0; j < num_had && (!is_same || had[j].serial != waiting.serial);)
+         j++;
+      if (j == num_had)
+         waiting.serial = 0;
+      top->waiting[i] = waiting;
+   }
+   if (top && pointer_wrap_is_read(p))
+      top->num_waiting = count;
+}
+
+/* Whether a request has to wait for a field that is not taken back, which leaves the network as it
+ * is */
+static bool waits_for_field(const ios_kernel_t *kernel, const ios_ioctl_request_t *request)
+{
+   const memory_manager_t *const memory = kernel->memory;
+   uint32_t socket;
+
+   if (!libretro_is_taken_back())
+      return false;
+   switch (request->request)
+   {
+      case IOCTL_SO_INETATON:
+      case IOCTL_SO_GETHOSTBYNAME:
+      case IOCTL_SO_SOCKET:
+      case IOCTL_SO_ICMPSOCKET:
+      case IOCTL_SO_CLOSE:
+      case IOCTL_SO_ICMPCLOSE:
+      case IOCTL_SO_SHUTDOWN:
+      case IOCTL_SO_LISTEN:
+      case IOCTL_SO_SETSOCKOPT:
+         return true;
+      case IOCTL_SO_GETSOCKOPT:
+         /* An error is told only once */
+         if (mem_read_u32(memory, request->buffer_out + 8) == OPTION_ERROR)
+            return true;
+         socket = mem_read_u32(memory, request->buffer_out);
+         break;
+      case IOCTL_SO_GETSOCKNAME:
+      case IOCTL_SO_GETPEERNAME:
+         socket = mem_read_u32(memory, request->buffer_in);
+         break;
+      default:
+         return false;
+   }
+   return ios_socket_host(kernel->sockets, (int32_t)socket) < 0;
 }
 
 /* The device */
@@ -636,6 +798,8 @@ static ios_reply_t ip_top_ioctl(ios_device_t *device, const ios_ioctl_request_t 
    const memory_manager_t *const memory = kernel->memory;
    int32_t value                        = IPC_SUCCESS;
 
+   if (waits_for_field(kernel, request))
+      return ios_reply_none();
    switch (request->request)
    {
       case IOS_SO_ACCEPT:
@@ -722,6 +886,8 @@ static ios_reply_t ip_top_ioctlv(ios_device_t *device, const ios_ioctlv_request_
          return ios_reply_none();
       }
       case IOCTLV_SO_GETADDRINFO:
+         if (libretro_is_taken_back())
+            return ios_reply_none();
          return queue_lookup((ip_top_device_t*)device, &request->base, request->request);
       case IOCTLV_SO_GETINTERFACEOPT:
          return ios_reply(get_interface_option(kernel, request));
@@ -743,8 +909,10 @@ static ios_reply_t ip_top_ioctlv(ios_device_t *device, const ios_ioctlv_request_
 static void ip_top_update(ios_device_t *device)
 {
    ip_top_device_t *const top = (ip_top_device_t*)device;
+   uint32_t i;
 
-   if (!mpsc_stack_empty(&top->replies))
+   /* What a field that is taken back was told would not be told again */
+   if (!libretro_is_taken_back() && !mpsc_stack_empty(&top->replies))
    {
       /* In the order the worker made them */
       mpsc_stack_node_t *node = mpsc_stack_reverse(mpsc_stack_drain(&top->replies));
@@ -752,9 +920,14 @@ static void ip_top_update(ios_device_t *device)
       {
          lookup_reply_t *const reply = (lookup_reply_t*)node;
          node                        = node->next;
-         ios_kernel_reply(device->kernel, &reply->request, reply->value);
+         finish_lookup(top, reply);
          free(reply);
       }
+   }
+   for (i = 0; !libretro_is_taken_back() && i < top->num_waiting; i++)
+   {
+      if (!top->waiting[i].serial)
+         begin_lookup(top, &top->waiting[i]);
    }
    ios_sockets_update(device->kernel->sockets);
 }
@@ -790,6 +963,7 @@ ios_device_t *ios_ip_top_device_new(ios_kernel_t *kernel)
    ios_device_init(&device->base, &ops, kernel, "/dev/net/ip/top", IOS_DEVICE_STATIC);
    common_socket_context_init(&device->socket_context);
    mpsc_stack_init(&device->replies);
+   device->num_waiting = 0;
    work_queue_init(&device->lookups, sizeof(lookup_t));
 #ifndef SKIP_NETWORK_WORKER_THREAD
    work_queue_start(&device->lookups, "Network Worker", run_lookup, device);

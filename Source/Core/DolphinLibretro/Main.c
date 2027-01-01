@@ -844,6 +844,8 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
       usb_scan_do_registers(core_system_usb_scan(system), &p, core_system_ios(system), is_rewound);
       if (p.mode == mode)
          bluetooth_real_do_registers(core_system_ios(system), &p, is_rewound);
+      if (p.mode == mode)
+         ios_network_do_state(core_system_ios(system), &p, is_rewound);
    }
    if (p.mode == mode)
       exi_do_network(core_system_exi(system), &p, is_rewound);

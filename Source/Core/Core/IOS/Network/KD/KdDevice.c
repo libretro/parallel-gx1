@@ -17,6 +17,7 @@
 #include "Common/HttpRequest.h"
 #include "Common/Logging/LogC.h"
 #include "Common/NandPaths.h"
+#include "Common/PointerWrap.h"
 #include "Common/Random.h"
 #include "Common/SettingsHandler.h"
 #include "Common/Swap.h"
@@ -32,6 +33,7 @@
 #include "Core/IOS/Network/KD/KdVff.h"
 #include "Core/Wc24Patches.h"
 #include "Core/WiiNand.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 enum
 {
@@ -112,6 +114,8 @@ typedef struct job
 {
    job_kind_t kind;
    bool is_scheduled; /* and else for the request */
+   bool is_forgotten; /* the request it is for, by a state that was loaded */
+   uint32_t serial;   /* for one with a request, as states say */
    ios_ioctl_request_t request;
 } job_t;
 
@@ -345,8 +349,13 @@ static void push_job(kd_device_t *kd, job_kind_t kind, const ios_ioctl_request_t
    job               = &kd->jobs[(kd->first_job + kd->num_jobs++) % MAX_JOBS];
    job->kind         = kind;
    job->is_scheduled = !request;
+   job->is_forgotten = false;
+   job->serial       = 0;
    if (request)
+   {
       job->request = *request;
+      job->serial  = ios_sockets_serial(kd->base.kernel->sockets);
+   }
 }
 
 /* The first one is over. Its request has the result in its buffer. */
@@ -354,7 +363,7 @@ static void end_job(kd_device_t *kd, int32_t result)
 {
    const job_t *const job = &kd->jobs[kd->first_job];
 
-   if (!job->is_scheduled)
+   if (!job->is_scheduled && !job->is_forgotten)
    {
       mem_write_u32(kd->base.kernel->memory, (uint32_t)result, job->request.buffer_out);
       ios_kernel_reply(kd->base.kernel, &job->request.base, IPC_SUCCESS);
@@ -1006,6 +1015,9 @@ static void kd_update(ios_device_t *device)
    };
    kd_device_t *const kd = (kd_device_t*)device;
 
+   /* What is done here stays done, in the NAND and with the servers */
+   if (libretro_is_taken_back())
+      return;
    run_scheduler(kd);
    if (kd->is_waiting)
    {
@@ -1023,6 +1035,24 @@ static bool is_buffer(uint32_t address, uint32_t size, uint32_t least)
    return address != 0 && address % 4 == 0 && size >= least;
 }
 
+/* Besides to reply: that waits for a field that is not taken back */
+static bool does_something(uint32_t request)
+{
+   switch (request)
+   {
+      case KD_REQUEST_REGISTER_USER_ID:
+      case KD_CHECK_MAIL_NOW:
+      case KD_SEND_MAIL_NOW:
+      case KD_DOWNLOAD_NOW_EX:
+      case KD_CLEANUP_SOCKET:
+      case KD_REQUEST_GENERATED_USER_ID:
+      case KD_REQUEST_SHUTDOWN:
+         return true;
+      default:
+         return false;
+   }
+}
+
 static ios_reply_t kd_ioctl(ios_device_t *device, const ios_ioctl_request_t *request)
 {
    kd_device_t *const kd          = (kd_device_t*)device;
@@ -1031,6 +1061,8 @@ static ios_reply_t kd_ioctl(ios_device_t *device, const ios_ioctl_request_t *req
 
    ios_ioctl_log(request, device->name, COMMON_LOG_IOS_WC24, COMMON_LOG_LINFO);
 
+   if (libretro_is_taken_back() && does_something(request->request))
+      return ios_reply_none();
    switch (request->request)
    {
       case KD_REQUEST_REGISTER_USER_ID:
@@ -1095,6 +1127,85 @@ static ios_reply_t kd_ioctl(ios_device_t *device, const ios_ioctl_request_t *req
          break;
    }
    return ios_reply(IPC_SUCCESS);
+}
+
+/* Those of the jobs that the state has go on, and the others with a request are for nobody: what
+ * has not begun is not done */
+static void forget_jobs(kd_device_t *kd, const uint32_t *serials, uint32_t count)
+{
+   const uint32_t num_jobs = kd->num_jobs;
+   uint32_t kept           = 0;
+   uint32_t i;
+   uint32_t j;
+
+   for (i = 0; i < num_jobs; i++)
+   {
+      job_t *const job = &kd->jobs[(kd->first_job + i) % MAX_JOBS];
+      for (j = 0; j < count && serials[j] != job->serial;)
+         j++;
+      if (!job->is_scheduled && j == count)
+      {
+         if (i || !kd->is_waiting)
+            continue;
+         job->is_forgotten = true;
+      }
+      if (kept != i)
+         kd->jobs[(kd->first_job + kept) % MAX_JOBS] = *job;
+      kept++;
+   }
+   kd->num_jobs = kept;
+}
+
+static bool has_job(const kd_device_t *kd, uint32_t serial)
+{
+   uint32_t i;
+   for (i = 0; i < kd->num_jobs; i++)
+   {
+      if (serial && kd->jobs[(kd->first_job + i) % MAX_JOBS].serial == serial)
+         return true;
+   }
+   return false;
+}
+
+void ios_kd_do_network(ios_device_t *device, pointer_wrap_t *p, bool is_same)
+{
+   kd_device_t *const kd = (kd_device_t*)device;
+   uint32_t addresses[MAX_JOBS];
+   uint32_t kinds[MAX_JOBS];
+   uint32_t serials[MAX_JOBS];
+   uint32_t count = 0;
+   uint32_t i;
+
+   for (i = 0; kd && i < kd->num_jobs; i++)
+   {
+      const job_t *const job = &kd->jobs[(kd->first_job + i) % MAX_JOBS];
+      if (job->is_scheduled || job->is_forgotten)
+         continue;
+      addresses[count] = job->request.base.address;
+      kinds[count]     = (uint32_t)job->kind;
+      serials[count++] = job->serial;
+   }
+   POINTER_WRAP_DO(p, count);
+   if (count > MAX_JOBS)
+   {
+      p->mode = POINTER_WRAP_MEASURE;
+      return;
+   }
+   pointer_wrap_do(p, addresses, count * (uint32_t)sizeof(addresses[0]));
+   pointer_wrap_do(p, kinds, count * (uint32_t)sizeof(kinds[0]));
+   pointer_wrap_do(p, serials, count * (uint32_t)sizeof(serials[0]));
+   if (!kd || !pointer_wrap_is_read(p))
+      return;
+
+   forget_jobs(kd, serials, is_same ? count : 0);
+   for (i = 0; i < count; i++)
+   {
+      ios_ioctl_request_t request;
+      if ((is_same && has_job(kd, serials[i])) || kinds[i] > JOB_DOWNLOAD)
+         continue;
+      request = ios_ioctl_request_at(kd->base.kernel->memory, addresses[i]);
+      push_job(kd, (job_kind_t)kinds[i], &request);
+   }
 }
 
 static void kd_destroy(ios_device_t *device)

@@ -12,10 +12,14 @@
 #include "Common/Logging/LogC.h"
 #include "Common/Network.h"
 #include "Common/PointerWrap.h"
+#include "Common/Random.h"
 #include "Core/Config/MainSettings.h"
+#include "Core/IOS/Network/IP/IpTopDevice.h"
+#include "Core/IOS/Network/KD/KdDevice.h"
 #include "Core/IOS/Network/SslDevice.h"
 #include "Core/NetworkCapture.h"
 #include "Core/Wc24Patches.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 /* The host's errors by the names of POSIX */
 #ifdef _WIN32
@@ -70,12 +74,15 @@ typedef struct ios_socket
 {
    int32_t host; /* negative when there is none */
    int32_t fd;
+   uint32_t serial; /* which one it is, as states say */
    /* As the title has it */
    bool non_block;
    connecting_t connecting;
    /* In the order they came */
    socket_op_t ops[MAX_OPS];
    uint32_t num_ops;
+   /* What a field that is taken back received is there still, for when it is run again */
+   bool is_read_ahead;
    /* When a connect that blocks gives up */
    bool has_timeout;
    TimePoint timeout;
@@ -102,6 +109,9 @@ struct ios_sockets
    poll_command_t polls[MAX_POLLS];
    uint32_t num_polls;
    TimePoint last_time;
+   /* Of this run, for a state to tell its own from another's; 0 until there is a serial */
+   uint32_t session;
+   uint32_t last_serial;
 };
 
 /* The host's functions can fail with
@@ -234,6 +244,22 @@ static int host_socket_type(int32_t host)
    return type;
 }
 
+uint32_t ios_sockets_serial(ios_sockets_t *sockets)
+{
+   while (!sockets->session)
+      common_random_generate(&sockets->session, sizeof(sockets->session));
+   return ++sockets->last_serial;
+}
+
+/* What waits for a socket that is no more */
+static void fail_ops(ios_sockets_t *sockets, ios_socket_t *socket)
+{
+   uint32_t i;
+   for (i = 0; i < socket->num_ops; i++)
+      ios_kernel_reply(sockets->kernel, &socket->ops[i].request, -SO_ENOTCONN);
+   socket->num_ops = 0;
+}
+
 /* A descriptor for the host's socket, or what it failed with when that is negative */
 static int32_t add_socket(ios_sockets_t *sockets, int32_t host, bool is_accepted)
 {
@@ -255,9 +281,11 @@ static int32_t add_socket(ios_sockets_t *sockets, int32_t host, bool is_accepted
    }
 
    socket = &sockets->sockets[fd];
+   fail_ops(sockets, socket);
    memset(socket, 0, sizeof(*socket));
-   socket->host = host;
-   socket->fd   = fd;
+   socket->host   = host;
+   socket->fd     = fd;
+   socket->serial = ios_sockets_serial(sockets);
    {
 #ifdef _WIN32
       u_long non_block = 1;
@@ -305,12 +333,9 @@ static int32_t close_socket(ios_sockets_t *sockets, ios_socket_t *socket)
 {
    const int32_t result =
          ios_sockets_result(host_socket_close(socket->host), "CloseFd", false);
-   uint32_t i;
 
    socket->host = -1;
-   for (i = 0; i < socket->num_ops; i++)
-      ios_kernel_reply(sockets->kernel, &socket->ops[i].request, -SO_ENOTCONN);
-   socket->num_ops = 0;
+   fail_ops(sockets, socket);
    return result;
 }
 
@@ -378,6 +403,8 @@ void ios_socket_queue(ios_sockets_t *sockets, int32_t fd, const ios_request_t *r
    ios_socket_t *const socket = find_socket(sockets, fd);
    socket_op_t *op;
 
+   if (!socket && libretro_is_taken_back())
+      return;
    if (!socket)
    {
       common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_NET, __FILE__, __LINE__,
@@ -400,6 +427,30 @@ void ios_socket_queue(ios_sockets_t *sockets, int32_t fd, const ios_request_t *r
 }
 
 /* What is queued */
+
+/* A field that is run ahead and taken back leaves the network as it is. What would change something
+ * there waits for the field that counts, and these can be guessed: a title goes on with what it
+ * sends, and with what there is to receive, which stays. */
+static bool can_guess(const socket_op_t *op)
+{
+   if (op->is_ssl)
+      return op->type == IOS_SSL_WRITE;
+   return op->type == IOS_SO_FCNTL || op->type == IOS_SO_SENDTO || op->type == IOS_SO_RECVFROM;
+}
+
+/* Whether the socket has an error, which is told only once */
+static bool has_host_error(int32_t host)
+{
+   host_pollfd_t fd;
+   fd.fd      = host;
+   fd.events  = POLLRDNORM;
+   fd.revents = 0;
+#ifdef _WIN32
+   return WSAPoll(&fd, 1, 0) < 0 || (fd.revents & POLLERR) != 0;
+#else
+   return poll(&fd, 1, 0) < 0 || (fd.revents & POLLERR) != 0;
+#endif
+}
 
 /* Where a connect that was started is. It reports what failed itself. */
 static connecting_t poll_connecting(const ios_socket_t *socket)
@@ -462,7 +513,7 @@ static connecting_t poll_connecting(const ios_socket_t *socket)
 
 static void update_connecting(ios_socket_t *socket)
 {
-   if (socket->connecting == CONNECTING_STARTED)
+   if (socket->connecting == CONNECTING_STARTED && !libretro_is_taken_back())
    {
       const common_net_error_state_t state = common_net_error_state_save();
       socket->connecting                   = poll_connecting(socket);
@@ -520,9 +571,12 @@ static int32_t do_connect(ios_sockets_t *sockets, ios_socket_t *socket, uint32_t
    common_log(COMMON_LOG_LINFO, COMMON_LOG_IOS_NET, __FILE__, __LINE__,
          "IOCTL_SO_CONNECT (%08x, %s:%u) = %d", (unsigned)socket->fd, inet_ntoa(name.sin_addr),
          (unsigned)ntohs(name.sin_port), result);
-   socket->connecting = would_block(value) ? CONNECTING_STARTED
-         : value >= 0                      ? CONNECTING_DONE
-                                           : CONNECTING_FAILED;
+   /* A title asks again until it is told that it is connected */
+   if (would_block(value))
+      socket->connecting = CONNECTING_STARTED;
+   else
+      socket->connecting =
+            value >= 0 || value == -SO_EISCONN ? CONNECTING_DONE : CONNECTING_FAILED;
    if (socket->non_block)
       return value;
 
@@ -602,10 +656,15 @@ static int32_t do_send(ios_sockets_t *sockets, ios_socket_t *socket,
       name = read_address(memory, arguments + 0x0c);
 
    *non_block = (flags & MESSAGE_NONBLOCK) != 0;
-   flags      = (flags & MESSAGE_OOB) | COMMON_SEND_FLAGS;
-   result     = (int)sendto(socket->host, data, size, (int)flags,
+   if (libretro_is_taken_back())
+   {
+      free(patched);
+      return (int32_t)size;
+   }
+   flags  = (flags & MESSAGE_OOB) | COMMON_SEND_FLAGS;
+   result = (int)sendto(socket->host, data, size, (int)flags,
          has_name ? (const struct sockaddr*)&name : NULL, has_name ? sizeof(name) : 0);
-   value      = ios_sockets_result(result, "SO_SENDTO", true);
+   value  = ios_sockets_result(result, "SO_SENDTO", true);
    if (result > 0)
       network_capture_write(data, (size_t)result, socket->host,
             has_name ? (const struct sockaddr*)&name : NULL);
@@ -641,6 +700,8 @@ static int32_t do_receive(ios_sockets_t *sockets, ios_socket_t *socket,
 
    *non_block = (flags & MESSAGE_NONBLOCK) != 0;
    flags     &= MESSAGE_PEEK | MESSAGE_OOB;
+   if (libretro_is_taken_back() && (socket->is_read_ahead || has_host_error(socket->host)))
+      return -SO_EAGAIN;
 #ifdef _WIN32
    if (flags & MESSAGE_PEEK)
    {
@@ -649,10 +710,15 @@ static int32_t do_receive(ios_sockets_t *sockets, ios_socket_t *socket,
       return (int32_t)available;
    }
 #endif
+   if (libretro_is_taken_back())
+   {
+      socket->is_read_ahead = !(flags & MESSAGE_PEEK);
+      flags                |= MESSAGE_PEEK;
+   }
    result = (int)recvfrom(socket->host, data, buffer->size, (int)flags,
          has_name ? (struct sockaddr*)&name : NULL, has_name ? &length : NULL);
    value  = ios_sockets_result(result, has_name ? "SO_RECVFROM" : "SO_RECV", true);
-   if (result > 0)
+   if (result > 0 && !libretro_is_taken_back())
       network_capture_read(data, (size_t)result, socket->host,
             has_name ? (const struct sockaddr*)&name : NULL);
    common_log(COMMON_LOG_LINFO, COMMON_LOG_IOS_NET, __FILE__, __LINE__,
@@ -704,7 +770,9 @@ static int32_t do_ssl(ios_sockets_t *sockets, ios_socket_t *socket, uint32_t typ
             writes ? &request->io_vectors[1] : &request->in_vectors[1];
       uint8_t *const data = mem_get_pointer_for_range(memory, buffer->address, buffer->size);
 
-      if (data)
+      if (data && libretro_is_taken_back())
+         result = (int32_t)buffer->size;
+      else if (data)
          result = writes ? ios_ssl_write(ssl, data, buffer->size)
                          : ios_ssl_read(ssl, data, buffer->size);
       if (!socket->non_block && (result == SSL_ERR_RAGAIN || result == SSL_ERR_WAGAIN))
@@ -759,12 +827,13 @@ static void update_socket(ios_sockets_t *sockets, ios_socket_t *socket)
    for (i = 0; i < socket->num_ops; i++)
    {
       const socket_op_t *const op = &socket->ops[i];
+      const bool is_done          = !libretro_is_taken_back() || can_guess(op);
       bool non_block              = false;
-      const int32_t value         = do_op(sockets, socket, op, &non_block);
+      const int32_t value         = is_done ? do_op(sockets, socket, op, &non_block) : 0;
 
-      if (socket->non_block || non_block
+      if (is_done && (socket->non_block || non_block
             || (op->is_ssl ? value != SSL_ERR_WAGAIN && value != SSL_ERR_RAGAIN
-                           : !would_block(value)))
+                           : !would_block(value))))
       {
 #if COMMON_LOG_HAS_DEBUG
          common_log(COMMON_LOG_LDEBUG, COMMON_LOG_IOS_NET, __FILE__, __LINE__,
@@ -857,6 +926,13 @@ ios_reply_t ios_sockets_poll(ios_sockets_t *sockets, const ios_ioctl_request_t *
    return ios_reply_none();
 }
 
+static int32_t poll_descriptor(const ios_sockets_t *sockets, const poll_command_t *command,
+      uint32_t index)
+{
+   return (int32_t)mem_read_u32(sockets->kernel->memory,
+         command->buffer + WII_POLLFD_SIZE * index);
+}
+
 /* How many of its sockets have something, or what the poll failed with */
 static int32_t try_poll(ios_sockets_t *sockets, poll_command_t *command)
 {
@@ -864,6 +940,7 @@ static int32_t try_poll(ios_sockets_t *sockets, poll_command_t *command)
     * POLLNVAL on Windows, which also refuses to poll none */
    host_pollfd_t fds[IOS_MAX_SOCKETS];
    uint32_t indices[IOS_MAX_SOCKETS];
+   bool is_ahead[IOS_MAX_SOCKETS];
    uint32_t count = 0;
    int32_t result = 0;
    uint32_t i;
@@ -872,11 +949,14 @@ static int32_t try_poll(ios_sockets_t *sockets, poll_command_t *command)
       return (int32_t)command->num_fds;
    for (i = 0; i < command->num_fds; i++)
    {
-      const uint32_t entry = command->buffer + WII_POLLFD_SIZE * i;
-      if (ios_socket_host(sockets, (int32_t)mem_read_u32(sockets->kernel->memory, entry)) >= 0)
+      const int32_t fd           = poll_descriptor(sockets, command, i);
+      const ios_socket_t *socket = find_socket(sockets, fd);
+      if (socket)
       {
-         indices[count] = i;
-         fds[count++]   = command->fds[i];
+         indices[count]  = i;
+         is_ahead[count] = socket->is_read_ahead;
+         fds[count]      = command->fds[i];
+         fds[count++].fd = socket->host;
       }
    }
    if (count > 0)
@@ -889,6 +969,13 @@ static int32_t try_poll(ios_sockets_t *sockets, poll_command_t *command)
    }
    if (result < 0)
       result = ios_sockets_result(result, "UpdatePollCommands", false);
+   for (i = 0; i < count && result > 0; i++)
+   {
+      if (!is_ahead[i] || !(fds[i].revents & POLLRDNORM))
+         continue;
+      fds[i].revents &= ~POLLRDNORM;
+      result         -= !fds[i].revents;
+   }
    for (i = 0; i < count; i++)
       command->fds[indices[i]] = fds[i];
    return result;
@@ -983,6 +1070,8 @@ void ios_sockets_update(ios_sockets_t *sockets)
       ios_socket_t *const socket = &sockets->sockets[fd];
       if (socket->host >= 0 && socket->num_ops != 0)
          update_socket(sockets, socket);
+      else if (!libretro_is_taken_back())
+         fail_ops(sockets, socket);
    }
    update_polls(sockets);
 }
@@ -1024,4 +1113,138 @@ void ios_sockets_do_state(ios_sockets_t *sockets, pointer_wrap_t *p)
          command->fds[j].revents = POLL_GONE;
    }
    sockets->num_polls = (uint32_t)num_polls;
+}
+
+/* The network in a state. The host's sockets are in none, so it goes on with those of its own that
+ * are still there, and the rest are gone for it. */
+
+#define NETWORK_MAGIC 0x54454e49u
+
+static void refuse_state(pointer_wrap_t *p)
+{
+   if (pointer_wrap_is_read(p))
+      p->mode = POINTER_WRAP_MEASURE;
+}
+
+/* The state does not know it, so nobody is told */
+static void drop_socket(ios_socket_t *socket)
+{
+   if (socket->host >= 0)
+      host_socket_close(socket->host);
+   socket->host    = -1;
+   socket->num_ops = 0;
+}
+
+static void do_socket(ios_sockets_t *sockets, ios_socket_t *socket, pointer_wrap_t *p, bool is_same)
+{
+   const TimePoint now = core_clock_now();
+   uint32_t serial     = socket->host >= 0 ? socket->serial : 0;
+   uint32_t connecting = (uint32_t)socket->connecting;
+   uint32_t num_ops    = socket->num_ops;
+   int64_t left        = socket->has_timeout ? socket->timeout - now : 0;
+   uint32_t i;
+
+   POINTER_WRAP_DO(p, serial);
+   if (pointer_wrap_is_read(p) && (!is_same || serial != socket->serial))
+      drop_socket(socket);
+   POINTER_WRAP_DO(p, connecting);
+   pointer_wrap_do_bool(p, &socket->non_block);
+   pointer_wrap_do_bool(p, &socket->has_timeout);
+   POINTER_WRAP_DO(p, left);
+   POINTER_WRAP_DO(p, num_ops);
+   if (num_ops > MAX_OPS || connecting > CONNECTING_FAILED)
+   {
+      refuse_state(p);
+      return;
+   }
+   for (i = 0; i < num_ops; i++)
+   {
+      socket_op_t *const op = &socket->ops[i];
+      POINTER_WRAP_DO(p, op->request.address);
+      POINTER_WRAP_DO(p, op->type);
+      pointer_wrap_do_bool(p, &op->is_ssl);
+      if (pointer_wrap_is_read(p))
+         op->request = ios_request_at(sockets->kernel->memory, op->request.address);
+   }
+   if (!pointer_wrap_is_read(p))
+      return;
+   socket->connecting    = (connecting_t)connecting;
+   socket->timeout       = now + left;
+   socket->num_ops       = num_ops;
+   socket->is_read_ahead = false;
+}
+
+static void do_sockets(ios_sockets_t *sockets, pointer_wrap_t *p, bool is_same)
+{
+   uint32_t is_there = 0; /* a bit each */
+   uint32_t fd;
+
+   for (fd = 0; fd < IOS_MAX_SOCKETS; fd++)
+   {
+      if (sockets->sockets[fd].host >= 0 || sockets->sockets[fd].num_ops)
+         is_there |= 1u << fd;
+   }
+   POINTER_WRAP_DO(p, is_there);
+   for (fd = 0; fd < IOS_MAX_SOCKETS; fd++)
+   {
+      if (is_there & (1u << fd))
+         do_socket(sockets, &sockets->sockets[fd], p, is_same);
+      else if (pointer_wrap_is_read(p))
+         drop_socket(&sockets->sockets[fd]);
+   }
+}
+
+/* ios_sockets_do_state ends the polls of a state. Those with a socket that is there go on. */
+static void do_polls(ios_sockets_t *sockets, pointer_wrap_t *p, bool is_rewound)
+{
+   uint32_t i;
+   uint32_t j;
+
+   for (i = 0; i < sockets->num_polls; i++)
+   {
+      poll_command_t *const command = &sockets->polls[i];
+      int64_t timeout               = command->timeout;
+      bool has_socket               = false;
+
+      POINTER_WRAP_DO(p, timeout);
+      if (!pointer_wrap_is_read(p))
+         continue;
+      for (j = 0; j < command->num_fds; j++)
+         has_socket |= find_socket(sockets, poll_descriptor(sockets, command, j)) != NULL;
+      if (!has_socket)
+         continue;
+      command->timeout = timeout;
+      for (j = 0; j < command->num_fds; j++)
+         command->fds[j].revents = 0;
+   }
+   if (pointer_wrap_is_read(p) && !is_rewound)
+      sockets->last_time = core_clock_now();
+}
+
+void ios_network_do_state(ios_kernel_t *kernel, pointer_wrap_t *p, bool is_rewound)
+{
+   ios_sockets_t *const sockets = kernel->sockets;
+   uint32_t magic               = NETWORK_MAGIC;
+   uint32_t session;
+   bool is_same;
+
+   if (!sockets)
+      return;
+   if (pointer_wrap_is_read(p))
+   {
+      magic = 0;
+      if ((size_t)(p->ptr_end - *p->ptr_current) >= sizeof(magic))
+         memcpy(&magic, *p->ptr_current, sizeof(magic));
+      if (magic != NETWORK_MAGIC)
+         return;
+   }
+   session = sockets->session;
+   POINTER_WRAP_DO(p, magic);
+   POINTER_WRAP_DO(p, session);
+   is_same = session == sockets->session;
+   do_sockets(sockets, p, is_same);
+   do_polls(sockets, p, is_rewound);
+   ios_ssl_do_network(p, is_same);
+   ios_ip_top_do_network(ios_kernel_find_device(kernel, "/dev/net/ip/top"), p, is_same);
+   ios_kd_do_network(ios_kernel_find_device(kernel, "/dev/net/kd/request"), p, is_same);
 }

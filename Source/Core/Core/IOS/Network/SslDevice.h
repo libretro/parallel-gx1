@@ -35,6 +35,10 @@ enum
 /* NULL when out of memory */
 ios_device_t *ios_ssl_device_new(ios_kernel_t *kernel);
 
+/* Which connections a state has, for ios_network_do_state: the others are closed when it is loaded.
+ * is_same is for a state of this run. */
+void ios_ssl_do_network(struct pointer_wrap *p, bool is_same);
+
 /* For IosSockets.h, which does these once the socket can */
 
 typedef struct ios_ssl ios_ssl_t;

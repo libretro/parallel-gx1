@@ -17,10 +17,12 @@
 #include "Common/FileUtil.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MsgHandler.h"
+#include "Common/PointerWrap.h"
 #include "Common/RFile.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/IOS/Network/IosSockets.h"
 #include "Core/NetworkCapture.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 enum
 {
@@ -49,6 +51,7 @@ enum
  * first handshake step until it is shut down. */
 struct ios_ssl
 {
+   uint32_t serial; /* as a socket's */
    bool is_active;
    bool verifies;
    bool has_client_cert;
@@ -422,8 +425,9 @@ static int32_t set_root_ca(const memory_manager_t *memory, ios_ssl_t *ssl,
 /* The device */
 
 /* Its ID, or how it failed */
-static int32_t new_connection(const memory_manager_t *memory, const ios_ioctlv_request_t *request)
+static int32_t new_connection(ios_kernel_t *kernel, const ios_ioctlv_request_t *request)
 {
+   const memory_manager_t *const memory = kernel->memory;
    const mem_buffer_t *const name = &request->io_vectors[1];
    const bool verifies = mem_read_u32(memory, request->io_vectors[0].address) != 0;
    int32_t i;
@@ -452,6 +456,7 @@ static int32_t new_connection(const memory_manager_t *memory, const ios_ioctlv_r
       }
       ssl->hostname[length] = '\0';
       ssl->verifies  = config_get_bool(&MAIN_NETWORK_SSL_VERIFY_CERTIFICATES) && verifies;
+      ssl->serial    = ios_sockets_serial(kernel->sockets);
       ssl->is_active = true;
       common_log(COMMON_LOG_LINFO, COMMON_LOG_IOS_SSL, __FILE__, __LINE__,
             "IOCTLV_NET_SSL_NEW (%d, %s) = %d", verifies, ssl->hostname, (int)(i + 1));
@@ -502,10 +507,15 @@ static ios_reply_t ssl_device_ioctlv(ios_device_t *device, const ios_ioctlv_requ
    ios_ssl_t *ssl;
    int32_t result;
 
+   /* Nothing changes in a field that is taken back. Its request waits for when it is run again. */
+   if (libretro_is_taken_back() && request->request != IOS_SSL_DOHANDSHAKE
+         && request->request != IOS_SSL_READ && request->request != IOS_SSL_WRITE)
+      return ios_reply_none();
+
    switch (request->request)
    {
       case SSL_NEW:
-         result = new_connection(memory, request);
+         result = new_connection(kernel, request);
          break;
 
       case IOS_SSL_DOHANDSHAKE:
@@ -517,6 +527,8 @@ static ios_reply_t ssl_device_ioctlv(ios_device_t *device, const ios_ioctlv_requ
             ios_socket_queue(kernel->sockets, ssl->fd, &request->base, true, request->request);
             return ios_reply_none();
          }
+         if (libretro_is_taken_back())
+            return ios_reply_none();
          result = SSL_ERR_ID;
          break;
 
@@ -560,6 +572,19 @@ static void reset_connections(void)
    uint32_t i;
    for (i = 0; i < MAX_CONNECTIONS; i++)
       reset_connection(&s_connections[i]);
+}
+
+void ios_ssl_do_network(pointer_wrap_t *p, bool is_same)
+{
+   uint32_t i;
+   for (i = 0; i < MAX_CONNECTIONS; i++)
+   {
+      ios_ssl_t *const ssl = &s_connections[i];
+      uint32_t serial      = ssl->is_active ? ssl->serial : 0;
+      POINTER_WRAP_DO(p, serial);
+      if (pointer_wrap_is_read(p) && ssl->is_active && (!is_same || serial != ssl->serial))
+         reset_connection(ssl);
+   }
 }
 
 static void ssl_device_destroy(ios_device_t *device)

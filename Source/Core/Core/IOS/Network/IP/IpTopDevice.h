@@ -13,6 +13,10 @@ RETRO_BEGIN_DECLS
 /* /dev/net/ip/top, the sockets of the Internet; NULL when out of memory */
 ios_device_t *ios_ip_top_device_new(ios_kernel_t *kernel);
 
+/* What is being looked up, for ios_network_do_state. device can be NULL, and is_same is for a state
+ * of this run. */
+void ios_ip_top_do_network(ios_device_t *device, struct pointer_wrap *p, bool is_same);
+
 RETRO_END_DECLS
 
 #endif
