@@ -359,7 +359,8 @@ size_t tap_server_send_hdlc(tap_server_t *server, const u8 *data, size_t size)
       end = (const u8*)memchr(start + 1, HDLC_FLAG, (size_t)(data + size - start) - 1);
       if (!end)
          break;
-      tap_server_send(server, start, (u32)(end + 1 - start));
+      if (server)
+         tap_server_send(server, start, (u32)(end + 1 - start));
       sent = (size_t)(end + 1 - data);
    }
    return sent;

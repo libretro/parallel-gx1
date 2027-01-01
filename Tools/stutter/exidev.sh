@@ -117,7 +117,8 @@ for set in "1 1 3 0" "8 4 6 0" "9 255 0 512" "9 8 255 8192" "9 4 3 32768" "7 0 6
 done
 
 # What is run ahead and taken back leaves nothing in the files or the devices
-for set in "1 1 3 0" "8 4 6 0" "9 255 0 512" "9 4 3 32768" "7 0 6 0"; do
+for set in "1 1 3 0" "8 4 6 0" "9 255 0 512" "9 4 3 32768" "7 0 6 0" "255 255 12 0" \
+   "255 255 13 0"; do
    name=$(echo $set | tr ' ' '-')
    play "$name-plain" "$CORE" $set fuzz 1 "$ROUNDS"
    play "$name-ahead" "$CORE" $set ahead 1 "$ROUNDS"

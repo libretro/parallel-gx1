@@ -366,10 +366,8 @@ void exi_device_do_state(exi_device_t *device, struct pointer_wrap *p)
          exi_ethernet_do_state(device, p);
          break;
       case EXI_CLASS_MODEM:
-         /* There isn't really any state to save. The registers depend on the state of the external
-          * connection, which the emulator doesn't have control over. What should happen when the
-          * user saves a state during an online session and loads it later? The remote server
-          * presumably doesn't support point-in-time snapshots and reloading thereof. */
+         /* It is with the networks (exi_do_network). The connection is in none: a server does not
+          * go back to where it was. */
          break;
       case EXI_CLASS_AGP:
          exi_agp_do_state(device, p);
@@ -412,6 +410,29 @@ void exi_device_resume(exi_device_t *device, bool is_listened_to)
       exi_mic_resume(device);
    else if (device->device_class == EXI_CLASS_MEMORY_CARD && is_listened_to)
       exi_memory_card_enable_interrupt(device);
+}
+
+bool exi_device_has_network(const exi_device_t *device)
+{
+   return device->device_class == EXI_CLASS_ETHERNET || device->device_class == EXI_CLASS_MODEM;
+}
+
+void exi_device_do_network(exi_device_t *device, struct pointer_wrap *p)
+{
+   if (device->device_class == EXI_CLASS_ETHERNET)
+      exi_ethernet_do_network(device, p);
+   else if (device->device_class == EXI_CLASS_MODEM)
+      exi_modem_do_network(device, p);
+}
+
+void exi_device_loaded(exi_device_t *device, bool is_rewound, bool is_all)
+{
+   if (device->device_class == EXI_CLASS_ETHERNET)
+      exi_ethernet_loaded(device, is_rewound, is_all);
+   else if (device->device_class == EXI_CLASS_MODEM)
+      exi_modem_loaded(device, is_rewound, is_all);
+   else if (device->device_class == EXI_CLASS_GECKO)
+      exi_gecko_loaded(device);
 }
 
 bool exi_device_is_interrupt_set(exi_device_t *device)

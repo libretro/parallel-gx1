@@ -252,6 +252,73 @@ void exi_do_registers(exi_t *exi, struct pointer_wrap *p, bool is_rewound)
       exi_save_registers(exi, p);
 }
 
+/* In front of the network's: what has it and how much follows */
+#define NETWORK_MAGIC 0x4e495845u
+typedef struct network_header
+{
+   u32 magic;
+   u32 device_class;
+   u32 size;
+} network_header_t;
+
+static void exi_save_network(exi_device_t *device, struct pointer_wrap *p)
+{
+   network_header_t header;
+   u8 *const at = pointer_wrap_skip(p, sizeof(header));
+   exi_device_do_network(device, p);
+   if (p->mode != POINTER_WRAP_WRITE)
+      return;
+   header.magic        = NETWORK_MAGIC;
+   header.device_class = (u32)device->device_class;
+   header.size         = (u32)(*p->ptr_current - at - sizeof(header));
+   memcpy(at, &header, sizeof(header));
+}
+
+/* Whether device's was there */
+static bool exi_load_network(exi_device_t *device, struct pointer_wrap *p)
+{
+   network_header_t header;
+   u8 *end;
+   bool is_there;
+
+   if ((size_t)(p->ptr_end - *p->ptr_current) < sizeof(header))
+      return false;
+   memcpy(&header, *p->ptr_current, sizeof(header));
+   if (header.magic != NETWORK_MAGIC)
+      return false;
+   pointer_wrap_skip(p, sizeof(header));
+   if (header.size > (size_t)(p->ptr_end - *p->ptr_current))
+   {
+      p->mode = POINTER_WRAP_MEASURE;
+      return false;
+   }
+   end      = *p->ptr_current + header.size;
+   is_there = header.device_class == (u32)device->device_class;
+   if (is_there)
+      exi_device_do_network(device, p);
+   *p->ptr_current = end;
+   return is_there;
+}
+
+void exi_do_network(exi_t *exi, struct pointer_wrap *p, bool is_rewound)
+{
+   exi_device_t *const device = exi_slot_device(exi, EXI_SLOT_SP1);
+   bool is_all;
+   int i, j;
+
+   if (!pointer_wrap_is_read(p))
+   {
+      if (exi_device_has_network(device))
+         exi_save_network(device, p);
+      return;
+   }
+   is_all = exi_load_network(device, p);
+   for (i = 0; i < EXI_MAX_CHANNELS; i++)
+      for (j = 0; j < EXI_CHANNEL_DEVICES; j++)
+         exi_device_loaded(exi->channels[i].devices[j], is_rewound,
+               is_all && exi->channels[i].devices[j] == device);
+}
+
 void exi_register_mmio(exi_t *exi, struct mmio_mapping *mmio, u32 base)
 {
    u32 i;

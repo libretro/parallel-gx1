@@ -80,12 +80,6 @@ typedef struct bluetooth_real
    usb_transfer_t *packet_buffer;
 } bluetooth_real_t;
 
-/* Such a field sends nothing and does not open or close the adapter */
-static bool is_taken_back(void)
-{
-   return retro_atomic_load_acquire_int(&libretro_field_is_taken_back) != 0;
-}
-
 /* ---- The link keys */
 
 /* Where the one of that address is, or would go */
@@ -357,7 +351,7 @@ static void look_at_event(bluetooth_real_t *device, uint8_t *event, size_t size)
          && ((const hci_command_compl_ep*)data)->opcode == HCI_CMD_READ_BUFFER_SIZE)
       change_buffer_size(data + sizeof(hci_command_compl_ep));
    else if (event[0] == HCI_EVENT_CON_COMPL && data_size >= sizeof(hci_con_compl_ep)
-         && !is_taken_back())
+         && !libretro_is_taken_back())
       ask_for_service(device, ((const hci_con_compl_ep*)data)->con_handle);
    else if (event[0] == HCI_EVENT_QOS_SETUP_COMPL && size > 6
          && event[6] != HCI_SERVICE_TYPE_GUARANTEED)
@@ -372,7 +366,8 @@ static void fill_event_buffer(bluetooth_real_t *device)
    if (!device->event_buffer)
       return;
 
-   sync = is_taken_back() ? SYNC_NONE : retro_atomic_exchange_int(&device->sync, SYNC_NONE);
+   sync = libretro_is_taken_back()
+         ? SYNC_NONE : retro_atomic_exchange_int(&device->sync, SYNC_NONE);
    if (sync == SYNC_PRESSED)
    {
       bt_real_tell("Scanning for Wii Remotes");
@@ -421,7 +416,7 @@ static void send_control(bluetooth_real_t *device, const usb_transfer_t *transfe
                transfer->length);
    uint16_t opcode;
 
-   if (!data || !device->adapter || is_taken_back())
+   if (!data || !device->adapter || libretro_is_taken_back())
       return;
    opcode = ((const hci_cmd_hdr_t*)data)->opcode;
 
@@ -462,7 +457,7 @@ static ios_reply_t bluetooth_open(ios_device_t *base, const ios_open_request_t *
 {
    bluetooth_real_t *const device = (bluetooth_real_t*)base;
    (void)request;
-   if (!is_taken_back())
+   if (!libretro_is_taken_back())
    {
       bluetooth_adapter_close(device->adapter);
       device->adapter = bluetooth_adapter_open(base->kernel->system);
@@ -477,7 +472,7 @@ static ios_reply_t bluetooth_close(ios_device_t *base, uint32_t fd)
    device->event_buffer     = NULL;
    device->packet_buffer    = NULL;
    device->num_fake_replies = 0;
-   if (!is_taken_back())
+   if (!libretro_is_taken_back())
    {
       if (device->adapter)
          bluetooth_adapter_send_command(device->adapter, HCI_CMD_RESET, NULL, 0);
@@ -508,7 +503,7 @@ static ios_reply_t bluetooth_ioctlv(ios_device_t *base, const ios_ioctlv_request
             fill_packet_buffer(device);
             return ios_reply_none();
          }
-         if (device->adapter && !is_taken_back())
+         if (device->adapter && !libretro_is_taken_back())
          {
             const uint8_t *const data = mem_get_pointer_for_range(base->kernel->memory,
                   transfer.address, transfer.length);

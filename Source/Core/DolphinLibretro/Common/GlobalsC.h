@@ -8,6 +8,7 @@
 #include <libretro.h>
 #include <retro_atomic.h>
 #include <retro_common_api.h>
+#include <retro_inline.h>
 
 #include "Common/CallGate.h"
 
@@ -40,6 +41,11 @@ void libretro_reset_run(void);
  * before it: what it has the host do cannot be, and is done when it is run again. Changes between
  * fields only. */
 extern retro_atomic_int_t libretro_field_is_taken_back;
+
+static INLINE bool libretro_is_taken_back(void)
+{
+   return retro_atomic_load_acquire_int(&libretro_field_is_taken_back) != 0;
+}
 
 #define LIBRETRO_GBPLAYER_SUBSYSTEM 0x101
 

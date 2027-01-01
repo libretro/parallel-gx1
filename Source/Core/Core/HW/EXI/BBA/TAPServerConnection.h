@@ -69,7 +69,7 @@ tap_server_state_t tap_server_state(const tap_server_t *server);
 /* A frame while it connects goes out once it is connected. False where it is lost. */
 bool tap_server_send(tap_server_t *server, const u8 *frame, u32 size);
 /* Sends every whole HDLC frame in data. The bytes up to the end of the last one are done with; how
- * many that is, whether or not all could be sent. */
+ * many that is, whether or not all could be sent, or for no server: nothing is then. */
 size_t tap_server_send_hdlc(tap_server_t *server, const u8 *data, size_t size);
 
 RETRO_END_DECLS

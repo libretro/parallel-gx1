@@ -71,6 +71,13 @@ void exi_device_do_registers(exi_device_t *device, struct pointer_wrap *p, bool 
 /* A state was loaded that has none of it. Whether the program takes the device's interrupts says
  * that it has them on. */
 void exi_device_resume(exi_device_t *device, bool is_listened_to);
+/* What the program has of the network at the device's other end, for every state; that itself goes
+ * on from where it is. A device of another network has all of it too. */
+bool exi_device_has_network(const exi_device_t *device);
+void exi_device_do_network(exi_device_t *device, struct pointer_wrap *p);
+/* A state was loaded, for any device: is_rewound where it is gone back to in play, and is_all where
+ * it had the above */
+void exi_device_loaded(exi_device_t *device, bool is_rewound, bool is_all);
 /* Whether it raises an interrupt */
 bool exi_device_is_interrupt_set(exi_device_t *device);
 

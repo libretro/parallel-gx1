@@ -22,6 +22,7 @@
 #include "Core/HW/EXI/EXI.h"
 #include "Core/HW/MemmapC.h"
 #include "Core/NetworkCapture.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 #define BBA_LOG(level) level, COMMON_LOG_SP1, __FILE__, __LINE__
 #define BBA_ALERT false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__
@@ -250,6 +251,14 @@ typedef struct exi_ethernet
    retro_atomic_int_t frames_read;
    retro_atomic_int_t frames_write;
    common_net_frame_t frames[NUM_FRAMES];
+   /* In a field that is taken back the frames stay, for when it is run again: the index goes on
+    * here from the first of them */
+   bool is_ahead;
+   int frames_read_ahead;
+   /* What the program has of the network: the field that counts next sees to it after a state that
+    * is of another time */
+   bool is_active;
+   bool is_net_outdated;
    /* The network's thread: what comes while they are full, and that it does */
    common_net_frame_t lost_frame;
    bool is_losing;
@@ -464,6 +473,32 @@ void exi_ethernet_do_state(exi_device_t *device, struct pointer_wrap *p)
    POINTER_WRAP_DO(p, eth->mem);
 }
 
+void exi_ethernet_do_network(exi_device_t *device, struct pointer_wrap *p)
+{
+   exi_ethernet_t *const eth = (exi_ethernet_t*)device;
+   POINTER_WRAP_DO(p, eth->address);
+   pointer_wrap_do_bool(p, &eth->is_valid);
+   pointer_wrap_do_bool(p, &eth->is_write);
+   pointer_wrap_do_bool(p, &eth->is_mx);
+   pointer_wrap_do_bool(p, &eth->is_active);
+   POINTER_WRAP_DO(p, eth->interrupt_mask);
+   POINTER_WRAP_DO(p, eth->interrupt);
+}
+
+void exi_ethernet_loaded(exi_device_t *device, bool is_rewound, bool is_all)
+{
+   exi_ethernet_t *const eth = (exi_ethernet_t*)device;
+   eth->is_ahead             = false;
+   eth->is_net_outdated     |= !is_rewound;
+   /* One that receives was reset first */
+   if (!is_all)
+      eth->is_active |= (eth->mem[BBA_NCRA] & NCRA_SR) != 0;
+   /* That a frame came was told in what is gone */
+   if (eth->is_net_outdated || retro_atomic_load_relaxed_int(&eth->frames_read)
+         != retro_atomic_load_acquire_int(&eth->frames_write))
+      exi_schedule_update_interrupts(core_system_exi(device->system), CT_FROM_CPU, 0);
+}
+
 void exi_ethernet_set_cs(exi_device_t *device, u32 cs)
 {
    if (cs)
@@ -547,7 +582,8 @@ static void bba_receive(exi_ethernet_t *eth, const u8 *frame, u32 size)
 
    if (size < COMMON_MAC_ADDRESS_SIZE || !bba_wants_frame(eth, frame))
       return;
-   network_capture_frame(frame, size);
+   if (!libretro_is_taken_back())
+      network_capture_frame(frame, size);
 
    while (left)
    {
@@ -604,14 +640,30 @@ static void bba_receive(exi_ethernet_t *eth, const u8 *frame, u32 size)
       common_log(BBA_LOG(COMMON_LOG_LWARNING), "NOT raising recv interrupt");
 }
 
+static void bba_update_net(exi_ethernet_t *eth)
+{
+   eth->is_net_outdated = false;
+   if (eth->is_active)
+      bba_net_activate(eth);
+   if (eth->base.type == EXI_DEVICE_ETHERNET_BUILT_IN)
+      bba_builtin_set_receiving(eth->net.builtin,
+            eth->is_active && (eth->mem[BBA_NCRA] & NCRA_SR));
+}
+
 /* Gives the program the frames there is room for, all that came while it does not receive being
  * lost; true where it got any */
 static bool bba_take_frames(exi_ethernet_t *eth)
 {
-   const int first = retro_atomic_load_relaxed_int(&eth->frames_read);
+   const bool is_taken_back = libretro_is_taken_back();
+   const int first = is_taken_back && eth->is_ahead
+         ? eth->frames_read_ahead : retro_atomic_load_relaxed_int(&eth->frames_read);
    const int end   = retro_atomic_load_acquire_int(&eth->frames_write);
    int next        = first;
    bool is_any     = false;
+
+   eth->is_ahead = is_taken_back;
+   if (!is_taken_back && eth->is_net_outdated)
+      bba_update_net(eth);
 
    while (next != end)
    {
@@ -623,10 +675,12 @@ static bool bba_take_frames(exi_ethernet_t *eth)
          is_any = true;
       }
       next = (next + 1) & (NUM_FRAMES - 1);
-      retro_atomic_store_release_int(&eth->frames_read, next);
+      if (!is_taken_back)
+         retro_atomic_store_release_int(&eth->frames_read, next);
    }
+   eth->frames_read_ahead = next;
 
-   if (next != first && ((end + 1) & (NUM_FRAMES - 1)) == first
+   if (!is_taken_back && next != first && ((end + 1) & (NUM_FRAMES - 1)) == first
          && eth->base.type == EXI_DEVICE_ETHERNET_BUILT_IN)
       frame_clock_wake_all(); /* it waits for the room */
    return is_any;
@@ -687,7 +741,7 @@ static void bba_fifo_send(exi_ethernet_t *eth)
    if (size > BBA_TXFIFO_SIZE)
       size = BBA_TXFIFO_SIZE;
    /* One that cannot be sent is lost, as on any network: the adapter is done with it either way */
-   if (bba_net_send(eth, eth->tx_fifo, size))
+   if (!libretro_is_taken_back() && bba_net_send(eth, eth->tx_fifo, size))
       network_capture_frame(eth->tx_fifo, size);
 
    eth->mem[BBA_NCRA] &= (u8)~(NCRA_ST0 | NCRA_ST1);
@@ -704,9 +758,12 @@ static u32 bba_write_ncra(exi_ethernet_t *eth, u32 data)
    if (data & NCRA_RESET)
    {
       common_log(BBA_LOG(COMMON_LOG_LINFO), "Software reset");
-      bba_net_activate(eth);
+      eth->is_active = true;
+      if (!libretro_is_taken_back())
+         bba_net_activate(eth);
    }
-   if (((old ^ data) & NCRA_SR) && eth->base.type == EXI_DEVICE_ETHERNET_BUILT_IN)
+   if (((old ^ data) & NCRA_SR) && eth->base.type == EXI_DEVICE_ETHERNET_BUILT_IN
+         && !libretro_is_taken_back())
       bba_builtin_set_receiving(eth->net.builtin, (data & NCRA_SR) != 0);
 
    /* Only start transfer if there isn't one currently running. Technically transfer DMA status is

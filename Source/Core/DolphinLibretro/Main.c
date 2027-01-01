@@ -846,6 +846,8 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
          bluetooth_real_do_registers(core_system_ios(system), &p, is_rewound);
    }
    if (p.mode == mode)
+      exi_do_network(core_system_exi(system), &p, is_rewound);
+   if (p.mode == mode)
       do_state_in_play(system, &p, context);
    if (p.mode == POINTER_WRAP_READ && context == RETRO_SAVESTATE_CONTEXT_NORMAL)
       resume_rumble(system);

@@ -16,6 +16,7 @@
 #include "Common/Logging/LogC.h"
 #include "Common/NetSocket.h"
 #include "Common/Thread.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 #define GECKO_LOG(level, type) level, COMMON_LOG_##type, __FILE__, __LINE__
 
@@ -46,6 +47,9 @@ typedef struct exi_gecko
    /* The bytes between the CPU thread and the client's, one ring each way */
    retro_spsc_t send_fifo;
    retro_spsc_t recv_fifo;
+   /* In a field that is taken back the bytes stay, for when it is run again: how many were read
+    * there */
+   size_t read_ahead;
    sthread_t *client_thread;
    common_flag_t client_running;
    /* Set by the client's thread when the peer went and it closed the socket */
@@ -257,12 +261,41 @@ void exi_gecko_free(exi_device_t *device)
    free(gecko);
 }
 
+void exi_gecko_loaded(exi_device_t *device)
+{
+   ((exi_gecko_t*)device)->read_ahead = 0;
+}
+
+static bool gecko_read(exi_gecko_t *gecko, u8 *byte)
+{
+   const void *first;
+   const void *second;
+   size_t first_size;
+   size_t size;
+   if (!libretro_is_taken_back())
+      return retro_spsc_read(&gecko->recv_fifo, byte, 1) == 1;
+   size = retro_spsc_read_begin_pair(&gecko->recv_fifo, &first, &first_size, &second,
+         gecko->read_ahead + 1);
+   if (size > gecko->read_ahead)
+      *byte = gecko->read_ahead < first_size ? ((const u8*)first)[gecko->read_ahead]
+            : ((const u8*)second)[gecko->read_ahead - first_size];
+   retro_spsc_read_end(&gecko->recv_fifo, 0);
+   if (size <= gecko->read_ahead)
+      return false;
+   gecko->read_ahead++;
+   return true;
+}
+
 void exi_gecko_imm_read_write(exi_device_t *device, u32 *data)
 {
    exi_gecko_t *const gecko = (exi_gecko_t*)device;
 
-   if (gecko->client < 0 || retro_atomic_load_acquire_int(&gecko->client_gone))
-      gecko_connect(gecko);
+   if (!libretro_is_taken_back())
+   {
+      gecko->read_ahead = 0;
+      if (gecko->client < 0 || retro_atomic_load_acquire_int(&gecko->client_gone))
+         gecko_connect(gecko);
+   }
 
    switch (*data >> 28)
    {
@@ -279,14 +312,15 @@ void exi_gecko_imm_read_write(exi_device_t *device, u32 *data)
       case GECKO_RECV:
       {
          u8 byte;
-         if (retro_spsc_read(&gecko->recv_fifo, &byte, 1) == 1)
+         if (gecko_read(gecko, &byte))
             *data = GECKO_RECEIVED | ((u32)byte << 16);
          break;
       }
       case GECKO_SEND:
       {
          const u8 byte = (u8)(*data >> 20);
-         retro_spsc_write(&gecko->send_fifo, &byte, 1);
+         if (!libretro_is_taken_back())
+            retro_spsc_write(&gecko->send_fifo, &byte, 1);
          *data = GECKO_OK;
          break;
       }
@@ -294,7 +328,7 @@ void exi_gecko_imm_read_write(exi_device_t *device, u32 *data)
          *data = GECKO_OK;
          break;
       case GECKO_CHECK_RECV:
-         *data = retro_spsc_read_avail(&gecko->recv_fifo) ? GECKO_OK : 0;
+         *data = retro_spsc_read_avail(&gecko->recv_fifo) > gecko->read_ahead ? GECKO_OK : 0;
          break;
       default:
          common_log(GECKO_LOG(COMMON_LOG_LERROR, EXPANSIONINTERFACE),

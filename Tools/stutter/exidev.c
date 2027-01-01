@@ -30,10 +30,13 @@
  *           for n runs, each frame that comes then being a line "got <hex>",
  *           "await <n>" for runs until n frames came since the start,
  *           "pause <n>" for n milliseconds in which nothing runs, and
- *           "echo <n>", which sends each back with its two addresses
- *           swapped instead
+ *           "save <file>" for a state of it, and "echo <n>", which sends
+ *           each back with its two addresses swapped instead
+ *    net-resume  the same, on from the state in the file named after
  *    modem  dials with the modem in SP1 and sends back what comes, for the
  *           rounds, dialing again when told to by a "+"
+ *    modem-keep  dials, and saves a state to the file named after
+ *    modem-resume  the same as modem, on from that file instead of a dial
  *
  * exidev.sh runs it.
  *
@@ -821,7 +824,7 @@ static int ahead_end(void)
 }
 
 /* With RUN_AHEAD in the environment, that many more are run after each run, and taken back: all
- * that is told of it has to be what it is without */
+ * that is told of it has to be what it is without, and so has what the other end gets */
 static void (*run_alone)(void);
 static int num_ahead;
 
@@ -836,6 +839,9 @@ static void run_with_ahead(void)
       printf("not run ahead\n");
       exit(1);
    }
+   /* there the program does all it was given another time */
+   if (ram && mail_get(MAIL_DONE))
+      mail_put(MAIL_GO, 1);
    for (i = 0; i < num_ahead; i++)
       run_alone();
    if (!ahead_end())
@@ -995,18 +1001,32 @@ static int record(void)
    return failed;
 }
 
-/* What the devices are at is there in another session that loads the state */
-static int resume(const char *path, int is_kept)
+static int state_file(const char *path, int is_saved)
 {
    const size_t size = p_serialize_size();
    void *const state = calloc(1, size);
-   u32 card, card_line, again, board, mic, mic_line, frame, i;
-   u32 heard    = 0;
-   int has_file = 0;
-   FILE *f;
+   int is_done       = 0;
+   FILE *f           = NULL;
+   if (state && (!is_saved || p_serialize(state, size)))
+      f = fopen(path, is_saved ? "wb" : "rb");
+   if (f)
+   {
+      is_done = is_saved ? fwrite(state, 1, size, f) == size
+                         : fread(state, 1, size, f) == size && p_unserialize(state, size);
+      fclose(f);
+   }
+   free(state);
+   if (!is_done)
+      printf("no state\n");
+   return is_done;
+}
 
-   if (!state)
-      return 1;
+/* What the devices are at is there in another session that loads the state */
+static int resume(const char *path, int is_kept)
+{
+   u32 card, card_line, again, board, mic, mic_line, frame, i;
+   u32 heard = 0;
+
    if (is_kept)
    {
       list_length = 0;
@@ -1031,24 +1051,9 @@ static int resume(const char *path, int is_kept)
       deselect();
       if (!list_run())
          return 1;
-      f = p_serialize(state, size) ? fopen(path, "wb") : NULL;
-      if (f)
-         has_file = fwrite(state, 1, size, f) == size;
    }
-   else
-   {
-      f = fopen(path, "rb");
-      if (f)
-         has_file = fread(state, 1, size, f) == size && p_unserialize(state, size);
-   }
-   if (f)
-      fclose(f);
-   free(state);
-   if (!has_file)
-   {
-      printf("no state\n");
+   if (!state_file(path, is_kept))
       return 1;
-   }
 
    for (i = 0; i < 20; i++)
       run();
@@ -1210,11 +1215,13 @@ static int modem_command(const char *text)
    return 1;
 }
 
-static int modem(u32 rounds)
+static int modem(u32 rounds, const char *path, int is_kept)
 {
    channel = 0;
-   if (!modem_command("ATDT1\r"))
+   if (path && !is_kept ? !state_file(path, 0) : !modem_command("ATDT1\r"))
       return 1;
+   if (is_kept)
+      return !state_file(path, 1);
    while (rounds--)
    {
       u32 at, size;
@@ -1315,7 +1322,7 @@ static int net_receive(unsigned char *frame)
    return list_run() ? (int)size - 4 : -1;
 }
 
-static int net(void)
+static int net(const char *path)
 {
    static char line[0x1400];
    static unsigned char frame[0x900];
@@ -1330,7 +1337,7 @@ static int net(void)
    bba_write(BBA_IMR, 0x06, 1);
    bba_write(BBA_NCRA, 0x01, 1);          /* reset, then receive */
    bba_write(BBA_NCRA, 0x08, 1);
-   if (!list_run())
+   if (path ? !state_file(path, 0) : !list_run())
       return 1;
    printf("ready\n");
    fflush(stdout);
@@ -1346,6 +1353,12 @@ static int net(void)
          while (size < sizeof(frame) && sscanf(line + 5 + size * 2, "%2x", &byte) == 1)
             frame[size++] = (unsigned char)byte;
          if (!net_send(frame, size))
+            return 1;
+      }
+      else if (!strncmp(line, "save ", 5))
+      {
+         line[strcspn(line, "\r\n")] = '\0';
+         if (!state_file(line + 5, 1))
             return 1;
       }
       else if (!strncmp(line, "pause ", 6))
@@ -1486,9 +1499,13 @@ int main(int argc, char **argv)
    else if (has_mic)
       failed = record();
    else if (!strcmp(mode, "net"))
-      failed = net();
+      failed = net(NULL);
+   else if (!strcmp(mode, "net-resume"))
+      failed = net(argc > 9 ? argv[9] : "state");
    else if (!strcmp(mode, "modem"))
-      failed = modem(rounds);
+      failed = modem(rounds, NULL, 0);
+   else if (!strcmp(mode, "modem-keep") || !strcmp(mode, "modem-resume"))
+      failed = modem(rounds, argc > 9 ? argv[9] : "state", !strcmp(mode, "modem-keep"));
    else if (!strcmp(mode, "echo"))
       failed = echo(rounds);
    else

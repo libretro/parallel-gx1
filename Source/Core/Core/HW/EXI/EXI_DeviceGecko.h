@@ -12,6 +12,8 @@ RETRO_BEGIN_DECLS
 
 exi_device_t *exi_gecko_new(void);
 void exi_gecko_free(exi_device_t *device);
+/* A state was loaded */
+void exi_gecko_loaded(exi_device_t *device);
 void exi_gecko_imm_read_write(exi_device_t *device, u32 *data);
 
 RETRO_END_DECLS

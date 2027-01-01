@@ -7,7 +7,8 @@
 # What is sent comes back whole through the broadband adapter on a tapserver
 # and on XLink Kai, the modem and the USB Gecko. A server that does not
 # read, does not answer or is not there holds up nothing, and a frame that is
-# lost leaves the next as it was.
+# lost leaves the next as it was. All of it holds as well with frames that are
+# run ahead and taken back, and a state in another session has its network.
 #
 # Exits 0 and prints PASS when every check holds, 1 and a FAIL line for
 # each that does not. RUN is put before the core's program, for one that is
@@ -116,6 +117,19 @@ done_with
 came_back
 [ "$(said "frames $frames")" = 1 ] || fail "tapserver: the connection is not let go of"
 
+# A state is on the network in a session that has not been, without a reset
+echo "save $DIR/state" > "$DIR/in"
+with tapserver-keep tap 23451
+settings "BBA_TAPSERVER_DESTINATION = 127.0.0.1:23451"
+play 255 11 net
+done_with
+cp "$DIR/echo.in" "$DIR/in"
+with tapserver-resume tap 23451
+settings "BBA_TAPSERVER_DESTINATION = 127.0.0.1:23451"
+play 255 11 net-resume "$DIR/state"
+done_with
+came_back
+
 # the client's answer has to be there first
 { echo "pause 1000"; cat "$DIR/echo.in"; } > "$DIR/in"
 with xlink xlink
@@ -162,6 +176,16 @@ play 255 13 modem 1 4000
 done_with
 [ "$(said "same 30")" = 2 ] || fail "modem: not the frames that were sent; see $DIR/$name.said"
 [ "$(grep -c CONNECT "$DIR/$name.txt")" = 2 ] || fail "modem: it does not connect twice"
+: > "$DIR/in"
+with modem-keep modem 23454
+settings "MODEM_TAPSERVER_DESTINATION = 127.0.0.1:23454"
+play 255 13 modem-keep "$DIR/state"
+done_with
+with modem-resume modem 23454
+settings "MODEM_TAPSERVER_DESTINATION = 127.0.0.1:23454"
+play 255 13 modem-resume "$DIR/state" 4000
+done_with
+[ "$(said "same 30")" = 2 ] || fail "modem-resume: no line; see $DIR/$name.said"
 name=modem-none
 settings "MODEM_TAPSERVER_DESTINATION = 127.0.0.1:23455"
 play 255 13 modem 1 4
@@ -172,6 +196,11 @@ settings "SlotA = 7"
 play 7 255 echo 1 4000
 done_with
 [ "$(said "same 1")" = 3 ] || fail "gecko: not the bytes that were sent; see $DIR/$name.said"
+
+if [ -z "$RUN_AHEAD" ]; then
+   RUN_AHEAD=2 sh "$HERE/adapters.sh" "$CORE" > "$OUT/adapters-ahead.txt" 2>&1 ||
+      { sed 's/FAIL/FAIL run ahead/' "$OUT/adapters-ahead.txt"; status=1; }
+fi
 
 [ $status -eq 0 ] && echo "adapters: PASS"
 exit $status

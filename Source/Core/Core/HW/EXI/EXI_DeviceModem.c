@@ -10,10 +10,12 @@
 #include <retro_spsc.h>
 
 #include "Common/Logging/LogC.h"
+#include "Common/PointerWrap.h"
 #include "Common/Swap.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/HW/EXI/EXI.h"
 #include "Core/HW/MemmapC.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 #define MODEM_LOG(level) level, COMMON_LOG_SP1, __FILE__, __LINE__
 
@@ -73,7 +75,14 @@ typedef struct exi_modem
    u32 at_command_size;
    u32 at_reply_size;
    u32 send_size;
+   /* In a field that is taken back what came stays, for when it is run again: how much of it was
+    * read there */
+   u32 read_ahead;
    bool is_dialing; /* and the server has not answered */
+   /* Whether the program has the line, and that the field that counts next sees to it after a state
+    * that is of another time */
+   bool is_off_hook;
+   bool is_line_outdated;
    /* The server's thread: a frame that has no room in one piece in the ring */
    u8 wrapped[MODEM_RECV_SIZE];
    u8 regs[MODEM_NUM_REGISTERS];
@@ -131,10 +140,51 @@ void exi_modem_free(exi_device_t *device)
    free(modem);
 }
 
+/* How much came that was not read */
+static size_t modem_received_size(exi_modem_t *modem)
+{
+   if (!libretro_is_taken_back())
+      modem->read_ahead = 0;
+   return retro_spsc_read_avail(&modem->received) - modem->read_ahead;
+}
+
+static void modem_read_received(exi_modem_t *modem, u8 *data, u32 size)
+{
+   const size_t left   = modem_received_size(modem);
+   const u8 *first;
+   const u8 *second;
+   size_t first_size;
+   size_t skipped;
+
+   if (!libretro_is_taken_back())
+   {
+      retro_spsc_read(&modem->received, data, size);
+      return;
+   }
+   if (size > left)
+      size = (u32)left;
+   if (!size)
+      return;
+   retro_spsc_read_begin_pair(&modem->received, (const void**)&first, &first_size,
+         (const void**)&second, modem->read_ahead + size);
+   skipped = modem->read_ahead;
+   if (skipped < first_size)
+   {
+      const size_t run = first_size - skipped < size ? first_size - skipped : size;
+      memcpy(data, first + skipped, run);
+      if (run < size)
+         memcpy(data + run, second, size - run);
+   }
+   else
+      memcpy(data, second + (skipped - first_size), size);
+   retro_spsc_read_end(&modem->received, 0);
+   modem->read_ahead += size;
+}
+
 /* Brings the registers of what came, and its interrupt, in line with the ring */
 static void modem_sync_received(exi_modem_t *modem)
 {
-   const size_t size   = retro_spsc_read_avail(&modem->received);
+   const size_t size   = modem_received_size(modem);
    const u32 available = size < 0x200 ? (u32)size : 0x200;
    const u32 threshold = ((u32)modem->regs[MODEM_RX_THRESHOLD_HIGH] << 8)
       | modem->regs[MODEM_RX_THRESHOLD_LOW];
@@ -185,16 +235,64 @@ static void modem_sync_dial(exi_modem_t *modem)
    if (!modem->is_dialing)
       return;
    state = tap_server_state(&modem->server);
-   if (state == TAP_SERVER_CONNECTING)
+   /* A dial that is taken back is none for the server yet */
+   if (state == TAP_SERVER_CONNECTING || (state == TAP_SERVER_GONE && libretro_is_taken_back()))
       return;
    modem->is_dialing = false;
    /* Maximum baud rate */
    modem_reply(modem, state == TAP_SERVER_UP ? "OK\rCONNECT 115200\r" : "OK\rNO ANSWER\r");
 }
 
+static void modem_update_line(exi_modem_t *modem)
+{
+   if (!modem->is_line_outdated || libretro_is_taken_back())
+      return;
+   modem->is_line_outdated = false;
+   if (modem->is_off_hook)
+      tap_server_activate(&modem->server);
+   else
+      tap_server_deactivate(&modem->server);
+}
+
+/* A buffer's bytes that are in use; what does not fit is no state */
+static void modem_do_buffer(struct pointer_wrap *p, void *buffer, u32 *size, u32 capacity)
+{
+   POINTER_WRAP_DO(p, *size);
+   if (*size <= capacity)
+   {
+      pointer_wrap_do(p, buffer, *size);
+      return;
+   }
+   *size   = 0;
+   p->mode = POINTER_WRAP_MEASURE;
+}
+
+void exi_modem_do_network(exi_device_t *device, struct pointer_wrap *p)
+{
+   exi_modem_t *const modem = (exi_modem_t*)device;
+   POINTER_WRAP_DO(p, modem->transfer);
+   POINTER_WRAP_DO(p, modem->regs);
+   pointer_wrap_do_bool(p, &modem->is_dialing);
+   pointer_wrap_do_bool(p, &modem->is_off_hook);
+   modem_do_buffer(p, modem->at_command, &modem->at_command_size, MODEM_AT_BUFFER_SIZE);
+   modem_do_buffer(p, modem->at_reply, &modem->at_reply_size, MODEM_AT_BUFFER_SIZE);
+   modem_do_buffer(p, modem->send_buffer, &modem->send_size, MODEM_SEND_BUFFER_SIZE);
+}
+
+void exi_modem_loaded(exi_device_t *device, bool is_rewound, bool is_all)
+{
+   exi_modem_t *const modem = (exi_modem_t*)device;
+   modem->read_ahead        = 0;
+   modem->is_line_outdated |= !is_rewound && is_all;
+   /* That something came or the server answered was told in what is gone */
+   if (modem->is_line_outdated || modem->is_dialing || retro_spsc_read_avail(&modem->received))
+      exi_schedule_update_interrupts(core_system_exi(device->system), CT_FROM_CPU, 0);
+}
+
 bool exi_modem_is_interrupt_set(exi_device_t *device)
 {
    exi_modem_t *const modem = (exi_modem_t*)device;
+   modem_update_line(modem);
    modem_sync_dial(modem);
    modem_sync_received(modem);
    return (modem->regs[MODEM_INTERRUPT_MASK] & modem->regs[MODEM_PENDING_INTERRUPTS]) != 0;
@@ -208,8 +306,10 @@ void exi_modem_set_cs(exi_device_t *device, u32 cs)
 
 static void modem_hang_up(exi_modem_t *modem)
 {
-   modem->is_dialing = false;
-   tap_server_deactivate(&modem->server);
+   modem->is_dialing  = false;
+   modem->is_off_hook = false;
+   if (!libretro_is_taken_back())
+      tap_server_deactivate(&modem->server);
 }
 
 static void modem_run_at_command(exi_modem_t *modem, const char *command)
@@ -225,8 +325,10 @@ static void modem_run_at_command(exi_modem_t *modem, const char *command)
    else if (strncmp(command, "ATD", 3) == 0)
    {
       /* Dial. The answer comes when the server's does, as it takes a modem its time. */
-      tap_server_activate(&modem->server);
-      modem->is_dialing = true;
+      if (!libretro_is_taken_back())
+         tap_server_activate(&modem->server);
+      modem->is_dialing  = true;
+      modem->is_off_hook = true;
       modem_sync_dial(modem);
    }
    else
@@ -270,6 +372,12 @@ static void modem_append(u8 *buffer, u32 *size, u32 capacity, const u8 *data, u3
    *size += count;
 }
 
+/* How much of data is whole frames, which are sent but where that is taken back */
+static u32 modem_send_frames(exi_modem_t *modem, const u8 *data, u32 size)
+{
+   return (u32)tap_server_send_hdlc(libretro_is_taken_back() ? NULL : &modem->server, data, size);
+}
+
 static void modem_send(exi_modem_t *modem, const u8 *data, u32 size)
 {
    u32 sent;
@@ -281,14 +389,14 @@ static void modem_send(exi_modem_t *modem, const u8 *data, u32 size)
    if (!modem->send_size)
    {
       /* Right from where it is, and what is not a whole frame yet is kept */
-      sent = (u32)tap_server_send_hdlc(&modem->server, data, size);
+      sent = modem_send_frames(modem, data, size);
       modem_append(modem->send_buffer, &modem->send_size, MODEM_SEND_BUFFER_SIZE, data + sent,
             size - sent, "send");
       return;
    }
 
    modem_append(modem->send_buffer, &modem->send_size, MODEM_SEND_BUFFER_SIZE, data, size, "send");
-   sent = (u32)tap_server_send_hdlc(&modem->server, modem->send_buffer, modem->send_size);
+   sent = modem_send_frames(modem, modem->send_buffer, modem->send_size);
    if (sent)
    {
       modem->send_size -= sent;
@@ -324,7 +432,7 @@ static void modem_read_buffer(exi_modem_t *modem, u8 *data, u32 size)
    }
    else if (TRANSFER_BUFFER(modem->transfer) == BUFFER_PACKETS)
    {
-      retro_spsc_read(&modem->received, data, size);
+      modem_read_received(modem, data, size);
       modem_sync_received(modem);
    }
    else

@@ -18,6 +18,8 @@ u32 exi_modem_imm_read(exi_device_t *device, u32 size);
 void exi_modem_dma_write(exi_device_t *device, u32 address, u32 size);
 void exi_modem_dma_read(exi_device_t *device, u32 address, u32 size);
 void exi_modem_set_cs(exi_device_t *device, u32 cs);
+void exi_modem_do_network(exi_device_t *device, struct pointer_wrap *p);
+void exi_modem_loaded(exi_device_t *device, bool is_rewound, bool is_all);
 bool exi_modem_is_interrupt_set(exi_device_t *device);
 
 RETRO_END_DECLS

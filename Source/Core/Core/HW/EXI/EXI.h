@@ -47,6 +47,8 @@ void exi_do_state(exi_t *exi, struct pointer_wrap *p);
  * the rest, where the ones without them have nothing. is_rewound is for a state that is gone back
  * to in play. */
 void exi_do_registers(exi_t *exi, struct pointer_wrap *p, bool is_rewound);
+/* The same for the network in SP1, in held states too */
+void exi_do_network(exi_t *exi, struct pointer_wrap *p, bool is_rewound);
 void exi_register_mmio(exi_t *exi, struct mmio_mapping *mmio, u32 base);
 
 void exi_update_interrupts(exi_t *exi);
