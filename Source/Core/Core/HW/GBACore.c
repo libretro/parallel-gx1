@@ -14,6 +14,7 @@
 #include <mgba/core/log.h>
 #include <mgba/internal/defines.h>
 #include <mgba/internal/gb/gb.h>
+#include <mgba/internal/gb/renderers/software.h>
 #include <mgba/internal/gba/gba.h>
 #include <mgba/internal/gba/io.h>
 #include <mgba/internal/gba/renderers/video-software.h>
@@ -745,6 +746,19 @@ static void resume_picture(struct GBA *gba)
    renderer->nextY = lines % GBA_VIDEO_VERTICAL_PIXELS;
 }
 
+/* The same for a Game Boy's: the window is on from the line it starts on, which may be past */
+static void resume_gb_picture(struct GB *gb)
+{
+   struct GBVideoSoftwareRenderer *const renderer =
+      (struct GBVideoSoftwareRenderer*)gb->video.renderer;
+   const int lines = gb->video.ly + (gb->video.mode == 0); /* that are drawn */
+
+   if (!GBRegisterLCDCIsEnable(renderer->lcdc) || lines == 0 || lines > GB_VIDEO_VERTICAL_PIXELS)
+      return;
+   renderer->lastY     = lines - 1;
+   renderer->hasWindow = GBRegisterLCDCIsWindow(renderer->lcdc) && renderer->wy < lines;
+}
+
 /* The frequencies of the first three channels, which mGBA's states leave out, as a game can not
  * read them back. It takes them from where a game writes them when it loads one. */
 static void keep_frequencies(const struct GBA *gba, struct GBASerializedState *state)
@@ -781,8 +795,13 @@ static void do_mgba_state(gba_core_t *core, pointer_wrap_t *p)
    if (p->mode == POINTER_WRAP_READ)
    {
       memcpy(core->state, stored, size);
-      if (mgba->loadState(mgba, core->state) && mgba->platform(mgba) == mPLATFORM_GBA)
-         resume_picture((struct GBA*)mgba->board);
+      if (mgba->loadState(mgba, core->state))
+      {
+         if (mgba->platform(mgba) == mPLATFORM_GBA)
+            resume_picture((struct GBA*)mgba->board);
+         else
+            resume_gb_picture((struct GB*)mgba->board);
+      }
    }
    else
    {
