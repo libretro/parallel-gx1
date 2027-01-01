@@ -43,6 +43,10 @@ void exi_destroy(exi_t *exi);
 void exi_init(exi_t *exi, const sram_t *override_sram);
 void exi_shutdown(exi_t *exi);
 void exi_do_state(exi_t *exi, struct pointer_wrap *p);
+/* The registers of devices that exi_do_state has in held states only, for the others: behind all
+ * the rest, where the ones without them have nothing. is_rewound is for a state that is gone back
+ * to in play. */
+void exi_do_registers(exi_t *exi, struct pointer_wrap *p, bool is_rewound);
 void exi_register_mmio(exi_t *exi, struct mmio_mapping *mmio, u32 base);
 
 void exi_update_interrupts(exi_t *exi);

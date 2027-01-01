@@ -16,7 +16,8 @@ RETRO_BEGIN_DECLS
 struct memcard_header_data;
 struct pointer_wrap;
 
-/* What a device is, which its calls branch on; an empty slot has one too */
+/* What a device is, which its calls branch on; an empty slot has one too. States have the numbers
+ * (exi_do_registers): new ones go last. */
 typedef enum exi_device_class
 {
    EXI_CLASS_EMPTY,
@@ -63,6 +64,13 @@ bool exi_device_delays_completion(const exi_device_t *device);
 bool exi_device_is_present(const exi_device_t *device);
 void exi_device_set_cs(exi_device_t *device, u32 cs);
 void exi_device_do_state(exi_device_t *device, struct pointer_wrap *p);
+/* What a device has besides that, which is in held states only: behind the others' end
+ * (exi_do_registers) */
+bool exi_device_has_registers(const exi_device_t *device);
+void exi_device_do_registers(exi_device_t *device, struct pointer_wrap *p, bool is_rewound);
+/* A state was loaded that has none of it. Whether the program takes the device's interrupts says
+ * that it has them on. */
+void exi_device_resume(exi_device_t *device, bool is_listened_to);
 /* Whether it raises an interrupt */
 bool exi_device_is_interrupt_set(exi_device_t *device);
 

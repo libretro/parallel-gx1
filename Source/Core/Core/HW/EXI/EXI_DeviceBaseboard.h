@@ -22,6 +22,8 @@ void exi_baseboard_transfer_byte(exi_device_t *device, u8 *byte);
 void exi_baseboard_dma_write(exi_device_t *device, u32 address, u32 size);
 void exi_baseboard_dma_read(exi_device_t *device, u32 address, u32 size);
 void exi_baseboard_do_state(exi_device_t *device, struct pointer_wrap *p);
+/* The interrupt's, and where in its memory it is */
+void exi_baseboard_do_registers(exi_device_t *device, struct pointer_wrap *p);
 
 RETRO_END_DECLS
 

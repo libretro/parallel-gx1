@@ -11,6 +11,7 @@
 
 #include "Common/FileUtil.h"
 #include "Common/Hash.h"
+#include "Common/PointerWrap.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/ConfigManager.h"
 #include "Core/HW/EXI/EXI_DeviceIPL.h"
@@ -148,6 +149,107 @@ void exi_do_state(exi_t *exi, struct pointer_wrap *p)
    int i;
    for (i = 0; i < EXI_MAX_CHANNELS; i++)
       exi_channel_do_state(&exi->channels[i], p);
+}
+
+/* In front of the registers, and of each device's: where it is, what it is and how much follows.
+ * No device ends them. */
+#define REGISTERS_MAGIC 0x52495845u
+typedef struct registers_header
+{
+   u8 channel;
+   u8 device; /* from 1 */
+   u8 device_class;
+   u8 size;
+} registers_header_t;
+
+static void exi_save_registers(exi_t *exi, struct pointer_wrap *p)
+{
+   static const registers_header_t end = { 0, 0, 0, 0 };
+   u32 magic = REGISTERS_MAGIC;
+   int i, j;
+   u8 *at;
+   for (i = 0; i < EXI_MAX_CHANNELS; i++)
+   {
+      for (j = 0; j < EXI_CHANNEL_DEVICES; j++)
+      {
+         exi_device_t *const device = exi->channels[i].devices[j];
+         registers_header_t header;
+         if (!exi_device_has_registers(device))
+            continue;
+         if (magic)
+            POINTER_WRAP_DO(p, magic);
+         magic = 0;
+         at    = pointer_wrap_skip(p, sizeof(header));
+         exi_device_do_registers(device, p, false);
+         if (p->mode != POINTER_WRAP_WRITE)
+            continue;
+         header.channel      = (u8)i;
+         header.device       = (u8)(j + 1);
+         header.device_class = (u8)device->device_class;
+         header.size         = (u8)(*p->ptr_current - at - sizeof(header));
+         memcpy(at, &header, sizeof(header));
+      }
+   }
+   if (!magic)
+   {
+      at = pointer_wrap_skip(p, sizeof(end));
+      if (p->mode == POINTER_WRAP_WRITE)
+         memcpy(at, &end, sizeof(end));
+   }
+}
+
+static void exi_load_registers(exi_t *exi, struct pointer_wrap *p, bool is_rewound)
+{
+   bool has_registers[EXI_MAX_CHANNELS][EXI_CHANNEL_DEVICES];
+   registers_header_t header;
+   u32 magic = 0;
+   int i, j;
+
+   memset(has_registers, 0, sizeof(has_registers));
+   if ((size_t)(p->ptr_end - *p->ptr_current) >= sizeof(magic))
+      memcpy(&magic, *p->ptr_current, sizeof(magic));
+   if (magic == REGISTERS_MAGIC)
+   {
+      pointer_wrap_skip(p, sizeof(magic));
+      for (;;)
+      {
+         exi_device_t *device = NULL;
+         u8 *end;
+         POINTER_WRAP_DO(p, header);
+         if (!pointer_wrap_is_read(p) || !header.device)
+            break;
+         if (header.size > (size_t)(p->ptr_end - *p->ptr_current))
+         {
+            p->mode = POINTER_WRAP_MEASURE;
+            break;
+         }
+         end = *p->ptr_current + header.size;
+         if (header.channel < EXI_MAX_CHANNELS && header.device <= EXI_CHANNEL_DEVICES)
+            device = exi->channels[header.channel].devices[header.device - 1];
+         /* A card that is changed for the state's is not there yet, and starts anew */
+         if (device && (u8)device->device_class == header.device_class)
+         {
+            exi_device_do_registers(device, p, is_rewound);
+            has_registers[header.channel][header.device - 1] = true;
+         }
+         *p->ptr_current = end;
+      }
+   }
+   for (i = 0; i < EXI_MAX_CHANNELS; i++)
+      for (j = 0; j < EXI_CHANNEL_DEVICES; j++)
+         if (!has_registers[i][j])
+            exi_device_resume(exi->channels[i].devices[j],
+                  exi_channel_has_interrupt_mask(&exi->channels[i]));
+}
+
+void exi_do_registers(exi_t *exi, struct pointer_wrap *p, bool is_rewound)
+{
+   if (p->is_held)
+      return;
+   if (pointer_wrap_is_read(p))
+      exi_load_registers(exi, p, is_rewound);
+   else
+      exi_save_registers(exi, p);
 }
 
 void exi_register_mmio(exi_t *exi, struct mmio_mapping *mmio, u32 base)

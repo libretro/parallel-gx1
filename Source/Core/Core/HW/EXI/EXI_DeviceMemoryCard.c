@@ -426,6 +426,23 @@ void exi_memory_card_transfer_byte(exi_device_t *device, u8 *byte)
       common_log(CARD_LOG(COMMON_LOG_LDEBUG), "EXI MEMCARD: < %02x", (unsigned)*byte);
 }
 
+void exi_memory_card_enable_interrupt(exi_device_t *device)
+{
+   ((exi_memory_card_t*)device)->interrupt_switch = 1;
+}
+
+void exi_memory_card_do_registers(exi_device_t *device, struct pointer_wrap *p)
+{
+   exi_memory_card_t *const mc = (exi_memory_card_t*)device;
+   POINTER_WRAP_DO(p, mc->interrupt_switch);
+   pointer_wrap_do_bool(p, &mc->interrupt_set);
+   POINTER_WRAP_DO(p, mc->command);
+   POINTER_WRAP_DO(p, mc->status);
+   POINTER_WRAP_DO(p, mc->position);
+   POINTER_WRAP_DO(p, mc->programming_buffer);
+   POINTER_WRAP_DO(p, mc->address);
+}
+
 void exi_memory_card_do_state(exi_device_t *device, struct pointer_wrap *p)
 {
    exi_memory_card_t *const mc = (exi_memory_card_t*)device;
@@ -438,13 +455,7 @@ void exi_memory_card_do_state(exi_device_t *device, struct pointer_wrap *p)
    if (store_contents)
    {
       exi_slot_t slot = mc->slot;
-      POINTER_WRAP_DO(p, mc->interrupt_switch);
-      pointer_wrap_do_bool(p, &mc->interrupt_set);
-      POINTER_WRAP_DO(p, mc->command);
-      POINTER_WRAP_DO(p, mc->status);
-      POINTER_WRAP_DO(p, mc->position);
-      POINTER_WRAP_DO(p, mc->programming_buffer);
-      POINTER_WRAP_DO(p, mc->address);
+      exi_memory_card_do_registers(device, p);
       memory_card_do_state(mc->card, p);
       POINTER_WRAP_DO(p, slot);
    }

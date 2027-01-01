@@ -159,10 +159,10 @@ static void exi_mic_schedule_interrupt(exi_mic_t *mic)
    exi_schedule_update_interrupts(core_system_exi(system), CT_FROM_CPU, ticks);
 }
 
-/* TODO: none of it is in other states */
-static void exi_mic_do_held_state(exi_mic_t *mic, struct pointer_wrap *p)
+void exi_mic_do_registers(exi_device_t *device, struct pointer_wrap *p, bool is_rewound)
 {
-   const u32 rate = mic->sample_rate;
+   exi_mic_t *const mic = (exi_mic_t*)device;
+   const u32 rate       = mic->sample_rate;
    bool is_active;
    POINTER_WRAP_DO(p, mic->next_int_ticks);
    POINTER_WRAP_DO(p, mic->num_read);
@@ -175,8 +175,13 @@ static void exi_mic_do_held_state(exi_mic_t *mic, struct pointer_wrap *p)
    POINTER_WRAP_DO(p, mic->ring);
    if (!pointer_wrap_is_read(p))
       return;
-   if (mic->num_taken - mic->num_read > MIC_TAKEN_SIZE)
+   if (!is_rewound || mic->num_taken - mic->num_read > MIC_TAKEN_SIZE)
       mic->num_read = mic->num_taken;
+   if (!mic->sample_rate)
+      mic->sample_rate = MIC_RATE_BASE;
+   if (!mic->buffer_size || mic->buffer_size > MIC_RING_MAX)
+      mic->buffer_size = MIC_RING_MAX;
+   mic->ring_position %= mic->buffer_size;
    /* recording goes on, but where it was started or stopped since */
    is_active = (mic->status & MIC_STATUS_ACTIVE) != 0;
    if (!is_active)
@@ -185,16 +190,10 @@ static void exi_mic_do_held_state(exi_mic_t *mic, struct pointer_wrap *p)
       exi_mic_stream_start(mic);
 }
 
-void exi_mic_do_state(exi_device_t *device, struct pointer_wrap *p)
+void exi_mic_resume(exi_device_t *device)
 {
    exi_mic_t *const mic = (exi_mic_t*)device;
-   if (p->is_held)
-   {
-      exi_mic_do_held_state(mic, p);
-      return;
-   }
-   /* The time of the next one is from before the state was loaded, and can be far off now */
-   if (pointer_wrap_is_read(p) && (mic->status & MIC_STATUS_ACTIVE))
+   if (mic->status & MIC_STATUS_ACTIVE)
       exi_mic_schedule_interrupt(mic);
 }
 

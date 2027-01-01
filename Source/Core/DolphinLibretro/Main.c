@@ -25,6 +25,7 @@
 #include "Core/ConfigManager.h"
 #include "Core/Core.h"
 #include "Core/HW/CPU.h"
+#include "Core/HW/EXI/EXI.h"
 #include "Core/HW/Memmap.h"
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/HW/SI/SI.h"
@@ -829,6 +830,9 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
       p.mode = POINTER_WRAP_VERIFY; /* there is none */
    else
       core_do_state(system, &p);
+   if (p.mode == mode)
+      exi_do_registers(core_system_exi(system), &p,
+            context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE);
    if (p.mode == mode)
       do_state_in_play(system, &p, context);
    if (p.mode == POINTER_WRAP_READ && context == RETRO_SAVESTATE_CONTEXT_NORMAL)

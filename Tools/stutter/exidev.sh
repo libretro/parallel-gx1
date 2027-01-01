@@ -68,6 +68,7 @@ play() {
 SlotA = $3
 SlotB = $4
 SerialPort1 = $5
+FallbackRegion = 2
 AgpCartAPath = $DIR/save/cart.gba
 EnableCustomRTC = True
 CustomRTCValue = 1000000000
@@ -137,6 +138,15 @@ done
 
 play mic "$CORE" 255 4 255 0 mic
 play mic-ahead "$CORE" 255 4 255 0 mic-ahead
+
+# A state goes on in another session: what the devices were told is in it
+play keep "$CORE" 1 4 6 0 keep "$DIR/state"
+play resume "$CORE" 1 4 6 0 resume "$DIR/state"
+if ! cmp -s "$DIR/keep.txt" "$DIR/resume.txt"; then
+   echo "exidev: FAIL (a state in another session: $(cat "$DIR/resume.txt"), not" \
+      "$(cat "$DIR/keep.txt"))"
+   status=1
+fi
 
 # Two instances on this machine's segment: the second gets back all that it
 # sends the first, its two addresses swapped

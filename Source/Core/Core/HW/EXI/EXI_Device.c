@@ -6,6 +6,7 @@
 #include <stdlib.h>
 
 #include "Common/Logging/LogC.h"
+#include "Common/PointerWrap.h"
 #include "Common/Swap.h"
 #include "Core/HW/EXI/EXI_DeviceAD16.h"
 #include "Core/HW/EXI/EXI_DeviceAGP.h"
@@ -355,7 +356,8 @@ void exi_device_do_state(exi_device_t *device, struct pointer_wrap *p)
          exi_ipl_do_state(device, p);
          break;
       case EXI_CLASS_MIC:
-         exi_mic_do_state(device, p);
+         if (p->is_held)
+            exi_mic_do_registers(device, p, true);
          break;
       case EXI_CLASS_AD16:
          exi_ad16_do_state(device, p);
@@ -378,6 +380,38 @@ void exi_device_do_state(exi_device_t *device, struct pointer_wrap *p)
       default:
          break;
    }
+}
+
+bool exi_device_has_registers(const exi_device_t *device)
+{
+   return device->device_class == EXI_CLASS_MEMORY_CARD || device->device_class == EXI_CLASS_MIC
+      || device->device_class == EXI_CLASS_BASEBOARD;
+}
+
+void exi_device_do_registers(exi_device_t *device, struct pointer_wrap *p, bool is_rewound)
+{
+   switch (device->device_class)
+   {
+      case EXI_CLASS_MEMORY_CARD:
+         exi_memory_card_do_registers(device, p);
+         break;
+      case EXI_CLASS_MIC:
+         exi_mic_do_registers(device, p, is_rewound);
+         break;
+      case EXI_CLASS_BASEBOARD:
+         exi_baseboard_do_registers(device, p);
+         break;
+      default:
+         break;
+   }
+}
+
+void exi_device_resume(exi_device_t *device, bool is_listened_to)
+{
+   if (device->device_class == EXI_CLASS_MIC)
+      exi_mic_resume(device);
+   else if (device->device_class == EXI_CLASS_MEMORY_CARD && is_listened_to)
+      exi_memory_card_enable_interrupt(device);
 }
 
 bool exi_device_is_interrupt_set(exi_device_t *device)

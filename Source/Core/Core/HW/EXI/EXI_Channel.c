@@ -242,6 +242,11 @@ bool exi_channel_is_causing_interrupt(exi_channel_t *channel)
          & (STATUS_EXIINTMASK | STATUS_TCINTMASK | STATUS_EXTINTMASK)) != 0;
 }
 
+bool exi_channel_has_interrupt_mask(const exi_channel_t *channel)
+{
+   return (channel->status & STATUS_EXIINTMASK) != 0;
+}
+
 static bool exi_type_is_memory_card(exi_device_type_t type)
 {
    return type == EXI_DEVICE_MEMORY_CARD || type == EXI_DEVICE_MEMORY_CARD_FOLDER;

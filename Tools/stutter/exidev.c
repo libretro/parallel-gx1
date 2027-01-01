@@ -20,6 +20,10 @@
  *    mic    records from a microphone here whose samples count up, and says
  *           whether they came whole and at the rate asked for. B is 4.
  *    mic-ahead  the same with each read run ahead first, and taken back
+ *    keep   has a memory card in A, the microphone in B and the baseboard in
+ *           SP1 at something each, saves a state to the file named after,
+ *           and prints what they say from there on. The devices are those.
+ *    resume loads that file instead: the line is to be the same
  *    echo   sends back what a USB Gecko in A gets, for the rounds
  *    net    puts the broadband adapter in SP1 on its network, and takes
  *           commands: "send <hex>" for a frame of the program's, "run <n>"
@@ -991,6 +995,133 @@ static int record(void)
    return failed;
 }
 
+/* What the devices are at is there in another session that loads the state */
+static int resume(const char *path, int is_kept)
+{
+   const size_t size = p_serialize_size();
+   void *const state = calloc(1, size);
+   u32 card, card_line, again, board, mic, mic_line, frame, i;
+   u32 heard    = 0;
+   int has_file = 0;
+   FILE *f;
+
+   if (!state)
+      return 1;
+   if (is_kept)
+   {
+      list_length = 0;
+      channel     = 0;
+      select_device(0, 0);
+      imm_write(0x81010000u, 2); /* interrupts */
+      deselect();
+      select_device(0, 0);
+      imm_write(0x89000000u, 1); /* none yet */
+      deselect();
+      select_device(0, 0);
+      imm_write(0xf1000000u, 3); /* the first block anew */
+      deselect();
+      select_device(2, 0);
+      imm_write(0xff000000u, 4); /* an interrupt, whose status is 2 */
+      imm_read(1);
+      reg_write(EXI_STATUS, STATUS_ACK | 1u); /* the card's are taken: a handler is there */
+      channel = 1;
+      select_device(0, 0);
+      imm_write(0x80000000u, 1);
+      imm_write(0xa8000000u, 2); /* records 64 bytes at a time, at 22050 Hz */
+      deselect();
+      if (!list_run())
+         return 1;
+      f = p_serialize(state, size) ? fopen(path, "wb") : NULL;
+      if (f)
+         has_file = fwrite(state, 1, size, f) == size;
+   }
+   else
+   {
+      f = fopen(path, "rb");
+      if (f)
+         has_file = fread(state, 1, size, f) == size && p_unserialize(state, size);
+   }
+   if (f)
+      fclose(f);
+   free(state);
+   if (!has_file)
+   {
+      printf("no state\n");
+      return 1;
+   }
+
+   for (i = 0; i < 20; i++)
+      run();
+   list_length = 0;
+   channel     = 0;
+   card_line   = reg_read(EXI_STATUS);
+   select_device(0, 0);
+   imm_write(0x83000000u, 2);
+   card = imm_read(1);
+   deselect();
+   select_device(2, 0);
+   imm_write(0x82000000u, 4);
+   imm_read(1);
+   board = imm_read(2);
+   deselect();
+   channel  = 1;
+   mic_line = reg_read(EXI_STATUS);
+   select_device(0, 0);
+   imm_write(0x40000000u, 1);
+   mic = imm_read(2);
+   deselect();
+   if (!list_run())
+      return 1;
+   /* whether the interrupt came, and what each says */
+   printf("card %u %02x, baseboard %04x, microphone %u %04x",
+         mail_get(card_line) >> 1 & 1u, mail_get(card) >> 24,
+         mail_get(board) >> 16, mail_get(mic_line) >> 1 & 1u,
+         (mail_get(mic) >> 16) & ~0x0200u);
+   /* and whether the next one of the card comes too */
+   list_length = 0;
+   channel     = 0;
+   select_device(0, 0);
+   imm_write(0x89000000u, 1);
+   deselect();
+   select_device(0, 0);
+   imm_write(0xf1000000u, 3);
+   deselect();
+   if (!list_run())
+      return 1;
+   for (i = 0; i < 20; i++)
+      run();
+   list_length = 0;
+   again       = reg_read(EXI_STATUS);
+   if (!list_run())
+      return 1;
+   printf(", card %u", mail_get(again) >> 1 & 1u);
+
+   channel = 1;
+   for (frame = 0; frame < 60; frame++)
+   {
+      u32 at[13 * 16];
+      list_length = 0;
+      for (i = 0; i < 13 * 16; i++)
+      {
+         if (i % 16 == 0)
+         {
+            select_device(0, 0);
+            imm_write(0x20000000u, 1);
+         }
+         at[i] = imm_read(4);
+         if (i % 16 == 15)
+            deselect();
+      }
+      if (!list_run())
+         return 1;
+      for (i = 0; i < 13 * 16; i++)
+         heard += mail_get(at[i]) != 0;
+   }
+   /* two samples each */
+   printf(", %s\n", heard > 22050u / 2u * 3u / 4u ? "records" : heard ? "records less" : "silent");
+   return 0;
+}
+
 /* The other end runs on a clock of its own: a moment for it */
 static void let_others_run(int ms)
 {
@@ -1299,7 +1430,7 @@ int main(int argc, char **argv)
    mode         = argv[8];
    random_state = (argc > 9 ? (u32)atoi(argv[9]) : 1u) * 2654435761u | 1u;
    rounds       = argc > 10 ? (u32)atoi(argv[10]) : 200u;
-   has_mic      = !strncmp(mode, "mic", 3);
+   has_mic      = !strncmp(mode, "mic", 3) || !strcmp(mode, "keep") || !strcmp(mode, "resume");
    wild         = !strcmp(mode, "wild");
    is_ahead     = !strcmp(mode, "ahead") || !strcmp(mode, "mic-ahead");
 
@@ -1350,7 +1481,9 @@ int main(int argc, char **argv)
       return 1;
    }
 
-   if (has_mic)
+   if (!strcmp(mode, "keep") || !strcmp(mode, "resume"))
+      failed = resume(argc > 9 ? argv[9] : "state", !strcmp(mode, "keep"));
+   else if (has_mic)
       failed = record();
    else if (!strcmp(mode, "net"))
       failed = net();

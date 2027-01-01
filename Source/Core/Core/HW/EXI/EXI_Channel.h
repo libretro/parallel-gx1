@@ -60,6 +60,8 @@ void exi_channel_send_transfer_complete(exi_channel_t *channel);
 void exi_channel_add_device(exi_channel_t *channel, exi_device_type_t type, int device_num);
 
 bool exi_channel_is_causing_interrupt(exi_channel_t *channel);
+/* Whether the program takes the interrupts of its devices */
+bool exi_channel_has_interrupt_mask(const exi_channel_t *channel);
 /* Only for the interrupt of SP1, which goes to channel 2 */
 void exi_channel_set_interrupt(exi_channel_t *channel, bool is_set);
 

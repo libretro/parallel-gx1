@@ -26,6 +26,9 @@ void exi_memory_card_set_cs(exi_device_t *device, u32 cs);
 bool exi_memory_card_is_interrupt_set(exi_device_t *device);
 void exi_memory_card_transfer_byte(exi_device_t *device, u8 *byte);
 void exi_memory_card_do_state(exi_device_t *device, struct pointer_wrap *p);
+/* What it was told and where it is with it, without what is on the card */
+void exi_memory_card_do_registers(exi_device_t *device, struct pointer_wrap *p);
+void exi_memory_card_enable_interrupt(exi_device_t *device);
 /* These have all the setup they need from the immediate writes before them, and are done whole
  * instead of a byte at a time */
 void exi_memory_card_dma_read(exi_device_t *device, u32 address, u32 size);

@@ -353,18 +353,27 @@ void exi_baseboard_transfer_byte(exi_device_t *device, u8 *byte)
    bb->position++;
 }
 
+void exi_baseboard_do_registers(exi_device_t *device, struct pointer_wrap *p)
+{
+   exi_baseboard_t *const bb = (exi_baseboard_t*)device;
+   u32 position              = (u32)rfile_tell(bb->backup.file);
+   POINTER_WRAP_DO(p, bb->backup_offset);
+   POINTER_WRAP_DO(p, s_irq_timer);
+   POINTER_WRAP_DO(p, s_irq_status);
+   POINTER_WRAP_DO(p, position);
+   if (pointer_wrap_is_read(p) && position != (u32)-1) /* there was no file */
+      rfile_seek(bb->backup.file, position, RETRO_VFS_SEEK_POSITION_START);
+}
+
 void exi_baseboard_do_state(exi_device_t *device, struct pointer_wrap *p)
 {
    exi_baseboard_t *const bb = (exi_baseboard_t*)device;
    POINTER_WRAP_DO(p, bb->position);
    pointer_wrap_do_bool(p, &s_interrupt_set);
    POINTER_WRAP_DO(p, bb->command);
-   /* TODO: these are in no other state */
    if (p->is_held)
    {
-      POINTER_WRAP_DO(p, bb->backup_offset);
-      POINTER_WRAP_DO(p, s_irq_timer);
-      POINTER_WRAP_DO(p, s_irq_status);
+      exi_baseboard_do_registers(device, p);
       held_file_do_state(&bb->backup, p);
    }
 }
