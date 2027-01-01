@@ -2174,6 +2174,11 @@ void shader_cache_wait(void)
    STUTTER_SINCE(STUTTER_DRAW_WAIT, t);
 }
 
+u32 shader_cache_frame(void)
+{
+   return s_cache.frame;
+}
+
 bool shader_cache_can_compile_in_background(void)
 {
    return async_shader_compiler_has_workers() || async_shader_compiler_is_deferred();

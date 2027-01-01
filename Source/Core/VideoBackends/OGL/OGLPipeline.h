@@ -31,7 +31,7 @@ typedef struct ogl_program
    uint64_t key[3];     /* the vertex, geometry and pixel shaders' ids */
    retro_atomic_int_t refs;
    GLuint id;
-   uint32_t link_retry; /* how often it is asked for before it is linked again; 0 for never */
+   uint32_t link_retry_frame; /* of shader_cache_frame: when one that failed is linked again */
    uint8_t link_failures;
    bool binary_retrieved;
    /* linked on the driver's threads: checked, and its variables set, once done */

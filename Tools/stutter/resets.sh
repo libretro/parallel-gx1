@@ -51,7 +51,7 @@ $CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 -o "$OUT/gxgen" "$HERE/g
 DIR=$OUT/resets-run
 rm -rf "$DIR"
 mkdir -p "$DIR/system/parallel-gx1"
-cp -r "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
+ln -s "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
 for stream in corpus kept; do
    "$OUT/gxgen" "$DIR/$stream.dff" 1 $stream > /dev/null
 done
@@ -134,9 +134,15 @@ case " $BACKENDS " in
 
       stream=textures
       "$OUT/gxgen" "$DIR/textures.dff" 1 textures 4 > /dev/null
+      # its first frame so often that the others are new while there is no memory
+      "$OUT/gxgen" --hold 22 "$DIR/random.dff" 1 random 7 > /dev/null
       FRAMES=140
       for options in "" "--reset 7" "--opt dolphin_main_cpu_thread=enabled --reset 7" \
-         "--opt dolphin_efb_scale=1 --turn dolphin_efb_scale=2"; do
+         "--opt dolphin_efb_scale=1 --turn dolphin_efb_scale=2" random \
+         "random --opt dolphin_shader_compilation_mode=1" \
+         "random --opt dolphin_shader_compilation_mode=2"; do
+         stream=textures
+         case "$options" in random*) stream=random; options=${options#random} ;; esac
          play --opt $SINGLE $options
          sort -u "$DIR/$number.sums" > "$DIR/plain.sorted"
          for every in 1 3; do
@@ -149,12 +155,32 @@ case " $BACKENDS " in
                "$DIR/$number.txt" | awk '$1 >= 80 { print $2, $3 }' | sort -u > "$DIR/late"
             if ! grep -q "^memory refused=[1-9]" "$DIR/$number.txt" \
                || [ ! -s "$DIR/late" ] || [ -n "$(comm -13 "$DIR/plain.sorted" "$DIR/late")" ]; then
-               echo "resets: FAIL (no memory for one in $every $options: see $DIR/$number.txt)"
+               echo "resets: FAIL ($stream, no memory for one in $every $options:" \
+                  "see $DIR/$number.txt)"
                status=1
             fi
          done
       done
 
+      # none for the pipelines the workers build: ubershaders draw what those
+      # were for, and every picture is there
+      stream=random
+      "$OUT/gxgen" --hold 18 "$DIR/random.dff" 1 random 7 > /dev/null
+      FRAMES=36
+      play --opt $SINGLE --opt dolphin_shader_compilation_mode=2
+      plain=$DIR/$number.sums
+      STUTTER_FULL=1
+      STUTTER_FULL_WORKERS=1
+      export STUTTER_FULL STUTTER_FULL_WORKERS
+      play --opt $SINGLE --opt dolphin_shader_compilation_mode=2
+      unset STUTTER_FULL STUTTER_FULL_WORKERS
+      if ! grep -q "^memory refused=[1-9]" "$DIR/$number.txt" || [ ! -s "$plain" ] \
+         || ! cmp -s "$plain" "$DIR/$number.sums"; then
+         echo "resets: FAIL (no memory for the workers: see $DIR/$number.txt)"
+         status=1
+      fi
+
+      stream=textures
       # a state saved meanwhile is one that loads, or none
       FRAMES=40
       STUTTER_FULL=1

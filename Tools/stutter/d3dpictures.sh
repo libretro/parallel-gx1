@@ -250,26 +250,29 @@ d3d12 textures --reset 7
 d3d12 random ${O}efb_scale=1 --turn dolphin_efb_scale=2
 EOF
 
-# No memory for the pipelines the workers build ahead of the draws: the draws
-# make them, and every picture is there
+# No memory for the pipelines the workers build: ubershaders draw what those
+# were for, made where they are drawn, and every picture is there
 "$OUT/gxgen" --hold 18 "$OUT/held-random.dff" 1 random 7 > /dev/null
 STREAM=held-random
 FRAMES=36
-run "$CORE" ahead d3d12 v2 --pace 16 ${O}shader_compilation_mode=1
-FULL=1
-WORKERS=1
-run "$CORE" ahead-full d3d12 v2 --pace 16 ${O}shader_compilation_mode=1
-FULL=
-WORKERS=
-dir="$OUT/d3d-ahead-full"
-if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] \
-      || ! grep -q "^memory refused=[1-9]" "$dir/run.txt" \
-      || ! cmp -s "$dir/pictures.txt" "$OUT/d3d-ahead/pictures.txt"; then
-   echo "d3dpictures d3d12, no memory for the workers: FAIL (see $dir)"
-   status=1
-else
-   echo "d3dpictures d3d12, no memory for the workers: PASS"
-fi
+for shaders in 1 2; do
+   run "$CORE" ahead d3d12 v2 --pace 16 ${O}shader_compilation_mode=$shaders
+   FULL=1
+   WORKERS=1
+   run "$CORE" ahead-full$shaders d3d12 v2 --pace 16 ${O}shader_compilation_mode=$shaders
+   FULL=
+   WORKERS=
+   dir="$OUT/d3d-ahead-full$shaders"
+   what="d3dpictures d3d12, mode $shaders, no memory for the workers"
+   if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] \
+         || ! grep -q "^memory refused=[1-9]" "$dir/run.txt" \
+         || ! cmp -s "$dir/pictures.txt" "$OUT/d3d-ahead/pictures.txt"; then
+      echo "$what: FAIL (see $dir)"
+      status=1
+   else
+      echo "$what: PASS"
+   fi
+done
 
 # A temporal upscaler asked for has every target made again at its size while the
 # old ones may still be bound; the ubershaders draw what the others do

@@ -51,6 +51,9 @@ void shader_cache_load_uber_shaders(void);
 /* Until the compiler has finished what it has in hand */
 void shader_cache_wait(void);
 
+/* The frames since the cache was made, which wrap: what failed is tried again so many on */
+u32 shader_cache_frame(void);
+
 /* Whether pipelines can build on threads of their own: without, asking for one in the background
  * builds it on the spot all the same */
 bool shader_cache_can_compile_in_background(void);

@@ -538,24 +538,37 @@ static void dk_finish(void)
 
 /* Where STUTTER_FULL is a number there is no memory for one in that many of what the core makes
  * with OpenGL, Vulkan or Direct3D, images, buffers, pipelines and so on, from the 20th run to the
- * 40th. With STUTTER_FULL_WORKERS set too, only for Direct3D 12 pipelines made on other threads
- * than the one the game runs on. */
+ * 40th. With STUTTER_FULL_WORKERS set too, only for Vulkan's and Direct3D 12's pipelines made on
+ * other threads than the one the game runs on. */
 static unsigned full_every;
 static int full_workers;
 static unsigned long made;
 static unsigned long made_refused;
 static int is_reading; /* the picture, which takes memory of the frontend's */
+#ifdef _WIN32
+static DWORD game_thread;
+#define this_thread() GetCurrentThreadId()
+#define same_thread(a, b) ((a) == (b))
+#else
+static pthread_t game_thread;
+#define this_thread() pthread_self()
+#define same_thread(a, b) pthread_equal(a, b)
+#endif
 
 static void full_init(void)
 {
    const char *every = getenv("STUTTER_FULL");
    full_every        = every ? (unsigned)strtoul(every, NULL, 10) : 0;
    full_workers      = getenv("STUTTER_FULL_WORKERS") != NULL;
+   game_thread       = this_thread();
 }
 
-static int is_full_on(int is_worker)
+/* For one that is asked for with full_workers, or only without */
+static int is_full_for(int with_workers)
 {
-   if ((full_workers && !is_worker) || !full_every || is_reading)
+   if (!full_every || is_reading || with_workers < full_workers)
+      return 0;
+   if (full_workers && same_thread(this_thread(), game_thread))
       return 0;
    if (frame_no < 20 || frame_no >= 40 || ++made % full_every)
       return 0;
@@ -565,7 +578,12 @@ static int is_full_on(int is_worker)
 
 static int is_full(void)
 {
-   return is_full_on(0);
+   return is_full_for(0);
+}
+
+static int is_full_for_pipeline(void)
+{
+   return is_full_for(1);
 }
 
 #ifdef HAVE_D3D11
@@ -1023,7 +1041,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_CreateGraphicsPipelineState(ID3D12Device 
 {
    const double start = now_ms();
    HRESULT result;
-   if (is_full_on(GetCurrentThreadId() != d3d12_thread))
+   if (is_full_for_pipeline())
       return E_OUTOFMEMORY;
    result = d3d12_device_real.CreateGraphicsPipelineState(d, desc, iid, out);
    if (is_playing && GetCurrentThreadId() == d3d12_thread)
@@ -1391,7 +1409,8 @@ static void gl_GetProgramiv(unsigned program, unsigned what, int *value)
       *value = 0;
    if (what == GLV_LINK_STATUS && frame_no < gl_linked[program % GL_PROGRAMS])
       gl_link_waits++;
-   if (what == GLV_LINK_STATUS && *value && gl_refuses())
+   /* no error of GL's, which the next thing made would be taken to have */
+   if (what == GLV_LINK_STATUS && *value && is_full())
       *value = 0;
 }
 
@@ -2217,18 +2236,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL refusing_submit(VkQueue q, uint32_t count,
 }
 
 /* A function that makes something, which fails now and then */
-#define REFUSING(name, params, args) \
+#define REFUSING_IF(full, name, params, args) \
    static PFN_##name full_real_##name; \
    static VKAPI_ATTR VkResult VKAPI_CALL full_##name params \
    { \
-      return is_full() ? VK_ERROR_OUT_OF_DEVICE_MEMORY : full_real_##name args; \
+      return full() ? VK_ERROR_OUT_OF_DEVICE_MEMORY : full_real_##name args; \
    }
+#define REFUSING(name, params, args) REFUSING_IF(is_full, name, params, args)
 #define REFUSING_CREATE(name, info_t, handle_t) \
    REFUSING(name, (VkDevice d, const info_t *info, const VkAllocationCallbacks *a, handle_t *out), \
          (d, info, a, out))
 #define REFUSING_PIPELINES(name, info_t) \
-   REFUSING(name, (VkDevice d, VkPipelineCache cache, uint32_t count, const info_t *info, \
-         const VkAllocationCallbacks *a, VkPipeline *out), (d, cache, count, info, a, out))
+   REFUSING_IF(is_full_for_pipeline, name, (VkDevice d, VkPipelineCache cache, uint32_t count, \
+         const info_t *info, const VkAllocationCallbacks *a, VkPipeline *out), \
+         (d, cache, count, info, a, out))
 REFUSING_CREATE(vkAllocateMemory, VkMemoryAllocateInfo, VkDeviceMemory)
 REFUSING_CREATE(vkCreateImage, VkImageCreateInfo, VkImage)
 REFUSING_CREATE(vkCreateImageView, VkImageViewCreateInfo, VkImageView)

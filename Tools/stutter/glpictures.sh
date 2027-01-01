@@ -134,7 +134,8 @@ fi
 # pictures are then the ones there would have been
 FRAMES=130
 "$OUT/gxgen" "$OUT/textures.dff" 1 textures 4 > /dev/null
-"$OUT/gxgen" "$OUT/random.dff" 1 random 7 > /dev/null
+# its first frame so often that the others are new while there is no memory
+"$OUT/gxgen" --hold 22 "$OUT/random.dff" 1 random 7 > /dev/null
 "$OUT/gxgen" "$OUT/copies.dff" 1 copies 3 > /dev/null
 while read -r version WITHOUT threads fulls STREAM options; do
    what="$version without $WITHOUT, threads $threads, $STREAM${options:+ $options}"
@@ -167,6 +168,7 @@ es GL_EXT_buffer_storage none 1,4 random ${O}efb_scale=1 ${T}efb_scale=2
 es GL_EXT_buffer_storage none 1,4 random --reset 7
 es GL_EXT_buffer_storage 0 0,1 copies ${O}shader_compilation_mode=3
 highest nothing 3 0,1 copies ${O}shader_compilation_mode=3
+highest nothing 0 0,1,2 random ${O}shader_compilation_mode=1
 EOF
 
 # Where draws are left out until their shaders are there, they are there soon,

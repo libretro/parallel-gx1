@@ -695,13 +695,13 @@ static void update_pipeline(struct gfx_vertex_manager *vm)
    {
       const struct gfx_pipeline *pipeline = NULL;
       const bool built = shader_cache_pipeline_async(&vm->pipeline_uid, &vm->draw_state, &pipeline);
-      if (built && (!pipeline || gfx_pipeline_is_ready(pipeline)))
+      if (built && pipeline && gfx_pipeline_is_ready(pipeline))
       {
          vm->pipeline = pipeline;
          return;
       }
-      /* built and still compiling on the driver's threads: asked again next draw, until it is
-       * ready */
+      /* built and still compiling on the driver's threads, or failed for now: asked again next
+       * draw, until it is ready */
       if (built)
          vm->pipeline_config_changed = true;
    }
