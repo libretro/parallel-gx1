@@ -32,6 +32,9 @@ struct async_shader_work
    bool starts_only; /* its compile makes no shader: it only starts the driver's threads */
 };
 
+/* The priority of what a draw waits for */
+#define ASYNC_SHADER_PRIORITY_DRAW 100
+
 void async_shader_compiler_init(void);
 /* With the workers stopped. What still waits goes back to its owner. */
 void async_shader_compiler_free(void);
@@ -40,6 +43,9 @@ void async_shader_compiler_free(void);
 void async_shader_compiler_queue(struct async_shader_work *work, u32 priority);
 /* Hands the items compiled since back to their owner */
 void async_shader_compiler_retrieve(void);
+/* While items are missing, between draws: hands back what the workers finished and hands them more,
+ * so that they need not wait for the frame's end. Nothing without workers. */
+void async_shader_compiler_poll(void);
 /* Whether items wait or are being compiled, and whether some are to be retrieved */
 bool async_shader_compiler_has_pending(void);
 bool async_shader_compiler_has_completed(void);

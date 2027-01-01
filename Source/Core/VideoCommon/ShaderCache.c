@@ -33,7 +33,7 @@
 /* What compiles first: the lower, the sooner. The shader cache is compiled last, as it is the
  * least likely to be required. What a draw asked for always comes before the ubershaders that
  * wait: those are to draw for as few frames as possible, or the framerate may drop. */
-#define PRIORITY_ON_DEMAND 100
+#define PRIORITY_ON_DEMAND ASYNC_SHADER_PRIORITY_DRAW
 #define PRIORITY_UBERSHADER 200
 #define PRIORITY_SHADER_CACHE 300
 
@@ -1917,6 +1917,8 @@ bool shader_cache_pipeline_async(const struct gx_pipeline_uid *uid,
    struct gx_pipeline_uid key;
    const struct uid_table_value *found;
    bool is_known;
+   /* before the tables are looked in, as what comes back goes into them */
+   async_shader_compiler_poll();
    pipeline_key(uid, &key, draw_state);
    found    = uid_table_find(&s_cache.pipelines, &key);
    is_known = found != NULL;

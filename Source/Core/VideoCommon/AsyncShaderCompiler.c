@@ -17,9 +17,11 @@
 #include "VideoCommon/ShaderText.h"
 #include "VideoCommon/StutterStats.h"
 
-/* A worker holds up to this many items the video thread handed over: one it may be compiling and
- * one to start right after, so it seldom idles until the next hand-over */
-#define WORKER_SLOTS 2
+/* A worker holds up to this many items the video thread handed over, enough to last until the next
+ * hand-over, which may be the frame's end. All but the first two are for what a draw waits for:
+ * nothing less urgent is handed over that far ahead of it. */
+#define WORKER_SLOTS 8
+#define WORKER_SLOTS_ANY 2
 /* How many waiting items each retrieval compiles, deferred: of those whose shader is made here,
  * which takes this thread's time, and of those that only start the driver's threads */
 #define DEFERRED_SHADERS_PER_RETRIEVE 2
@@ -28,8 +30,10 @@
 struct worker
 {
    sthread_t *thread;
-   retro_atomic_ptr_t
-         slots[WORKER_SLOTS]; /* struct async_shader_work*, filled by the video thread */
+   /* struct async_shader_work*, filled by the video thread, emptied by any worker */
+   retro_atomic_ptr_t slots[WORKER_SLOTS];
+   struct worker *all; /* the workers, and how many there are room for */
+   u32 num_all;
    retro_eventcount_t wake;   /* when a slot fills or on exit */
 };
 
@@ -150,26 +154,44 @@ static struct async_shader_work *pending_pop(void)
    return top;
 }
 
-/* Hands the most urgent items to the workers' empty slots */
+/* Whether a worker with fewer than limit items took the most urgent one */
+static bool feed_worker(struct worker *worker, u32 limit)
+{
+   retro_atomic_ptr_t *empty = NULL;
+   u32 filled = 0;
+   size_t s;
+   for (s = 0; s < WORKER_SLOTS; s++)
+   {
+      if (retro_atomic_load_acquire_ptr(&worker->slots[s]))
+         filled++;
+      else if (!empty)
+         empty = &worker->slots[s];
+   }
+   if (!empty || filled >= limit)
+      return false;
+   /* A worker clears a slot only after taking its item, so an empty one stays empty until this
+    * thread fills it */
+   retro_atomic_store_release_ptr(empty, pending_pop());
+   retro_eventcount_notify(&worker->wake);
+   return true;
+}
+
+/* Hands the most urgent items to the workers' empty slots, each worker its next one before any has
+ * one more */
 static void feed_workers(void)
 {
-   u32 w;
-   for (w = 0; w < s_compiler.num_workers && s_compiler.num_pending; w++)
+   u32 limit;
+   for (limit = 1; limit <= WORKER_SLOTS; limit++)
    {
-      struct worker *const worker = &s_compiler.workers[w];
-      bool filled = false;
-      size_t s;
-      for (s = 0; s < WORKER_SLOTS && s_compiler.num_pending; s++)
+      u32 w;
+      for (w = 0; w < s_compiler.num_workers; w++)
       {
-         if (retro_atomic_load_acquire_ptr(&worker->slots[s]))
-            continue;
-         /* The worker clears a slot only after taking its item, so an empty one stays empty until
-          * this thread fills it */
-         retro_atomic_store_release_ptr(&worker->slots[s], pending_pop());
-         filled = true;
+         if (!s_compiler.num_pending
+               || (limit > WORKER_SLOTS_ANY
+                     && s_compiler.pending[0]->priority > ASYNC_SHADER_PRIORITY_DRAW))
+            return;
+         feed_worker(&s_compiler.workers[w], limit);
       }
-      if (filled)
-         retro_eventcount_notify(&worker->wake);
    }
 }
 
@@ -290,6 +312,15 @@ void async_shader_compiler_retrieve(void)
    give_back(mpsc_stack_reverse(mpsc_stack_drain(&s_compiler.completed)), true);
 }
 
+void async_shader_compiler_poll(void)
+{
+   if (!s_compiler.num_workers)
+      return;
+   if (!mpsc_stack_empty(&s_compiler.completed))
+      give_back(mpsc_stack_reverse(mpsc_stack_drain(&s_compiler.completed)), true);
+   feed_workers();
+}
+
 void async_shader_compiler_clear(void)
 {
    u32 w;
@@ -346,15 +377,15 @@ bool async_shader_compiler_wait(void)
    return false;
 }
 
-/* The worker's next item, or NULL: its slots are taken in turn, so items run in the order they
- * were handed over */
-static struct async_shader_work *worker_take(struct worker *worker, size_t *next)
+/* The next item in a worker's slots, or NULL: they are taken in turn from *next, so items run in
+ * about the order they were handed over */
+static struct async_shader_work *slots_take(struct worker *from, size_t *next)
 {
    size_t i;
    for (i = 0; i < WORKER_SLOTS; i++)
    {
       const size_t s = (*next + i) % WORKER_SLOTS;
-      retro_atomic_ptr_t *const slot = &worker->slots[s];
+      retro_atomic_ptr_t *const slot = &from->slots[s];
       struct async_shader_work *work;
       if (!retro_atomic_load_acquire_ptr(slot))
          continue;
@@ -364,10 +395,24 @@ static struct async_shader_work *worker_take(struct worker *worker, size_t *next
       *next = (s + 1) % WORKER_SLOTS;
       if (work)
          return work;
-      /* cleared by async_shader_compiler_clear meanwhile */
+      /* taken by another worker, or cleared by async_shader_compiler_clear, meanwhile */
       retro_atomic_fetch_sub_int(&s_compiler.busy_workers, 1);
    }
    return NULL;
+}
+
+/* A worker's next item: of its own, or, out of those, one that waits for another worker */
+static struct async_shader_work *worker_take(struct worker *worker, size_t *next)
+{
+   struct async_shader_work *work = slots_take(worker, next);
+   u32 w;
+   for (w = 0; !work && w < worker->num_all; w++)
+   {
+      size_t first = 0;
+      if (&worker->all[w] != worker)
+         work = slots_take(&worker->all[w], &first);
+   }
+   return work;
 }
 
 static void worker_wait(struct worker *worker)
@@ -426,12 +471,20 @@ static void start_workers(u32 num_workers)
    if (!s_compiler.workers)
       return;
 
+   /* all of them before the first runs, which looks in the others' slots */
    for (i = 0; i < num_workers; i++)
    {
       struct worker *const worker = &s_compiler.workers[i];
       size_t s;
       for (s = 0; s < WORKER_SLOTS; s++)
          retro_atomic_ptr_init(&worker->slots[s], NULL);
+      worker->all = s_compiler.workers;
+      worker->num_all = num_workers;
+   }
+
+   for (i = 0; i < num_workers; i++)
+   {
+      struct worker *const worker = &s_compiler.workers[i];
       retro_eventcount_init(&worker->wake);
       worker->thread = sthread_create(worker_thread, worker);
       if (!worker->thread)
