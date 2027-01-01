@@ -1,13 +1,15 @@
 /* gbadev: a GameCube program and a GBA one that talk to each other, over the
  * link cable or through the GB Player, and the frontend they run on.
  *
- *    gbadev <out.dol> <out.gba> <out-save.gba>
+ *    gbadev <out.dol> <out.gba> <out-save.gba> <out.gb>
  *    gbadev <core> <dol> <gba> <system dir> <save dir> <mode> [seed] [rounds] [state]
  *
  * mode is
  *
  *    pad     a controller is sent every command there is, most of which it
  *            does not know: each has to end.
+ *    motor   the controller's motor goes on and off, and states are loaded: it
+ *            has to be as it was where each was made.
  *    link    GBAs on ports 2 and 3 are sent random commands. A line for each
  *            round has what they answered and a hash of the sound, and of the
  *            state where one is made.
@@ -37,6 +39,7 @@
 /* The serial interface */
 #define SI_BASE 0xcc006400u
 #define SI_COMMAND_START 0x34u
+#define SI_STATUS 0x38u
 #define SI_BUFFER 0x80u
 
 /* ARAM's DMA, and the GB Player's registers behind ARAM */
@@ -109,6 +112,42 @@ static const u32 gba_save_code[] = {
    0xeafffffau  /*       b    loop */
 };
 
+/* A Game Boy's, at 0x150: the window over the lower right of the screen, and a tone */
+static const unsigned char gb_code[] = {
+   0xf3,                   /*       di */
+   0x31, 0xfe, 0xff,       /*       ld   sp, $fffe */
+   0xf0, 0x44,             /* wait: ldh  a, [LY] */
+   0xfe, 0x90,             /*       cp   144 */
+   0x20, 0xfa,             /*       jr   nz, wait */
+   0xaf,                   /*       xor  a */
+   0xe0, 0x40,             /*       ldh  [LCDC], a           the screen off */
+   0x21, 0x10, 0x80,       /*       ld   hl, $8010 */
+   0x06, 0x10,             /*       ld   b, 16 */
+   0x3e, 0xff,             /*       ld   a, $ff */
+   0x22,                   /* tile: ld   [hl+], a            tile 1 is black */
+   0x05,                   /*       dec  b */
+   0x20, 0xfc,             /*       jr   nz, tile */
+   0x21, 0x00, 0x9c,       /*       ld   hl, $9c00 */
+   0x01, 0x00, 0x04,       /*       ld   bc, $400 */
+   0x3e, 0x01,             /* map:  ld   a, 1 */
+   0x22,                   /*       ld   [hl+], a            and all of the window */
+   0x0b,                   /*       dec  bc */
+   0x78,                   /*       ld   a, b */
+   0xb1,                   /*       or   c */
+   0x20, 0xf8,             /*       jr   nz, map */
+   0x3e, 0xe4, 0xe0, 0x47, /*       ld   a, $e4; ldh [BGP], a */
+   0x3e, 0x28, 0xe0, 0x4a, /*       ld   a, 40;  ldh [WY], a */
+   0x3e, 0x37, 0xe0, 0x4b, /*       ld   a, 55;  ldh [WX], a */
+   0x3e, 0x80, 0xe0, 0x26, /*       ld   a, $80; ldh [NR52], a */
+   0x3e, 0x77, 0xe0, 0x24, /*       ld   a, $77; ldh [NR50], a */
+   0x3e, 0xff, 0xe0, 0x25, /*       ld   a, $ff; ldh [NR51], a */
+   0x3e, 0x80, 0xe0, 0x16, /*       ld   a, $80; ldh [NR21], a */
+   0x3e, 0xf0, 0xe0, 0x17, /*       ld   a, $f0; ldh [NR22], a */
+   0x3e, 0x87, 0xe0, 0x19, /*       ld   a, $87; ldh [NR24], a */
+   0x3e, 0xf1, 0xe0, 0x40, /*       ld   a, $f1; ldh [LCDC], a  the screen on */
+   0x18, 0xfe              /*       jr   @ */
+};
+
 static u32 sound_hash = 0x811c9dc5u;
 static size_t gba_audio_cb(const int16_t *samples, size_t count)
 {
@@ -134,6 +173,29 @@ static int write_gba(const char *path, const u32 *code, size_t size)
       perror(path);
       return 1;
    }
+   fwrite(rom, 1, sizeof(rom), f);
+   fclose(f);
+   return 0;
+}
+
+static int write_gb(const char *path)
+{
+   static unsigned char rom[0x8000];
+   FILE *const f = fopen(path, "wb");
+   if (!f)
+   {
+      perror(path);
+      return 1;
+   }
+   rom[0x101] = 0xc3; /* jp $150 */
+   rom[0x102] = 0x50;
+   rom[0x103] = 0x01;
+   rom[0x104] = 0xce; /* what it is told by */
+   rom[0x105] = 0xed;
+   rom[0x106] = 0x66;
+   rom[0x107] = 0x66;
+   memcpy(rom + 0x134, "GBADEV", 6);
+   memcpy(rom + 0x150, gb_code, sizeof(gb_code));
    fwrite(rom, 1, sizeof(rom), f);
    fclose(f);
    return 0;
@@ -169,6 +231,38 @@ static int pad(void)
 
 static unsigned char *state;
 static size_t state_size;
+static int save_state(void);
+
+/* The pad's motor is as it was where a state was made, whatever it did since */
+static int motor(void)
+{
+   int is_bad = 0;
+   u32 first, second;
+   for (first = 0; first < 2; first++)
+      for (second = 0; second < 2; second++)
+      {
+         u32 i;
+         for (i = 0; i < 2; i++)
+         {
+            list_length = 0;
+            list_add(SI_BASE, 0x00400000u | (i ? second : first));
+            list_add(SI_BASE + SI_STATUS, 0x80000000u); /* to the devices */
+            if (!list_run())
+               return 1;
+            run();
+            if (!i && !save_state())
+               return 1;
+         }
+         printf("the motor goes from %u to %u: %d,", (unsigned)first, (unsigned)second,
+               rumble != 0);
+         is_bad |= (rumble != 0) != (int)second || !p_unserialize(state, state_size);
+         run();
+         printf(" and back: %d\n", rumble != 0);
+         is_bad |= (rumble != 0) != (int)first;
+      }
+   return is_bad;
+}
+
 static int has_state;
 
 /* The size is another with a GBA running. */
@@ -402,12 +496,13 @@ int main(int argc, char **argv)
    u32 rounds;
    int k, failed, is_player, loaded;
 
-   if (argc == 4)
+   if (argc == 5)
       return write_program(argv[1]) || write_gba(argv[2], gba_code, sizeof(gba_code))
-         || write_gba(argv[3], gba_save_code, sizeof(gba_save_code));
+         || write_gba(argv[3], gba_save_code, sizeof(gba_save_code))
+         || write_gb(argv[4]);
    if (argc < 7)
    {
-      fprintf(stderr, "usage: gbadev <out.dol> <out.gba> <out-save.gba>\n"
+      fprintf(stderr, "usage: gbadev <out.dol> <out.gba> <out-save.gba> <out.gb>\n"
             "       gbadev <core> <dol> <gba> <system dir> <save dir> <mode>"
             " [seed] [rounds] [state]\n");
       return 2;
@@ -484,6 +579,8 @@ int main(int argc, char **argv)
 
    if (!strcmp(mode, "pad"))
       failed = pad();
+   else if (!strcmp(mode, "motor"))
+      failed = motor();
    else if (!strcmp(mode, "link"))
       failed = link_cable(rounds);
    else if (!strncmp(mode, "save", 4))

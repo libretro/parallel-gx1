@@ -299,6 +299,15 @@ static struct retro_savestate_lifetime lifetime;
 static int state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
 static int phase         = RETRO_EXECUTION_PHASE_RETAINED;
 
+/* What the motor of the first port's controller was last told */
+static unsigned rumble;
+static bool set_rumble(unsigned port, enum retro_rumble_effect effect, uint16_t strength)
+{
+   if (port == 0 && effect == RETRO_RUMBLE_STRONG)
+      rumble = strength;
+   return true;
+}
+
 static bool env_cb(unsigned cmd, void *data)
 {
    switch (cmd)
@@ -340,6 +349,9 @@ static bool env_cb(unsigned cmd, void *data)
             return false;
          return true;
       }
+      case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE:
+         ((struct retro_rumble_interface *)data)->set_rumble_state = set_rumble;
+         return true;
       case RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE:
       {
          struct retro_microphone_interface *mic = (struct retro_microphone_interface *)data;

@@ -85,6 +85,9 @@ void si_destroy(serial_interface_t *si);
 void si_init(serial_interface_t *si);
 void si_shutdown(serial_interface_t *si);
 void si_do_state(serial_interface_t *si, struct pointer_wrap *p);
+/* After a state is loaded, all motors being off: on with those that the game last had on. It tells
+ * them where that changes alone. */
+void si_resume_motors(serial_interface_t *si);
 void si_register_mmio(serial_interface_t *si, struct mmio_mapping *mmio, u32 base);
 
 /* A device's own event */

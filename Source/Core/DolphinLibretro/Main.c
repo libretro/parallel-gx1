@@ -27,6 +27,7 @@
 #include "Core/HW/CPU.h"
 #include "Core/HW/Memmap.h"
 #include "Core/HW/ProcessorInterface.h"
+#include "Core/HW/SI/SI.h"
 #include "Core/HW/VideoInterface.h"
 #include "Core/State.h"
 #include "Core/SystemC.h"
@@ -784,6 +785,16 @@ static void do_state_in_play(core_system_t *system, pointer_wrap_t *p, int conte
       video_do_query_state(p);
 }
 
+/* What rumbled before a state was loaded does not go on. A Wii Remote is told by the game's next
+ * report. Where a frame is taken back the rumble is too, around it. */
+static void resume_rumble(core_system_t *system)
+{
+   unsigned port;
+   for (port = 0; port < LIBRETRO_INPUT_PORTS; port++)
+      libretro_input_stop_rumble(port);
+   si_resume_motors(core_system_serial_interface(system));
+}
+
 /* The whole state goes through data in mode, on this thread, which is the CPU thread meanwhile and
  * the video thread too: it is written and read in place. False when it did not fit, or something in
  * it refused. With is_held its pictures stay on the GPU: *held is what has them, for one that is
@@ -820,6 +831,8 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
       core_do_state(system, &p);
    if (p.mode == mode)
       do_state_in_play(system, &p, context);
+   if (p.mode == POINTER_WRAP_READ && context == RETRO_SAVESTATE_CONTEXT_NORMAL)
+      resume_rumble(system);
    held_state_select(HELD_STATE_NONE);
    if (mode == POINTER_WRAP_READ)
    {

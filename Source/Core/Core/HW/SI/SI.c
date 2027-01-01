@@ -179,6 +179,21 @@ void si_do_state(serial_interface_t *si, struct pointer_wrap *p)
    POINTER_WRAP_DO(p, si->si_buffer);
 }
 
+void si_resume_motors(serial_interface_t *si)
+{
+   int i;
+   for (i = 0; i < SI_MAX_CHANNELS; i++)
+   {
+      si_device_t *const device = si->channel[i].device;
+      const u32 out             = si->channel[i].out;
+      /* as what is polled, which leaves the controller's mode alone */
+      if (device->device_class == SI_CLASS_GC_CONTROLLER
+            && (SI_DIRECT_COMMAND(out) == SI_DIRECT_WRITE
+               || SI_DIRECT_COMMAND(out) == SI_DIRECT_FORCE))
+         si_device_send_command(device, out, true);
+   }
+}
+
 /* Each channel's device's own event */
 #define SI_CHANNEL_EVENT(n) \
    static void si_channel_event_##n(core_system_t *system, u64 user_data, s64 cycles_late) \

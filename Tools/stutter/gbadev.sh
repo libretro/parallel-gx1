@@ -45,8 +45,10 @@ DIR=$OUT/gbadev-run
 rm -rf "$DIR"
 mkdir -p "$DIR/system/parallel-gx1"
 cp -r "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
-"$OUT/gbadev$EXE" "$DIR/gbadev.dol" "$DIR/gbadev.gba" "$DIR/saves.gba"
+"$OUT/gbadev$EXE" "$DIR/gbadev.dol" "$DIR/gbadev.gba" "$DIR/saves.gba" \
+   "$DIR/window.gb"
 rom=gbadev
+game=gbadev.gba
 
 status=0
 
@@ -66,7 +68,7 @@ CustomRTCValue = 1000000000
 Rom2 = $DIR/$rom.gba
 Rom3 = $DIR/gbadev.gba
 END
-   if ! (cd "$DIR" && "$OUT/gbadev$EXE" "$core" gbadev.dol "$DIR/gbadev.gba" "$DIR/system" \
+   if ! (cd "$DIR" && "$OUT/gbadev$EXE" "$core" gbadev.dol "$DIR/$game" "$DIR/system" \
          "$DIR/save" "$@") > "$DIR/$name.txt" 2> "$DIR/$name.log"; then
       echo "gbadev: FAIL ($name; see $DIR/$name.txt and .log)"
       status=1
@@ -74,9 +76,13 @@ END
 }
 
 play pad "$CORE" pad
+play motor "$CORE" motor
 # What is answered, and the GB Player's pictures, are the same where a frontend
-# runs a frame ahead each time. So is the sound, but for its rounding.
-for mode in link player; do
+# runs a frame ahead each time, those of a Game Boy's game with a window too.
+# So is the sound, but for its rounding.
+for run in "link gbadev.gba" "player gbadev.gba" "player window.gb"; do
+   mode=${run% *}
+   game=${run#* }
    play "$mode-plain" "$CORE" $mode 1 "$ROUNDS" plain.state
    RUN_AHEAD=1
    export RUN_AHEAD
@@ -86,10 +92,11 @@ for mode in link player; do
       sed 's/ sound [0-9a-f]*//;s/ state [0-9a-f]*//' "$DIR/$run.txt" > "$DIR/$run.same"
    done
    if ! cmp -s "$DIR/$mode-plain.same" "$DIR/$mode-ahead.same"; then
-      echo "gbadev: FAIL ($mode): not the same run ahead"
+      echo "gbadev: FAIL ($mode, $game): not the same run ahead"
       status=1
    fi
 done
+game=gbadev.gba
 seed=1
 while [ "$seed" -le "$SEEDS" ]; do
    for mode in link player; do
