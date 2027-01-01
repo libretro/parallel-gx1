@@ -35,6 +35,9 @@ typedef struct pointer_wrap
    /* It stays with this instance of the core, which says when it is done with it: its bytes need
     * not be all there (pointer_wrap_do_memory) */
    bool is_held;
+   /* It is gone back to in play, so what the host has for it is still there. True for each held one
+    * of a frontend's. */
+   bool is_rewound;
 } pointer_wrap_t;
 
 /* What do_marker expects after a part of the state */
@@ -47,6 +50,7 @@ static INLINE void pointer_wrap_init(pointer_wrap_t *p, uint8_t **ptr, size_t si
    p->ptr_end     = *ptr + size;
    p->mode        = mode;
    p->is_held     = false;
+   p->is_rewound  = false;
 }
 
 static INLINE bool pointer_wrap_is_read(const pointer_wrap_t *p)

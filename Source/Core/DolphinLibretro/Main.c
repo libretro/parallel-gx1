@@ -828,7 +828,8 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    if (mode != POINTER_WRAP_MEASURE)
       usb_scan_hold(core_system_usb_scan(system));
    pointer_wrap_init(&p, data, size, mode);
-   p.is_held = is_held;
+   p.is_held    = is_held;
+   p.is_rewound = is_rewound;
    if (is_held && mode == POINTER_WRAP_WRITE)
       *held = held_state_take();
    /* to measure, any will do */

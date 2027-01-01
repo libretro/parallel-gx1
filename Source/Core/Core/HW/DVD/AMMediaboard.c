@@ -27,6 +27,7 @@
 #include "Core/HW/MemmapC.h"
 #include "Core/HW/SystemTimers.h"
 #include "Core/HeldFile.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 #define AM_LOG(level) level, COMMON_LOG_AMMEDIABOARD, __FILE__, __LINE__
 #define AM_NET_LOG(level) level, COMMON_LOG_AMMEDIABOARD_NET, __FILE__, __LINE__
@@ -224,7 +225,11 @@ static held_file_t *const s_files[] = { &s_netcfg, &s_netctrl, &s_extra, &s_back
 static disc_blob_t *s_dimm_disc; /* owned */
 static ct_event_type_t *s_et_test_hardware;
 
+/* A field that is run ahead and taken back leaves these as they are. What is sent there is not, and
+ * goes as sent; what there is to receive stays, for when it is run again; and a connection is none
+ * yet. */
 static int s_sockets[AM_MAX_SOCKETS]; /* the host's, or -1 */
+static bool s_is_read_ahead[AM_MAX_SOCKETS]; /* in such a field */
 
 /* STATE_TO_SAVE */
 static bool s_is_firmware_mapped;
@@ -497,7 +502,7 @@ static int am_poll(host_pollfd_t *fds, u32 count, s64 timeout_ms)
 {
    const int timeout = timeout_ms > 0x7fffffff ? 0x7fffffff : (int)timeout_ms;
 #ifdef _WIN32
-   return WSAPoll(fds, count, timeout);
+   return count ? WSAPoll(fds, count, timeout) : 0; /* it refuses to poll none */
 #else
    int result;
    do /* again where a signal broke it off */
@@ -658,7 +663,7 @@ static void am_socket(const u32 *parameter)
 {
    /* The protocol is not sent (determined automatically) */
    int result = am_free_socket();
-   if (result != AM_NO_SOCKET)
+   if (result != AM_NO_SOCKET && !libretro_is_taken_back())
    {
       const int host = (int)socket((int)parameter[0], (int)parameter[1], 0);
       if (host >= 0)
@@ -681,12 +686,13 @@ static void am_socket(const u32 *parameter)
 
 static void am_close_socket(const u32 *parameter)
 {
-   const u32 index  = parameter[0];
-   const int host   = am_host_socket(index);
-   const int result = host_socket_close(host);
+   const u32 index          = parameter[0];
+   const int host           = am_host_socket(index);
+   const bool is_taken_back = libretro_is_taken_back();
+   const int result         = !is_taken_back ? host_socket_close(host) : host < 0 ? -1 : 0;
    common_log(AM_NET_LOG(COMMON_LOG_LNOTICE), "GC-AM: closesocket( %d(%u) ):%d", host, index,
          result);
-   if (index < AM_MAX_SOCKETS)
+   if (index < AM_MAX_SOCKETS && !is_taken_back)
       s_sockets[index] = -1;
    s_media_words[1] = (u32)result;
    s_last_error     = AM_ERROR_NONE;
@@ -792,6 +798,12 @@ static void am_connect(const u32 *parameter)
    text = common_ip_address_to_string(to.ip);
    common_log(AM_NET_LOG(COMMON_LOG_LINFO), "GC-AM: connect( %d(%u), %s:%u )", host, parameter[0],
          text.str, (unsigned)ntohs(to.port));
+   if (libretro_is_taken_back())
+   {
+      s_last_error = AM_ERROR_WOULD_BLOCK;
+      am_reply(AM_ERROR_FAILED);
+      return;
+   }
 
    am_redirect(&to.ip, &to.port, false);
    am_host_address(&address, to.family, to.ip, to.port);
@@ -829,7 +841,7 @@ static int am_accept_host(int host, struct sockaddr_in *address)
       s_last_error = AM_ERROR_FAILED;
       return AM_NO_SOCKET;
    }
-   if (!(fd.revents & POLLIN))
+   if (!(fd.revents & POLLIN) || libretro_is_taken_back())
    {
       s_last_error = AM_ERROR_WOULD_BLOCK;
       return AM_NO_SOCKET;
@@ -925,7 +937,8 @@ static void am_bind(const u32 *parameter)
       to.ip = ip;
 
    am_host_address(&address, to.family, to.ip, to.port);
-   result = bind(host, (const struct sockaddr*)&address, sizeof(address));
+   result = libretro_is_taken_back()
+      ? 0 : bind(host, (const struct sockaddr*)&address, sizeof(address));
    if (result < 0)
    {
       const int error = am_last_host_error();
@@ -938,6 +951,24 @@ static void am_bind(const u32 *parameter)
    s_last_error     = AM_ERROR_NONE;
 }
 
+/* recv in a field that is taken back: once for each socket, and without waiting. An error is told
+ * only once, so that is left too. */
+static int am_receive_ahead(u32 index, u8 *data, u32 length)
+{
+   host_pollfd_t fd;
+   int result;
+
+   fd.fd      = am_host_socket(index);
+   fd.events  = POLLIN;
+   fd.revents = 0;
+   if ((int)fd.fd < 0 || s_is_read_ahead[index] || am_poll(&fd, 1, 0) < 0
+         || (fd.revents & POLLERR) || !(fd.revents & (POLLIN | POLLHUP)))
+      return -1;
+   result                 = (int)recv(fd.fd, (char*)data, length, MSG_PEEK);
+   s_is_read_ahead[index] = true;
+   return result;
+}
+
 /* TODO: These two might be blocking, depending on the timeouts */
 static void am_transfer(const u32 *parameter, bool is_send)
 {
@@ -945,10 +976,15 @@ static void am_transfer(const u32 *parameter, bool is_send)
    const int host         = am_host_socket(parameter[0]);
    u8 *const data         = am_parameter(name, parameter[1], parameter[2]);
    const u32 length       = data ? parameter[2] : 0;
-   const int result       = is_send
-      ? (int)send(host, (const char*)data, length, COMMON_SEND_FLAGS)
-      : (int)recv(host, (char*)data, length, 0);
+   int result;
 
+   if (libretro_is_taken_back())
+   {
+      am_reply((u32)(is_send ? (int)length : am_receive_ahead(parameter[0], data, length)));
+      return;
+   }
+   result = is_send ? (int)send(host, (const char*)data, length, COMMON_SEND_FLAGS)
+                    : (int)recv(host, (char*)data, length, 0);
    if (result < 0)
    {
       const int error = am_last_host_error();
@@ -966,7 +1002,7 @@ static void am_transfer(const u32 *parameter, bool is_send)
 static void am_listen(const u32 *parameter)
 {
    const int host   = am_host_socket(parameter[0]);
-   const int result = listen(host, (int)parameter[1]);
+   const int result = libretro_is_taken_back() ? 0 : listen(host, (int)parameter[1]);
    common_log(AM_NET_LOG(COMMON_LOG_LNOTICE), "GC-AM: listen( %d, %u ):%d", host, parameter[1],
          result);
    am_reply((u32)result);
@@ -1055,7 +1091,14 @@ static void am_select(const u32 *parameter)
       }
    }
 
-   result = am_poll(fds, num_fds, timeout);
+   result = am_poll(fds, num_fds, libretro_is_taken_back() ? 0 : timeout);
+   for (i = 0; i < num_fds && result > 0; i++)
+   {
+      if (!s_is_read_ahead[sockets[i]] || !(fds[i].revents & POLLIN))
+         continue;
+      fds[i].revents &= ~POLLIN;
+      result         -= !fds[i].revents;
+   }
    if (result >= 0)
    {
       am_store_fd_set(fds, sockets, num_fds, reads, POLLIN);
@@ -1078,8 +1121,8 @@ static void am_set_sock_opt(const u32 *parameter)
    if (!value && parameter[4])
       return;
    /* TODO: Ensure parameters are compatible with host's setsockopt */
-   result = setsockopt(host, (int)parameter[1], (int)parameter[2], (const char*)value,
-         (socklen_t)parameter[4]);
+   result = libretro_is_taken_back() ? 0 : setsockopt(host, (int)parameter[1],
+         (int)parameter[2], (const char*)value, (socklen_t)parameter[4]);
    common_log(AM_NET_LOG(COMMON_LOG_LNOTICE), "GC-AM: setsockopt( %d, %04x, %u, %08x, %u ):%d",
          host, parameter[1], parameter[2], parameter[3], parameter[4], result);
    am_reply((u32)result);
@@ -1105,7 +1148,9 @@ static void am_set_timeouts(const u32 *parameter)
    int result     = -1;
 
    memcpy(s_timeouts, parameter + 1, sizeof(s_timeouts));
-   if (host >= 0)
+   if (libretro_is_taken_back())
+      result = 0;
+   else if (host >= 0)
    {
       result = am_set_timeout(host, SO_SNDTIMEO, s_timeouts[1]);
       if (result == 0)
@@ -1815,6 +1860,7 @@ void am_mediaboard_init(core_system_t *system)
    memset(&s_game_ip, 0, sizeof(s_game_ip));
    for (i = 0; i < AM_MAX_SOCKETS; i++)
       s_sockets[i] = -1;
+   memset(s_is_read_ahead, 0, sizeof(s_is_read_ahead));
 
    /* The game is loading still, to have a chance to enter test mode */
    s_board_status        = AM_STATUS_LOADING_PROGRAM;
@@ -1892,9 +1938,10 @@ void am_mediaboard_do_state(struct pointer_wrap *p)
    if (pointer_wrap_is_read(p))
    {
       s_next_socket %= AM_MAX_SOCKETS;
-      /* for a held state what is connected stays so */
+      memset(s_is_read_ahead, 0, sizeof(s_is_read_ahead));
+      /* for one that is gone back to in play what is connected stays so */
       for (i = 0; i < AM_MAX_SOCKETS; i++)
-         if (s_sockets[i] >= 0 && !(p->is_held && (sockets[i / 8] & (1u << (i % 8)))))
+         if (s_sockets[i] >= 0 && !(p->is_rewound && (sockets[i / 8] & (1u << (i % 8)))))
          {
             host_socket_close(s_sockets[i]);
             s_sockets[i] = -1;
