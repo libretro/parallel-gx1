@@ -326,6 +326,13 @@ static void power_on(gbplayer_t *player)
 static void do_gba_state(gbplayer_t *player, pointer_wrap_t *p)
 {
    const bool was_started = player->gba.started;
+   /* mGBA's states leave out the sound it has made and nobody has read: it is read for one that is
+    * saved, and is of another time than one that is loaded */
+   if (was_started && p->mode != POINTER_WRAP_MEASURE)
+   {
+      work_queue_wait(&player->gba.queue);
+      convert_sound(player);
+   }
    gba_core_do_state(&player->gba, p);
    if (player->gba.started && !was_started)
       attach(player);
