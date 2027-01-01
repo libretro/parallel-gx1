@@ -172,6 +172,19 @@ if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] || [ "${made:
 else
    echo "d3dpictures d3d12 common pipelines: PASS"
 fi
+
+# and when a game goes on to draw with the states it has in other combinations,
+# most of those were built ahead of it
+"$OUT/gxgen" --hold 120 "$OUT/held.dff" 1 > /dev/null
+run "$CORE" combined d3d12 v2 --pace 16 ${O}shader_compilation_mode=2
+dir="$OUT/d3d-combined"
+made=$(sed -n 's/^pipelines made in play=\([0-9]*\) .*/\1/p' "$dir/run.txt")
+if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] || [ "${made:-99}" -gt 40 ]; then
+   echo "d3dpictures d3d12 combined states: FAIL (${made:-?} made in play; see $dir)"
+   status=1
+else
+   echo "d3dpictures d3d12 combined states: PASS"
+fi
 STREAM=textures
 
 # A device that is lost has no more results of queries: they are not waited for

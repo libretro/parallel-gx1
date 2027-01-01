@@ -35,6 +35,7 @@
  * wait: those are to draw for as few frames as possible, or the framerate may drop. */
 #define PRIORITY_ON_DEMAND ASYNC_SHADER_PRIORITY_DRAW
 #define PRIORITY_UBERSHADER 200
+#define PRIORITY_EXPECTED 250
 #define PRIORITY_SHADER_CACHE 300
 
 /* With more than so many items waiting, every so many frames, the pipelines no draw asked for in
@@ -52,6 +53,17 @@
  * the pool (alloc_work) */
 #define WORK_CHUNK 64
 #define WORK_CHUNKS_AT_BOOT 4
+
+/* Of the states a game draws in, so many are kept to be combined (struct seen_states), and so many
+ * combinations at most are built, as many at a time as keep so few items waiting, and so many
+ * looked at in a frame */
+#define SEEN_SHADERS 8
+#define SEEN_DEPTHS 8
+#define SEEN_BLENDS 24
+#define SEEN_CULLS 4
+#define MOST_EXPECTED 512
+#define EXPECTED_WAITING 4
+#define EXPECTED_LOOKS 128
 
 #define NUM_EFB_COPY_FORMATS 16
 #define NUM_PALETTE_FORMATS 3
@@ -129,6 +141,24 @@ static const struct shader_kind
       {GFX_STAGE_GEOMETRY, sizeof(struct geometry_shader_uid_data), "gs", false,
             "Geometry shader"}};
 
+/* Where an ubershader's pipeline has all of the state (sets_draw_state): what a game has drawn
+ * with so far, each part of it by itself. It goes on to draw with other combinations of the same,
+ * which are built on the workers ahead of that. */
+struct seen_states
+{
+   struct gx_uber_pipeline_uid last;                  /* the key drawn with last */
+   struct gx_uber_pipeline_uid shaders[SEEN_SHADERS]; /* without the three below */
+   DepthState depths[SEEN_DEPTHS];
+   BlendingState blends[SEEN_BLENDS];
+   CullMode culls[SEEN_CULLS];
+   u32 num_shaders;
+   u32 num_depths;
+   u32 num_blends;
+   u32 num_culls;
+   u32 next;  /* the combination to look at next */
+   u32 built; /* how many were queued */
+};
+
 static struct
 {
    bool active;
@@ -156,6 +186,8 @@ static struct
    struct uid_array new_uids;
    struct uid_array new_uber_uids;
    struct uid_table recorded_uber_uids; /* in the file, or to be added */
+
+   struct seen_states seen;
 
    struct work_item *free_work;
    struct work_chunk *work_chunks;
@@ -280,6 +312,14 @@ static bool sets_draw_state(void)
          != 0;
 }
 
+/* Whether ubershaders' pipelines are built on the workers for the state they will be drawn in:
+ * where it is in the pipelines, and ubershaders draw what has no specialized one yet */
+static bool combines_states(void)
+{
+   return !sets_draw_state() && async_shader_compiler_has_workers()
+         && g_ActiveConfig.iShaderCompilationMode == SHADER_COMPILATION_ASYNCHRONOUS_UBERSHADERS;
+}
+
 /* Edits the uid in place, for driver bugs and what else the backend is special in */
 static void apply_uber_driver_bugs(struct gx_uber_pipeline_uid *uid)
 {
@@ -328,12 +368,27 @@ static void apply_uber_driver_bugs(struct gx_uber_pipeline_uid *uid)
    }
 }
 
-/* State that an ubershader's pipeline does not use, with no depth test or no blending, makes no
- * other key: which of the shaders it is does not depend on it */
+/* Whether blending leaves what the pixel shader gives as it is, in what is written */
+static bool blends_nothing(const BlendingState *blending)
+{
+   const bool color = !blending->color_update
+         || (!blending->subtract && blending->src_factor == SRC_BLEND_FACTOR_ONE
+               && blending->dst_factor == DST_BLEND_FACTOR_ZERO);
+   const bool alpha = !blending->alpha_update
+         || (!blending->subtract_alpha && blending->src_factor_alpha == SRC_BLEND_FACTOR_ONE
+               && blending->dst_factor_alpha == DST_BLEND_FACTOR_ZERO);
+   return color && alpha;
+}
+
+/* State that an ubershader's pipeline does not use, with no depth test or no blending, or that
+ * draws as none would, makes no other key: which of the shaders it is does not depend on it */
 static void drop_unused_state(DepthState *depth, BlendingState *blending)
 {
-   if (!depth->test_enable)
+   if (!depth->test_enable || (depth->func == COMPARE_MODE_ALWAYS && !depth->update_enable))
       depth->hex = 0;
+   /* what is blended writes no motion vectors, whatever it is blended with */
+   if (blending->blend_enable && !s_cache.host_config.motion_vectors && blends_nothing(blending))
+      blending->blend_enable = false;
    if (!blending_state_requires_dual_src(*blending))
       blending->use_dual_src = false;
    if (!blending->blend_enable && !blending->logic_op_enable)
@@ -1217,6 +1272,7 @@ static void clear_caches(void)
 {
    size_t i;
 
+   memset(&s_cache.seen, 0, sizeof(s_cache.seen));
    uid_array_clear(&s_cache.unwritten_pipelines);
    disk_cache_close(&s_cache.pipeline_disk);
    drop_pipelines(&s_cache.pipelines);
@@ -1766,6 +1822,83 @@ static bool is_shader_unwanted(struct async_shader_work *work)
    return true;
 }
 
+/* What a key that is drawn with has that none had before is kept */
+static void see_states(const struct gx_uber_pipeline_uid *key)
+{
+   struct seen_states *const seen = &s_cache.seen;
+   struct gx_uber_pipeline_uid shaders;
+   u32 shader = 0;
+   u32 depth = 0;
+   u32 blend = 0;
+   u32 cull = 0;
+
+   if (!memcmp(key, &seen->last, sizeof(*key)))
+      return;
+   memcpy(&seen->last, key, sizeof(*key));
+   memcpy(&shaders, key, sizeof(shaders));
+   shaders.rasterization_state.cull_mode = CULL_MODE_NONE;
+   shaders.depth_state.hex = 0;
+   shaders.blending_state.hex = 0;
+
+   while (shader < seen->num_shaders && memcmp(&seen->shaders[shader], &shaders, sizeof(shaders)))
+      shader++;
+   while (depth < seen->num_depths && seen->depths[depth].hex != key->depth_state.hex)
+      depth++;
+   while (blend < seen->num_blends && seen->blends[blend].hex != key->blending_state.hex)
+      blend++;
+   while (cull < seen->num_culls && seen->culls[cull] != key->rasterization_state.cull_mode)
+      cull++;
+
+   if (shader == seen->num_shaders && shader < SEEN_SHADERS)
+   {
+      memcpy(&seen->shaders[seen->num_shaders++], &shaders, sizeof(shaders));
+      seen->next = 0;
+   }
+   if (depth == seen->num_depths && depth < SEEN_DEPTHS)
+   {
+      seen->depths[seen->num_depths++] = key->depth_state;
+      seen->next = 0;
+   }
+   if (blend == seen->num_blends && blend < SEEN_BLENDS)
+   {
+      seen->blends[seen->num_blends++] = key->blending_state;
+      seen->next = 0;
+   }
+   if (cull == seen->num_culls && cull < SEEN_CULLS)
+   {
+      seen->culls[seen->num_culls++] = key->rasterization_state.cull_mode;
+      seen->next = 0;
+   }
+}
+
+/* Queues a few of the combinations of what was seen that were never built, while there is little
+ * else to compile */
+static void queue_expected_pipelines(void)
+{
+   struct seen_states *const seen = &s_cache.seen;
+   const u32 count = seen->num_shaders * seen->num_depths * seen->num_blends * seen->num_culls;
+   u32 looks;
+
+   for (looks = 0; looks < EXPECTED_LOOKS && seen->next < count && seen->built < MOST_EXPECTED
+         && async_shader_compiler_num_waiting() < EXPECTED_WAITING; looks++)
+   {
+      struct gx_uber_pipeline_uid key;
+      u32 i = seen->next++;
+      memcpy(&key, &seen->shaders[i % seen->num_shaders], sizeof(key));
+      i /= seen->num_shaders;
+      key.rasterization_state.cull_mode = seen->culls[i % seen->num_culls];
+      i /= seen->num_culls;
+      key.depth_state = seen->depths[i % seen->num_depths];
+      key.blending_state = seen->blends[i / seen->num_depths];
+      /* a shader that gives integers draws with logic ops alone */
+      if ((key.ps_uid.uint_output && !key.blending_state.logic_op_enable)
+            || uid_table_find(&s_cache.uber_pipelines, &key))
+         continue;
+      queue_uber_pipeline(&key, PRIORITY_EXPECTED);
+      seen->built++;
+   }
+}
+
 /* At the end of a frame: what compiled since goes into the cache */
 static void retrieve_compiled(void *user, void *data)
 {
@@ -1780,6 +1913,7 @@ static void retrieve_compiled(void *user, void *data)
       async_shader_compiler_drop(is_pipeline_unwanted);
       async_shader_compiler_drop(is_shader_unwanted);
    }
+   queue_expected_pipelines();
 
    /* the cache data of those the driver has finished */
    while (i < s_cache.unwritten_pipelines.count)
@@ -1827,6 +1961,7 @@ bool shader_cache_init(void)
    /* Room from the start for the pipelines and shaders the heaviest games reach: growing moves
     * every entry, megabytes for pipelines, in the frame that adds one */
    uid_table_reserve(&s_cache.pipelines, 1024);
+   uid_table_reserve(&s_cache.uber_pipelines, 1024);
    uid_table_reserve(&s_cache.shaders[VERTEX_SHADERS].map, 512);
    uid_table_reserve(&s_cache.shaders[PIXEL_SHADERS].map, 512);
 
@@ -1903,8 +2038,7 @@ static void build_uber_pipelines(void)
    shader_cache_wait();
 
    /* these go on building while the game starts: their shaders are there */
-   if (async_shader_compiler_has_workers() && !sets_draw_state()
-         && g_ActiveConfig.iShaderCompilationMode == SHADER_COMPILATION_ASYNCHRONOUS_UBERSHADERS)
+   if (combines_states())
    {
       add_common_uber_pipelines();
       queue_missing_uber_pipelines();
@@ -2088,6 +2222,8 @@ const struct gfx_pipeline *shader_cache_uber_pipeline(
    if (s_cache.uber_uid_file && !uid_table_find(&s_cache.recorded_uber_uids, uid))
       record_uber_pipeline_uid(uid);
    uber_pipeline_key(uid, &key, draw_state);
+   if (combines_states())
+      see_states(&key);
    found = uid_table_find(&s_cache.uber_pipelines, &key);
    if (is_settled(found))
       return pipeline_of(found);
