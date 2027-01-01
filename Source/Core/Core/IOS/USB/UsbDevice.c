@@ -48,6 +48,7 @@ void usb_device_init(usb_device_t *device, const usb_device_ops_t *ops,
       device->descriptor = tables->device;
    device->interface_number = 0;
    device->is_attached      = false;
+   memset(device->hid_alt_settings, 0, sizeof(device->hid_alt_settings));
    retro_atomic_int_init(&device->references, 1);
 }
 

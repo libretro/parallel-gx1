@@ -87,6 +87,35 @@ void usb_scan_return(usb_scan_t *scan)
    quiesce_exit(&scan->readers);
 }
 
+void usb_scan_hold(usb_scan_t *scan)
+{
+   const usb_device_list_t *const list = usb_scan_lend(scan);
+   uint32_t i;
+   for (i = 0; list && i < list->count; i++)
+   {
+      usb_device_t *const device = list->devices[i];
+      if (!device->ops->hold)
+         continue;
+      usb_device_add_reference(device);
+      usb_device_list_add(&scan->held, device);
+      device->ops->hold(device);
+   }
+   usb_scan_return(scan);
+}
+
+void usb_scan_release(usb_scan_t *scan, bool drops)
+{
+   uint32_t i;
+   for (i = 0; i < scan->held.count; i++)
+   {
+      usb_device_t *const device = scan->held.devices[i];
+      if (drops)
+         device->ops->resume(device);
+      device->ops->release(device);
+   }
+   usb_device_list_clear(&scan->held);
+}
+
 /* The registers: each device's behind its ID and how much they are, and an ID of 0 behind all */
 #define REGISTERS_MAGIC 0x52425355u
 #define HEADER_SIZE 12
@@ -409,6 +438,8 @@ void usb_scan_remove_host(usb_scan_t *scan)
    common_flag_set(&scan->is_running, false);
    frame_clock_wake_all();
    common_join_thread(&scan->thread);
+   /* IOS can go while a state is loaded, and the library goes with it */
+   usb_scan_release(scan, true);
 #ifdef __LIBUSB__
    usb_library_close(&scan->library);
    scan->tried_library = false;

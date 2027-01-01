@@ -114,5 +114,5 @@ void usb_transfer_complete(const usb_transfer_t *transfer, int32_t value)
 {
    if (transfer->is_string)
       make_printable(transfer);
-   ios_kernel_reply_in(transfer->kernel, &transfer->request, value, 0, CT_FROM_NON_CPU);
+   ios_kernel_reply_in(transfer->kernel, &transfer->request, value, 0, CT_FROM_ANY);
 }

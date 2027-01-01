@@ -28,6 +28,9 @@ typedef struct usb_scan
    common_flag_t is_running;
    common_waitable_flag_t is_done_once;
 
+   /* Those with replies that are held, the emulation thread's too */
+   usb_device_list_t held;
+
    /* The list, replaced whole by the thread, and what counts that */
    retro_atomic_ptr_t found;
    retro_atomic_int_t generation;
@@ -53,7 +56,11 @@ int usb_scan_generation(usb_scan_t *scan);
 const usb_device_list_t *usb_scan_lend(usb_scan_t *scan);
 void usb_scan_return(usb_scan_t *scan);
 
-/* What titles told the emulated devices (usb_device_ops_t), behind all the rest of a state, where
+/* Around all of the making or loading of a state: no device's thread replies to a title in between.
+ * drops is for a loading that failed, after which nothing waits for a reply. */
+void usb_scan_hold(usb_scan_t *scan);
+void usb_scan_release(usb_scan_t *scan, bool drops);
+/* What titles told the devices (usb_device_ops_t), behind all the rest of a state, where
  * there are any: with none it has nothing more. After the hosts, whose loading starts the scan. */
 void usb_scan_do_registers(usb_scan_t *scan, struct pointer_wrap *p, ios_kernel_t *kernel,
       bool is_rewound);

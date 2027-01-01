@@ -823,6 +823,8 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
       core_declare_cpu_thread(true);
 
    libretro_video_lock();
+   if (mode != POINTER_WRAP_MEASURE)
+      usb_scan_hold(core_system_usb_scan(system));
    pointer_wrap_init(&p, data, size, mode);
    p.is_held = is_held;
    if (is_held && mode == POINTER_WRAP_WRITE)
@@ -842,6 +844,7 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    if (p.mode == POINTER_WRAP_READ && context == RETRO_SAVESTATE_CONTEXT_NORMAL)
       resume_rumble(system);
    held_state_select(HELD_STATE_NONE);
+   usb_scan_release(core_system_usb_scan(system), mode == POINTER_WRAP_READ && p.mode != mode);
    if (mode == POINTER_WRAP_READ)
    {
       if (p.mode == mode)

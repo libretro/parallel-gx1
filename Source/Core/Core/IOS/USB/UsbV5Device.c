@@ -74,8 +74,6 @@ typedef struct v5_device
    uint32_t change_request; /* the address of the one that waits for that, 0 for none */
    v5_slot_t slots[NUM_SLOTS];
    uint16_t next_number; /* for the slots of the next change */
-   /* The alternate setting a title last asked about, for /dev/usb/hid */
-   uint8_t alt_settings[NUM_SLOTS];
 } v5_device_t;
 
 /* The devices there are */
@@ -112,7 +110,6 @@ static void v5_inserted(usb_host_t *host, usb_device_t *device)
       v5->slots[slot].interface_number = descriptor->number;
       v5->slots[slot].number           = v5->next_number;
       v5->slots[slot].device_id        = device->id;
-      v5->alt_settings[slot]           = 0;
       v5->has_new_slots                = true;
    }
 }
@@ -275,10 +272,10 @@ static ios_reply_t set_alt_setting(const v5_slot_t *slot, usb_device_t *device,
 }
 
 /* The address of a slot's endpoint for interrupt transfers to the device or from it, 0 for none */
-static uint8_t interrupt_endpoint(const v5_device_t *v5, const v5_slot_t *slot,
-      const usb_device_t *device, bool is_out)
+static uint8_t interrupt_endpoint(const v5_slot_t *slot, const usb_device_t *device, bool is_out)
 {
-   const uint8_t alt_setting = v5->alt_settings[slot - v5->slots];
+   const uint8_t alt_setting = slot->interface_number < USB_MAX_INTERFACES
+         ? device->hid_alt_settings[slot->interface_number] : 0;
    const usb_endpoint_descriptor_t *endpoint;
    uint8_t address = 0;
    uint32_t i;
@@ -300,7 +297,7 @@ static ios_reply_t cancel_endpoint(const v5_device_t *v5, const v5_slot_t *slot,
       return ios_reply(usb_device_cancel(device, value) < 0 ? IPC_EINVAL : IPC_SUCCESS);
    /* TODO: What is cancelled is to end with -7022 */
    if (value == 1 || value == 2)
-      value = interrupt_endpoint(v5, slot, device, value == 2);
+      value = interrupt_endpoint(slot, device, value == 2);
    else
       value = 0;
    usb_device_cancel(device, value);
@@ -321,8 +318,8 @@ static const usb_interface_descriptor_t *find_interface(const usb_device_t *devi
 }
 
 /* The descriptors of the first configuration, the only one IOS looks at */
-static ios_reply_t get_device_info(v5_device_t *v5, const v5_slot_t *slot,
-      const usb_device_t *device, const ios_ioctl_request_t *request)
+static ios_reply_t get_device_info(const v5_device_t *v5, const v5_slot_t *slot,
+      usb_device_t *device, const ios_ioctl_request_t *request)
 {
    memory_manager_t *const memory     = v5->host.base.kernel->memory;
    const uint32_t out                 = request->buffer_out;
@@ -354,7 +351,8 @@ static ios_reply_t get_device_info(v5_device_t *v5, const v5_slot_t *slot,
    interface_descriptor = find_interface(device, slot->interface_number, alt_setting);
    if (!interface_descriptor)
       return ios_reply(IPC_EINVAL);
-   v5->alt_settings[slot - v5->slots] = alt_setting;
+   if (v5->is_hid && slot->interface_number < USB_MAX_INTERFACES)
+      device->hid_alt_settings[slot->interface_number] = alt_setting;
    mem_copy_to_emu(memory, descriptors + 32, interface_descriptor, sizeof(*interface_descriptor));
 
    for (i = 0; (next = usb_device_endpoint(device, 0, slot->interface_number, alt_setting, i))
@@ -527,7 +525,7 @@ static ios_reply_t v5_ioctlv(ios_device_t *device, const ios_ioctlv_request_t *r
       /* Which way it goes is asked for in place of the endpoint */
       const bool is_out =
             mem_read_u32(device->kernel->memory, request->in_vectors[0].address + 8) != 0;
-      transfer.endpoint = interrupt_endpoint(v5, slot, found, is_out);
+      transfer.endpoint = interrupt_endpoint(slot, found, is_out);
    }
    return usb_host_submit(found, &transfer);
 }

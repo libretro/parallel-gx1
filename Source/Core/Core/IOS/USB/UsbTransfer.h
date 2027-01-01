@@ -106,7 +106,7 @@ void usb_transfer_fill(const usb_transfer_t *transfer, const void *data, size_t 
 /* The reply to its request, on the emulation thread: now, or in that many microseconds */
 void usb_transfer_reply(const usb_transfer_t *transfer, int32_t value);
 void usb_transfer_reply_after(const usb_transfer_t *transfer, int32_t value, uint32_t us);
-/* The same from another thread */
+/* The same from any thread */
 void usb_transfer_complete(const usb_transfer_t *transfer, int32_t value);
 
 RETRO_END_DECLS

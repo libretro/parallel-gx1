@@ -109,6 +109,10 @@ typedef struct usb_device_ops
          bool is_rewound);
    /* A state was loaded that has none of it */
    void (*resume)(usb_device_t *device);
+   /* Around all of the making or loading of one: what ends on another thread in between is replied
+    * to at the release */
+   void (*hold)(usb_device_t *device);
+   void (*release)(usb_device_t *device);
 } usb_device_ops_t;
 
 /* The tables of an emulated device, which has one configuration */
@@ -122,6 +126,9 @@ typedef struct usb_descriptors
    uint32_t num_endpoints;
 } usb_descriptors_t;
 
+/* The interfaces that settings are kept of */
+#define USB_MAX_INTERFACES 32
+
 /* The start of each device's own struct. It is shared by the lists it is in, on more than one
  * thread, but for the counting it is the emulation thread's. */
 struct usb_device
@@ -134,6 +141,8 @@ struct usb_device
    usb_device_descriptor_t descriptor;
    uint8_t interface_number; /* the active one */
    bool is_attached;
+   /* By interface, the alternate setting a title last asked /dev/usb/hid about */
+   uint8_t hid_alt_settings[USB_MAX_INTERFACES];
 };
 
 uint64_t usb_device_make_id(uint16_t vid, uint16_t pid, uint8_t bus, uint8_t address);

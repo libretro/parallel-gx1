@@ -3,11 +3,12 @@
 # the Skylanders portal and the Infinity base. usbdev.c sends them transfers as
 # titles do, and looks at whether they go on from a savestate as they did after
 # it was made, and at what the microphones have when frames are run ahead.
+# usbpass.c does the same with a device that is passed through.
 #
 #    Tools/stutter/usbdev.sh [seeds]
 #
 # Exits 0 and prints PASS when every check holds. By hand, for any change to
-# Core/IOS/USB/Emulated or to UsbScan.c. No core is needed.
+# Core/IOS/USB/Emulated, to UsbScan.c or to LibusbDevice.c. No core is needed.
 # CFLAGS="-fsanitize=address,undefined" and the like work, CC builds for
 # another machine and RUN runs it there.
 
@@ -47,10 +48,21 @@ $CC -std=gnu89 -Wall -O1 -g $ARCH $CFLAGS -DHAVE_THREADS \
    "$RETRO/rthreads/rthreads.c" "$RETRO/rthreads/retro_eventcount.c" \
    "$RETRO/queues/retro_spsc.c" "$RETRO/features/features_cpu.c" $LIBS
 
+# One that is passed through, on a libusb of the harness's own
+$CC -std=gnu89 -Wall -O1 -g $ARCH $CFLAGS -DHAVE_THREADS -DHAVE_THREAD_STORAGE -D__LIBUSB__ \
+   -I"$CORE" -I"$ROOT/Externals/libusb/libusb/libusb" -isystem "$RETRO/include" \
+   -o "$OUT/usbpass$EXE" "$HERE/usbpass.c" "$USB/LibusbDevice.c" "$USB/UsbDevice.c" \
+   "$USB/UsbTransfer.c" "$CORE/Common/CallGate.c" "$CORE/Common/ParallelFor.c" \
+   "$CORE/Common/PointerWrap.c" "$CORE/Common/Thread.c" \
+   "$RETRO/rthreads/rthreads.c" "$RETRO/rthreads/retro_eventcount.c" \
+   "$RETRO/features/features_cpu.c" "$RETRO/compat/compat_strl.c" \
+   "$RETRO/time/rtime.c" $LIBS
+
 status=0
 seed=1
 while [ "$seed" -le "$SEEDS" ]; do
    $RUN "$OUT/usbdev$EXE" "$seed" || { echo "FAIL seed $seed"; status=1; }
+   $RUN "$OUT/usbpass$EXE" "$seed" || { echo "FAIL seed $seed, passed through"; status=1; }
    seed=$((seed + 1))
 done
 
