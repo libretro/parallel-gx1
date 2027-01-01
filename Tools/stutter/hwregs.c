@@ -684,12 +684,17 @@ static void (*p_av_info)(struct retro_system_av_info *);
 /* Each picture, in the software renderer's 32 bits a pixel */
 static void vi_video_cb(const void *data, unsigned width, unsigned height, size_t pitch)
 {
+   /* the last picture there was, which may be one of a run that was taken back */
+   static u32 shown = 0x811c9dc5u;
    unsigned y;
-   if (!data || data == RETRO_HW_FRAME_BUFFER_VALID)
-      return;
-   for (y = 0; y < height; y += 7)
-      pictures = hash(pictures, (const unsigned char *)data + y * pitch, width * 4u);
-   pictures = (pictures ^ width) * 0x01000193u ^ height;
+   if (data && data != RETRO_HW_FRAME_BUFFER_VALID)
+   {
+      shown = 0x811c9dc5u;
+      for (y = 0; y < height; y += 7)
+         shown = hash(shown, (const unsigned char *)data + y * pitch, width * 4u);
+   }
+   if (phase == RETRO_EXECUTION_PHASE_RETAINED)
+      pictures = ((pictures ^ shown) * 0x01000193u ^ width) * 0x01000193u ^ height;
 }
 
 /* A field's lines: equalization 6, @active ones, and what comes before and after, for a field of
@@ -1206,6 +1211,7 @@ int main(int argc, char **argv)
    SYM(p_deinit, void (*)(void), "retro_deinit");
    SYM(p_av_info, void (*)(struct retro_system_av_info *), "retro_get_system_av_info");
    SYM(p_memory_data, void *(*)(unsigned), "retro_get_memory_data");
+   run_ahead_set();
 
    p_set_environment(env_cb);
    p_set_video_refresh(!strncmp(mode, "vi", 2) ? vi_video_cb : video_cb);

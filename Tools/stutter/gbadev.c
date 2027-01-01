@@ -446,6 +446,7 @@ int main(int argc, char **argv)
    SYM(p_unload_game, void (*)(void), "retro_unload_game");
    SYM(p_deinit, void (*)(void), "retro_deinit");
    SYM(p_memory_data, void *(*)(unsigned), "retro_get_memory_data");
+   run_ahead_set();
 
    p_set_environment(env_cb);
    p_set_video_refresh(video_cb);

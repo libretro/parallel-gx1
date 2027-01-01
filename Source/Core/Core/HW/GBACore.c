@@ -16,6 +16,7 @@
 #include <mgba/internal/gb/gb.h>
 #include <mgba/internal/gba/gba.h>
 #include <mgba/internal/gba/io.h>
+#include <mgba/internal/gba/renderers/video-software.h>
 #include <mgba/internal/gba/serialize.h>
 
 #include <compat/strl.h>
@@ -704,6 +705,46 @@ int gba_core_get_response(gba_core_t *core, u8 *buffer)
    return (int)size;
 }
 
+/* How far down the picture mGBA's renderer is, which its states leave out: it starts over at the
+ * top where one is loaded, which is in the middle of a picture here. It goes on as it does in one
+ * whose registers are not written on the way. */
+static void resume_picture(struct GBA *gba)
+{
+   struct GBAVideoSoftwareRenderer *const renderer =
+      (struct GBAVideoSoftwareRenderer*)gba->video.renderer;
+   const bool is_hblank = GBARegisterDISPSTATIsInHblank(gba->memory.io[GBA_REG(DISPSTAT)]);
+   int lines = gba->video.vcount + is_hblank; /* that are drawn */
+   int i, y;
+
+   if (gba->video.vcount >= GBA_VIDEO_VERTICAL_PIXELS)
+      lines = 0;
+
+   if (GBARegisterDISPCNTGetMode(renderer->dispcnt) != 0)
+      for (i = 2; i < 4; i++)
+      {
+         struct GBAVideoSoftwareBackground *const bg = &renderer->bg[i];
+         if (bg->enabled <= 0)
+            continue;
+         bg->sx = bg->refx + bg->dmx * lines;
+         bg->sy = bg->refy + bg->dmy * lines;
+      }
+
+   for (i = 0; i < 2; i++)
+   {
+      struct WindowN *const window = &renderer->winN[i];
+      /* one from below its end is open from the picture before on */
+      window->on = window->v.start > window->v.end;
+      for (y = 0; y < lines; y++)
+      {
+         if (y == window->v.start)
+            window->on = true;
+         if (y == window->v.end)
+            window->on = false;
+      }
+   }
+   renderer->nextY = lines % GBA_VIDEO_VERTICAL_PIXELS;
+}
+
 /* The frequencies of the first three channels, which mGBA's states leave out, as a game can not
  * read them back. It takes them from where a game writes them when it loads one. */
 static void keep_frequencies(const struct GBA *gba, struct GBASerializedState *state)
@@ -740,7 +781,8 @@ static void do_mgba_state(gba_core_t *core, pointer_wrap_t *p)
    if (p->mode == POINTER_WRAP_READ)
    {
       memcpy(core->state, stored, size);
-      mgba->loadState(mgba, core->state);
+      if (mgba->loadState(mgba, core->state) && mgba->platform(mgba) == mPLATFORM_GBA)
+         resume_picture((struct GBA*)mgba->board);
    }
    else
    {

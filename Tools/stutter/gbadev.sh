@@ -74,6 +74,22 @@ END
 }
 
 play pad "$CORE" pad
+# What is answered, and the GB Player's pictures, are the same where a frontend
+# runs a frame ahead each time. So is the sound, but for its rounding.
+for mode in link player; do
+   play "$mode-plain" "$CORE" $mode 1 "$ROUNDS" plain.state
+   RUN_AHEAD=1
+   export RUN_AHEAD
+   play "$mode-ahead" "$CORE" $mode 1 "$ROUNDS" ahead.state
+   unset RUN_AHEAD
+   for run in "$mode-plain" "$mode-ahead"; do
+      sed 's/ sound [0-9a-f]*//;s/ state [0-9a-f]*//' "$DIR/$run.txt" > "$DIR/$run.same"
+   done
+   if ! cmp -s "$DIR/$mode-plain.same" "$DIR/$mode-ahead.same"; then
+      echo "gbadev: FAIL ($mode): not the same run ahead"
+      status=1
+   fi
+done
 seed=1
 while [ "$seed" -le "$SEEDS" ]; do
    for mode in link player; do

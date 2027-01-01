@@ -804,6 +804,42 @@ static int ahead_end(void)
    return is_done;
 }
 
+/* With RUN_AHEAD in the environment, that many more are run after each run, and taken back: all
+ * that is told of it has to be what it is without */
+static void (*run_alone)(void);
+static int num_ahead;
+
+static void run_with_ahead(void)
+{
+   int i;
+   run_alone();
+   if (phase != RETRO_EXECUTION_PHASE_RETAINED)
+      return;
+   if (!ahead_begin())
+   {
+      printf("not run ahead\n");
+      exit(1);
+   }
+   for (i = 0; i < num_ahead; i++)
+      run_alone();
+   if (!ahead_end())
+   {
+      printf("not taken back\n");
+      exit(1);
+   }
+}
+
+/* Once the core's functions are there */
+static void run_ahead_set(void)
+{
+   const char *const count = getenv("RUN_AHEAD");
+   num_ahead = count ? atoi(count) : 0;
+   if (num_ahead < 1)
+      return;
+   run_alone = run;
+   run       = run_with_ahead;
+}
+
 /* Another round than the one to come */
 static int round_ahead(void)
 {
@@ -1277,6 +1313,7 @@ int main(int argc, char **argv)
    SYM(p_unload_game, void (*)(void), "retro_unload_game");
    SYM(p_deinit, void (*)(void), "retro_deinit");
    SYM(p_memory_data, void *(*)(unsigned), "retro_get_memory_data");
+   run_ahead_set();
 
    p_set_environment(env_cb);
    p_set_video_refresh(video_cb);
