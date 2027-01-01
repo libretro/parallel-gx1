@@ -12,6 +12,7 @@
 #include "Common/FileUtil.h"
 #include "Common/Hash.h"
 #include "Common/PointerWrap.h"
+#include "Common/RFile.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/ConfigManager.h"
 #include "Core/HW/EXI/EXI_DeviceIPL.h"
@@ -140,7 +141,7 @@ void exi_shutdown(exi_t *exi)
    exi_memory_card_forget_events();
 
    if (!exi->using_overridden_sram)
-      filestream_write_file(common_file_user_path(F_GCSRAM_IDX), core_system_sram(exi->system),
+      rfile_save(common_file_user_path(F_GCSRAM_IDX), core_system_sram(exi->system),
             sizeof(sram_t));
 }
 

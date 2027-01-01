@@ -354,7 +354,7 @@ static int32_t finalize_title(wfsi_device_t *wfsi)
 
    drive_path(wfsi, &native, "title/%s/%s/meta/%016" PRIx64 ".tmd", title->group_name,
          title->name, wfsi->import.id);
-   filestream_write_file(native.path, wfsi->tmd.bytes, (int64_t)wfsi->tmd.size);
+   rfile_save(native.path, wfsi->tmd.bytes, (int64_t)wfsi->tmd.size);
    return IPC_SUCCESS;
 }
 

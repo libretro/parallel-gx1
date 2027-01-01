@@ -18,6 +18,7 @@
 #include "Common/MemoryUtil.h"
 #include "Common/ParallelFor.h"
 #include "Common/PointerWrap.h"
+#include "Common/RFile.h"
 #include "Common/scmrev.h"
 #include "Core/Config/GraphicsSettings.h"
 #include "Core/Config/MainSettings.h"
@@ -137,6 +138,10 @@ struct unheld_header
 static uint32_t s_num_unheld_states;
 static uint32_t s_unheld_state; /* the number of that one, or 0 */
 
+/* A frame was run that is not taken back. An instance without is the second one of a frontend that
+ * runs ahead on it, and the files are the other's. */
+static bool s_has_run;
+
 static void forget_unheld_state(void)
 {
    if (!s_unheld_state)
@@ -151,6 +156,8 @@ void libretro_reset_run(void)
    s_held_state_size = 0;
    s_is_state_tight  = false;
    s_unheld_state    = 0;
+   s_has_run         = false;
+   rfile_set_read_only(false);
    memset(&s_told, 0, sizeof(s_told));
    libretro_video_reset_run();
 }
@@ -739,6 +746,11 @@ void retro_run(void)
 
    if (use.is_kept)
       forget_unheld_state();
+   if (!s_has_run)
+   {
+      s_has_run = !use.is_taken_back;
+      rfile_set_read_only(use.is_taken_back);
+   }
    retro_atomic_store_release_int(&libretro_field_is_taken_back, use.is_taken_back);
    PERF_START(s_perf_field);
    run_field(system, &use);
@@ -1066,6 +1078,8 @@ bool retro_unserialize(const void *data, size_t size)
       return gbp_hle_unserialize(data, size) != 0;
    if (savestate_context() == RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED)
       return load_held_state((const uint8_t*)data, size);
+   if (!s_has_run && savestate_context() == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY)
+      rfile_set_read_only(true);
    return do_state(&at, size, POINTER_WRAP_READ, false, NULL);
 }
 

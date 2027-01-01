@@ -24,6 +24,7 @@
 #include "Core/CPUThreadConfigCallback.h"
 #include "Core/HW/MemmapC.h"
 #include "Core/HeldFile.h"
+#include "Core/HeldLog.h"
 #include "Core/IOS/FS/NandFs.h"
 #include "Core/IOS/IosKernel.h"
 #include "Core/IOS/SDIO/SdioDevice.h"
@@ -60,7 +61,7 @@ struct snapshot
    char text[TEXT_SIZE];
    u8 card[CARD_SIZE];
 };
-static struct snapshot s_snapshots[STATES];
+static struct snapshot s_snapshots[STATES + 1]; /* the last is not held */
 static struct snapshot s_now;
 static u8 s_file[0x4000];
 
@@ -438,14 +439,49 @@ static void do_state(u32 index, enum pointer_wrap_mode mode)
    u8 *at = s_snapshots[index].state;
    pointer_wrap_t p;
    pointer_wrap_init(&p, &at, STATE_SIZE, mode);
-   p.is_held = true;
-   s_current = index;
+   p.is_held    = index < STATES;
+   p.is_rewound = true;
+   s_current    = p.is_held ? index : HELD_STATE_NONE;
    nand_fs_do_state(s_nand, &p);
    s_sd->ops->do_state(s_sd, &p);
    held_file_do_state(&s_file_undo, &p);
    s_current = HELD_STATE_NONE;
    if (p.mode != mode)
       fail("a state failed", index);
+}
+
+static void expect_as_in(const char *what, const struct snapshot *then, unsigned round)
+{
+   look(&s_now);
+   if (strcmp(s_now.text, then->text))
+   {
+      fail(what, round);
+      if (getenv("SHOW") && s_failures == 1)
+         printf("%s---- was\n%s", s_now.text, then->text);
+   }
+   if (memcmp(s_now.card, then->card, CARD_SIZE))
+      fail("the card is not as it was", round);
+}
+
+static void change_all(void)
+{
+   u32 i;
+   for (i = below(12); i > 0; i--)
+      change_nand();
+   if (below(2))
+      write_card();
+   if (below(2))
+      write_file();
+}
+
+/* With a state that is not held, as a frontend does that does not say when it is done with one */
+static void run_ahead(unsigned round)
+{
+   do_state(STATES, POINTER_WRAP_WRITE);
+   look(&s_snapshots[STATES]);
+   change_all();
+   do_state(STATES, POINTER_WRAP_READ);
+   expect_as_in("the NAND is not as before what was run ahead", &s_snapshots[STATES], round);
 }
 
 static void play(unsigned round)
@@ -455,12 +491,11 @@ static void play(unsigned round)
    while (steps--)
    {
       const u32 index = below(STATES);
-      for (i = below(12); i > 0; i--)
-         change_nand();
-      if (below(2))
-         write_card();
-      if (below(2))
-         write_file();
+      change_all();
+      if (below(3) == 0)
+         run_ahead(round);
+      if (below(8) == 0)
+         held_logs_forget_unheld();
       switch (below(4))
       {
          case 0:
@@ -476,15 +511,7 @@ static void play(unsigned round)
             if (!s_is_there[index])
                break;
             do_state(index, POINTER_WRAP_READ);
-            look(&s_now);
-            if (strcmp(s_now.text, s_snapshots[index].text))
-            {
-               fail("the NAND is not as it was", round);
-               if (getenv("SHOW") && s_failures == 1)
-                  printf("%s---- was\n%s", s_now.text, s_snapshots[index].text);
-            }
-            if (memcmp(s_now.card, s_snapshots[index].card, CARD_SIZE))
-               fail("the card is not as it was", round);
+            expect_as_in("the NAND is not as it was", &s_snapshots[index], round);
             break;
       }
    }

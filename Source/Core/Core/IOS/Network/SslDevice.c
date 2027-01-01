@@ -416,7 +416,7 @@ static int32_t set_root_ca(const memory_manager_t *memory, ios_ssl_t *ssl,
       char path[PATH_MAX_LENGTH];
       snprintf(path, sizeof(path), "%s%s_rootca.der", common_file_user_path(D_DUMPSSL_IDX),
             ssl->hostname);
-      filestream_write_file(path, der, buffer->size);
+      rfile_save(path, der, buffer->size);
    }
    return der && buffer->size && !is_pem(der, buffer->size) && add_root_ca(ssl, der, buffer->size)
          ? SSL_OK : SSL_ERR_FAILED;

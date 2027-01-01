@@ -1207,7 +1207,7 @@ static void reload_eeprom(wiimote_emu_t *self)
    if (self->eeprom_dirty)
    {
       common_log(LOG_INFO, "Wrote EEPROM for %s", self->name);
-      filestream_write_file(path, &self->eeprom, sizeof(self->eeprom));
+      rfile_save(path, &self->eeprom, sizeof(self->eeprom));
       self->eeprom_dirty = false;
    }
    if (       !common_file_exists(path)

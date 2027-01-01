@@ -35,7 +35,7 @@ void bt_info_back_up(const sysconf_t *conf)
    {
       /* written even without the section, to mark that the backup was made */
       const sysconf_entry_t *const section = sysconf_find(conf, "BT.DINF");
-      if (!filestream_write_file(path, section ? (const void*)section->bytes : "",
+      if (!rfile_save(path, section ? (const void*)section->bytes : "",
                section ? section->size : 0) && section)
          common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_WIIMOTE, __FILE__, __LINE__,
                "Failed to back up BT.DINF section");

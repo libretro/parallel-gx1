@@ -204,6 +204,20 @@ check "a save written while running ahead ($AHEAD)" "$(saved "$1" 32)" 0
 play "s$AHEAD" enabled read=c000
 check "it, read back ($AHEAD)" "$got" "read c000 21212121212121212121212121212121"
 done
+
+# What the first instance runs for the first time once the second is there is
+# none of the other's business, nor the other way round
+AHEAD=second
+play x disabled ahead run=3 write=a000,11 oops=c000,99 read=a000
+check "two instances with faults of their own" "$got" \
+   "read a000 11111111111111111111111111111111"
+
+# An older state leaves the card as it is, of either kind
+AHEAD=same
+play y disabled write=a000,11 old=a000,22 oops=a000,99 read=a000
+check "a card after an older state" "$got" "read a000 22222222222222222222222222222222"
+play z enabled file=GAME,12,10 run=200 old=c000,22 oops=c000,99 run=200 read=c000
+check "a save after an older state" "$got" "read c000 22222222222222222222222222222222"
 unset AHEAD
 
 # Nothing a program writes ends the core: a block no save has keeps what is

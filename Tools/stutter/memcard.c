@@ -31,7 +31,10 @@
  *                     it, one more run, and the state loaded
  *    oops=ADDR,BYTE   write as in a run ahead whose buttons were not those
  *                     that were pressed: the state from before is loaded
- *                     With AHEAD in the environment these two are run with
+ *    old=ADDR,BYTE    write, and go back to a state from before it, not with
+ *                     a run ahead: the write stays where the state is not
+ *                     the core's
+ *                     With AHEAD in the environment the first two are run with
  *                     "same", states that are not the core's until told, or
  *                     "second", another instance of the core: SECOND names
  *                     a copy of it
@@ -794,6 +797,14 @@ int main(int argc, char **argv)
       else if (!strncmp(a, "oops=", 5) && sscanf(v, "%x,%x", &x, &y) == 2)
       {
          ahead_begin();
+         failed = !card_write(x, y);
+         ahead_end();
+      }
+      else if (!strncmp(a, "old=", 4) && sscanf(v, "%x,%x", &x, &y) == 2)
+      {
+         /* kept, and then a state from before it */
+         ahead_begin();
+         phase  = RETRO_EXECUTION_PHASE_RETAINED;
          failed = !card_write(x, y);
          ahead_end();
       }

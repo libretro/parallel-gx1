@@ -13,6 +13,7 @@
 
 #include "Common/CommonPaths.h"
 #include "Common/Logging/LogC.h"
+#include "Common/RFile.h"
 
 #define FILE_LOG(level) level, COMMON_LOG_COMMON, __FILE__, __LINE__
 
@@ -75,6 +76,8 @@ bool common_file_delete(const char *filename)
 {
    const int flags = path_stat(filename);
 
+   if (rfile_is_read_only())
+      return true;
    FILE_DEBUG1("Delete: file %s", filename);
 
    /* Return true because we care about the file not being there, not the actual delete. */
@@ -100,6 +103,8 @@ bool common_file_delete(const char *filename)
 
 bool common_file_create_dir(const char *path)
 {
+   if (rfile_is_read_only())
+      return true;
    FILE_DEBUG1("CreateDir: directory %s", path);
    if (path_mkdir(path))
       return true;
@@ -133,6 +138,8 @@ bool common_file_create_full_path(const char *full_path)
 /* Replaces dest if it exists. */
 bool common_file_rename(const char *src, const char *dest)
 {
+   if (rfile_is_read_only())
+      return true;
    FILE_DEBUG2("Rename: %s --> %s", src, dest);
    if (filestream_rename(src, dest) == 0)
       return true;
@@ -146,6 +153,8 @@ bool common_file_rename(const char *src, const char *dest)
 
 bool common_file_copy_regular(const char *src, const char *dest)
 {
+   if (rfile_is_read_only())
+      return true;
    FILE_DEBUG2("CopyRegularFile: %s --> %s", src, dest);
    if (filestream_copy(src, dest) == 0)
       return true;
@@ -156,7 +165,7 @@ bool common_file_copy_regular(const char *src, const char *dest)
 bool common_file_create_empty(const char *filename)
 {
    FILE_DEBUG1("CreateEmptyFile: %s", filename);
-   if (!filestream_write_file(filename, "", 0))
+   if (!rfile_save(filename, "", 0))
    {
       common_log(FILE_LOG(COMMON_LOG_LERROR), "CreateEmptyFile: failed %s", filename);
       return false;
@@ -306,6 +315,8 @@ bool common_file_delete_dir_recursively(const char *directory)
    common_fst_entry_t tree;
    bool ok;
 
+   if (rfile_is_read_only())
+      return true;
    FILE_DEBUG1("DeleteDirRecursively: %s", directory);
    if (!common_file_is_directory(directory))
       return true;
@@ -357,6 +368,8 @@ static bool file_move_tree(const char *src, const char *dest)
 
 bool common_file_move_with_overwrite(const char *src, const char *dest)
 {
+   if (rfile_is_read_only())
+      return true;
    FILE_DEBUG2("MoveWithOverwrite: %s --> %s", src, dest);
    if (!file_move_tree(src, dest))
       common_log(FILE_LOG(COMMON_LOG_LERROR), "MoveWithOverwrite: failed %s --> %s", src, dest);
@@ -726,7 +739,7 @@ bool common_file_for_each_line(const char *filename,
 
 bool common_file_write_string(const char *filename, const char *data, size_t length)
 {
-   return filestream_write_file(filename, data, (int64_t)length);
+   return rfile_save(filename, data, length);
 }
 
 bool common_file_read_string(const char *filename, char **data, size_t *length)

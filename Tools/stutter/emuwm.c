@@ -22,6 +22,7 @@
 #include "Common/FileUtil.h"
 #include "Common/Hash.h"
 #include "Common/PointerWrap.h"
+#include "Common/RFile.h"
 #include "Core/HW/Wiimote.h"
 #include "Core/HW/WiimoteCommon/HidSource.h"
 #include "Core/HW/WiimoteEmu/Extension/Nunchuk.h"
@@ -104,9 +105,9 @@ bool rfile_read_first(const char *path, void *data, size_t len)
    return true;
 }
 
-bool filestream_write_file(const char *path, const void *data, int64_t size)
+bool rfile_save(const char *path, const void *data, size_t size)
 {
-   s_has_file = !strcmp(path, "user/Wiimote1.bin") && size == (int64_t)sizeof(s_file);
+   s_has_file = !strcmp(path, "user/Wiimote1.bin") && size == sizeof(s_file);
    if (s_has_file)
       memcpy(s_file, data, sizeof(s_file));
    return s_has_file;

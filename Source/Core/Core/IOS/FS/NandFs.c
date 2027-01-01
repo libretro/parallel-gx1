@@ -339,7 +339,7 @@ static void nand_fs_save_fst(nand_fs_t *fs)
    if (data)
       nand_fs_write_entry(&fs->root, data);
    if (!data || !nand_fs_fst_path(fs, "", path) || !nand_fs_fst_path(fs, ".xxx", temp_path)
-         || !filestream_write_file(temp_path, data, (int64_t)size))
+         || !rfile_save(temp_path, data, (int64_t)size))
       nand_fs_alert("Failed to write new FST");
    else if (!common_file_rename(temp_path, path))
       nand_fs_alert("Failed to rename temporary FST file");
@@ -460,7 +460,9 @@ static int nand_fs_open_host_file(nand_fs_t *fs, const char *host_path)
    host_file = &fs->host_files[free_index];
    while (!(host_file->file = rfile_open(host_path, "r+b")))
    {
-      if (!common_msg_alert(true, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__,
+      if (rfile_is_read_only()
+            || !common_msg_alert(true, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG,
+               __FILE__, __LINE__,
                "File \"%s\" could not be opened!\n"
                "This may happen with improper permissions or use by another process.\n"
                "Press \"Yes\" to make another attempt.", host_path))

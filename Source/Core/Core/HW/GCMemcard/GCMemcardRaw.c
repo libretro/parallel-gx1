@@ -120,7 +120,7 @@ static void raw_memcard_flush_thread(void *data)
       /* Stopped: once more, then the end */
       running = frame_clock_wait_until(frame_clock_now() + FLUSH_INTERVAL_FRAMES,
             &card->flush_running.val);
-      if (!common_flag_test_and_set(&card->dirty, false))
+      if (!common_flag_test_and_set(&card->dirty, false) || rfile_is_read_only())
          continue;
 
       /* The file is opened each time, as it may be gone or another one by now. Only the blocks

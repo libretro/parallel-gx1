@@ -9,6 +9,7 @@
 #include <mgba-util/vfs.h>
 #include <streams/file_stream.h>
 
+#include "Common/RFile.h"
 #include "Core/HW/GBAVFile.h"
 
 /* A map that is not lent: its own buffer, until it is unmapped. */
@@ -75,7 +76,8 @@ static ssize_t gba_vfile_read(struct VFile *vf, void *buffer, size_t size)
 static ssize_t gba_vfile_write(struct VFile *vf, const void *buffer, size_t size)
 {
    struct gba_vfile *f = (struct gba_vfile*)vf;
-   return (ssize_t)filestream_write(f->file, buffer, (int64_t)size);
+   return rfile_is_read_only() ? (ssize_t)size
+      : (ssize_t)filestream_write(f->file, buffer, (int64_t)size);
 }
 
 static ssize_t gba_vfile_size(struct VFile *vf)
@@ -128,7 +130,10 @@ static void *gba_vfile_map(struct VFile *vf, size_t size, int flags)
 static void gba_vfile_write_back(struct gba_vfile *f, const struct gba_vfile_map *m)
 {
    const void *data = m + 1;
-   void *there      = malloc(m->size);
+   void *there;
+   if (rfile_is_read_only())
+      return;
+   there = malloc(m->size);
    if (       there
          && filestream_seek(f->file, 0, RETRO_VFS_SEEK_POSITION_START) >= 0
          && filestream_read(f->file, there, (int64_t)m->size) == (int64_t)m->size
@@ -170,7 +175,7 @@ static void gba_vfile_unmap(struct VFile *vf, void *memory, size_t size)
 static void gba_vfile_truncate(struct VFile *vf, size_t size)
 {
    struct gba_vfile *f = (struct gba_vfile*)vf;
-   filestream_truncate(f->file, (int64_t)size);
+   rfile_truncate(f->file, size);
 }
 
 /* What was written to a map, written to the file. */
@@ -178,7 +183,7 @@ static bool gba_vfile_sync(struct VFile *vf, void *buffer, size_t size)
 {
    struct gba_vfile *f = (struct gba_vfile*)vf;
 
-   if (buffer && size)
+   if (buffer && size && !rfile_is_read_only())
    {
       if (filestream_seek(f->file, 0, RETRO_VFS_SEEK_POSITION_START) < 0
             || filestream_write(f->file, buffer, (int64_t)size) != (int64_t)size)
@@ -195,7 +200,7 @@ struct VFile *gba_vfile_open(const char *path, int writable)
 
    if (!path || !*path)
       return NULL;
-   if (!writable)
+   if (!writable || rfile_is_read_only())
       mode = RETRO_VFS_FILE_ACCESS_READ;
    else if (filestream_exists(path))
       mode = RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING;

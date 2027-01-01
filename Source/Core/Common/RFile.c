@@ -4,8 +4,21 @@
 #include <stdlib.h>
 
 #include <file/file_path.h>
+#include <retro_atomic.h>
 
 #include "Common/RFile.h"
+
+static retro_atomic_int_t s_is_read_only;
+
+void rfile_set_read_only(bool is_read_only)
+{
+   retro_atomic_store_release_int(&s_is_read_only, is_read_only);
+}
+
+bool rfile_is_read_only(void)
+{
+   return retro_atomic_load_acquire_int(&s_is_read_only) != 0;
+}
 
 /* fopen() modes in filestream's terms */
 static unsigned rfile_mode(const char *openmode, bool *append)
@@ -51,11 +64,14 @@ static unsigned rfile_mode(const char *openmode, bool *append)
 static RFILE *rfile_open_hinted(const char *path, const char *mode, bool bulk)
 {
    bool append;
-   const unsigned access = rfile_mode(mode, &append);
+   const unsigned access = rfile_mode(rfile_is_read_only() && mode[0] == 'r' ? "r" : mode, &append);
    const unsigned hints  = bulk ? RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK
       : access == RETRO_VFS_FILE_ACCESS_READ ? RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS
                                              : RETRO_VFS_FILE_ACCESS_HINT_NONE;
-   RFILE *file           = filestream_open(path, access, hints);
+   RFILE *file;
+   if (access != RETRO_VFS_FILE_ACCESS_READ && rfile_is_read_only())
+      return NULL;
+   file = filestream_open(path, access, hints);
    /* as fopen's "a", a file not there yet is made */
    if (!file && append && !path_is_valid(path))
       file = filestream_open(path, access & ~RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING, hints);
@@ -88,6 +104,8 @@ bool rfile_read(RFILE *file, void *data, size_t len)
 
 bool rfile_write(RFILE *file, const void *data, size_t len)
 {
+   if (rfile_is_read_only())
+      return true;
    if (!file)
       return false;
    if (!len)
@@ -105,7 +123,7 @@ bool rfile_read_first(const char *path, void *data, size_t len)
 
 bool rfile_append(const char *path, const void *data, size_t len)
 {
-   RFILE *file   = rfile_open_hinted(path, "ab", true);
+   RFILE *file   = rfile_open_hinted(path, "ab", true); /* none while it is read only */
    const bool ok = rfile_write(file, data, len);
    return rfile_close(file) && ok;
 }
@@ -140,7 +158,19 @@ bool rfile_flush(RFILE *file)
 
 bool rfile_truncate(RFILE *file, uint64_t size)
 {
+   if (rfile_is_read_only())
+      return true;
    return file && filestream_truncate(file, (int64_t)size) == 0;
+}
+
+bool rfile_save(const char *path, const void *data, size_t len)
+{
+   return rfile_is_read_only() || filestream_write_file(path, data, (int64_t)len);
+}
+
+bool rfile_save_atomic(const char *path, const void *data, size_t len)
+{
+   return rfile_is_read_only() || filestream_write_file_atomic(path, data, (int64_t)len);
 }
 
 bool rfile_loan_begin(rfile_loan_t *loan, const char *path)

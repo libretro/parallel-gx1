@@ -29,10 +29,21 @@ bool rfile_close(RFILE *file);
 bool rfile_read(RFILE *file, void *data, size_t len);
 bool rfile_write(RFILE *file, const void *data, size_t len);
 
-/* The first len octets of the file at path, or false; filestream_write_file() writes one whole */
+/* The first len octets of the file at path, or false; rfile_save() writes one whole */
 bool rfile_read_first(const char *path, void *data, size_t len);
 /* data added at the end of the file at path, made where it is not there */
 bool rfile_append(const char *path, const void *data, size_t len);
+
+/* A file written whole, and the same with the one that was there until all of it is: false on
+ * error */
+bool rfile_save(const char *path, const void *data, size_t len);
+bool rfile_save_atomic(const char *path, const void *data, size_t len);
+
+/* An instance of the core that only runs ahead for another, which has the same files, leaves them
+ * as they are: nothing is opened to be made, and what is written, here or with Common/FileUtil.h,
+ * is taken for done and is not. */
+void rfile_set_read_only(bool is_read_only);
+bool rfile_is_read_only(void);
 
 /* 0 for a NULL file or on error */
 uint64_t rfile_size(RFILE *file);

@@ -235,5 +235,5 @@ bool disk_cache_write_single(const char *path, const void *key, size_t key_size,
    memcpy(store, &header, sizeof(header));
    complete_entry(store + sizeof(header), key, key_size, value_size, 1);
    return filestream_matches_buf(path, store, size)
-         || filestream_write_file_atomic(path, store, (int64_t)size);
+         || rfile_save_atomic(path, store, (int64_t)size);
 }
