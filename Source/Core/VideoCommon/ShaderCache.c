@@ -58,8 +58,8 @@
 
 /* Of the states a game draws in, so many are kept to be combined (struct seen_states), and so many
  * combinations at most are built, so many at a time, and so many looked at in a frame */
-#define SEEN_SHADERS 8
-#define SEEN_DEPTHS 8
+#define SEEN_SHADERS 16
+#define SEEN_DEPTHS 16
 #define SEEN_BLENDS 24
 #define SEEN_CULLS 4
 #define MOST_EXPECTED 512
@@ -315,11 +315,11 @@ static bool sets_draw_state(void)
 }
 
 /* Whether ubershaders' pipelines are built on the workers for the state they will be drawn in:
- * where it is in the pipelines, and ubershaders draw what has no specialized one yet */
+ * where it is in the pipelines */
 static bool combines_states(void)
 {
    return !sets_draw_state() && async_shader_compiler_has_workers()
-         && g_ActiveConfig.iShaderCompilationMode == SHADER_COMPILATION_ASYNCHRONOUS_UBERSHADERS;
+         && video_config_using_uber_shaders(&g_ActiveConfig);
 }
 
 /* Edits the uid in place, for driver bugs and what else the backend is special in */
@@ -2048,8 +2048,11 @@ static void build_uber_pipelines(void)
    }
    shader_cache_wait();
 
-   /* these go on building while the game starts: their shaders are there */
-   if (combines_states())
+   /* these go on building while the game starts: their shaders are there. Where ubershaders are
+    * sized for the draw's texgens, they would be as many for each size: what the game draws with
+    * tells which. */
+   if (combines_states()
+         && g_ActiveConfig.iShaderCompilationMode == SHADER_COMPILATION_ASYNCHRONOUS_UBERSHADERS)
    {
       add_common_uber_pipelines();
       queue_missing_uber_pipelines();

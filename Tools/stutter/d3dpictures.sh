@@ -175,16 +175,17 @@ fi
 
 # and when a game goes on to draw with the states it has in other combinations,
 # most of those were built ahead of it, the shaders other draws asked for
-# meanwhile (tev) or not
-while read -r STREAM most; do
+# meanwhile (tev) or not, and where ubershaders draw everything (mode 1)
+while read -r STREAM shaders most; do
    stream=$STREAM
    [ "$stream" = corpus ] && stream=
    "$OUT/gxgen" --hold 120 "$OUT/held.dff" 1 $stream > /dev/null
    STREAM=held
-   run "$CORE" "combined$stream" d3d12 v2 --pace 16 ${O}shader_compilation_mode=2
-   dir="$OUT/d3d-combined$stream"
+   run "$CORE" "combined$stream$shaders" d3d12 v2 --pace 16 \
+      ${O}shader_compilation_mode=$shaders
+   dir="$OUT/d3d-combined$stream$shaders"
    made=$(sed -n 's/^pipelines made in play=\([0-9]*\) .*/\1/p' "$dir/run.txt")
-   what="d3dpictures d3d12 combined states, ${stream:-corpus}"
+   what="d3dpictures d3d12 combined states, ${stream:-corpus}, mode $shaders"
    if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] \
       || [ "${made:-999}" -gt "$most" ]; then
       echo "$what: FAIL (${made:-?} made in play; see $dir)"
@@ -193,8 +194,9 @@ while read -r STREAM most; do
       echo "$what: PASS"
    fi
 done << RUNS
-corpus 40
-tev 66
+corpus 2 40
+tev 2 42
+corpus 1 64
 RUNS
 STREAM=textures
 
