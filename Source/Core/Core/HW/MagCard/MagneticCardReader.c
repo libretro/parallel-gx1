@@ -711,7 +711,7 @@ void mag_card_reader_do_state(mag_card_reader_t *reader, struct pointer_wrap *p)
    }
    if (reader->base.kind == TRI_SERIAL_MAG_CARD_READER_BR)
       pointer_wrap_do_bool(p, &reader->is_shutter_open);
-   if (p->is_held)
+   if (pointer_wrap_goes_back(p))
       held_file_do_state(&reader->held, p);
 }
 

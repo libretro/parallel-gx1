@@ -449,14 +449,28 @@ void exi_memory_card_do_state(exi_device_t *device, struct pointer_wrap *p)
    /* What is on the card is kept out of states (only movie sync stored it), but not of those that
     * are gone back to in play: a frame that is taken back takes what it wrote with it. A loaded
     * one that has it still decides, to stay aligned with it. */
-   bool store_contents = p->is_held;
+   bool store_contents = pointer_wrap_goes_back(p);
    pointer_wrap_do_bool(p, &store_contents);
 
    if (store_contents)
    {
       exi_slot_t slot = mc->slot;
+      u32 size        = 0; /* of the card's part */
+      u8 *size_at;
       exi_memory_card_do_registers(device, p);
-      memory_card_do_state(mc->card, p);
+      size_at = pointer_wrap_skip(p, sizeof(size));
+      if (size_at && p->is_outdated)
+      {
+         memcpy(&size, size_at, sizeof(size));
+         pointer_wrap_skip(p, size);
+      }
+      else
+         memory_card_do_state(mc->card, p);
+      if (size_at && p->mode == POINTER_WRAP_WRITE)
+      {
+         size = (u32)(*p->ptr_current - size_at - sizeof(size));
+         memcpy(size_at, &size, sizeof(size));
+      }
       POINTER_WRAP_DO(p, slot);
    }
 }

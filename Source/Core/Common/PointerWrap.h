@@ -38,6 +38,9 @@ typedef struct pointer_wrap
    /* It is gone back to in play, so what the host has for it is still there. True for each held one
     * of a frontend's. */
    bool is_rewound;
+   /* One of those that is not held, and not the last of them: what is outside it has changes that
+    * were not kept, and stays as it is */
+   bool is_outdated;
 } pointer_wrap_t;
 
 /* What do_marker expects after a part of the state */
@@ -51,6 +54,13 @@ static INLINE void pointer_wrap_init(pointer_wrap_t *p, uint8_t **ptr, size_t si
    p->mode        = mode;
    p->is_held     = false;
    p->is_rewound  = false;
+   p->is_outdated = false;
+}
+
+/* Whether what is outside the state, as files, stays and has the changes since taken back */
+static INLINE bool pointer_wrap_goes_back(const pointer_wrap_t *p)
+{
+   return p->is_held || p->is_rewound;
 }
 
 static INLINE bool pointer_wrap_is_read(const pointer_wrap_t *p)

@@ -908,7 +908,7 @@ void gba_core_do_state(gba_core_t *core, pointer_wrap_t *p)
    POINTER_WRAP_DO(p, core->response_size);
    POINTER_WRAP_DO(p, core->joybus);
    do_mgba_state(core, p);
-   if (p->is_held)
+   if (pointer_wrap_goes_back(p))
       do_held_save(core, p);
 }
 

@@ -1926,7 +1926,7 @@ void am_mediaboard_do_state(struct pointer_wrap *p)
     *
     * TODO: Handle sockets better. For now, there is a new TCP socket for any that existed. We
     * should probably re-bind sockets and handle UDP sockets. */
-   if (p->is_held)
+   if (pointer_wrap_goes_back(p))
       for (i = 0; i < sizeof(s_files) / sizeof(s_files[0]); i++)
          held_file_do_state(s_files[i], p);
    memset(sockets, 0, sizeof(sockets));
@@ -1941,7 +1941,8 @@ void am_mediaboard_do_state(struct pointer_wrap *p)
       memset(s_is_read_ahead, 0, sizeof(s_is_read_ahead));
       /* for one that is gone back to in play what is connected stays so */
       for (i = 0; i < AM_MAX_SOCKETS; i++)
-         if (s_sockets[i] >= 0 && !(p->is_rewound && (sockets[i / 8] & (1u << (i % 8)))))
+         if (s_sockets[i] >= 0
+               && !(pointer_wrap_goes_back(p) && (sockets[i / 8] & (1u << (i % 8)))))
          {
             host_socket_close(s_sockets[i]);
             s_sockets[i] = -1;

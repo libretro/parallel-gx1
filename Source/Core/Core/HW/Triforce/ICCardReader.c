@@ -584,7 +584,7 @@ void ic_card_reader_do_state(ic_card_reader_t *reader, struct pointer_wrap *p)
    pointer_wrap_do_bool(p, &reader->is_field_on);
    POINTER_WRAP_DO(p, reader->eject_timer);
    POINTER_WRAP_DO(p, reader->insert_check_count);
-   if (p->is_held)
+   if (pointer_wrap_goes_back(p))
       for (i = 0; i < IC_MAX_CARDS; i++)
          held_file_do_state(&reader->files[i], p);
 }

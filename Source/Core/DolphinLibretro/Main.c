@@ -24,6 +24,7 @@
 #include "Core/Config/SYSCONFSettings.h"
 #include "Core/ConfigManager.h"
 #include "Core/Core.h"
+#include "Core/HeldLog.h"
 #include "Core/HW/CPU.h"
 #include "Core/HW/EXI/EXI.h"
 #include "Core/HW/Memmap.h"
@@ -122,11 +123,34 @@ static size_t s_held_state_size;
 /* The last state had to do without some of the EFB copies */
 static bool s_is_state_tight;
 
+/* What is in front of a state of a frontend that runs ahead in this instance, but does not say when
+ * it is done with one. What is outside the last of them, as the memory cards, goes back too, as the
+ * changes to that are kept until it is loaded or the game goes on. */
+struct unheld_header
+{
+   uint32_t magic;
+   uint32_t number;
+   const void *instance;
+};
+#define UNHELD_MAGIC 0x444c4855u
+
+static uint32_t s_num_unheld_states;
+static uint32_t s_unheld_state; /* the number of that one, or 0 */
+
+static void forget_unheld_state(void)
+{
+   if (!s_unheld_state)
+      return;
+   s_unheld_state = 0;
+   held_logs_forget_unheld();
+}
+
 void libretro_reset_run(void)
 {
    s_state_size      = 0;
    s_held_state_size = 0;
    s_is_state_tight  = false;
+   s_unheld_state    = 0;
    memset(&s_told, 0, sizeof(s_told));
    libretro_video_reset_run();
 }
@@ -593,6 +617,7 @@ struct frame_use
    bool is_shown;
    bool is_heard;      /* and the rest of what it does outside the console */
    bool is_taken_back; /* a state from before it is loaded after */
+   bool is_kept;       /* none is */
 };
 
 /* One field of the console. The field is waited for as long as it takes: the frontend owns the
@@ -641,14 +666,16 @@ static struct frame_use get_frame_use(void)
 {
    enum retro_execution_phase phase = RETRO_EXECUTION_PHASE_RETAINED;
    int enabled                      = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+   const bool is_told = libretro_environ_cb(RETRO_ENVIRONMENT_GET_EXECUTION_PHASE, &phase);
    struct frame_use use;
-   if (!libretro_environ_cb(RETRO_ENVIRONMENT_GET_EXECUTION_PHASE, &phase))
+   if (!is_told)
       phase = RETRO_EXECUTION_PHASE_RETAINED;
    if (!libretro_environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &enabled))
       enabled = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
    use.is_shown      = (enabled & RETRO_AV_ENABLE_VIDEO) != 0;
    use.is_heard      = phase == RETRO_EXECUTION_PHASE_RETAINED;
    use.is_taken_back = phase == RETRO_EXECUTION_PHASE_SPECULATIVE;
+   use.is_kept       = is_told && !use.is_taken_back;
    return use;
 }
 
@@ -710,6 +737,8 @@ void retro_run(void)
       libretro_input_keep_rumble();
    }
 
+   if (use.is_kept)
+      forget_unheld_state();
    retro_atomic_store_release_int(&libretro_field_is_taken_back, use.is_taken_back);
    PERF_START(s_perf_field);
    run_field(system, &use);
@@ -810,13 +839,23 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    core_system_t *const system = core_system_instance();
    const bool is_dual_core     = core_system_is_dual_core(system);
    const bool was_cpu          = core_is_cpu_thread();
-   const bool is_rewound       = is_held
+   bool is_rewound             = is_held
          || context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
+   struct unheld_header unheld;
    pointer_wrap_t p;
 
    /* what is on the GPU is part of it */
    if (!core_is_running(system) || !g_vertex_manager.created)
       return false;
+   if (!is_held && mode == POINTER_WRAP_READ)
+   {
+      is_rewound = size >= sizeof(unheld);
+      if (is_rewound)
+         memcpy(&unheld, *data, sizeof(unheld));
+      is_rewound = is_rewound && unheld.magic == UNHELD_MAGIC;
+      if (is_rewound && unheld.instance != &s_unheld_state)
+         return false; /* another instance's */
+   }
 
    libretro_finish_field();
    if (is_dual_core)
@@ -830,6 +869,22 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    pointer_wrap_init(&p, data, size, mode);
    p.is_held    = is_held;
    p.is_rewound = is_rewound;
+   if (is_rewound && !is_held)
+   {
+      if (mode != POINTER_WRAP_READ)
+      {
+         memset(&unheld, 0, sizeof(unheld));
+         unheld.magic    = UNHELD_MAGIC;
+         unheld.number   = s_num_unheld_states + 1;
+         unheld.instance = &s_unheld_state;
+      }
+      else
+      {
+         p.is_outdated  = unheld.number != s_unheld_state;
+         s_unheld_state = 0;
+      }
+      POINTER_WRAP_DO(&p, unheld);
+   }
    if (is_held && mode == POINTER_WRAP_WRITE)
       *held = held_state_take();
    /* to measure, any will do */
@@ -856,6 +911,12 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
       do_state_in_play(system, &p, context);
    if (p.mode == POINTER_WRAP_READ && context == RETRO_SAVESTATE_CONTEXT_NORMAL)
       resume_rumble(system);
+   if (mode == POINTER_WRAP_WRITE && is_rewound && !is_held)
+   {
+      s_unheld_state = ++s_num_unheld_states;
+      if (p.mode != mode)
+         forget_unheld_state();
+   }
    held_state_select(HELD_STATE_NONE);
    usb_scan_release(core_system_usb_scan(system), mode == POINTER_WRAP_READ && p.mode != mode);
    if (mode == POINTER_WRAP_READ)

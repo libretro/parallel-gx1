@@ -31,6 +31,10 @@
  *                     it, one more run, and the state loaded
  *    oops=ADDR,BYTE   write as in a run ahead whose buttons were not those
  *                     that were pressed: the state from before is loaded
+ *                     With AHEAD in the environment these two are run with
+ *                     "same", states that are not the core's until told, or
+ *                     "second", another instance of the core: SECOND names
+ *                     a copy of it
  *    slot             print whether the slot has a card
  *
  * memcard.sh gives the steps and checks what they print and the files.
@@ -318,10 +322,90 @@ static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
    return 0;
 }
 
+#define SYM(var, type, name) do { var = (type)lib_sym(core, name); \
+   if (!var) { fprintf(stderr, "the core has no %s\n", name); return 0; } } while (0)
+
+/* The second instance, loaded when it is first run ahead */
+static void (*p_second_run)(void);
+static bool (*p_second_unserialize)(const void *, size_t);
+static void (*p_second_unload_game)(void);
+static void (*p_second_deinit)(void);
+static unsigned char *second_ram;
+static const char *content;
+
+static int second_load(void)
+{
+   void *core = lib_open(getenv("SECOND") ? getenv("SECOND") : "");
+   void *(*p_memory_data)(unsigned);
+   void (*p_set)(retro_environment_t);
+   void (*p_set_video)(retro_video_refresh_t);
+   void (*p_set_audio)(retro_audio_sample_t);
+   void (*p_set_batch)(retro_audio_sample_batch_t);
+   void (*p_set_poll)(retro_input_poll_t);
+   void (*p_set_state)(retro_input_state_t);
+   void (*p_init)(void);
+   bool (*p_load_game)(const struct retro_game_info *);
+   struct retro_savestate_lifetime first = lifetime;
+   struct retro_game_info game;
+   if (!core)
+      return 0;
+   SYM(p_set, void (*)(retro_environment_t), "retro_set_environment");
+   SYM(p_set_video, void (*)(retro_video_refresh_t), "retro_set_video_refresh");
+   SYM(p_set_audio, void (*)(retro_audio_sample_t), "retro_set_audio_sample");
+   SYM(p_set_batch, void (*)(retro_audio_sample_batch_t), "retro_set_audio_sample_batch");
+   SYM(p_set_poll, void (*)(retro_input_poll_t), "retro_set_input_poll");
+   SYM(p_set_state, void (*)(retro_input_state_t), "retro_set_input_state");
+   SYM(p_init, void (*)(void), "retro_init");
+   SYM(p_load_game, bool (*)(const struct retro_game_info *), "retro_load_game");
+   SYM(p_memory_data, void *(*)(unsigned), "retro_get_memory_data");
+   SYM(p_second_run, void (*)(void), "retro_run");
+   SYM(p_second_unserialize, bool (*)(const void *, size_t), "retro_unserialize");
+   SYM(p_second_unload_game, void (*)(void), "retro_unload_game");
+   SYM(p_second_deinit, void (*)(void), "retro_deinit");
+   p_set(env_cb);
+   p_set_video(video_cb);
+   p_set_audio(audio_cb);
+   p_set_batch(audio_batch_cb);
+   p_set_poll(input_poll_cb);
+   p_set_state(input_state_cb);
+   p_init();
+   memset(&game, 0, sizeof(game));
+   game.path = content;
+   if (!p_load_game(&game))
+      return 0;
+   lifetime = first;
+   /* its RAM is there from its first frame on */
+   phase = RETRO_EXECUTION_PHASE_SPECULATIVE;
+   p_second_unserialize(ahead_state, ahead_size);
+   p_second_run();
+   second_ram = (unsigned char *)p_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+   return second_ram != NULL;
+}
+
+static void swap_instances(void)
+{
+   unsigned char *const other_ram = ram;
+   void (*const other_run)(void)  = p_run;
+   ram                            = second_ram;
+   second_ram                     = other_ram;
+   p_run                          = p_second_run;
+   p_second_run                   = other_run;
+}
+
+static int ahead_context(void)
+{
+   const char *mode = getenv("AHEAD");
+   if (mode && !strcmp(mode, "same"))
+      return RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
+   if (mode && !strcmp(mode, "second"))
+      return RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY;
+   return RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED;
+}
+
 /* What is run from here on is taken back by ahead_end */
 static void ahead_begin(void)
 {
-   state_context = RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED;
+   state_context = ahead_context();
    if (!ahead_state)
    {
       ahead_size  = p_serialize_size();
@@ -329,6 +413,16 @@ static void ahead_begin(void)
    }
    if (!lifetime.release || !ahead_state || !p_serialize(ahead_state, ahead_size))
       ahead_failed = 1;
+   if (state_context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY)
+   {
+      if (!p_second_run && !second_load())
+         ahead_failed = 1;
+      if (ahead_failed)
+         return;
+      if (!p_second_unserialize(ahead_state, ahead_size))
+         ahead_failed = 1;
+      swap_instances();
+   }
    state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
    phase         = RETRO_EXECUTION_PHASE_SPECULATIVE;
 }
@@ -336,10 +430,14 @@ static void ahead_begin(void)
 static void ahead_end(void)
 {
    phase         = RETRO_EXECUTION_PHASE_RETAINED;
-   state_context = RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED;
-   if (ahead_failed || !p_unserialize(ahead_state, ahead_size))
+   state_context = ahead_context();
+   if (ahead_failed)
+      return;
+   if (state_context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY)
+      swap_instances();
+   else if (!p_unserialize(ahead_state, ahead_size))
       ahead_failed = 1;
-   else
+   else if (state_context == RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED)
       lifetime.release(ahead_state, ahead_size);
    state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
 }
@@ -545,6 +643,8 @@ static int card_slot(void)
    return 1;
 }
 
+
+#undef SYM
 #define SYM(var, type, name) do { var = (type)lib_sym(core, name); \
    if (!var) { fprintf(stderr, "the core has no %s\n", name); return 2; } } while (0)
 
@@ -577,6 +677,7 @@ int main(int argc, char **argv)
    system_dir = argv[3];
    save_dir   = argv[4];
    shared     = argv[5];
+   content    = argv[2];
 
    core = lib_open(argv[1]);
    if (!core)
@@ -705,5 +806,10 @@ int main(int argc, char **argv)
 
    p_unload_game();
    p_deinit();
+   if (p_second_run)
+   {
+      p_second_unload_game();
+      p_second_deinit();
+   }
    return failed;
 }

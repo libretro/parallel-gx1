@@ -302,7 +302,7 @@ void raw_memcard_do_state(memory_card_t *base, struct pointer_wrap *p)
       p->mode = POINTER_WRAP_MEASURE;
       return;
    }
-   if (p->is_held)
+   if (pointer_wrap_goes_back(p))
    {
       /* the card stays where it is */
       held_log_do_state(&card->undo.log, p);

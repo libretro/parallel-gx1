@@ -9,6 +9,9 @@
  * how to take back each change since the oldest state that can still be gone back to. Loading a
  * state takes back those from after it, the newest first.
  *
+ * A frontend that runs ahead with states it does not say it is done with has one at a time: the
+ * last that was made, until it is loaded or held_logs_forget_unheld.
+ *
  * The thread's that changes them, or the one's that loads a state while that waits. */
 
 #include <stddef.h>
@@ -44,6 +47,8 @@ typedef struct held_log
     * count together, so that one made after a state has none from before it */
    u64 era;
    u64 state_eras[HELD_STATES]; /* the first after each */
+   u64 unheld_era;              /* the same for a state that is not held, or 0 */
+   u32 unheld_time;             /* when that was: all before the last time are forgotten */
    struct held_change *undoing; /* while one is taken back */
    bool is_off;                 /* while they are taken back for good */
 } held_log_t;
@@ -58,6 +63,9 @@ void held_log_drop_newest(held_log_t *log);
 /* A held state's part, which is all there is to it. False where nothing had to be taken back. */
 bool held_log_do_state(held_log_t *log, struct pointer_wrap *p);
 void held_log_free(held_log_t *log);
+/* No log takes back what it has for a state that is not held: the game went on from there. Between
+ * fields. */
+void held_logs_forget_unheld(void);
 
 RETRO_END_DECLS
 

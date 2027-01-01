@@ -26,12 +26,21 @@ typedef struct held_change
 } held_change_t;
 
 static u64 s_last_era;
+static u32 s_unheld_time;
+
+static u64 unheld_era(const held_log_t *log)
+{
+   return log->unheld_time == s_unheld_time ? log->unheld_era : 0;
+}
 
 /* The first era a state can go back to, past the current one where none can */
 static u64 oldest_era(const held_log_t *log)
 {
-   u64 oldest = log->era + 1;
+   u64 oldest       = log->era + 1;
+   const u64 unheld = unheld_era(log);
    u32 i;
+   if (unheld && unheld < oldest)
+      oldest = unheld;
    for (i = 0; i < HELD_STATES; i++)
    {
       if (log->state_eras[i] && log->state_eras[i] < oldest && held_state_is_there(i))
@@ -147,6 +156,9 @@ static bool go_back(held_log_t *log, u64 era)
    held_change_t *change;
    bool is_undone = false;
 
+   /* it is loaded once at most */
+   if (unheld_era(log) >= era)
+      log->unheld_era = 0;
    if (is_for_good(log, era))
    {
       log->is_off = true;
@@ -188,6 +200,11 @@ bool held_log_do_state(held_log_t *log, pointer_wrap_t *p)
       const u32 index = held_state_current_index();
       if (index < HELD_STATES)
          log->state_eras[index] = era;
+      else
+      {
+         log->unheld_era  = era;
+         log->unheld_time = s_unheld_time;
+      }
       new_era(log);
    }
    return false;
@@ -198,4 +215,10 @@ void held_log_free(held_log_t *log)
    while (log->newest)
       take_out(log, log->newest);
    memset(log->state_eras, 0, sizeof(log->state_eras));
+   log->unheld_era = 0;
+}
+
+void held_logs_forget_unheld(void)
+{
+   s_unheld_time++;
 }

@@ -517,10 +517,10 @@ static void sdio_device_do_state(ios_device_t *device, pointer_wrap_t *p)
    uint32_t width_and_event = sd->bus_width | event_to_state(sd);
 
    ios_device_do_state(device, p);
-   if (p->is_held)
+   if (pointer_wrap_goes_back(p))
       held_file_do_state(&sd->card, p);
    /* for a held state it stays open */
-   if (pointer_wrap_is_read(p) && !(p->is_held && sd->card.file))
+   if (pointer_wrap_is_read(p) && !(pointer_wrap_goes_back(p) && sd->card.file))
       open_card(sd);
    POINTER_WRAP_DO(p, sd->status);
    POINTER_WRAP_DO(p, sd->block_length);

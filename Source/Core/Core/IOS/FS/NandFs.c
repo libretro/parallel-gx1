@@ -1767,7 +1767,7 @@ void nand_fs_do_state(nand_fs_t *fs, pointer_wrap_t *p)
    uint8_t *buffer;
    int i;
 
-   if (p->is_held)
+   if (pointer_wrap_goes_back(p))
    {
       nand_fs_do_held_state(fs, p);
       return;

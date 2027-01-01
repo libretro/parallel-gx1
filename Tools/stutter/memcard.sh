@@ -174,25 +174,37 @@ play l enabled file=GAME,12,20 run=200 delete run=200 die 2> /dev/null
 check "a deleted save" "$(ls "$DIR"/l/save/User/GC/*/"Card A")" "$(basename "$1").deleted"
 
 # Running ahead, what a frame wrote that is taken back is gone from either
-# kind of card, and from its file, and what the others write is all there
-play r disabled write=a000,11 ahead write=a080,22 oops=a000,99 oops=c000,99 run=5 read=a000 \
-   read=c000 write=a100,33 oops=a100,99 run=5
-check "a card after writes taken back" "$got" "$(printf '%s\n%s' \
+# kind of card, and from its file, and what the others write is all there:
+# with states that are the core's (held), with others (same), and with a
+# second instance of the core, which has the same files
+SECOND=$DIR/second.so
+cp "$CORE" "$SECOND"
+export SECOND AHEAD
+for AHEAD in held same second; do
+play "r$AHEAD" disabled write=a000,11 ahead write=a080,22 oops=a000,99 oops=c000,99 run=5 \
+   read=a000 read=c000 write=a100,33 oops=a100,99 run=5
+check "a card after writes taken back ($AHEAD)" "$got" "$(printf '%s\n%s' \
    'read a000 11111111111111111111111111111111' 'read c000 ffffffffffffffffffffffffffffffff')"
-check "its file" "$(page r 0xa000)$(page r 0xa080)$(page r 0xa100)$(page r 0xc000)" 112233ff
-play r disabled ahead fill=e000,300
+pages=
+for at in 0xa000 0xa080 0xa100 0xc000; do
+   pages=$pages$(page "r$AHEAD" $at)
+done
+check "its file ($AHEAD)" "$pages" 112233ff
+play "r$AHEAD" disabled ahead fill=e000,300
 bad=0
 i=0
 while [ $i -lt 300 ]; do
-   [ "$(page r $((0xe000 + i * 128)))" = "$(printf %02x $((i & 255)))" ] || bad=$((bad + 1))
+   [ "$(page "r$AHEAD" $((0xe000 + i * 128)))" = "$(printf %02x $((i & 255)))" ] || bad=$((bad + 1))
    i=$((i + 7))
 done
-check "pages the file lacks, written ahead" $bad 0
-play s enabled ahead file=GAME,12,10 run=200 file=GAME,12,20 oops=c000,99 run=200
-set -- "$DIR"/s/save/User/GC/*/"Card A"/*.gci
-check "a save written while running ahead" "$(saved "$1" 32)" 0
-play s enabled read=c000
-check "it, read back" "$got" "read c000 21212121212121212121212121212121"
+check "pages the file lacks, written ahead ($AHEAD)" $bad 0
+play "s$AHEAD" enabled ahead file=GAME,12,10 run=200 file=GAME,12,20 oops=c000,99 run=200
+set -- "$DIR/s$AHEAD"/save/User/GC/*/"Card A"/*.gci
+check "a save written while running ahead ($AHEAD)" "$(saved "$1" 32)" 0
+play "s$AHEAD" enabled read=c000
+check "it, read back ($AHEAD)" "$got" "read c000 21212121212121212121212121212121"
+done
+unset AHEAD
 
 # Nothing a program writes ends the core: a block no save has keeps what is
 # written, and one past the card's end is passed over. Nor does a folder

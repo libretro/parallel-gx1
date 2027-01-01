@@ -371,7 +371,7 @@ void exi_baseboard_do_state(exi_device_t *device, struct pointer_wrap *p)
    POINTER_WRAP_DO(p, bb->position);
    pointer_wrap_do_bool(p, &s_interrupt_set);
    POINTER_WRAP_DO(p, bb->command);
-   if (p->is_held)
+   if (pointer_wrap_goes_back(p))
    {
       exi_baseboard_do_registers(device, p);
       held_file_do_state(&bb->backup, p);

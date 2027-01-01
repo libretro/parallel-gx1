@@ -1053,7 +1053,8 @@ static void gci_save_do_state(gci_memcard_t *card, gci_save_t *save, struct poin
       p->mode = POINTER_WRAP_MEASURE;
       return;
    }
-   data = p->is_held ? NULL : pointer_wrap_skip(p, num_save_blocks * MEMCARD_BLOCK_SIZE);
+   data = pointer_wrap_goes_back(p) ? NULL
+      : pointer_wrap_skip(p, num_save_blocks * MEMCARD_BLOCK_SIZE);
    if (data && p->mode == POINTER_WRAP_WRITE)
    {
       for (i = 0; i < num_save_blocks; i++)
@@ -1108,7 +1109,7 @@ void gci_memcard_do_state(memory_card_t *base, struct pointer_wrap *p)
       return;
    }
    /* TODO: the loose blocks are in no other state */
-   if (p->is_held)
+   if (pointer_wrap_goes_back(p))
    {
       held_log_do_state(&card->undo.log, p);
       POINTER_WRAP_DO(p, card->loose_blocks);
@@ -1120,7 +1121,7 @@ void gci_memcard_do_state(memory_card_t *base, struct pointer_wrap *p)
    {
       card->num_saves = num_saves;
       /* One on its way to a file can be of a frame that is taken back: written once more */
-      for (i = 0; p->is_held && i < num_saves; i++)
+      for (i = 0; pointer_wrap_goes_back(p) && i < num_saves; i++)
          if (card->save_jobs[i] && card->save_jobs[i]->state == JOB_POSTED)
             card->saves[i].dirty = true;
       gci_memcard_forget_jobs(card);
