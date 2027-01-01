@@ -538,8 +538,10 @@ static void dk_finish(void)
 
 /* Where STUTTER_FULL is a number there is no memory for one in that many of what the core makes
  * with OpenGL, Vulkan or Direct3D, images, buffers, pipelines and so on, from the 20th run to the
- * 40th */
+ * 40th. With STUTTER_FULL_WORKERS set too, only for Direct3D 12 pipelines made on other threads
+ * than the one the game runs on. */
 static unsigned full_every;
+static int full_workers;
 static unsigned long made;
 static unsigned long made_refused;
 static int is_reading; /* the picture, which takes memory of the frontend's */
@@ -548,14 +550,22 @@ static void full_init(void)
 {
    const char *every = getenv("STUTTER_FULL");
    full_every        = every ? (unsigned)strtoul(every, NULL, 10) : 0;
+   full_workers      = getenv("STUTTER_FULL_WORKERS") != NULL;
+}
+
+static int is_full_on(int is_worker)
+{
+   if ((full_workers && !is_worker) || !full_every || is_reading)
+      return 0;
+   if (frame_no < 20 || frame_no >= 40 || ++made % full_every)
+      return 0;
+   made_refused++;
+   return 1;
 }
 
 static int is_full(void)
 {
-   if (!full_every || is_reading || frame_no < 20 || frame_no >= 40 || ++made % full_every)
-      return 0;
-   made_refused++;
-   return 1;
+   return is_full_on(0);
 }
 
 #ifdef HAVE_D3D11
@@ -1013,7 +1023,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_CreateGraphicsPipelineState(ID3D12Device 
 {
    const double start = now_ms();
    HRESULT result;
-   if (is_full())
+   if (is_full_on(GetCurrentThreadId() != d3d12_thread))
       return E_OUTOFMEMORY;
    result = d3d12_device_real.CreateGraphicsPipelineState(d, desc, iid, out);
    if (is_playing && GetCurrentThreadId() == d3d12_thread)

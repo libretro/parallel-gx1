@@ -50,7 +50,8 @@ run() {
    shift 3
    rm -rf "$rdir"
    mkdir -p "$rdir/system/parallel-gx1" "$rdir/save"
-   cp -r "$ROOT/Data/Sys" "$rdir/system/parallel-gx1/Sys"
+   # a link: every run keeps its directory
+   ln -s "$ROOT/Data/Sys" "$rdir/system/parallel-gx1/Sys"
    if [ -n "$THREADS" ]; then
       export STUTTER_GL_THREADS="$THREADS"
    else

@@ -1003,7 +1003,16 @@ static void work_retrieve(struct async_shader_work *work)
          keep_pipeline(&item->uid.pipeline, pipeline);
          break;
       case WORK_UBER_PIPELINE:
-         keep_uber_pipeline(&item->uid.uber_pipeline, pipeline);
+         if (pipeline)
+            keep_uber_pipeline(&item->uid.uber_pipeline, pipeline);
+         else
+         {
+            /* built before a draw asked for it: one that does tries for itself */
+            struct uid_table_value *const entry =
+                  uid_table_find(&s_cache.uber_pipelines, &item->uid.uber_pipeline);
+            if (entry)
+               entry->pending = 0;
+         }
          break;
       case WORK_EFB_COPY_TO_VRAM_PIPELINE:
          /* one that failed leaves the one for every format drawing */
