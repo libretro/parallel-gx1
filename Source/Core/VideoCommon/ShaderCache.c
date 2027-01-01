@@ -35,7 +35,9 @@
  * wait: those are to draw for as few frames as possible, or the framerate may drop. */
 #define PRIORITY_ON_DEMAND ASYNC_SHADER_PRIORITY_DRAW
 #define PRIORITY_UBERSHADER 200
-#define PRIORITY_EXPECTED 250
+/* Before what draws asked for, which ubershaders draw meanwhile: one of these that is not there is
+ * made where it is drawn. EXPECTED_AT_ONCE leaves the workers for the others. */
+#define PRIORITY_EXPECTED 50
 #define PRIORITY_SHADER_CACHE 300
 
 /* With more than so many items waiting, every so many frames, the pipelines no draw asked for in
@@ -55,14 +57,13 @@
 #define WORK_CHUNKS_AT_BOOT 4
 
 /* Of the states a game draws in, so many are kept to be combined (struct seen_states), and so many
- * combinations at most are built, as many at a time as keep so few items waiting, and so many
- * looked at in a frame */
+ * combinations at most are built, so many at a time, and so many looked at in a frame */
 #define SEEN_SHADERS 8
 #define SEEN_DEPTHS 8
 #define SEEN_BLENDS 24
 #define SEEN_CULLS 4
 #define MOST_EXPECTED 512
-#define EXPECTED_WAITING 4
+#define EXPECTED_AT_ONCE 4
 #define EXPECTED_LOOKS 128
 
 #define NUM_EFB_COPY_FORMATS 16
@@ -157,6 +158,7 @@ struct seen_states
    u32 num_culls;
    u32 next;  /* the combination to look at next */
    u32 built; /* how many were queued */
+   u32 queued; /* and how many of those are not back yet: last, as it outlives the rest */
 };
 
 static struct
@@ -862,6 +864,8 @@ static bool grow_work(void)
 
 static void release_work(struct work_item *item)
 {
+   if (item->kind == WORK_UBER_PIPELINE && item->base.priority == PRIORITY_EXPECTED)
+      s_cache.seen.queued--;
    item->base.link.next = (mpsc_stack_node_t *)s_cache.free_work;
    s_cache.free_work = item;
 }
@@ -1038,7 +1042,7 @@ static struct work_item *alloc_work(
       enum work_kind kind, const void *uid, size_t uid_size, u32 priority)
 {
    struct work_item *item;
-   if (!s_cache.free_work && (priority == PRIORITY_ON_DEMAND || !grow_work()))
+   if (!s_cache.free_work && (priority <= PRIORITY_ON_DEMAND || !grow_work()))
       return NULL;
    item = s_cache.free_work;
    s_cache.free_work = (struct work_item *)item->base.link.next;
@@ -1076,13 +1080,14 @@ static bool queue_pipeline(const struct gx_pipeline_uid *key, u32 priority)
    return true;
 }
 
-static void queue_uber_pipeline(const struct gx_uber_pipeline_uid *key, u32 priority)
+static bool queue_uber_pipeline(const struct gx_uber_pipeline_uid *key, u32 priority)
 {
    struct work_item *const item = alloc_work(WORK_UBER_PIPELINE, key, sizeof(*key), priority);
    if (!item)
-      return;
+      return false;
    mark_pending(&s_cache.uber_pipelines, key);
    queue_work(item);
+   return true;
 }
 
 /* Where copies to RAM may be made, every format's encoder is built on the workers before the
@@ -1272,7 +1277,8 @@ static void clear_caches(void)
 {
    size_t i;
 
-   memset(&s_cache.seen, 0, sizeof(s_cache.seen));
+   /* but for how many are queued, which come back yet */
+   memset(&s_cache.seen, 0, offsetof(struct seen_states, queued));
    uid_array_clear(&s_cache.unwritten_pipelines);
    disk_cache_close(&s_cache.pipeline_disk);
    drop_pipelines(&s_cache.pipelines);
@@ -1871,8 +1877,7 @@ static void see_states(const struct gx_uber_pipeline_uid *key)
    }
 }
 
-/* Queues a few of the combinations of what was seen that were never built, while there is little
- * else to compile */
+/* Queues a few of the combinations of what was seen that were never built */
 static void queue_expected_pipelines(void)
 {
    struct seen_states *const seen = &s_cache.seen;
@@ -1880,7 +1885,7 @@ static void queue_expected_pipelines(void)
    u32 looks;
 
    for (looks = 0; looks < EXPECTED_LOOKS && seen->next < count && seen->built < MOST_EXPECTED
-         && async_shader_compiler_num_waiting() < EXPECTED_WAITING; looks++)
+         && seen->queued < EXPECTED_AT_ONCE; looks++)
    {
       struct gx_uber_pipeline_uid key;
       u32 i = seen->next++;
@@ -1894,8 +1899,14 @@ static void queue_expected_pipelines(void)
       if ((key.ps_uid.uint_output && !key.blending_state.logic_op_enable)
             || uid_table_find(&s_cache.uber_pipelines, &key))
          continue;
-      queue_uber_pipeline(&key, PRIORITY_EXPECTED);
+      if (!queue_uber_pipeline(&key, PRIORITY_EXPECTED))
+      {
+         /* with every item in flight, on a later frame */
+         seen->next--;
+         return;
+      }
       seen->built++;
+      seen->queued++;
    }
 }
 
@@ -2222,18 +2233,21 @@ const struct gfx_pipeline *shader_cache_uber_pipeline(
    if (s_cache.uber_uid_file && !uid_table_find(&s_cache.recorded_uber_uids, uid))
       record_uber_pipeline_uid(uid);
    uber_pipeline_key(uid, &key, draw_state);
-   if (combines_states())
-      see_states(&key);
    found = uid_table_find(&s_cache.uber_pipelines, &key);
    if (is_settled(found))
-      return pipeline_of(found);
-
+      kept = pipeline_of(found);
+   else
    {
       STUTTER_DRAW_MARK(t);
       if (uber_pipeline_config(&key, &config))
          pipeline = gfx_create_pipeline(&config, NULL, 0);
       kept = keep_uber_pipeline(&key, pipeline);
       STUTTER_DRAW_SINCE(STUTTER_DRAW_UBER_PIPELINE, t);
+   }
+   if (combines_states())
+   {
+      see_states(&key);
+      queue_expected_pipelines();
    }
    return kept;
 }
