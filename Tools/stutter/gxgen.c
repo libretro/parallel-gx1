@@ -1,9 +1,12 @@
 /* gxgen: writes the stutter harness's synthetic corpus, FIFO logs the
  * core's FIFO player replays (.dff).
  *
- *    gxgen [--without N] <out.dff> [passes]
+ *    gxgen [--without N | --hold N] <out.dff> [passes]
  *       [motion | kept | (random | textures | copies | vertices | tev | pixels |
  *       shapes | xfb | fields | cut) [seed]]
+ *
+ * With --hold, the first frame is there N times more before the second, as a
+ * game stands still before it begins.
  *
  * With --without, frame N and every second one after it are left out, and the
  * others are as they were: the log of a frontend that runs one frame ahead and
@@ -2773,7 +2776,7 @@ int main(int argc, char **argv)
 {
    const unsigned long hdr = 128, frame_info = 8 + 4 + 4 + 4 + 8 + 4 + 32;
    unsigned long off, bp_off, cp_off, xfm_off, xfr_off, tex_off, fl_off;
-   u32 passes, without = 0, nlisted = 0;
+   u32 passes, without = 0, hold = 0, nlisted = 0;
    u32 combos = 1, nframes, k, i;
    int cut;
    unsigned long *data_off, *mu_off;
@@ -2781,6 +2784,12 @@ int main(int argc, char **argv)
    u8 **data;
    FILE *f;
 
+   if (argc > 2 && !strcmp(argv[1], "--hold"))
+   {
+      hold  = (u32)atoi(argv[2]);
+      argc -= 2;
+      argv += 2;
+   }
    if (argc > 2 && !strcmp(argv[1], "--without"))
    {
       without = (u32)atoi(argv[2]);
@@ -2790,7 +2799,7 @@ int main(int argc, char **argv)
    passes = argc > 2 ? (u32)atoi(argv[2]) : 2;
    if (argc < 2 || !passes)
    {
-      fprintf(stderr, "usage: gxgen [--without N] <out.dff> [passes]"
+      fprintf(stderr, "usage: gxgen [--without N | --hold N] <out.dff> [passes]"
                       " [motion | kept | (random | textures | copies | vertices | tev | pixels |"
                       " shapes | xfb | fields | cut) [seed]]\n");
       return 2;
@@ -2822,17 +2831,17 @@ int main(int argc, char **argv)
 
    for (i = 0; i < FRAME_WRITES; i++)
    {
-      frame_writes[i] = (struct ram_write *)calloc(nframes, sizeof(struct ram_write));
+      frame_writes[i] = (struct ram_write *)calloc(nframes + hold, sizeof(struct ram_write));
       if (!frame_writes[i])
          return 1;
    }
-   frame_nwrites = (u32 *)calloc(nframes, sizeof(u32));
-   mu_off = (unsigned long *)calloc(nframes, sizeof(*mu_off));
+   frame_nwrites = (u32 *)calloc(nframes + hold, sizeof(u32));
+   mu_off = (unsigned long *)calloc(nframes + hold, sizeof(*mu_off));
    if (!frame_nwrites || !mu_off)
       return 1;
-   data = (u8 **)calloc(nframes, sizeof(*data));
-   data_len = (size_t *)calloc(nframes, sizeof(*data_len));
-   data_off = (unsigned long *)calloc(nframes, sizeof(*data_off));
+   data = (u8 **)calloc(nframes + hold, sizeof(*data));
+   data_len = (size_t *)calloc(nframes + hold, sizeof(*data_len));
+   data_off = (unsigned long *)calloc(nframes + hold, sizeof(*data_off));
    if (!data || !data_len || !data_off)
       return 1;
    for (k = 0; k < nframes; k++)
@@ -2847,6 +2856,28 @@ int main(int argc, char **argv)
       data[k] = buf;
       data_len[k] = len;
    }
+
+   /* what the first has in RAM stays there */
+   for (k = nframes; hold && k-- > 1;)
+   {
+      data[k + hold]          = data[k];
+      data_len[k + hold]      = data_len[k];
+      frame_nwrites[k + hold] = frame_nwrites[k];
+      for (i = 0; i < FRAME_WRITES; i++)
+         frame_writes[i][k + hold] = frame_writes[i][k];
+   }
+   for (k = 1; k <= hold; k++)
+   {
+      buf = NULL;
+      len = cap = 0;
+      put(data[0], data_len[0]);
+      data[k]          = buf;
+      data_len[k]      = len;
+      frame_nwrites[k] = 0;
+      for (i = 0; i < FRAME_WRITES; i++)
+         frame_writes[i][k].data = NULL;
+   }
+   nframes += hold;
 
    for (k = 0; k < nframes; k++)
       nlisted += !is_left_out(k, without);

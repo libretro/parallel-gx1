@@ -13,6 +13,8 @@
  *    --opt key=value             a core option, any number of them
  *    --turn key=value            its value in every other 5 runs instead of
  *                                the --opt before it, any number of them
+ *    --pace MS                   wait after each run, as a frontend does for the
+ *                                screen
  *    --reset N                   after run N, and every N runs from there on,
  *                                take the context and its device away and
  *                                give the core new ones, as a frontend does
@@ -196,6 +198,20 @@ static const struct retro_hw_render_context_negotiation_interface_vulkan *neg;
 static struct retro_hw_render_interface_vulkan iface;
 static const struct retro_vulkan_image *last_image;
 static unsigned sync_index, frame_no, frames_new, frames_repeat, refresh_calls, bad_runs;
+static int is_playing; /* from the first run on */
+static unsigned pace;
+
+static void wait_ms(unsigned ms)
+{
+#ifdef _WIN32
+   Sleep(ms);
+#else
+   struct timespec left;
+   left.tv_sec  = (time_t)(ms / 1000);
+   left.tv_nsec = (long)(ms % 1000) * 1000000L;
+   nanosleep(&left, NULL);
+#endif
+}
 static int failed;
 
 /* A headset, and how far its head turns in a run */
@@ -985,7 +1001,36 @@ FULL12(CreateCommittedResource, (ID3D12Device *d, const D3D12_HEAP_PROPERTIES *h
          D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES state,
          const D3D12_CLEAR_VALUE *clear, REFIID iid, void **out),
       (d, heap, flags, desc, state, clear, iid, out))
-FULL12_DESC(CreateGraphicsPipelineState, D3D12_GRAPHICS_PIPELINE_STATE_DESC)
+
+/* Those made while the game runs, on the thread it runs on, hold it up */
+static unsigned d3d12_pipelines;
+static double d3d12_pipelines_ms, d3d12_pipelines_run_ms, d3d12_pipelines_most_ms;
+static unsigned d3d12_pipelines_run;
+static DWORD d3d12_thread;
+
+static HRESULT STDMETHODCALLTYPE d3d12_CreateGraphicsPipelineState(ID3D12Device *d,
+      const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid, void **out)
+{
+   const double start = now_ms();
+   HRESULT result;
+   if (is_full())
+      return E_OUTOFMEMORY;
+   result = d3d12_device_real.CreateGraphicsPipelineState(d, desc, iid, out);
+   if (is_playing && GetCurrentThreadId() == d3d12_thread)
+   {
+      const double ms = now_ms() - start;
+      if (d3d12_pipelines_run != frame_no)
+         d3d12_pipelines_run_ms = 0;
+      d3d12_pipelines_run     = frame_no;
+      d3d12_pipelines_run_ms += ms;
+      d3d12_pipelines_ms     += ms;
+      if (d3d12_pipelines_most_ms < d3d12_pipelines_run_ms)
+         d3d12_pipelines_most_ms = d3d12_pipelines_run_ms;
+      d3d12_pipelines++;
+   }
+   return result;
+}
+
 FULL12_DESC(CreateComputePipelineState, D3D12_COMPUTE_PIPELINE_STATE_DESC)
 FULL12_DESC(CreateDescriptorHeap, D3D12_DESCRIPTOR_HEAP_DESC)
 FULL12_DESC(CreateQueryHeap, D3D12_QUERY_HEAP_DESC)
@@ -1049,8 +1094,8 @@ static int d3d12_bring_up(void)
       return 0;
    d3d12_fence = (ID3D12Fence *)out;
    d3d12_event = CreateEventA(NULL, FALSE, FALSE, NULL);
-   if (full_every)
-      d3d12_fill(d3d12_iface.device);
+   d3d12_fill(d3d12_iface.device);
+   d3d12_thread = GetCurrentThreadId();
 
    d3d12_iface.interface_type    = RETRO_HW_RENDER_INTERFACE_D3D12;
    d3d12_iface.interface_version = v2 ? RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2 :
@@ -1308,7 +1353,6 @@ static unsigned gl_core_GetError(void)
 #define GLV_RENDERER 0x1F01
 #define GLV_COMPLETION_STATUS 0x91B1
 #define GL_PROGRAMS 65536
-static int gl_is_playing; /* from the first run on */
 static unsigned gl_linked[GL_PROGRAMS]; /* the run each is linked in, by its id */
 static unsigned gl_link_waits;          /* how often one was asked for sooner */
 static const unsigned char *(*gl_real_GetString)(unsigned);
@@ -1325,7 +1369,7 @@ static void gl_LinkProgram(unsigned program)
 {
    const char *runs = getenv("STUTTER_GL_THREADS");
    /* those from before the game are done when it starts */
-   gl_linked[program % GL_PROGRAMS] = gl_is_playing && runs
+   gl_linked[program % GL_PROGRAMS] = is_playing && runs
          ? frame_no + (unsigned)strtoul(runs, NULL, 10) : 0;
    gl_real_LinkProgram(program);
 }
@@ -2639,6 +2683,8 @@ int main(int argc, char **argv)
          frames = (unsigned)atoi(v);
       else if (!strcmp(a, "--reset"))
          reset_every = (unsigned)atoi(v);
+      else if (!strcmp(a, "--pace"))
+         pace = (unsigned)atoi(v);
       else if (!strcmp(a, "--new"))
          until_new = (unsigned)atoi(v);
       else if (!strcmp(a, "--boot"))
@@ -2793,9 +2839,7 @@ int main(int argc, char **argv)
       return 1;
    t_load = now_ms() - t0;
 
-#ifdef HAVE_EGL
-   gl_is_playing = 1;
-#endif
+   is_playing = 1;
    for (frame_no = 0; frame_no < frames; frame_no++)
    {
       double t;
@@ -2811,6 +2855,8 @@ int main(int argc, char **argv)
 #endif
       if (refresh_calls != 1)
          bad_runs++;
+      if (pace)
+         wait_ms(pace);
       if (frame_no < boot)
          t_boot += run_ms[frame_no];
       if (frame_no + 1 == boot && p_stats)
@@ -2912,6 +2958,11 @@ int main(int argc, char **argv)
    }
 
    context_take_down();
+#ifdef HAVE_D3D12
+   if (!strcmp(backend, "d3d12"))
+      printf("pipelines made in play=%u ms=%.1f most_in_a_run_ms=%.1f\n", d3d12_pipelines,
+            d3d12_pipelines_ms, d3d12_pipelines_most_ms);
+#endif
 #ifdef HAVE_EGL
    if (!strcmp(backend, "gl"))
    {

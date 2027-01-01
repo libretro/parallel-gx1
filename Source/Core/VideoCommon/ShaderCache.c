@@ -328,6 +328,25 @@ static void apply_uber_driver_bugs(struct gx_uber_pipeline_uid *uid)
    }
 }
 
+/* State that an ubershader's pipeline does not use, with no depth test or no blending, makes no
+ * other key: which of the shaders it is does not depend on it */
+static void drop_unused_state(DepthState *depth, BlendingState *blending)
+{
+   if (!depth->test_enable)
+      depth->hex = 0;
+   if (!blending_state_requires_dual_src(*blending))
+      blending->use_dual_src = false;
+   if (!blending->blend_enable && !blending->logic_op_enable)
+   {
+      blending->subtract = false;
+      blending->subtract_alpha = false;
+      blending->src_factor = SRC_BLEND_FACTOR_ZERO;
+      blending->dst_factor = DST_BLEND_FACTOR_ZERO;
+      blending->src_factor_alpha = SRC_BLEND_FACTOR_ZERO;
+      blending->dst_factor_alpha = DST_BLEND_FACTOR_ZERO;
+   }
+}
+
 /* Takes the state the backend sets per draw out of a key's, and hands out the whole of it */
 static void split_draw_state(RasterizationState *rasterization, DepthState *depth,
       BlendingState *blending, struct gx_draw_state *draw_state)
@@ -353,6 +372,7 @@ static void uber_pipeline_key(const struct gx_uber_pipeline_uid *uid,
    /* copied byte for byte, padding and all, as the key compares */
    memcpy(key, uid, sizeof(*key));
    apply_uber_driver_bugs(key);
+   drop_unused_state(&key->depth_state, &key->blending_state);
    uber_pixel_shader_uid_clear_unused(&key->ps_uid, s_cache.api_type, &s_cache.host_config);
    /* Where ubershaders draw only until the specialized pipeline is built, one sized for every
     * texgen (8) draws them all: the pixel shader reads the draw's count from its uniforms. */
@@ -1445,24 +1465,27 @@ static void add_uber_pipelines_of(const struct gfx_vertex_format *vertex_format,
    }
 }
 
+/* The vertex format of ubershaders, of a position alone: theirs has every attribute */
+static const struct gfx_vertex_format *uber_vertex_format(void)
+{
+   struct gfx_vertex_decl decl;
+   memset(&decl, 0, sizeof(decl));
+   decl.position.components = 4;
+   decl.position.type = COMPONENT_FORMAT_FLOAT;
+   decl.position.enable = true;
+   decl.stride = sizeof(float) * 4;
+   return vlm_get_uber_vertex_format(&decl);
+}
+
 /* Every ubershader pipeline there can be */
 static void add_all_uber_pipelines(void)
 {
    struct vertex_ubershader_uid_data vs_uids[VERTEX_UBERSHADER_UIDS];
    struct pixel_ubershader_uid_data ps_uids[PIXEL_UBERSHADER_UIDS];
    struct geometry_shader_uid_data gs_uids[GEOMETRY_SHADER_UIDS];
-   const struct gfx_vertex_format *vertex_format;
-   struct gfx_vertex_decl decl;
+   const struct gfx_vertex_format *const vertex_format = uber_vertex_format();
    u32 num_vs, num_ps, num_gs;
    u32 v, p, g;
-
-   /* With a position alone: the format for ubershaders has every attribute */
-   memset(&decl, 0, sizeof(decl));
-   decl.position.components = 4;
-   decl.position.type = COMPONENT_FORMAT_FLOAT;
-   decl.position.enable = true;
-   decl.stride = sizeof(float) * 4;
-   vertex_format = vlm_get_uber_vertex_format(&decl);
 
    memset(vs_uids, 0, sizeof(vs_uids));
    memset(ps_uids, 0, sizeof(ps_uids));
@@ -1487,6 +1510,49 @@ static void add_all_uber_pipelines(void)
                add_uber_pipelines_of(vertex_format, &vs_uids[v], &gs_uids[g], &ps_uids[p]);
          }
       }
+   }
+}
+
+/* Where state is a part of pipelines, the ubershaders with what games mostly draw with: triangles,
+ * each culling, no depth test, the usual one with and without an update or only the update, and no
+ * blending, by alpha or added */
+static void add_common_uber_pipelines(void)
+{
+   static const DstBlendFactor dst_factors[] = {
+         DST_BLEND_FACTOR_ZERO, DST_BLEND_FACTOR_INV_SRC_ALPHA, DST_BLEND_FACTOR_ONE};
+   struct geometry_shader_uid_data gs_uids[GEOMETRY_SHADER_UIDS];
+   struct gx_uber_pipeline_uid uid;
+   struct gx_uber_pipeline_uid key;
+   u32 i;
+
+   geometry_shader_uids(gs_uids);
+   memset(&uid, 0, sizeof(uid));
+   uid.vertex_format = uber_vertex_format();
+   uid.gs_uid.primitive_type = gs_uids[0].primitive_type;
+   uid.rasterization_state.primitive = gs_uids[0].primitive_type;
+   for (i = 0; i < 2 * 2 * 3 * 4 * ARRAY_SIZE(dst_factors); i++)
+   {
+      const u32 depth = (i / 4) % 4;
+      const u32 blend = i / 48;
+      uid.ps_uid.early_depth = i % 2;
+      uid.rasterization_state.cull_mode = (CullMode)((i / 16) % 3);
+      uid.depth_state.test_enable = depth != 0;
+      uid.depth_state.update_enable = depth == 1 || depth == 3;
+      uid.depth_state.func = depth == 3 ? COMPARE_MODE_ALWAYS : COMPARE_MODE_LEQUAL;
+      uid.blending_state.hex = 0;
+      uid.blending_state.use_dual_src = true;
+      uid.blending_state.color_update = true;
+      uid.blending_state.alpha_update = (i / 2) % 2;
+      uid.blending_state.blend_enable = blend != 0;
+      uid.blending_state.src_factor = SRC_BLEND_FACTOR_SRC_ALPHA;
+      uid.blending_state.dst_factor = dst_factors[blend];
+      /* as blending_state_from_bp has it */
+      uid.blending_state.src_factor_alpha = uid.blending_state.alpha_update ?
+            SRC_BLEND_FACTOR_SRC_ALPHA : SRC_BLEND_FACTOR_ZERO;
+      uid.blending_state.dst_factor_alpha = uid.blending_state.alpha_update ?
+            dst_factors[blend] : DST_BLEND_FACTOR_ONE;
+      uber_pipeline_key(&uid, &key, NULL);
+      uid_table_get(&s_cache.uber_pipelines, &key);
    }
 }
 
@@ -1835,6 +1901,14 @@ static void build_uber_pipelines(void)
       queue_missing_uber_pipelines();
    }
    shader_cache_wait();
+
+   /* these go on building while the game starts: their shaders are there */
+   if (async_shader_compiler_has_workers() && !sets_draw_state()
+         && g_ActiveConfig.iShaderCompilationMode == SHADER_COMPILATION_ASYNCHRONOUS_UBERSHADERS)
+   {
+      add_common_uber_pipelines();
+      queue_missing_uber_pipelines();
+   }
 }
 
 void shader_cache_load(void)

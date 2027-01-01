@@ -157,6 +157,23 @@ else
    echo "d3dpictures d3d12 heaps: PASS ($(wc -l < "$dir/pictures.txt") pictures)"
 fi
 
+# Direct3D 12 has state in its pipelines: once the game has stood still for some
+# frames, the ubershaders' for what is mostly drawn with are there, and only
+# what the first frame draws with, before that, was made where it is drawn
+"$OUT/gxgen" --hold 200 "$OUT/held.dff" 1 copies 3 > /dev/null
+STREAM=held
+FRAMES=240
+run "$CORE" common d3d12 v2 --pace 16 ${O}shader_compilation_mode=2
+dir="$OUT/d3d-common"
+made=$(sed -n 's/^pipelines made in play=\([0-9]*\) .*/\1/p' "$dir/run.txt")
+if [ "$(cat "$dir/rc.txt")" != 0 ] || [ ! -s "$dir/pictures.txt" ] || [ "${made:-9}" -gt 2 ]; then
+   echo "d3dpictures d3d12 common pipelines: FAIL (${made:-?} made in play; see $dir)"
+   status=1
+else
+   echo "d3dpictures d3d12 common pipelines: PASS"
+fi
+STREAM=textures
+
 # A device that is lost has no more results of queries: they are not waited for
 run "$CORE" lost d3d11 lost ${O}per_queries_enable=enabled
 dir="$OUT/d3d-lost"
