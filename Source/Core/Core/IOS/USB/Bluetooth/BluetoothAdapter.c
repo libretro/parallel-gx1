@@ -17,6 +17,7 @@
 
 #include "Common/Logging/LogC.h"
 #include "Common/MsgHandler.h"
+#include "Common/PointerWrap.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/CoreTiming.h"
 #include "Core/HW/SystemTimers.h"
@@ -64,6 +65,12 @@ typedef struct input_queue
 {
    retro_spsc_t ring;
    size_t lent; /* bytes of the ring that are lent */
+   /* Where states are gone back to in play, what was read since the last one stays in the ring: how
+    * many bytes, and how many were ever read of it */
+   bool keeps_read;
+   size_t read;
+   size_t seen;
+   uint32_t released; /* bytes that are not in the ring any more */
    /* For a packet that is split at the end of a ring without a mirror */
    uint8_t split[sizeof(packet_size_t) + INPUT_SIZE];
 } input_queue_t;
@@ -421,39 +428,112 @@ static void update(bluetooth_adapter_t *adapter)
 
 /* ---- What comes in */
 
-static packet_size_t next_size(const input_queue_t *queue)
+/* The next size bytes, which are there */
+static uint8_t *look(input_queue_t *queue, size_t size)
+{
+   const void *first, *second;
+   size_t first_size;
+
+   retro_spsc_read_begin_pair(&queue->ring, &first, &first_size, &second, queue->read + size);
+   if (queue->read >= first_size)
+      return (uint8_t*)second + (queue->read - first_size);
+   if (queue->read + size <= first_size)
+      return (uint8_t*)first + queue->read;
+   first_size -= queue->read;
+   memcpy(queue->split, (const uint8_t*)first + queue->read, first_size);
+   memcpy(queue->split + first_size, second, size - first_size);
+   return queue->split;
+}
+
+static packet_size_t next_size(input_queue_t *queue)
 {
    packet_size_t size;
-   if (retro_spsc_read_avail(&queue->ring) < sizeof(size))
+   if (retro_spsc_read_avail(&queue->ring) < queue->read + sizeof(size))
       return 0;
-   retro_spsc_peek(&queue->ring, &size, sizeof(size));
+   memcpy(&size, look(queue, sizeof(size)), sizeof(size));
    return size;
 }
 
 static uint8_t *lend_next(input_queue_t *queue, size_t *size)
 {
-   const void *data;
-
    *size = next_size(queue);
    if (!*size)
       return NULL;
    queue->lent = sizeof(packet_size_t) + *size;
-   if (retro_spsc_read_begin(&queue->ring, &data) >= queue->lent)
-      return (uint8_t*)data + sizeof(packet_size_t);
-   retro_spsc_peek(&queue->ring, queue->split, queue->lent);
-   return queue->split + sizeof(packet_size_t);
+   return look(queue, queue->lent) + sizeof(packet_size_t);
+}
+
+static void release_read(input_queue_t *queue)
+{
+   retro_spsc_skip(&queue->ring, queue->read);
+   queue->released += (uint32_t)queue->read;
+   queue->seen     -= queue->read;
+   queue->read      = 0;
 }
 
 static void release_lent(input_queue_t *queue)
 {
-   retro_spsc_skip(&queue->ring, queue->lent);
-   queue->lent = 0;
+   queue->read += queue->lent;
+   queue->lent  = 0;
+   if (queue->seen < queue->read)
+      queue->seen = queue->read;
+   /* It is not to fill up where no more states are made */
+   if (!queue->keeps_read || queue->read > INPUT_RING_SIZE / 2)
+      release_read(queue);
+}
+
+static void do_queue(input_queue_t *queue, pointer_wrap_t *p, bool is_rewound)
+{
+   uint32_t place = queue->released + (uint32_t)queue->read;
+
+   POINTER_WRAP_DO(p, place);
+   if (!is_rewound || p->mode == POINTER_WRAP_MEASURE)
+      return;
+   if (!pointer_wrap_is_read(p))
+   {
+      /* Only the last state has what came before it */
+      queue->keeps_read = true;
+      release_read(queue);
+      return;
+   }
+   place      -= queue->released;
+   queue->read = place <= queue->seen ? place : 0;
+}
+
+void bluetooth_adapter_do_input(bluetooth_adapter_t *adapter, pointer_wrap_t *p, bool is_rewound)
+{
+   size_t i;
+
+   if (!adapter)
+   {
+      uint32_t places[2] = { 0, 0 };
+      if (p)
+         POINTER_WRAP_DO(p, places);
+      return;
+   }
+   if (p)
+   {
+      do_queue(&adapter->events, p, is_rewound);
+      do_queue(&adapter->packets, p, is_rewound);
+   }
+   if (!p || pointer_wrap_is_read(p))
+   {
+      /* Those that wait for an answer were not sent later than now */
+      const uint64_t now = ct_ticks(core_system_timing(adapter->system));
+      for (i = 0; i < sent_commands_count(&adapter->sent); i++)
+      {
+         sent_command_t *const command = sent_commands_at(&adapter->sent, i);
+         if (command->ticks > now)
+            command->ticks = now;
+      }
+   }
 }
 
 uint8_t *bluetooth_adapter_lend_event(bluetooth_adapter_t *adapter, size_t *size)
 {
    uint8_t *const event = lend_next(&adapter->events, size);
-   if (event)
+   /* One that is read again was taken the first time */
+   if (event && adapter->events.read + adapter->events.lent > adapter->events.seen)
       take_answer(adapter, event, *size);
    update(adapter);
    return event;

@@ -8,6 +8,7 @@ retro_video_refresh_t libretro_video_cb;
 struct retro_hw_render_callback libretro_hw_render;
 
 bool libretro_emuthread_launched;
+retro_atomic_int_t libretro_field_is_taken_back;
 
 static retro_atomic_int_t s_shutdown_requested;
 

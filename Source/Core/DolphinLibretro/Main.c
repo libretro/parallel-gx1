@@ -30,6 +30,7 @@
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/HW/SI/SI.h"
 #include "Core/HW/VideoInterface.h"
+#include "Core/IOS/USB/Bluetooth/BluetoothReal.h"
 #include "Core/IOS/USB/UsbScan.h"
 #include "Core/State.h"
 #include "Core/SystemC.h"
@@ -709,6 +710,7 @@ void retro_run(void)
       libretro_input_keep_rumble();
    }
 
+   retro_atomic_store_release_int(&libretro_field_is_taken_back, use.is_taken_back);
    PERF_START(s_perf_field);
    run_field(system, &use);
    PERF_STOP(s_perf_field);
@@ -838,7 +840,11 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    if (p.mode == mode)
       exi_do_registers(core_system_exi(system), &p, is_rewound);
    if (p.mode == mode && core_system_ios(system))
+   {
       usb_scan_do_registers(core_system_usb_scan(system), &p, core_system_ios(system), is_rewound);
+      if (p.mode == mode)
+         bluetooth_real_do_registers(core_system_ios(system), &p, is_rewound);
+   }
    if (p.mode == mode)
       do_state_in_play(system, &p, context);
    if (p.mode == POINTER_WRAP_READ && context == RETRO_SAVESTATE_CONTEXT_NORMAL)

@@ -36,6 +36,11 @@ void libretro_resume_after_field(void);
 /* What the frontend was told of the game before is forgotten: before the next one loads */
 void libretro_reset_run(void);
 
+/* Whether the field that is run is ahead of time and taken back afterwards, by loading a state from
+ * before it: what it has the host do cannot be, and is done when it is run again. Changes between
+ * fields only. */
+extern retro_atomic_int_t libretro_field_is_taken_back;
+
 #define LIBRETRO_GBPLAYER_SUBSYSTEM 0x101
 
 #define LIBRETRO_MAX_ACTIVE_MICROPHONES 4

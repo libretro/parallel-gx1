@@ -19,6 +19,7 @@
 #include "Core/IOS/USB/Bluetooth/BluetoothAdapter.h"
 #include "Core/IOS/USB/Bluetooth/hci.h"
 #include "Core/IOS/USB/UsbTransfer.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 #endif
 
 #define DEVICE_NAME "/dev/usb/oh1/57e/305"
@@ -78,6 +79,12 @@ typedef struct bluetooth_real
    usb_transfer_t *event_buffer;
    usb_transfer_t *packet_buffer;
 } bluetooth_real_t;
+
+/* Such a field sends nothing and does not open or close the adapter */
+static bool is_taken_back(void)
+{
+   return retro_atomic_load_acquire_int(&libretro_field_is_taken_back) != 0;
+}
 
 /* ---- The link keys */
 
@@ -349,7 +356,8 @@ static void look_at_event(bluetooth_real_t *device, uint8_t *event, size_t size)
          && data_size >= sizeof(hci_command_compl_ep) + sizeof(hci_read_buffer_size_rp)
          && ((const hci_command_compl_ep*)data)->opcode == HCI_CMD_READ_BUFFER_SIZE)
       change_buffer_size(data + sizeof(hci_command_compl_ep));
-   else if (event[0] == HCI_EVENT_CON_COMPL && data_size >= sizeof(hci_con_compl_ep))
+   else if (event[0] == HCI_EVENT_CON_COMPL && data_size >= sizeof(hci_con_compl_ep)
+         && !is_taken_back())
       ask_for_service(device, ((const hci_con_compl_ep*)data)->con_handle);
    else if (event[0] == HCI_EVENT_QOS_SETUP_COMPL && size > 6
          && event[6] != HCI_SERVICE_TYPE_GUARANTEED)
@@ -364,7 +372,7 @@ static void fill_event_buffer(bluetooth_real_t *device)
    if (!device->event_buffer)
       return;
 
-   sync = retro_atomic_exchange_int(&device->sync, SYNC_NONE);
+   sync = is_taken_back() ? SYNC_NONE : retro_atomic_exchange_int(&device->sync, SYNC_NONE);
    if (sync == SYNC_PRESSED)
    {
       bt_real_tell("Scanning for Wii Remotes");
@@ -413,7 +421,7 @@ static void send_control(bluetooth_real_t *device, const usb_transfer_t *transfe
                transfer->length);
    uint16_t opcode;
 
-   if (!data || !device->adapter)
+   if (!data || !device->adapter || is_taken_back())
       return;
    opcode = ((const hci_cmd_hdr_t*)data)->opcode;
 
@@ -454,8 +462,11 @@ static ios_reply_t bluetooth_open(ios_device_t *base, const ios_open_request_t *
 {
    bluetooth_real_t *const device = (bluetooth_real_t*)base;
    (void)request;
-   bluetooth_adapter_close(device->adapter);
-   device->adapter = bluetooth_adapter_open(base->kernel->system);
+   if (!is_taken_back())
+   {
+      bluetooth_adapter_close(device->adapter);
+      device->adapter = bluetooth_adapter_open(base->kernel->system);
+   }
    return ios_device_open(base);
 }
 
@@ -466,10 +477,13 @@ static ios_reply_t bluetooth_close(ios_device_t *base, uint32_t fd)
    device->event_buffer     = NULL;
    device->packet_buffer    = NULL;
    device->num_fake_replies = 0;
-   if (device->adapter)
-      bluetooth_adapter_send_command(device->adapter, HCI_CMD_RESET, NULL, 0);
-   bluetooth_adapter_close(device->adapter);
-   device->adapter = NULL;
+   if (!is_taken_back())
+   {
+      if (device->adapter)
+         bluetooth_adapter_send_command(device->adapter, HCI_CMD_RESET, NULL, 0);
+      bluetooth_adapter_close(device->adapter);
+      device->adapter = NULL;
+   }
    return ios_device_close(base);
 }
 
@@ -494,7 +508,7 @@ static ios_reply_t bluetooth_ioctlv(ios_device_t *base, const ios_ioctlv_request
             fill_packet_buffer(device);
             return ios_reply_none();
          }
-         if (device->adapter)
+         if (device->adapter && !is_taken_back())
          {
             const uint8_t *const data = mem_get_pointer_for_range(base->kernel->memory,
                   transfer.address, transfer.length);
@@ -570,11 +584,14 @@ static void bluetooth_do_state(ios_device_t *base, struct pointer_wrap *p)
 
    if (pointer_wrap_is_read(p))
    {
-      /* one that was not open here is now */
+      /* one that was not open here is now, and the other way around */
       if (base->is_active && !device->adapter)
          device->adapter = bluetooth_adapter_open(base->kernel->system);
-      bt_real_tell("If the savestate does not load correctly, disconnect all Wii Remotes and "
-            "reload it.");
+      else if (!base->is_active)
+      {
+         bluetooth_adapter_close(device->adapter);
+         device->adapter = NULL;
+      }
    }
    else if (p->mode == POINTER_WRAP_WRITE && !has_warned)
    {
@@ -626,6 +643,41 @@ void bluetooth_real_press_sync(ios_kernel_t *ios, bool is_long)
             is_long ? SYNC_LONG_PRESSED : SYNC_PRESSED);
 }
 
+#define REGISTERS_MAGIC 0x4c525442u
+
+void bluetooth_real_do_registers(ios_kernel_t *ios, struct pointer_wrap *p, bool is_rewound)
+{
+   ios_device_t *const base = ios_kernel_find_device(ios, DEVICE_NAME);
+   uint32_t magic           = REGISTERS_MAGIC;
+   bluetooth_real_t *device;
+
+   if (!base || base->ops != &bluetooth_ops)
+      return;
+   device = (bluetooth_real_t*)base;
+   if (pointer_wrap_is_read(p))
+   {
+      magic = 0;
+      if ((size_t)(p->ptr_end - *p->ptr_current) >= sizeof(magic))
+         memcpy(&magic, *p->ptr_current, sizeof(magic));
+      if (!is_rewound)
+         bt_real_tell("If the savestate does not load correctly, disconnect all Wii Remotes and "
+               "reload it.");
+      if (magic != REGISTERS_MAGIC)
+      {
+         /* Those there are answer what was sent before */
+         device->num_fake_replies = 0;
+         bluetooth_adapter_do_input(device->adapter, NULL, false);
+         return;
+      }
+   }
+   POINTER_WRAP_DO(p, magic);
+   POINTER_WRAP_DO(p, device->num_fake_replies);
+   POINTER_WRAP_DO(p, device->fake_replies);
+   if (device->num_fake_replies > MAX_FAKE_REPLIES)
+      device->num_fake_replies = 0;
+   bluetooth_adapter_do_input(device->adapter, p, is_rewound);
+}
+
 #else
 
 static ios_reply_t bluetooth_open(ios_device_t *base, const ios_open_request_t *request)
@@ -671,6 +723,13 @@ void bluetooth_real_press_sync(ios_kernel_t *ios, bool is_long)
 {
    (void)ios;
    (void)is_long;
+}
+
+void bluetooth_real_do_registers(ios_kernel_t *ios, struct pointer_wrap *p, bool is_rewound)
+{
+   (void)ios;
+   (void)p;
+   (void)is_rewound;
 }
 
 #endif

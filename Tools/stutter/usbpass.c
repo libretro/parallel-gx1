@@ -26,6 +26,7 @@
 #include "Core/IOS/USB/LibusbDevice.h"
 #include "Core/IOS/USB/UsbLibrary.h"
 #include "Core/IOS/USB/UsbTransfer.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 #define RAM_SIZE 0x4000u
 #define AT_SIZES 0x3000u
@@ -73,6 +74,7 @@ typedef struct pending
 static slock_t *s_lock; /* what follows, and the replies */
 static pending_t *s_pending;
 static uint32_t s_next_number[256]; /* by endpoint */
+static uint32_t s_num_written;      /* by titles */
 static int s_num_instrument;        /* how often an instrument was told to send its input */
 static uint8_t s_alt[2];
 static int s_config;
@@ -281,6 +283,7 @@ static void do_transfer(struct libusb_transfer *transfer)
    transfer->actual_length = transfer->length;
    if (transfer->type == LIBUSB_TRANSFER_TYPE_CONTROL)
    {
+      s_num_written    += transfer->length == LIBUSB_CONTROL_SETUP_SIZE + 8;
       s_num_instrument += transfer->length == LIBUSB_CONTROL_SETUP_SIZE + 40;
       return;
    }
@@ -337,6 +340,7 @@ static void run_device(void *user)
 
 /* ---- The core around it */
 
+retro_atomic_int_t libretro_field_is_taken_back;
 retro_atomic_64_t common_config_version = { 1 };
 config_bool_t MAIN_USB_PASSTHROUGH_DISGUISE_PLAYSTATION_AS_WII;
 
@@ -466,6 +470,7 @@ typedef struct title
    uint32_t num_gaps[2];  /* how often they can go on from elsewhere */
    bool is_under_way[WRITE_REQUEST + 1];
    uint32_t num_read;
+   uint32_t num_written;
 } title_t;
 
 static title_t s_title;
@@ -486,6 +491,7 @@ static void start_request(uint32_t number)
       transfer.request_type = 0x21;
       transfer.request_code = 0x09;
       transfer.length       = 8;
+      s_title.num_written++;
    }
    else if (number < NUM_READS)
    {
@@ -618,6 +624,7 @@ static void session_start(void)
    s_num_transfers  = 0; /* those a closed device had are not ended */
    s_num_answers    = 0;
    s_num_instrument = 0;
+   s_num_written    = 0;
    s_config         = 1;
    s_is_running     = true;
    s_usb            = passthrough_device_new((libusb_device*)&s_device, 1);
@@ -654,16 +661,25 @@ static void check_ahead(int num_ahead)
       if (!num_ahead)
          continue;
       save(&state, true);
+      retro_atomic_store_release_int(&libretro_field_is_taken_back, 1);
       for (i = 0; i < num_ahead; i++)
          run_title();
+      retro_atomic_store_release_int(&libretro_field_is_taken_back, 0);
       load(&state, true);
       /* and now and then once more from there */
       if (any() % 8 == 0)
       {
+         retro_atomic_store_release_int(&libretro_field_is_taken_back, 1);
          run_title();
+         retro_atomic_store_release_int(&libretro_field_is_taken_back, 0);
          load(&state, true);
       }
    }
+   retro_sleep(20);
+   slock_lock(s_lock);
+   if (s_num_written != s_title.num_written)
+      fail("what was written", s_num_written, s_title.num_written);
+   slock_unlock(s_lock);
    if (s_title.num_read < 200)
       fail("too little was read", s_title.num_read, 200);
    session_end();

@@ -14,6 +14,8 @@
 
 RETRO_BEGIN_DECLS
 
+struct pointer_wrap;
+
 /* A Bluetooth adapter of the host, driven through libusb. All of it is for one thread. */
 typedef struct bluetooth_adapter bluetooth_adapter_t;
 
@@ -35,6 +37,12 @@ void bluetooth_adapter_release_event(bluetooth_adapter_t *adapter);
 /* The same for the oldest ACL packet */
 const uint8_t *bluetooth_adapter_lend_packet(bluetooth_adapter_t *adapter, size_t *size);
 void bluetooth_adapter_release_packet(bluetooth_adapter_t *adapter);
+
+/* Where it is in what came in, to a savestate or from it, NULL for one that does not say. With
+ * is_rewound what was read since is read again; else it goes on from where it is. Without an
+ * adapter there is nowhere. */
+void bluetooth_adapter_do_input(bluetooth_adapter_t *adapter, struct pointer_wrap *p,
+      bool is_rewound);
 
 /* These copy the data and return at once */
 void bluetooth_adapter_send_packet(bluetooth_adapter_t *adapter, uint8_t endpoint,

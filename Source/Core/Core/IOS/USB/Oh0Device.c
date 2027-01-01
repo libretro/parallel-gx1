@@ -362,10 +362,6 @@ static void oh0_do_state(ios_device_t *device, pointer_wrap_t *p)
    oh0_host_t *const oh0 = (oh0_host_t*)device;
    uint32_t i;
 
-   if (pointer_wrap_is_read(p) && oh0->host.devices.count != 0)
-      common_log(COMMON_LOG_LNOTICE, COMMON_LOG_CORE, __FILE__, __LINE__,
-            "It is suggested to unplug and replug all connected USB devices. If USB does not work "
-            "properly, an emulation reset may be needed.");
    if (!do_count(p, &oh0->num_insertion_hooks))
       return;
    for (i = 0; i < oh0->num_insertion_hooks; i++)

@@ -14,6 +14,7 @@
 #include "Common/PointerWrap.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/IOS/USB/UsbLibrary.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 /* libusb's descriptors begin as those a title has, and are lent as them */
 typedef char config_descriptor_check[offsetof(struct libusb_config_descriptor, MaxPower)
@@ -274,10 +275,18 @@ static int set_alt_setting(passthrough_t *device, uint8_t number, uint8_t alt_se
    return error;
 }
 
+/* Such a field reads from the device and does nothing else with it */
+static bool is_taken_back(void)
+{
+   return retro_atomic_load_acquire_int(&libretro_field_is_taken_back) != 0;
+}
+
 static int passthrough_set_alt_setting(usb_device_t *base, uint8_t alt_setting)
 {
    if (!base->is_attached)
       return LIBUSB_ERROR_NOT_FOUND;
+   if (is_taken_back())
+      return LIBUSB_SUCCESS;
    return set_alt_setting((passthrough_t*)base, base->interface_number, alt_setting);
 }
 
@@ -501,6 +510,8 @@ static int passthrough_cancel(usb_device_t *base, uint8_t endpoint)
 
    if (!(device->used_endpoints[endpoint / 8] & 1 << endpoint % 8))
       return IPC_ENOENT;
+   if (is_taken_back())
+      return IPC_SUCCESS;
    if (device->keeps_ended)
       drop_spare(device, endpoint);
    call_gate_enter(&device->cancelling, &frame);
@@ -694,6 +705,10 @@ static int passthrough_submit(usb_device_t *base, const usb_transfer_t *transfer
 
    if (!base->is_attached)
       return LIBUSB_ERROR_NOT_FOUND;
+   /* The reply would be too late for it */
+   if (is_taken_back()
+         && (transfer->kind == USB_CONTROL_TRANSFER || !(transfer->endpoint & USB_ENDPOINT_IN)))
+      return LIBUSB_SUCCESS;
    if (transfer->kind == USB_CONTROL_TRANSFER)
    {
       /* libusb is to know of these, so they do not go to the device as they are */
