@@ -777,58 +777,90 @@ static void release_work(struct work_item *item)
 
 static void queue_shader(enum work_kind kind, const void *uid, u32 priority);
 
-/* Queues an item. A pipeline's stages are queued with it where nothing asked for them yet: until
- * they are there, the item does nothing but come back at the next retrieval. */
-static void queue_work(struct work_item *item)
+/* The stages of a pipeline to compile: the tables they are in, and the uids they have there. False
+ * for an item that is no pipeline. */
+struct work_stages
 {
-   const u32 priority = item->base.priority;
    enum work_kind vs_kind;
    enum work_kind ps_kind;
    const void *vs_uid;
    const void *ps_uid;
    struct gx_pipeline_uid built;
+};
 
+static bool work_find_stages(const struct work_item *item, struct work_stages *stages)
+{
    if (item->kind == WORK_PIPELINE)
    {
-      pipeline_build_uid(&item->uid.pipeline, &built);
-      pixel_shader_uid_clear_unused(&built.ps_uid, s_cache.api_type, &s_cache.host_config);
-      vs_kind = VERTEX_SHADERS;
-      ps_kind = PIXEL_SHADERS;
-      vs_uid = &built.vs_uid;
-      ps_uid = &built.ps_uid;
+      pipeline_build_uid(&item->uid.pipeline, &stages->built);
+      pixel_shader_uid_clear_unused(
+            &stages->built.ps_uid, s_cache.api_type, &s_cache.host_config);
+      stages->vs_kind = VERTEX_SHADERS;
+      stages->ps_kind = PIXEL_SHADERS;
+      stages->vs_uid = &stages->built.vs_uid;
+      stages->ps_uid = &stages->built.ps_uid;
+      return true;
    }
-   else if (item->kind == WORK_UBER_PIPELINE)
+   if (item->kind == WORK_UBER_PIPELINE)
    {
-      vs_kind = UBER_VERTEX_SHADERS;
-      ps_kind = UBER_PIXEL_SHADERS;
-      vs_uid = &item->uid.uber_pipeline.vs_uid;
-      ps_uid = &item->uid.uber_pipeline.ps_uid;
+      stages->vs_kind = UBER_VERTEX_SHADERS;
+      stages->ps_kind = UBER_PIXEL_SHADERS;
+      stages->vs_uid = &item->uid.uber_pipeline.vs_uid;
+      stages->ps_uid = &item->uid.uber_pipeline.ps_uid;
+      return true;
    }
-   else
-   {
-      async_shader_compiler_queue(&item->base, priority);
-      return;
-   }
+   return false;
+}
 
-   {
-      const struct uid_table_value *const vs = uid_table_find(
-            &s_cache.shaders[vs_kind].map, vs_uid);
-      const struct uid_table_value *const ps = uid_table_find(
-            &s_cache.shaders[ps_kind].map, ps_uid);
-      item->stages_ready = is_settled(vs) && is_settled(ps);
-      item->has_config = false;
-      if (!vs || (!vs->pending && !is_settled(vs)))
-         queue_shader(vs_kind, vs_uid, priority);
-      if (!ps || (!ps->pending && !is_settled(ps)))
-         queue_shader(ps_kind, ps_uid, priority);
-   }
+/* Makes a pipeline's config where its stages are there; whether they are */
+static bool work_take_stages(struct work_item *item, const struct uid_table_value *vs,
+      const struct uid_table_value *ps)
+{
+   item->has_config = false;
+   item->stages_ready = is_settled(vs) && is_settled(ps);
    if (item->stages_ready)
-   {
       item->has_config = item->kind == WORK_PIPELINE ?
             pipeline_config(&item->uid.pipeline, &item->config) :
             uber_pipeline_config(&item->uid.uber_pipeline, &item->config);
+   return item->stages_ready;
+}
+
+/* Queues an item. A pipeline's stages are queued with it where nothing asked for them yet: until
+ * they are there, the item does nothing but come back at the next retrieval. */
+static void queue_work(struct work_item *item)
+{
+   const u32 priority = item->base.priority;
+   struct work_stages stages;
+
+   if (work_find_stages(item, &stages))
+   {
+      const struct uid_table_value *const vs = uid_table_find(
+            &s_cache.shaders[stages.vs_kind].map, stages.vs_uid);
+      const struct uid_table_value *const ps = uid_table_find(
+            &s_cache.shaders[stages.ps_kind].map, stages.ps_uid);
+      const bool lacks_vs = !vs || (!vs->pending && !is_settled(vs));
+      const bool lacks_ps = !ps || (!ps->pending && !is_settled(ps));
+      work_take_stages(item, vs, ps);
+      if (lacks_vs)
+         queue_shader(stages.vs_kind, stages.vs_uid, priority);
+      if (lacks_ps)
+         queue_shader(stages.ps_kind, stages.ps_uid, priority);
    }
    async_shader_compiler_queue(&item->base, priority);
+}
+
+/* Compiles a pipeline whose stages came while it waited; false where they did not */
+static bool work_compile_late(struct work_item *item)
+{
+   struct work_stages stages;
+   if (!work_find_stages(item, &stages)
+         || !work_take_stages(item,
+               uid_table_find(&s_cache.shaders[stages.vs_kind].map, stages.vs_uid),
+               uid_table_find(&s_cache.shaders[stages.ps_kind].map, stages.ps_uid)))
+      return false;
+   if (item->has_config)
+      item->pipeline = gfx_create_pipeline(&item->config, NULL, 0);
+   return true;
 }
 
 /* On a worker, or on the video thread */
@@ -857,16 +889,19 @@ static void work_compile(struct async_shader_work *work)
 static void work_retrieve(struct async_shader_work *work)
 {
    struct work_item *const item = (struct work_item *)work;
-   struct gfx_pipeline *const pipeline = item->pipeline;
+   struct gfx_pipeline *pipeline;
    struct gfx_shader *const shader = item->shader;
-   item->pipeline = NULL;
-   item->shader = NULL;
-   if (!item->stages_ready)
+   /* With the stages compiled since: at once where that only starts the driver's threads on it, or
+    * queued again */
+   if (!item->stages_ready
+         && !(async_shader_compiler_is_deferred() && work_compile_late(item)))
    {
-      /* Queued again, with the stages compiled since */
       queue_work(item);
       return;
    }
+   pipeline = item->pipeline;
+   item->pipeline = NULL;
+   item->shader = NULL;
    switch (item->kind)
    {
       case WORK_PIPELINE:
@@ -920,6 +955,7 @@ static struct work_item *alloc_work(
    item->base.retrieve = work_retrieve;
    item->base.discard = work_discard;
    item->base.priority = priority;
+   item->base.starts_only = kind == WORK_PIPELINE || kind == WORK_UBER_PIPELINE;
    item->shader = NULL;
    item->pipeline = NULL;
    item->kind = kind;

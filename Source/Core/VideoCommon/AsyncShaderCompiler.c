@@ -20,8 +20,10 @@
 /* A worker holds up to this many items the video thread handed over: one it may be compiling and
  * one to start right after, so it seldom idles until the next hand-over */
 #define WORKER_SLOTS 2
-/* How many waiting items each retrieval compiles, deferred */
-#define DEFERRED_ITEMS_PER_RETRIEVE 2
+/* How many waiting items each retrieval compiles, deferred: of those whose shader is made here,
+ * which takes this thread's time, and of those that only start the driver's threads */
+#define DEFERRED_SHADERS_PER_RETRIEVE 2
+#define DEFERRED_STARTS_PER_RETRIEVE 4
 
 struct worker
 {
@@ -265,10 +267,13 @@ void async_shader_compiler_retrieve(void)
    {
       /* deferred, or waiting since there were workers: the most urgent few; an item may queue
        * others, which wait their turn */
-      size_t i;
-      for (i = 0; i < DEFERRED_ITEMS_PER_RETRIEVE && s_compiler.num_pending; i++)
+      u32 left[2];
+      left[false] = DEFERRED_SHADERS_PER_RETRIEVE;
+      left[true] = DEFERRED_STARTS_PER_RETRIEVE;
+      while (s_compiler.num_pending && left[s_compiler.pending[0]->starts_only])
       {
          struct async_shader_work *const work = pending_pop();
+         left[work->starts_only]--;
          compile_here(work);
          work->retrieve(work);
       }

@@ -29,6 +29,7 @@ struct async_shader_work
    void (*discard)(struct async_shader_work *work);
    u32 priority;
    u32 seq; /* the order queued, among equal priorities */
+   bool starts_only; /* its compile makes no shader: it only starts the driver's threads */
 };
 
 void async_shader_compiler_init(void);

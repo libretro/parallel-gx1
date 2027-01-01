@@ -167,4 +167,22 @@ es GL_EXT_buffer_storage none 1,4 random --reset 7
 es GL_EXT_buffer_storage 0 0,1 copies ${O}shader_compilation_mode=3
 highest nothing 3 0,1 copies ${O}shader_compilation_mode=3
 EOF
+
+# Where draws are left out until their shaders are there, they are there soon:
+# of 60 pictures not more than the first 20 or so lack something
+FRAMES=60
+STREAM=copies
+WITHOUT=
+run "$CORE" memory "" ${O}shader_compilation_mode=0
+sort -u "$OUT/gl-memory/pictures.txt" > "$OUT/gl-plain.txt"
+THREADS=0
+run "$CORE" soon "" ${O}shader_compilation_mode=3
+pictures=$(wc -l < "$OUT/gl-soon/pictures.txt")
+lacking=$(grep -cvxFf "$OUT/gl-plain.txt" "$OUT/gl-soon/pictures.txt" || true)
+if [ "$pictures" -lt 50 ] || [ "$lacking" -gt 20 ]; then
+   echo "glpictures draws left out: FAIL (in $lacking of $pictures pictures; see $OUT/gl-soon)"
+   status=1
+else
+   echo "glpictures draws left out: PASS (in $lacking of $pictures pictures)"
+fi
 exit $status
