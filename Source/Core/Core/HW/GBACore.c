@@ -15,6 +15,8 @@
 #include <mgba/internal/defines.h>
 #include <mgba/internal/gb/gb.h>
 #include <mgba/internal/gba/gba.h>
+#include <mgba/internal/gba/io.h>
+#include <mgba/internal/gba/serialize.h>
 
 #include <compat/strl.h>
 #include <file/archive_file.h>
@@ -702,6 +704,16 @@ int gba_core_get_response(gba_core_t *core, u8 *buffer)
    return (int)size;
 }
 
+/* The frequencies of the first three channels, which mGBA's states leave out, as a game can not
+ * read them back. It takes them from where a game writes them when it loads one. */
+static void keep_frequencies(const struct GBA *gba, struct GBASerializedState *state)
+{
+   const struct GBAudio *const psg = &gba->audio.psg;
+   state->io[GBA_REG(SOUND1CNT_X)]  |= psg->ch1.control.frequency & 0x7ff;
+   state->io[GBA_REG(SOUND2CNT_HI)] |= psg->ch2.control.frequency & 0x7ff;
+   state->io[GBA_REG(SOUND3CNT_X)]  |= psg->ch3.rate & 0x7ff;
+}
+
 /* mGBA's own savestate, behind its size. It is made and read in memory of its own: in the
  * console's it is not aligned as mGBA needs it, and mGBA leaves what it does not use as it was. */
 static void do_mgba_state(gba_core_t *core, pointer_wrap_t *p)
@@ -732,7 +744,9 @@ static void do_mgba_state(gba_core_t *core, pointer_wrap_t *p)
    }
    else
    {
-      mgba->saveState(mgba, core->state);
+      if (mgba->saveState(mgba, core->state) && mgba->platform(mgba) == mPLATFORM_GBA)
+         keep_frequencies((const struct GBA*)mgba->board,
+               (struct GBASerializedState*)core->state);
       memcpy(stored, core->state, size);
    }
 }
