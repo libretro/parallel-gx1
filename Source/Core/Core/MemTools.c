@@ -45,6 +45,94 @@ static bool is_jit_fault(uintptr_t address, SContext *ctx)
 }
 #endif
 
+/* The handlers for signals. Another instance of the core can have its own, as run-ahead has a
+ * second one, and both get the other's faults: those go on to the handler from before. */
+#if defined(_POSIX_VERSION) && !defined(_M_GENERIC) && !(defined(TARGET_OS_TV) && TARGET_OS_TV)
+#define HAS_SIGNAL_HANDLERS
+
+static struct sigaction s_old_segv;
+#if defined(__APPLE__)
+static struct sigaction s_old_bus;
+#endif
+/* the FIFO player runs without it */
+static bool s_is_installed;
+
+static void handle_signal(int sig, siginfo_t *info, void *raw_context)
+{
+   ucontext_t *const context = (ucontext_t*)raw_context;
+#if defined(__OpenBSD__)
+   SContext *const ctx = context;
+#elif defined(__APPLE__) && defined(USE_SIGACTION_ON_APPLE)
+   SContext *const ctx = context->uc_mcontext; /* a pointer here */
+#elif defined(__APPLE__)
+   SContext *const ctx = &context->uc_mcontext->__ss; /* as a Mach port has it */
+#else
+   SContext *const ctx = &context->uc_mcontext;
+#endif
+   const struct sigaction *old = &s_old_segv;
+
+   if (info->si_code != SEGV_MAPERR && info->si_code != SEGV_ACCERR)
+      return;
+   if (is_jit_fault((uintptr_t)info->si_addr, ctx))
+      return;
+
+#if defined(__APPLE__)
+   if (sig == SIGBUS)
+      old = &s_old_bus;
+#endif
+   if (old->sa_flags & SA_SIGINFO)
+   {
+      old->sa_sigaction(sig, info, raw_context);
+      return;
+   }
+   if (old->sa_handler != SIG_DFL && old->sa_handler != SIG_IGN)
+   {
+      old->sa_handler(sig);
+      return;
+   }
+   /* nobody's: a crash, or a debugger's */
+   sigaction(sig, old, NULL);
+   raise(sig);
+}
+
+static void install_signal_handlers(void)
+{
+   struct sigaction action;
+   if (s_is_installed)
+      return;
+   s_is_installed = true;
+   /* On the stack of the code that faulted: a thread's signal stack is the frontend's */
+   memset(&action, 0, sizeof(action));
+   action.sa_sigaction = handle_signal;
+   action.sa_flags     = SA_SIGINFO;
+   sigemptyset(&action.sa_mask);
+   sigaction(SIGSEGV, &action, &s_old_segv);
+#ifdef __APPLE__
+   sigaction(SIGBUS, &action, &s_old_bus);
+#endif
+}
+
+/* One that came after this is let be: it goes on to this, which then has no faults of its own */
+static void uninstall_signal_handler(int sig, const struct sigaction *old)
+{
+   struct sigaction current;
+   if (sigaction(sig, NULL, &current) == 0 && (current.sa_flags & SA_SIGINFO)
+         && current.sa_sigaction == handle_signal)
+      sigaction(sig, old, NULL);
+}
+
+static void uninstall_signal_handlers(void)
+{
+   if (!s_is_installed)
+      return;
+   s_is_installed = false;
+   uninstall_signal_handler(SIGSEGV, &s_old_segv);
+#ifdef __APPLE__
+   uninstall_signal_handler(SIGBUS, &s_old_bus);
+#endif
+}
+#endif
+
 #ifdef _WIN32
 
 static PVOID s_veh_handle;
@@ -178,6 +266,11 @@ static void exception_thread(void *data)
 void emm_install_exception_handler(void)
 {
    mach_port_t port, previous;
+#ifdef HAS_SIGNAL_HANDLERS
+   /* A thread has one port. What is refused there, as the fault of another instance that runs on
+    * this thread, comes as a signal. */
+   install_signal_handlers();
+#endif
    check_kr("mach_port_allocate",
          mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port));
    common_start_detached_thread(exception_thread, (void*)(uintptr_t)port);
@@ -199,6 +292,9 @@ void emm_install_exception_handler(void)
 
 void emm_uninstall_exception_handler(void)
 {
+#ifdef HAS_SIGNAL_HANDLERS
+   uninstall_signal_handlers();
+#endif
 }
 
 bool emm_is_exception_handler_supported(void)
@@ -206,67 +302,16 @@ bool emm_is_exception_handler_supported(void)
    return true;
 }
 
-#elif defined(_POSIX_VERSION) && !defined(_M_GENERIC) && !(defined(TARGET_OS_TV) && TARGET_OS_TV)
-
-static struct sigaction s_old_segv;
-#if defined(__APPLE__)
-static struct sigaction s_old_bus;
-#endif
-/* the FIFO player runs without it */
-static bool s_is_installed;
-
-static void handle_signal(int sig, siginfo_t *info, void *raw_context)
-{
-   ucontext_t *const context = (ucontext_t*)raw_context;
-#if defined(__OpenBSD__)
-   SContext *const ctx = context;
-#elif defined(__APPLE__)
-   SContext *const ctx = context->uc_mcontext; /* a pointer here */
-#else
-   SContext *const ctx = &context->uc_mcontext;
-#endif
-   const struct sigaction *old = &s_old_segv;
-
-   if (info->si_code != SEGV_MAPERR && info->si_code != SEGV_ACCERR)
-      return;
-   if (is_jit_fault((uintptr_t)info->si_addr, ctx))
-      return;
-
-   /* the handler from before is restored, and has it */
-#if defined(__APPLE__)
-   if (sig == SIGBUS)
-      old = &s_old_bus;
-#endif
-   sigaction(sig, old, NULL);
-   raise(sig);
-}
+#elif defined(HAS_SIGNAL_HANDLERS)
 
 void emm_install_exception_handler(void)
 {
-   struct sigaction action;
-   if (s_is_installed)
-      return;
-   s_is_installed = true;
-   /* On the stack of the code that faulted: a thread's signal stack is the frontend's */
-   memset(&action, 0, sizeof(action));
-   action.sa_sigaction = handle_signal;
-   action.sa_flags     = SA_SIGINFO;
-   sigemptyset(&action.sa_mask);
-   sigaction(SIGSEGV, &action, &s_old_segv);
-#ifdef __APPLE__
-   sigaction(SIGBUS, &action, &s_old_bus);
-#endif
+   install_signal_handlers();
 }
 
 void emm_uninstall_exception_handler(void)
 {
-   if (!s_is_installed)
-      return;
-   s_is_installed = false;
-   sigaction(SIGSEGV, &s_old_segv, NULL);
-#ifdef __APPLE__
-   sigaction(SIGBUS, &s_old_bus, NULL);
-#endif
+   uninstall_signal_handlers();
 }
 
 bool emm_is_exception_handler_supported(void)
