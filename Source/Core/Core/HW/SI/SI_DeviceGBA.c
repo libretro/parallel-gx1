@@ -4,24 +4,28 @@
 #include "Core/HW/SI/SI_DeviceGBA.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #include <queues/mpsc_stack.h>
 
 #include "Common/Flag.h"
 #include "Common/FrameClock.h"
 #include "Common/NetSocket.h"
+#include "Common/PointerWrap.h"
 #include "Common/Thread.h"
 #include "Core/CoreTiming.h"
 #include "Core/HW/SystemTimers.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 
 #define GBA_DATA_PORT 0xd6ba  /* "dolphin gba" */
 #define GBA_CLOCK_PORT 0xc10c /* "clock" */
 #define GBA_CLOCK_RATE 16777216u
 
 #define GBA_WRITE_SIZE 5
+#define GBA_MAX_RESPONSE 5
 
-/* The connections. A thread of their own accepts them, and the CPU thread takes them as its devices
- * have none. */
+/* The connections, from the first command on. A thread of their own accepts them, and the CPU
+ * thread takes them as its devices have none. */
 
 typedef struct gba_socket
 {
@@ -101,6 +105,14 @@ static void accept_connections(void *data)
       net_close(listener);
 }
 
+static void start_connections(void)
+{
+   if (s_thread)
+      return;
+   common_flag_set(&s_is_running, true);
+   s_thread = sthread_create(accept_connections, NULL);
+}
+
 void si_gba_shutdown_connections(void)
 {
    int socket;
@@ -124,6 +136,21 @@ typedef enum gba_action
    GBA_WAIT_TRANSFER_TIME /* and then receive the response */
 } gba_action_t;
 
+/* The responses differ by these */
+typedef enum gba_response_kind
+{
+   GBA_RESPONSE_STATUS,
+   GBA_RESPONSE_READ,
+   GBA_RESPONSE_WRITE,
+   GBA_NUM_RESPONSE_KINDS
+} gba_response_kind_t;
+
+typedef struct gba_response
+{
+   u8 bytes[GBA_MAX_RESPONSE];
+   u8 size; /* 0 for none */
+} gba_response_t;
+
 typedef struct si_gba
 {
    si_device_t base; /* first */
@@ -135,6 +162,10 @@ typedef struct si_gba
    int clock_socket;
    u64 last_slice_ticks; /* of the last word on the clock, 0 before the first */
    bool is_booted;       /* it has answered */
+   /* What waits for a response is of a state that was loaded: there is none for it */
+   bool is_command_lost;
+   /* The last ones. A field that is taken back leaves the emulator alone, and has these again. */
+   gba_response_t responses[GBA_NUM_RESPONSE_KINDS];
 } si_gba_t;
 
 si_device_t *si_gba_new(const si_device_t *base)
@@ -145,11 +176,6 @@ si_device_t *si_gba_new(const si_device_t *base)
    gba->base         = *base;
    gba->socket       = -1;
    gba->clock_socket = -1;
-   if (!s_thread)
-   {
-      common_flag_set(&s_is_running, true);
-      s_thread = sthread_create(accept_connections, NULL);
-   }
    return &gba->base;
 }
 
@@ -167,6 +193,7 @@ static void disconnect(si_gba_t *gba)
    gba->socket           = -1;
    gba->last_slice_ticks = 0;
    gba->is_booted        = false;
+   memset(gba->responses, 0, sizeof(gba->responses));
    close_clock(gba);
 }
 
@@ -213,6 +240,7 @@ static bool connect_gba(si_gba_t *gba)
 static void send_command(si_gba_t *gba, const u8 *buffer)
 {
    u8 byte;
+   gba->is_command_lost = false;
    /* Clear out any replies we might have timed out waiting for */
    while (net_tcp_recv(gba->socket, &byte, 1) > 0)
       ;
@@ -224,15 +252,29 @@ static void send_command(si_gba_t *gba, const u8 *buffer)
 /* Right into the buffer; 0 where there is no response */
 static int receive_response(si_gba_t *gba, u8 *buffer)
 {
-   size_t size = 1;
+   gba_response_kind_t kind = GBA_RESPONSE_WRITE;
+   size_t size              = 1;
+   gba_response_t *response;
    int received;
 
    if (gba->last_command == SI_COMMAND_RESET || gba->last_command == SI_COMMAND_STATUS)
+   {
+      kind = GBA_RESPONSE_STATUS;
       size = 3;
+   }
    else if (gba->last_command == SI_COMMAND_READ_GBA)
-      size = 5;
+   {
+      kind = GBA_RESPONSE_READ;
+      size = GBA_MAX_RESPONSE;
+   }
 
-   if (gba->socket < 0)
+   response = &gba->responses[kind];
+   if (libretro_is_taken_back())
+   {
+      memcpy(buffer, response->bytes, response->size);
+      return response->size;
+   }
+   if (gba->socket < 0 || gba->is_command_lost)
       return 0;
    if (gba->is_booted)
       net_wait_readable(gba->socket, 1000);
@@ -243,6 +285,8 @@ static int receive_response(si_gba_t *gba, u8 *buffer)
       return 0;
    }
    gba->is_booted = received > 0;
+   response->size = (u8)received;
+   memcpy(response->bytes, buffer, (size_t)received);
    return received;
 }
 
@@ -260,13 +304,19 @@ int si_gba_run_buffer(si_device_t *device, u8 *buffer)
 
    if (gba->next_action == GBA_SEND_COMMAND)
    {
-      sync_clock(gba);
-      if (!connect_gba(gba))
+      const bool is_taken_back = libretro_is_taken_back();
+      if (!is_taken_back)
+      {
+         start_connections();
+         sync_clock(gba);
+      }
+      if (is_taken_back ? gba->socket < 0 : !connect_gba(gba))
          return -1;
       gba->last_command = buffer[0];
       gba->sent_ticks   = now;
       gba->next_action  = GBA_WAIT_TRANSFER_TIME;
-      send_command(gba, buffer);
+      if (!is_taken_back)
+         send_command(gba, buffer);
       return 0;
    }
 
@@ -278,4 +328,28 @@ int si_gba_run_buffer(si_device_t *device, u8 *buffer)
    gba->next_action = GBA_SEND_COMMAND;
    received         = receive_response(gba, buffer);
    return received ? received : -1;
+}
+
+void si_gba_do_link(si_device_t *device, struct pointer_wrap *p)
+{
+   si_gba_t *const gba = (si_gba_t*)device;
+   u32 next_action     = (u32)gba->next_action;
+   POINTER_WRAP_DO(p, next_action);
+   POINTER_WRAP_DO(p, gba->last_command);
+   POINTER_WRAP_DO(p, gba->sent_ticks);
+   POINTER_WRAP_DO(p, gba->last_slice_ticks);
+   if (pointer_wrap_is_read(p))
+      gba->next_action = next_action ? GBA_WAIT_TRANSFER_TIME : GBA_SEND_COMMAND;
+}
+
+void si_gba_loaded(si_device_t *device, bool is_rewound, bool is_all)
+{
+   si_gba_t *const gba = (si_gba_t*)device;
+   if (is_rewound && is_all)
+      return;
+   if (!is_all)
+      gba->next_action = GBA_SEND_COMMAND;
+   /* The emulator is where it was. Its clock goes on from now, which can be before. */
+   gba->last_slice_ticks = 0;
+   gba->is_command_lost  = true;
 }

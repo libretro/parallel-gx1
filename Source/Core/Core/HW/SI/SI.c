@@ -179,6 +179,47 @@ void si_do_state(serial_interface_t *si, struct pointer_wrap *p)
    POINTER_WRAP_DO(p, si->si_buffer);
 }
 
+#define LINKS_MAGIC 0x4b4c4953u
+
+void si_do_links(serial_interface_t *si, struct pointer_wrap *p, bool is_rewound)
+{
+   u32 magic  = LINKS_MAGIC;
+   u32 links  = 0; /* a bit for each channel that has one */
+   u32 loaded = 0;
+   u32 i;
+
+   for (i = 0; i < SI_MAX_CHANNELS; i++)
+      if (si->channel[i].device->device_class == SI_CLASS_GBA)
+         links |= 1u << i;
+   if (!links)
+      return;
+   if (pointer_wrap_is_read(p))
+   {
+      magic = 0;
+      if ((size_t)(p->ptr_end - *p->ptr_current) >= sizeof(magic))
+         memcpy(&magic, *p->ptr_current, sizeof(magic));
+   }
+   if (magic == LINKS_MAGIC)
+   {
+      POINTER_WRAP_DO(p, magic);
+      /* The devices are the state's already, so these are the same */
+      loaded = links;
+      POINTER_WRAP_DO(p, loaded);
+      if (loaded != links)
+      {
+         p->mode = POINTER_WRAP_MEASURE;
+         return;
+      }
+   }
+   for (i = 0; i < SI_MAX_CHANNELS; i++)
+   {
+      if (loaded & (1u << i))
+         si_gba_do_link(si->channel[i].device, p);
+      if ((links & (1u << i)) && pointer_wrap_is_read(p))
+         si_gba_loaded(si->channel[i].device, is_rewound, loaded != 0);
+   }
+}
+
 void si_resume_motors(serial_interface_t *si)
 {
    int i;

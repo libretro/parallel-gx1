@@ -17,6 +17,12 @@ void si_gba_deinit(si_device_t *device);
 int si_gba_run_buffer(si_device_t *device, u8 *buffer);
 int si_gba_transfer_interval(si_device_t *device);
 
+/* Where it is with its command, for every state (si_do_links). The emulator itself is in none. */
+void si_gba_do_link(si_device_t *device, struct pointer_wrap *p);
+/* A state was loaded: is_rewound where it is gone back to in play, and is_all where it had the
+ * above */
+void si_gba_loaded(si_device_t *device, bool is_rewound, bool is_all);
+
 /* No emulator can connect any more, until there is another device. The devices are gone. */
 void si_gba_shutdown_connections(void);
 

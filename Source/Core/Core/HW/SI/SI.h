@@ -85,6 +85,9 @@ void si_destroy(serial_interface_t *si);
 void si_init(serial_interface_t *si);
 void si_shutdown(serial_interface_t *si);
 void si_do_state(serial_interface_t *si, struct pointer_wrap *p);
+/* The links to other emulators, behind the end of a state, where older ones have nothing.
+ * is_rewound is for one that is gone back to in play. */
+void si_do_links(serial_interface_t *si, struct pointer_wrap *p, bool is_rewound);
 /* After a state is loaded, all motors being off: on with those that the game last had on. It tells
  * them where that changes alone. */
 void si_resume_motors(serial_interface_t *si);
