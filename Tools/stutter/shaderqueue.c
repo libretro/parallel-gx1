@@ -202,6 +202,38 @@ static void test_drop(void)
    finish("what is not wanted is dropped", 101, is_right);
 }
 
+static bool puts_odd_behind(struct async_shader_work *work)
+{
+   work->priority = is_odd(work) ? LATER : URGENT;
+   return false;
+}
+
+/* Those that are put behind the others compile after them */
+static void test_behind(void)
+{
+   int first_behind = ITEMS;
+   int last_before = 0;
+   int is_right;
+   int i;
+   start(1);
+   queue_gate(&items[0]);
+   for (i = 1; i <= 100; i++)
+      async_shader_compiler_queue(&items[i].work, URGENT);
+   async_shader_compiler_drop(puts_odd_behind);
+   retro_atomic_store_release_int(&gate, 1);
+   async_shader_compiler_wait();
+   /* but for the first few, which the worker has */
+   for (i = 1 + WORKER_SLOTS; i <= 100; i++)
+   {
+      if (i % 2 && items[i].order < first_behind)
+         first_behind = items[i].order;
+      else if (i % 2 == 0 && items[i].order > last_before)
+         last_before = items[i].order;
+   }
+   is_right = last_before < first_behind;
+   finish("what is put behind the others waits for them", 101, is_right);
+}
+
 static void test_once(void)
 {
    u32 seed = 1;
@@ -272,6 +304,7 @@ int main(void)
    test_urgent();
    test_idle();
    test_drop();
+   test_behind();
    test_once();
    test_deferred(0, "deferred, the video thread alone");
    test_deferred(1, "deferred, with a worker");

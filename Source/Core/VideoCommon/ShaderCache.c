@@ -40,11 +40,16 @@
 #define PRIORITY_EXPECTED 50
 #define PRIORITY_SHADER_CACHE 300
 
+/* After the ubershaders, what no draw asks for any more */
+#define PRIORITY_UNWANTED 250
+
 /* With more than so many items waiting, every so many frames, the pipelines no draw asked for in
- * the last few are dropped, with the shaders only they want */
+ * the last few go behind the others, with the shaders only they want. With fewer than so many
+ * work items free they are dropped: a scene that comes has some to ask with. */
 #define UNWANTED_FROM 32
 #define UNWANTED_EVERY 4
 #define UNWANTED_FRAMES 20
+#define UNWANTED_KEEP_FREE 64
 
 /* The files of uids: what they start with, before GX_PIPELINE_UID_VERSION */
 #define UID_FILE_MAGIC 0x44495550      /* PUID */
@@ -192,6 +197,8 @@ static struct
    struct seen_states seen;
 
    struct work_item *free_work;
+   u32 num_free_work;
+   bool wanted_again; /* a draw asked for what may have gone behind the others */
    struct work_chunk *work_chunks;
 
    struct gfx_shader *screen_quad_vs;
@@ -859,6 +866,7 @@ static bool grow_work(void)
       chunk->items[i].base.link.next = (mpsc_stack_node_t *)s_cache.free_work;
       s_cache.free_work = &chunk->items[i];
    }
+   s_cache.num_free_work += WORK_CHUNK;
    return true;
 }
 
@@ -868,6 +876,7 @@ static void release_work(struct work_item *item)
       s_cache.seen.queued--;
    item->base.link.next = (mpsc_stack_node_t *)s_cache.free_work;
    s_cache.free_work = item;
+   s_cache.num_free_work++;
 }
 
 static void queue_shader(enum work_kind kind, const void *uid, u32 priority);
@@ -1055,6 +1064,7 @@ static struct work_item *alloc_work(
       return NULL;
    item = s_cache.free_work;
    s_cache.free_work = (struct work_item *)item->base.link.next;
+   s_cache.num_free_work--;
    item->base.compile = work_compile;
    item->base.retrieve = work_retrieve;
    item->base.discard = work_discard;
@@ -1799,21 +1809,37 @@ static bool compile_shared_pipelines(void)
    return true;
 }
 
-/* Whether a pipeline is one that draws asked for and none has for some frames: it is asked for
- * again when it is seen again. The stages of one that is wanted are. */
-static bool is_pipeline_unwanted(struct async_shader_work *work)
+/* Whether an item that waits is for a draw */
+static bool is_on_demand(const struct async_shader_work *work)
+{
+   return work->priority == PRIORITY_ON_DEMAND || work->priority == PRIORITY_UNWANTED;
+}
+
+/* Where an item for a draw waits: before the ubershaders while it is wanted, or behind them.
+ * Whether it is to go, for the room: it is asked for again when it is seen again. */
+static bool place_work(
+      struct async_shader_work *work, struct uid_table_value *entry, bool is_wanted)
+{
+   work->priority = is_wanted ? PRIORITY_ON_DEMAND : PRIORITY_UNWANTED;
+   if (is_wanted || s_cache.num_free_work >= UNWANTED_KEEP_FREE)
+      return false;
+   entry->pending = 0;
+   return true;
+}
+
+/* Whether a pipeline is to go; one that no draw asked for in some frames is not wanted. The stages
+ * of one that is wanted are. */
+static bool is_pipeline_to_go(struct async_shader_work *work)
 {
    const struct work_item *const item = (const struct work_item *)work;
    struct uid_table_value *entry;
    struct work_stages stages;
-   if (item->kind != WORK_PIPELINE || work->priority != PRIORITY_ON_DEMAND)
+   if (item->kind != WORK_PIPELINE || !is_on_demand(work))
       return false;
    entry = uid_table_find(&s_cache.pipelines, &item->uid.pipeline);
    if (entry && s_cache.frame - entry->retry_frame >= UNWANTED_FRAMES)
-   {
-      entry->pending = 0;
-      return true;
-   }
+      return place_work(work, entry, false);
+   work->priority = PRIORITY_ON_DEMAND;
    if (!item->stages_ready && work_find_stages(item, &stages))
    {
       want_stage(stages.vs_kind, stages.vs_uid);
@@ -1822,19 +1848,17 @@ static bool is_pipeline_unwanted(struct async_shader_work *work)
    return false;
 }
 
-/* After the pipelines: whether a shader is one for a draw, and none that waits wants it. Where one
+/* After the pipelines: whether a shader is to go, where none that is wanted wants it. Where one
  * that a thread has does, it has it queued again. */
-static bool is_shader_unwanted(struct async_shader_work *work)
+static bool is_shader_to_go(struct async_shader_work *work)
 {
    const struct work_item *const item = (const struct work_item *)work;
    struct uid_table_value *entry;
-   if (item->kind >= NUM_SHADER_KINDS || work->priority != PRIORITY_ON_DEMAND)
+   if (item->kind >= NUM_SHADER_KINDS || !is_on_demand(work))
       return false;
    entry = uid_table_find(&s_cache.shaders[item->kind].map, &item->uid);
-   if (!entry || s_cache.frame - entry->retry_frame < UNWANTED_FRAMES)
-      return false;
-   entry->pending = 0;
-   return true;
+   return entry && place_work(
+         work, entry, s_cache.frame - entry->retry_frame < UNWANTED_FRAMES);
 }
 
 /* What a key that is drawn with has that none had before is kept */
@@ -1928,10 +1952,13 @@ static void retrieve_compiled(void *user, void *data)
    s_cache.frame++;
    async_shader_compiler_retrieve();
    /* a scene that is gone does not hold up the one that came */
-   if (s_cache.frame % UNWANTED_EVERY == 0 && async_shader_compiler_num_waiting() > UNWANTED_FROM)
+   if (s_cache.wanted_again
+         || (s_cache.frame % UNWANTED_EVERY == 0
+               && async_shader_compiler_num_waiting() > UNWANTED_FROM))
    {
-      async_shader_compiler_drop(is_pipeline_unwanted);
-      async_shader_compiler_drop(is_shader_unwanted);
+      s_cache.wanted_again = false;
+      async_shader_compiler_drop(is_pipeline_to_go);
+      async_shader_compiler_drop(is_shader_to_go);
    }
    queue_expected_pipelines();
 
@@ -2041,6 +2068,7 @@ void shader_cache_free(void)
       s_cache.work_chunks = next;
    }
    s_cache.free_work = NULL;
+   s_cache.num_free_work = 0;
 }
 
 /* The ones this game drew with before first, then every one there can be: where there are threads
@@ -2228,6 +2256,8 @@ bool shader_cache_pipeline_async(const struct gx_pipeline_uid *uid,
    /* compiling in the background, and still wanted */
    if (found && found->pending)
    {
+      if (s_cache.frame - found->retry_frame >= UNWANTED_FRAMES)
+         s_cache.wanted_again = true;
       found->retry_frame = s_cache.frame;
       return false;
    }

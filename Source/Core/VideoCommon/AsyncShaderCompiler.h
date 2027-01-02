@@ -51,7 +51,8 @@ bool async_shader_compiler_has_pending(void);
 bool async_shader_compiler_has_completed(void);
 /* How many items wait for a thread to take them */
 size_t async_shader_compiler_num_waiting(void);
-/* Gives back, unretrieved, those that wait and is_unwanted is true for */
+/* Gives back, unretrieved, those that wait and is_unwanted is true for. It may give others another
+ * priority to wait with. */
 void async_shader_compiler_drop(bool (*is_unwanted)(struct async_shader_work *work));
 /* Gives back every item, compiled or not */
 void async_shader_compiler_clear(void);

@@ -172,11 +172,13 @@ highest nothing 0 0,1,2 random ${O}shader_compilation_mode=1
 EOF
 
 # Where draws are left out until their shaders are there, they are there soon,
-# also in a scene that comes after one that has asked for many: no more
+# also in a scene that comes after one that has asked for many, and where they
+# are gone for a second and come back: no more
 # pictures than this lack something
 WITHOUT=
 "$OUT/gxgen" "$OUT/cut.dff" 1 cut 2 > /dev/null
 "$OUT/gxgen" "$OUT/burst.dff" 1 random 7 > /dev/null
+"$OUT/gxgen" --hold 60 "$OUT/gap.dff" 1 random 7 > /dev/null
 while read -r STREAM FRAMES most; do
    THREADS=
    run "$CORE" memory "" ${O}shader_compilation_mode=0
@@ -196,6 +198,7 @@ done <<EOF
 copies 60 12
 cut 130 57
 burst 200 125
+gap 250 41
 EOF
 
 # Where ubershaders draw until a draw's own shader is there, none is waited for
