@@ -692,6 +692,83 @@ static void share(const char *directory, unsigned round)
    s_is_sharing = false;
 }
 
+static void read_back(const char *path, char *to, size_t size)
+{
+   RFILE *const file = rfile_open(path, "rb");
+   const size_t is   = file ? (size_t)rfile_size(file) : 0;
+   memset(to, 0, size);
+   if (!file || is >= size || (is && !rfile_read(file, to, is)))
+      strcpy(to, "none");
+   rfile_close(file);
+}
+
+static void do_shared_file(held_file_t *held, const char *path, u8 *state, size_t size,
+      enum pointer_wrap_mode mode, bool is_outdated, unsigned round)
+{
+   u8 *at = state;
+   pointer_wrap_t p;
+   pointer_wrap_init(&p, &at, size, mode);
+   p.is_shared   = true;
+   p.is_outdated = is_outdated;
+   held_file_do_shared(held, path, &p);
+   if (p.mode != mode)
+      fail("a file is not shared", round);
+}
+
+/* The host's file, open or not and there or not, is the guest's in another folder, and his own
+ * stays */
+static void share_file(const char *directory, unsigned round)
+{
+   const bool is_open  = (round & 1) != 0;
+   const bool is_there = is_open || (round & 2);
+   held_file_t held;
+   char folder[1100], own[1200], guest[1200], text[64];
+   u8 state[256];
+
+   sprintf(folder, "%s/hosts/", directory);
+   common_file_create_full_path(folder);
+   sprintf(own, "%s/card.bin", directory);
+   sprintf(guest, "%scard.bin", folder);
+   common_file_set_user_path(D_TRIUSER_IDX, folder);
+   common_file_delete(own);
+   if (is_there)
+      rfile_save(own, "the host's", 10);
+   memset(&held, 0, sizeof(held));
+   if (is_open)
+   {
+      held.file = rfile_open(own, "r+b");
+      rfile_seek(held.file, 4, RETRO_VFS_SEEK_POSITION_START);
+   }
+   held_file_init(&held, own);
+   do_shared_file(&held, own, state, sizeof(state), POINTER_WRAP_WRITE, false, round);
+   if (is_open && rfile_tell(held.file) != 4)
+      fail("the host's file is elsewhere", round);
+   do_shared_file(&held, own, state, sizeof(state), POINTER_WRAP_READ, true, round);
+   if (strcmp(held.path, own))
+      fail("the host has another file", round);
+   rfile_close(held.file);
+   held.file = NULL;
+
+   rfile_save(own, "a guest's own", 13);
+   if (is_open)
+      held.file = rfile_open(own, "r+b");
+   do_shared_file(&held, own, state, sizeof(state), POINTER_WRAP_READ, false, round);
+   if (strcmp(held.path, guest) || (held.file != NULL) != is_open)
+      fail("the guest's file is not in the session's folder", round);
+   if (is_open && (rfile_tell(held.file) != 4 || !rfile_write(held.file, "me", 2)))
+      fail("the guest's file does not go on where the host's was", round);
+   rfile_close(held.file);
+   held_file_deinit(&held);
+   read_back(guest, text, sizeof(text));
+   if (strcmp(text, is_open ? "the mest's" : is_there ? "the host's" : "none"))
+      fail("the guest has not the host's file", round);
+   read_back(own, text, sizeof(text));
+   if (strcmp(text, "a guest's own"))
+      fail("the guest's own file changed", round);
+   common_file_delete(own);
+   common_file_delete_dir_recursively(folder);
+}
+
 int main(int argc, char **argv)
 {
    static const nand_fs_modes_t modes = { 3, 3, 3 };
@@ -722,6 +799,7 @@ int main(int argc, char **argv)
    {
       play(round);
       share(argv[1], round);
+      share_file(argv[1], round);
    }
    s_sd->ops->destroy(s_sd);
    nand_fs_free(s_nand);

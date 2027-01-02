@@ -565,7 +565,7 @@ void ic_card_reader_do_state(ic_card_reader_t *reader, struct pointer_wrap *p)
    tri_serial_do_queues(&reader->base, p);
 
    /* TODO: Think about what to do with the card data on the filesystem, for other than held
-    * states. */
+    * states and those that are shared. */
    POINTER_WRAP_DO(p, num_cards);
    if (num_cards > IC_MAX_CARDS)
    {
@@ -587,6 +587,12 @@ void ic_card_reader_do_state(ic_card_reader_t *reader, struct pointer_wrap *p)
    if (pointer_wrap_goes_back(p))
       for (i = 0; i < IC_MAX_CARDS; i++)
          held_file_do_state(&reader->files[i], p);
+   if (p->is_shared)
+      for (i = 0; i < IC_MAX_CARDS; i++)
+      {
+         card_path(reader, i);
+         held_file_do_shared(&reader->files[i], reader->path, p);
+      }
 }
 
 void ic_card_reader_init(ic_card_reader_t *reader, u8 slot, tri_queue_t *tx)

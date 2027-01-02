@@ -218,6 +218,13 @@ void held_file_keep(held_file_t *held, u64 offset, u64 size)
    (void)size;
 }
 
+void held_file_do_shared(held_file_t *held, const char *path, struct pointer_wrap *p)
+{
+   (void)held;
+   (void)path;
+   (void)p;
+}
+
 void held_file_do_state(held_file_t *held, struct pointer_wrap *p)
 {
    (void)held;

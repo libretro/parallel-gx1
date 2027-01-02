@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <compat/strl.h>
+
 #include "Common/FileUtil.h"
 #include "Common/PointerWrap.h"
 #include "Common/RFile.h"
@@ -713,6 +715,11 @@ void mag_card_reader_do_state(mag_card_reader_t *reader, struct pointer_wrap *p)
       pointer_wrap_do_bool(p, &reader->is_shutter_open);
    if (pointer_wrap_goes_back(p))
       held_file_do_state(&reader->held, p);
+   if (p->is_shared)
+   {
+      held_file_do_shared(&reader->held, reader->path, p);
+      strlcpy(reader->path, reader->held.path, sizeof(reader->path));
+   }
 }
 
 mag_card_reader_t *mag_card_reader_new(tri_serial_kind_t kind)

@@ -173,6 +173,16 @@ static bool json_deck(rjson_t *json, deck_t *deck)
    return t == RJSON_OBJECT_END && has_cards;
 }
 
+/* Where the cards on it are listed: in the card reader's path, which is free here */
+static char *deck_path(deck_reader_t *reader)
+{
+   char *const path = reader->ic_card_reader.path;
+   snprintf(path, PATH_MAX_LENGTH, "%stricard_%s_deck.json", common_file_user_path(D_TRIUSER_IDX),
+         core_game_enter()->id);
+   core_game_exit();
+   return path;
+}
+
 /* An example of the file. The table defaults to 0 and the quantity to 1.
  *
  * {
@@ -184,14 +194,11 @@ static bool json_deck(rjson_t *json, deck_t *deck)
  * } */
 static void load_deck(deck_reader_t *reader, deck_t *deck)
 {
-   char *const path = reader->ic_card_reader.path; /* it is free here */
+   char *const path = deck_path(reader);
    rjson_t *json;
    RFILE *file;
 
    deck->num_cards = 0;
-   snprintf(path, PATH_MAX_LENGTH, "%stricard_%s_deck.json", common_file_user_path(D_TRIUSER_IDX),
-         core_game_enter()->id);
-   core_game_exit();
    file = filestream_open(path, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
    if (!file)
    {
@@ -413,6 +420,13 @@ void deck_reader_do_state(deck_reader_t *reader, struct pointer_wrap *p)
    tri_serial_do_queues(&reader->base, p);
    ic_card_reader_do_state(&reader->ic_card_reader, p);
    POINTER_WRAP_DO(p, reader->firmware_update_timeout);
+   if (p->is_shared)
+   {
+      held_file_t deck;
+      memset(&deck, 0, sizeof(deck));
+      held_file_do_shared(&deck, deck_path(reader), p);
+      held_file_deinit(&deck);
+   }
    if (pointer_wrap_is_read(p))
       close_firmware_dump(reader);
 }

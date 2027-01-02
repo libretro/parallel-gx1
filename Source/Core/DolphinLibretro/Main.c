@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include <boolean.h>
+#include <compat/strl.h>
 #include <libretro.h>
 
 #include "Common/CommonPaths.h"
@@ -153,6 +154,7 @@ static bool s_has_run;
  * and the player's own files stay as they are until the game is closed. */
 #define SHARED_MAGIC 0x52414853u
 static bool s_is_guest;
+static char s_own_triforce_folder[PATH_MAX_LENGTH];
 
 static bool is_netplay_client(void)
 {
@@ -180,6 +182,11 @@ static void become_guest(core_system_t *system)
    nand_fs_set_guest_path(path);
    guest_folder(path, sizeof(path), DIR_SEP);
    rfile_set_writable_folder(path);
+   strlcpy(s_own_triforce_folder, common_file_user_path(D_TRIUSER_IDX),
+         sizeof(s_own_triforce_folder));
+   guest_folder(path, sizeof(path), DIR_SEP TRI_USER_DIR DIR_SEP);
+   common_file_create_full_path(path);
+   common_file_set_user_path(D_TRIUSER_IDX, path);
    rfile_set_read_only(true);
    libretro_log_frontend(RETRO_LOG_INFO, "Netplay: playing with the host's saves. Yours stay as "
          "they are, and nothing is saved until the game is closed.", 6000);
@@ -192,6 +199,7 @@ void libretro_leave_session(void)
       return;
    s_is_guest = false;
    nand_fs_set_guest_path(NULL);
+   common_file_set_user_path(D_TRIUSER_IDX, s_own_triforce_folder);
    rfile_set_writable_folder("");
    rfile_set_read_only(false);
    guest_folder(path, sizeof(path), "");

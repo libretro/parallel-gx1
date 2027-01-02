@@ -1920,7 +1920,7 @@ void am_mediaboard_do_state(struct pointer_wrap *p)
    POINTER_WRAP_DO(p, s_board_status);
    POINTER_WRAP_DO(p, s_load_progress);
 
-   /* The files are taken back for a held state.
+   /* The files are taken back for a held state, and in one that is shared.
     * TODO: Handle them better for others: they are not in the state, and data corruption is
     * probably currently possible.
     *
@@ -1929,6 +1929,9 @@ void am_mediaboard_do_state(struct pointer_wrap *p)
    if (pointer_wrap_goes_back(p))
       for (i = 0; i < sizeof(s_files) / sizeof(s_files[0]); i++)
          held_file_do_state(s_files[i], p);
+   if (p->is_shared)
+      for (i = 0; i < sizeof(s_files) / sizeof(s_files[0]); i++)
+         held_file_do_shared(s_files[i], s_files[i]->path, p);
    memset(sockets, 0, sizeof(sockets));
    for (i = 0; i < AM_MAX_SOCKETS; i++)
       if (s_sockets[i] >= 0)

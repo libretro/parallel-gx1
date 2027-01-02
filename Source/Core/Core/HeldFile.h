@@ -33,6 +33,10 @@ void held_file_init(held_file_t *held, const char *path);
 void held_file_keep(held_file_t *held, u64 offset, u64 size);
 /* A held state's part, which has where an open file is as well */
 void held_file_do_state(held_file_t *held, struct pointer_wrap *p);
+/* For a state that is shared: the whole file of that name, which one is made for where there is
+ * none yet. Loaded by who joins a session it is another from then on, in the Triforce's folder as
+ * that is now, and open where it was; the host passes it over. */
+void held_file_do_shared(held_file_t *held, const char *path, struct pointer_wrap *p);
 /* The file itself is the user's to close */
 void held_file_deinit(held_file_t *held);
 

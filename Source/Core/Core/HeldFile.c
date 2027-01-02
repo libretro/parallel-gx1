@@ -3,8 +3,12 @@
 
 #include "Core/HeldFile.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <file/file_path.h>
+#include <retro_miscellaneous.h>
 
 #include "Common/FileUtil.h"
 #include "Common/Logging/LogC.h"
@@ -125,6 +129,61 @@ void held_file_do_state(held_file_t *held, pointer_wrap_t *p)
    POINTER_WRAP_DO(p, position);
    if (pointer_wrap_is_read(p) && held->file)
       rfile_seek(held->file, (int64_t)position, RETRO_VFS_SEEK_POSITION_START);
+}
+
+/* From data on, size bytes, or none where there was no file */
+static void take_shared(held_file_t *held, const char *name, const u8 *data, u32 size,
+      bool is_there, u64 position)
+{
+   const bool is_open = held->file != NULL;
+   char path[PATH_MAX_LENGTH];
+   RFILE *file = NULL;
+
+   snprintf(path, sizeof(path), "%s%s", common_file_user_path(D_TRIUSER_IDX), name);
+   rfile_close(held->file);
+   held_file_deinit(held);
+   if (is_there || is_open)
+   {
+      file = rfile_open(path, "w+b");
+      if (!file || (size && !rfile_write(file, data, size)))
+         common_log(COMMON_LOG_LERROR, COMMON_LOG_CORE, __FILE__, __LINE__,
+               "Failed to write the host's %s", path);
+   }
+   else if (common_file_exists(path))
+      common_file_delete(path);
+   held_file_init(held, path);
+   if (is_open)
+   {
+      held->file = file;
+      rfile_seek(file, (int64_t)position, RETRO_VFS_SEEK_POSITION_START);
+   }
+   else
+      rfile_close(file);
+}
+
+void held_file_do_shared(held_file_t *held, const char *path, pointer_wrap_t *p)
+{
+   RFILE *const file = pointer_wrap_is_read(p) ? NULL
+      : held->file ? held->file : rfile_open(path, "rb");
+   u64 position  = file ? rfile_tell(file) : 0;
+   u32 size      = file ? (u32)rfile_size(file) : 0;
+   bool is_there = file != NULL;
+   u8 *data;
+
+   pointer_wrap_do_bool(p, &is_there);
+   POINTER_WRAP_DO(p, position);
+   POINTER_WRAP_DO(p, size);
+   data = pointer_wrap_skip(p, size);
+   if (p->mode == POINTER_WRAP_WRITE && data && size)
+   {
+      if (!rfile_seek(file, 0, RETRO_VFS_SEEK_POSITION_START) || !rfile_read(file, data, size))
+         p->mode = POINTER_WRAP_MEASURE;
+      rfile_seek(file, (int64_t)position, RETRO_VFS_SEEK_POSITION_START);
+   }
+   if (file != held->file)
+      rfile_close(file);
+   if (pointer_wrap_is_read(p) && !p->is_outdated && (data || !size))
+      take_shared(held, path_basename(path), data, size, is_there, position);
 }
 
 void held_file_deinit(held_file_t *held)

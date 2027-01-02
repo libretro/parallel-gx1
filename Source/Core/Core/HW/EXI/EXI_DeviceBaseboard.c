@@ -376,4 +376,6 @@ void exi_baseboard_do_state(exi_device_t *device, struct pointer_wrap *p)
       exi_baseboard_do_registers(device, p);
       held_file_do_state(&bb->backup, p);
    }
+   if (p->is_shared)
+      held_file_do_shared(&bb->backup, bb->backup.path, p);
 }
