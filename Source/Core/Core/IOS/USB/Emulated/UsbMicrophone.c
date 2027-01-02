@@ -120,7 +120,8 @@ bool usb_microphone_transfer(usb_microphone_t *microphone, const usb_transfer_t 
 
    if (!out)
       return false;
-   if (num_waiting(microphone) >= wanted)
+   /* With others none is, as they do not hear it */
+   if (!libretro_is_in_session() && num_waiting(microphone) >= wanted)
    {
       size = wanted;
       take(microphone, out, size);
@@ -153,7 +154,7 @@ void usb_microphone_do_registers(usb_microphone_t *microphone, pointer_wrap_t *p
 
 uint16_t usb_microphone_loudness(usb_microphone_t *microphone)
 {
-   if (retro_atomic_load_acquire_int(&microphone->is_muted)
+   if (       libretro_is_in_session() || retro_atomic_load_acquire_int(&microphone->is_muted)
          || config_get_bool(microphone->is_muted_by_user))
       return 0;
    return (uint16_t)retro_atomic_load_acquire_int(&microphone->loudness);
@@ -194,7 +195,8 @@ static void convert(usb_microphone_t *microphone, int16_t *samples, int count)
 
 void usb_microphone_poll(usb_microphone_t *microphone, double field_rate)
 {
-   const bool is_on = retro_atomic_load_acquire_int(&microphone->is_on)
+   const bool is_on = !libretro_is_in_session()
+         && retro_atomic_load_acquire_int(&microphone->is_on)
          && !retro_atomic_load_acquire_int(&microphone->is_muted)
          && !config_get_bool(microphone->is_muted_by_user);
    int16_t dropped[NUM_DROPPED];

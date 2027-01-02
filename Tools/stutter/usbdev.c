@@ -213,6 +213,7 @@ struct retro_microphone
 
 struct retro_microphone_interface libretro_microphone_interface;
 bool libretro_has_microphone_support = true;
+retro_atomic_int_t libretro_session_is_on;
 retro_atomic_ptr_t libretro_active_microphones[LIBRETRO_MAX_ACTIVE_MICROPHONES];
 call_gate_t libretro_microphone_poll_gate;
 
@@ -656,6 +657,16 @@ static void run_fields(uint32_t seed, int num_ahead, uint32_t *hash, uint32_t *s
    session_end();
 }
 
+/* The others do not hear what is said here */
+static void check_netplay(uint32_t seed)
+{
+   uint32_t hash, sound_hash, num_heard;
+   retro_atomic_store_release_int(&libretro_session_is_on, 1);
+   run_fields(seed, 0, &hash, &sound_hash, &num_heard);
+   retro_atomic_store_release_int(&libretro_session_is_on, 0);
+   expect(0, num_heard, "the samples that are heard in a netplay session", seed);
+}
+
 static void check_ahead(uint32_t seed)
 {
    uint32_t hash, sound_hash, num_heard;
@@ -716,6 +727,7 @@ int main(int argc, char **argv)
 
    check_sessions(seed);
    check_ahead(seed);
+   check_netplay(seed);
    check_damaged(seed);
    return s_failures != 0;
 }

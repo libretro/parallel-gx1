@@ -34,6 +34,7 @@
 #include "DolphinLibretro/Common/GlobalsC.h"
 #include "DolphinLibretro/Common/OptionsC.h"
 #include "DolphinLibretro/GBPlayerHLE.h"
+#include "DolphinLibretro/Log.h"
 #include "DolphinLibretro/VR.h"
 #include "InputCommon/ControllerInterface/ControllerInterface.h"
 #include "InputCommon/GCAdapter.h"
@@ -336,7 +337,7 @@ void retro_set_input_state(retro_input_state_t cb)
 
 bool libretro_input_uses_vr_motion(unsigned port)
 {
-   return s_vr_motion && port == 0;
+   return s_vr_motion && port == 0 && !libretro_is_in_session();
 }
 
 /* The part of a reading on one side of zero: 0 for the other side, and for NaN. */
@@ -454,6 +455,12 @@ static void update_gc_mic_buttons(void)
 {
    int button;
    int i;
+   if (libretro_is_in_session())
+   {
+      /* which it is goes by each player's own option */
+      memset(libretro_gc_mic_button, 0, sizeof(libretro_gc_mic_button));
+      return;
+   }
    if (core_system_is_wii() || !libretro_has_microphone_support ||
        !libretro_options_get_cached_bool(libretro_option_sysconf_gc_enable_gamecube_mic, false))
       return;
@@ -726,7 +733,9 @@ static void bind_aim(cemu_group_t *group, int index, const char *expression, con
 static void map_pointer(cemu_container_t *wm, unsigned port, unsigned device, unsigned maps)
 {
    cemu_group_t *const point = wiimote_emu_get_group(wm, WIIMOTE_EMU_GROUP_POINT);
-   const int mode            = option_int(libretro_option_wiimote_ir_mode);
+   const int own_mode        = option_int(libretro_option_wiimote_ir_mode);
+   /* the others do not get what the mouse does */
+   const int mode            = own_mode == 2 && libretro_is_in_session() ? 1 : own_mode;
    const bool is_stick       = mode == 0 || mode == 1; /* the right one; else the mouse */
    const bool vr_aim         = libretro_input_uses_vr_motion(port) && mode != 0;
    char sensor[DEVICE_NAME_SIZE], analog[DEVICE_NAME_SIZE], pointer[DEVICE_NAME_SIZE];
@@ -791,7 +800,8 @@ static void map_pointer(cemu_container_t *wm, unsigned port, unsigned device, un
 static void map_passthrough(cemu_container_t *wm, unsigned port)
 {
    cemu_group_t *const group = wiimote_emu_get_group(wm, WIIMOTE_EMU_GROUP_IR_PASSTHROUGH);
-   const bool is_on          = option_bool(libretro_option_wiimote_ir_passthrough);
+   const bool is_on          = option_bool(libretro_option_wiimote_ir_passthrough)
+      && !libretro_is_in_session();
    char pointer[DEVICE_NAME_SIZE];
    int i;
 
@@ -903,6 +913,9 @@ void libretro_input_apply_options(void)
       if (libretro_options_is_updated(options[i].option))
          maps |= options[i].map;
    }
+   /* The rest is as the host had it, for all of them, and is set after the session */
+   if (libretro_is_in_session())
+      maps &= MAP_RUMBLE;
    if (!maps)
       return;
 
@@ -1181,17 +1194,53 @@ static void map_held(cemu_container_t *wm, unsigned port, unsigned device)
       bind_mouse(shake, i, "R2", mouse, "Middle");
 }
 
+static void turn_off_sensors(unsigned port)
+{
+   bool *const enabled = s_is_sensor_enabled[port];
+   /* The VR controller's are not the frontend's */
+   if (!(s_vr_motion && port == 0))
+   {
+      if (enabled[SENSOR_ACCELEROMETER])
+         s_sensors.set_sensor_state(port, RETRO_SENSOR_ACCELEROMETER_DISABLE, 0);
+      if (enabled[SENSOR_GYRO])
+         s_sensors.set_sensor_state(port, RETRO_SENSOR_GYROSCOPE_DISABLE, 0);
+   }
+   enabled[SENSOR_ACCELEROMETER] = false;
+   enabled[SENSOR_GYRO]          = false;
+}
+
 /* Asks the frontend again whether the port has sensors, before its device is set up: it can turn
  * the motion on or off by setting the port again */
 static void refresh_sensors(unsigned port)
 {
-   bool *const enabled = s_is_sensor_enabled[port];
-   if (libretro_input_uses_vr_motion(port) || !s_sensors.set_sensor_state)
-      return;
-   enabled[SENSOR_ACCELEROMETER] =
-      s_sensors.set_sensor_state(port, RETRO_SENSOR_ACCELEROMETER_ENABLE, 60);
-   enabled[SENSOR_GYRO] = s_sensors.set_sensor_state(port, RETRO_SENSOR_GYROSCOPE_ENABLE, 60);
-   if ((enabled[SENSOR_ACCELEROMETER] || enabled[SENSOR_GYRO]) && !s_has_sensor_device[port])
+   bool *const enabled      = s_is_sensor_enabled[port];
+   const bool is_in_session = libretro_is_in_session();
+   if (is_in_session)
+   {
+      /* The others do not get what they say. A mapping that has them finds them at rest, on each
+       * side alike. */
+      turn_off_sensors(port);
+      memset(libretro_input_accel_pos[port], 0, sizeof(libretro_input_accel_pos[port]));
+      memset(libretro_input_accel_neg[port], 0, sizeof(libretro_input_accel_neg[port]));
+      memset(libretro_input_gyro_pos[port], 0, sizeof(libretro_input_gyro_pos[port]));
+      memset(libretro_input_gyro_neg[port], 0, sizeof(libretro_input_gyro_neg[port]));
+      memset(libretro_input_point[port], 0, sizeof(libretro_input_point[port]));
+   }
+   else if (libretro_input_uses_vr_motion(port))
+   {
+      if (!enabled[SENSOR_ACCELEROMETER])
+         libretro_input_accel_pos[port][2] = 9.80665; /* at rest until the controller is seen */
+      enabled[SENSOR_ACCELEROMETER] = true;
+      enabled[SENSOR_GYRO]          = true;
+   }
+   else if (s_sensors.set_sensor_state)
+   {
+      enabled[SENSOR_ACCELEROMETER] =
+         s_sensors.set_sensor_state(port, RETRO_SENSOR_ACCELEROMETER_ENABLE, 60);
+      enabled[SENSOR_GYRO] = s_sensors.set_sensor_state(port, RETRO_SENSOR_GYROSCOPE_ENABLE, 60);
+   }
+   if (       (is_in_session || enabled[SENSOR_ACCELEROMETER] || enabled[SENSOR_GYRO])
+         && !s_has_sensor_device[port])
    {
       libretro_input_add_sensor_device(port);
       s_has_sensor_device[port] = true;
@@ -1297,6 +1346,35 @@ void libretro_input_reset_ports(void)
    for (port = 0; port < s_port_max; port++)
       retro_set_controller_port_device(port, s_frontend_types[port]);
    update_descriptors();
+}
+
+/* ---- In a netplay session, where what the ports' RetroPads do goes to all, and nothing else */
+
+static void warn_of_real_wiimotes(void)
+{
+   bool is_real = core_system_is_wii() && config_get_bool(&MAIN_BLUETOOTH_PASSTHROUGH_ENABLED);
+   unsigned port;
+   for (port = 0; port < CONTROLLERS; port++)
+      is_real = is_real || s_types[port] == RETRO_DEVICE_REAL_WIIMOTE;
+   if (is_real)
+      libretro_log_frontend(RETRO_LOG_WARN, "Netplay: the others do not get what real Wii Remotes "
+            "do, and you will not stay in step. Play with emulated ones.", 8000);
+}
+
+/* Whether there is one, as the frontend says. The ports are set up for it, and for the player alone
+ * again after it. */
+static void update_session(void)
+{
+   unsigned index;
+   const bool is_on = libretro_environ_cb(RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX, &index);
+   if (is_on == libretro_is_in_session())
+      return;
+   retro_atomic_store_release_int(&libretro_session_is_on, is_on);
+   /* or else they are yet to be set up */
+   if (!s_is_sensor_init_pending)
+      libretro_input_reset_ports();
+   if (is_on)
+      warn_of_real_wiimotes();
 }
 
 /* ---- The frontend's side */
@@ -1420,17 +1498,7 @@ void libretro_input_init_sensors(void)
       s_vr_motion = libretro_vr_enabled();
       for (port = 0; port < LIBRETRO_INPUT_SENSOR_PORTS; port++)
       {
-         if (libretro_input_uses_vr_motion(port))
-         {
-            s_is_sensor_enabled[port][SENSOR_ACCELEROMETER] = true;
-            s_is_sensor_enabled[port][SENSOR_GYRO]          = true;
-            /* At rest until the controller is seen */
-            libretro_input_accel_pos[port][2] = 9.80665;
-            libretro_input_add_sensor_device(port);
-            s_has_sensor_device[port] = true;
-         }
-         else
-            refresh_sensors(port);
+         refresh_sensors(port);
          common_log(LOG_INFO, "Sensors of port %u: accelerometer %s, gyroscope %s", port,
                s_is_sensor_enabled[port][SENSOR_ACCELEROMETER] ? "on" : "off",
                s_is_sensor_enabled[port][SENSOR_GYRO] ? "on" : "off");
@@ -1457,18 +1525,10 @@ void libretro_input_shutdown(void)
 
    for (port = 0; port < LIBRETRO_INPUT_SENSOR_PORTS; port++)
    {
-      /* The VR controller's are not the frontend's */
-      if (!libretro_input_uses_vr_motion(port))
-      {
-         if (s_is_sensor_enabled[port][SENSOR_ACCELEROMETER])
-            s_sensors.set_sensor_state(port, RETRO_SENSOR_ACCELEROMETER_DISABLE, 0);
-         if (s_is_sensor_enabled[port][SENSOR_GYRO])
-            s_sensors.set_sensor_state(port, RETRO_SENSOR_GYROSCOPE_DISABLE, 0);
-      }
-      s_is_sensor_enabled[port][SENSOR_ACCELEROMETER] = false;
-      s_is_sensor_enabled[port][SENSOR_GYRO]          = false;
-      s_has_sensor_device[port]                       = false;
+      turn_off_sensors(port);
+      s_has_sensor_device[port] = false;
    }
+   retro_atomic_store_release_int(&libretro_session_is_on, 0);
    s_vr_motion              = false;
    s_is_sensor_init_pending = false;
    s_are_ports_ready        = false;
@@ -1484,6 +1544,7 @@ void libretro_input_update(void)
 {
    unsigned port;
 
+   update_session();
    if (s_poll_cb)
       s_poll_cb();
    /* Everything the emulation may read in this frame: the frontend is only ever called from its

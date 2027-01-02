@@ -52,6 +52,15 @@ static INLINE bool libretro_is_taken_back(void)
    return retro_atomic_load_acquire_int(&libretro_field_is_taken_back) != 0;
 }
 
+/* Whether the game is played with others: all of them have to give it the same, so nothing that
+ * only one of them has. As of the last retro_run, or the host's state. */
+extern retro_atomic_int_t libretro_session_is_on;
+
+static INLINE bool libretro_is_in_session(void)
+{
+   return retro_atomic_load_acquire_int(&libretro_session_is_on) != 0;
+}
+
 #define LIBRETRO_GBPLAYER_SUBSYSTEM 0x101
 
 #define LIBRETRO_MAX_ACTIVE_MICROPHONES 4

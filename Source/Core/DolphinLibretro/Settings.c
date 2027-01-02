@@ -345,6 +345,9 @@ static const shared_setting_t s_shared_settings[] = {
    { &MAIN_ACCURATE_CPU_CACHE, NULL, NULL, "Accurate CPU cache" },
    { &MAIN_MMU, NULL, NULL, "Enable MMU" },
    { &MAIN_DSP_HLE, NULL, NULL, "DSP HLE" },
+   { &MAIN_BLUETOOTH_PASSTHROUGH_ENABLED, NULL, NULL, "Bluetooth passthrough mode" },
+   { &MAIN_EMULATE_WII_SPEAK, NULL, NULL, "Wii Speak" },
+   { &MAIN_EMULATE_LOGITECH_MIC[0], NULL, NULL, "Logitech USB Microphone" },
    { &MAIN_OVERCLOCK_ENABLE, NULL, NULL, NULL },
    { NULL, NULL, &MAIN_OVERCLOCK, NULL },
    { &MAIN_VI_OVERCLOCK_ENABLE, NULL, NULL, NULL },
@@ -365,12 +368,6 @@ static const shared_setting_t s_shared_settings[] = {
    /* how wide a patch makes it, which is for the eye only */
    { NULL, &GFX_SUGGESTED_ASPECT_RATIO, NULL, NULL }
 };
-
-static bool is_in_session(void)
-{
-   unsigned index;
-   return libretro_environ_cb(RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX, &index);
-}
 
 static bool is_shared(const void *setting)
 {
@@ -468,14 +465,15 @@ static void update_wiimotes(void)
          || !strcmp(libretro_options_get_cached_string(libretro_option_wiimote_default_device, ""),
                "real"));
    wiimote_real_init();
-   if (has_new_device)
+   /* in a session they stay as they are, and are set up again after it */
+   if (has_new_device && !libretro_is_in_session())
       libretro_input_reset_ports();
 }
 
 void libretro_settings_update(void)
 {
    /* What the game can tell apart stays for a session, and changes after it */
-   const bool stays = is_in_session();
+   const bool stays = libretro_is_in_session();
    size_t i;
    for (i = 0; i < COUNT(s_bool_options); i++)
    {

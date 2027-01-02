@@ -20,6 +20,7 @@
  *    mic    records from a microphone here whose samples count up, and says
  *           whether they came whole and at the rate asked for. B is 4.
  *    mic-ahead  the same with each read run ahead first, and taken back
+ *    mic-netplay  the same in a netplay session, where all of it is silence
  *    keep   has a memory card in A, the microphone in B and the baseboard in
  *           SP1 at something each, saves a state to the file named after,
  *           and prints what they say from there on. The devices are those.
@@ -114,6 +115,7 @@ static const char *sp1_option;
 static const char *cpu_thread_option = "disabled";
 static const char *aspect_option;
 static int has_mic;
+static int is_in_session;
 static unsigned char *ram;
 static void (*run)(void);
 static u32 list_length;
@@ -359,6 +361,10 @@ static bool env_cb(unsigned cmd, void *data)
       case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE:
          ((struct retro_rumble_interface *)data)->set_rumble_state = set_rumble;
          return true;
+      case RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX:
+         if (is_in_session)
+            *(unsigned *)data = 0;
+         return is_in_session != 0;
       case RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE:
       {
          struct retro_microphone_interface *mic = (struct retro_microphone_interface *)data;
@@ -992,7 +998,7 @@ static int record(void)
          if (!list_run())
             return 1;
          /* three quarters of what was recorded, to leave the start and the end room */
-         if (breaks || total * 4u < (11025u << rate) * 2u * 3u)
+         if (is_in_session ? total != 0 : breaks || total * 4u < (11025u << rate) * 2u * 3u)
             failed = 1;
          printf("rate %u size %u: %u samples, %u breaks\n", 11025u << rate, samples * 2u, total,
                breaks);
@@ -1445,6 +1451,7 @@ int main(int argc, char **argv)
    rounds       = argc > 10 ? (u32)atoi(argv[10]) : 200u;
    has_mic      = !strncmp(mode, "mic", 3) || !strcmp(mode, "keep") || !strcmp(mode, "resume");
    wild         = !strcmp(mode, "wild");
+   is_in_session = !strcmp(mode, "mic-netplay");
    is_ahead     = !strcmp(mode, "ahead") || !strcmp(mode, "mic-ahead");
 
    core = lib_open(argv[1]);

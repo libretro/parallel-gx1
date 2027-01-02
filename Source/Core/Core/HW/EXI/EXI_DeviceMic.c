@@ -268,6 +268,13 @@ static void exi_mic_fill_ring(exi_mic_t *mic)
 {
    size_t waiting = retro_spsc_read_avail(&mic->stream) + (mic->num_taken - mic->num_read);
 
+   /* The others do not hear it */
+   if (libretro_is_in_session())
+   {
+      memset(mic->ring, 0, mic->buffer_size);
+      return;
+   }
+
    if (retro_atomic_exchange_int(&mic->overflowed, 0))
       mic->status |= MIC_STATUS_OVERFLOW;
 
@@ -352,7 +359,9 @@ void exi_mic_poll(exi_device_t *device)
       return;
 
    source = (retro_microphone_t*)retro_atomic_load_acquire_ptr(&mic->source);
-   if (source)
+   if (libretro_is_in_session())
+      mic->read_us = frame_clock_time_us();
+   else if (source)
    {
       /* What was recorded since the last time, right into the stream */
       const u64 now_us = frame_clock_time_us();

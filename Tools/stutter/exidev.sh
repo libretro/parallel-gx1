@@ -139,6 +139,7 @@ done
 
 play mic "$CORE" 255 4 255 0 mic
 play mic-ahead "$CORE" 255 4 255 0 mic-ahead
+play mic-netplay "$CORE" 255 4 255 0 mic-netplay
 
 # A state goes on in another session: what the devices were told is in it
 play keep "$CORE" 1 4 6 0 keep "$DIR/state"
