@@ -220,6 +220,28 @@ play z enabled file=GAME,12,10 run=200 old=c000,22 oops=c000,99 run=200 read=c00
 check "a save after an older state" "$got" "read c000 22222222222222222222222222222222"
 unset AHEAD
 
+# Who joins a netplay session has the host's card, of either kind whatever
+# its own is, and nothing of it gets into its own files. What was written
+# last before is in them.
+export NETPLAY
+for kinds in "disabled disabled" "enabled enabled" "disabled enabled" "enabled disabled"; do
+   kind=${kinds% *}-${kinds#* }
+   NETPLAY=host
+   play "host-$kind" "${kinds% *}" file=GAME,12,10 run=200 write=3c000,5a "save=state-$kind" \
+      write=c000,44 "load=state-$kind" read=c000
+   check "the host's own state ($kind)" "$got" "read c000 44444444444444444444444444444444"
+   NETPLAY=client
+   play "client-$kind" "${kinds#* }" file=GAME,12,20 "load=state-$kind" slot read=c000 \
+      read=3c000 run=70 slot write=c000,77 run=1000 read=c000
+   check "the host's card ($kind)" "$got" "$(printf '%s\n%s\n%s\n%s\n%s' 'slot card' \
+      'read c000 11111111111111111111111111111111' 'read 3c000 5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a' \
+      'slot card' 'read c000 77777777777777777777777777777777')"
+   play "client-$kind" "${kinds#* }" read=c000 read=3c000
+   check "the client's own card after ($kind)" "$got" "$(printf '%s\n%s' \
+      'read c000 21212121212121212121212121212121' 'read 3c000 ffffffffffffffffffffffffffffffff')"
+done
+unset NETPLAY
+
 # Nothing a program writes ends the core: a block no save has keeps what is
 # written, and one past the card's end is passed over. Nor does a folder
 # that cannot be made.

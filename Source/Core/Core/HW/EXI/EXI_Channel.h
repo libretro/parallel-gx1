@@ -66,6 +66,8 @@ bool exi_channel_has_interrupt_mask(const exi_channel_t *channel);
 void exi_channel_set_interrupt(exi_channel_t *channel, bool is_set);
 
 void exi_channel_do_state(exi_channel_t *channel, struct pointer_wrap *p);
+/* What the memory cards have left to write to their files is written now */
+void exi_channel_finish_writes(exi_channel_t *channel);
 
 RETRO_END_DECLS
 

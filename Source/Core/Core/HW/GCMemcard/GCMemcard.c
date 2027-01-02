@@ -351,6 +351,14 @@ void memory_card_do_state(memory_card_t *card, struct pointer_wrap *p)
       raw_memcard_do_state(card, p);
 }
 
+void memory_card_finish_writes(memory_card_t *card)
+{
+   if (card->is_folder)
+      gci_memcard_finish_writes(card);
+   else
+      raw_memcard_finish_writes(card);
+}
+
 void memory_card_free(memory_card_t *card)
 {
    if (!card)

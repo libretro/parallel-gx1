@@ -187,7 +187,9 @@ void memory_card_write(memory_card_t *card, u32 address, u32 length, const u8 *s
 void memory_card_clear_block(memory_card_t *card, u32 address);
 void memory_card_clear_all(memory_card_t *card);
 void memory_card_do_state(memory_card_t *card, struct pointer_wrap *p);
-/* Writes what is left to write first */
+/* Writes what is left to write to its files now */
+void memory_card_finish_writes(memory_card_t *card);
+/* Does that first */
 void memory_card_free(memory_card_t *card);
 
 RETRO_END_DECLS

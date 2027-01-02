@@ -36,6 +36,8 @@ void exi_memory_card_dma_write(exi_device_t *device, u32 address, u32 size);
 
 /* The card leaves its slot, to be put back later: nothing it was doing goes on, and what it holds
  * stays */
+/* Writes what is left to write to the card's files now */
+void exi_memory_card_finish_writes(exi_device_t *device);
 void exi_memory_card_take_out(exi_device_t *device);
 /* The card's own header data, or *header_data as it is where the card has none of that size */
 void exi_memory_card_get_header(exi_device_t *device, memcard_header_data_t *header_data);

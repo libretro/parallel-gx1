@@ -23,6 +23,7 @@ void raw_memcard_clear_all(memory_card_t *card);
 /* Formats the card with this header, of its size, unless it was written to */
 void raw_memcard_take_header(memory_card_t *card, const memcard_header_data_t *header_data);
 void raw_memcard_do_state(memory_card_t *card, struct pointer_wrap *p);
+void raw_memcard_finish_writes(memory_card_t *card);
 
 RETRO_END_DECLS
 

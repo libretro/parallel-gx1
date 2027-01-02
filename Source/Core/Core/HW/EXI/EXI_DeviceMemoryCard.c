@@ -185,6 +185,11 @@ void exi_memory_card_free(exi_device_t *device)
    free(mc);
 }
 
+void exi_memory_card_finish_writes(exi_device_t *device)
+{
+   memory_card_finish_writes(((exi_memory_card_t*)device)->card);
+}
+
 void exi_memory_card_take_out(exi_device_t *device)
 {
    exi_memory_card_remove_events((exi_memory_card_t*)device);
@@ -447,9 +452,10 @@ void exi_memory_card_do_state(exi_device_t *device, struct pointer_wrap *p)
 {
    exi_memory_card_t *const mc = (exi_memory_card_t*)device;
    /* What is on the card is kept out of states (only movie sync stored it), but not of those that
-    * are gone back to in play: a frame that is taken back takes what it wrote with it. A loaded
-    * one that has it still decides, to stay aligned with it. */
-   bool store_contents = pointer_wrap_goes_back(p);
+    * are gone back to in play: a frame that is taken back takes what it wrote with it. Nor of one
+    * for who joins a netplay session, whose game reads the same. A loaded one that has it still
+    * decides, to stay aligned with it. */
+   bool store_contents = pointer_wrap_goes_back(p) || p->is_shared;
    pointer_wrap_do_bool(p, &store_contents);
 
    if (store_contents)
@@ -465,7 +471,10 @@ void exi_memory_card_do_state(exi_device_t *device, struct pointer_wrap *p)
          pointer_wrap_skip(p, size);
       }
       else
+      {
          memory_card_do_state(mc->card, p);
+         mc->card_size = mc->card->size_mbits * MBIT_SIZE;
+      }
       if (size_at && p->mode == POINTER_WRAP_WRITE)
       {
          size = (u32)(*p->ptr_current - size_at - sizeof(size));

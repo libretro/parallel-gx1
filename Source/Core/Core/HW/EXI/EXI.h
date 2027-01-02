@@ -43,6 +43,8 @@ void exi_destroy(exi_t *exi);
 void exi_init(exi_t *exi, const sram_t *override_sram);
 void exi_shutdown(exi_t *exi);
 void exi_do_state(exi_t *exi, struct pointer_wrap *p);
+/* What the memory cards have left to write to their files is written now */
+void exi_finish_writes(exi_t *exi);
 /* The registers of devices that exi_do_state has in held states only, for the others: behind all
  * the rest, where the ones without them have nothing. is_rewound is for a state that is gone back
  * to in play. */

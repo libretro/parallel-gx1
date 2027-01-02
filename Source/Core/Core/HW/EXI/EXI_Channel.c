@@ -331,10 +331,24 @@ static void exi_channel_renew_ready_card(exi_channel_t *channel, int device_num)
          &channel->memcard_header_data);
 }
 
+void exi_channel_finish_writes(exi_channel_t *channel)
+{
+   int i;
+   for (i = 0; i < EXI_CHANNEL_DEVICES; i++)
+   {
+      if (channel->devices[i] && exi_type_is_memory_card(channel->devices[i]->type))
+         exi_memory_card_finish_writes(channel->devices[i]);
+      if (channel->ready_devices[i] && exi_type_is_memory_card(channel->ready_devices[i]->type))
+         exi_memory_card_finish_writes(channel->ready_devices[i]);
+   }
+}
+
 void exi_channel_do_state(exi_channel_t *channel, struct pointer_wrap *p)
 {
    memcard_header_data_t old_header_data;
    exi_device_t *card;
+   /* The card itself is loaded, of its own kind: nobody changes it */
+   const bool takes_card = pointer_wrap_is_read(p) && p->is_shared && !p->is_outdated;
    bool other_card;
    int i;
 
@@ -355,14 +369,14 @@ void exi_channel_do_state(exi_channel_t *channel, struct pointer_wrap *p)
    old_header_data = channel->memcard_header_data;
    POINTER_WRAP_DO(p, channel->memcard_header_data);
    other_card = memcmp(&old_header_data, &channel->memcard_header_data,
-         sizeof(old_header_data)) != 0;
+         sizeof(old_header_data)) != 0 && !takes_card;
 
    for (i = 0; i < EXI_CHANNEL_DEVICES; i++)
    {
       exi_device_t *const device = channel->devices[i];
       exi_device_type_t type     = device->type;
       POINTER_WRAP_DO(p, type);
-      if (pointer_wrap_is_read(p))
+      if (pointer_wrap_is_read(p) && !takes_card)
          type = exi_channel_card_type(channel, type);
 
       if (type == device->type)

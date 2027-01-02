@@ -164,12 +164,18 @@ static void raw_memcard_mark(void *user, u32 address, u32 length)
    common_flag_set(&card->dirty, true);
 }
 
+static void raw_memcard_count_blocks(raw_memcard_t *card)
+{
+   const u32 blocks = (card->size + MEMCARD_BLOCK_SIZE - 1) / MEMCARD_BLOCK_SIZE;
+   card->num_blocks = blocks < MEMCARD_MAX_BLOCKS ? blocks : MEMCARD_MAX_BLOCKS;
+}
+
 memory_card_t *raw_memcard_new(exi_slot_t slot, const memcard_header_data_t *header_data)
 {
    raw_memcard_t *const card = (raw_memcard_t*)calloc(1, sizeof(*card));
    const u16 size_mbits      = common_be16_get(header_data->size_mbits);
    RFILE *file;
-   u32 blocks, i;
+   u32 i;
 
    if (!card)
       abort();
@@ -211,8 +217,7 @@ memory_card_t *raw_memcard_new(exi_slot_t slot, const memcard_header_data_t *hea
             card->filename);
    }
 
-   blocks           = (card->size + MEMCARD_BLOCK_SIZE - 1) / MEMCARD_BLOCK_SIZE;
-   card->num_blocks = blocks < MEMCARD_MAX_BLOCKS ? blocks : MEMCARD_MAX_BLOCKS;
+   raw_memcard_count_blocks(card);
    for (i = 0; i < MEMCARD_MAX_BLOCKS / 32; i++)
       retro_atomic_int_init(&card->changed[i], 0);
    common_flag_init(&card->dirty, false);
@@ -222,16 +227,29 @@ memory_card_t *raw_memcard_new(exi_slot_t slot, const memcard_header_data_t *hea
    return &card->base;
 }
 
+/* The flush thread, which writes what is left last */
+static void raw_memcard_stop_thread(raw_memcard_t *card)
+{
+   if (!card->flush_thread)
+      return;
+   common_flag_set(&card->flush_running, false);
+   frame_clock_wake_all();
+   common_join_thread(&card->flush_thread);
+}
+
+void raw_memcard_finish_writes(memory_card_t *base)
+{
+   raw_memcard_t *const card = (raw_memcard_t*)base;
+   raw_memcard_stop_thread(card);
+   common_flag_set(&card->flush_running, true);
+   card->flush_thread = sthread_create(raw_memcard_flush_thread, card);
+}
+
 void raw_memcard_free(memory_card_t *base)
 {
    raw_memcard_t *const card = (raw_memcard_t*)base;
    held_log_free(&card->undo.log);
-   if (card->flush_thread)
-   {
-      common_flag_set(&card->flush_running, false);
-      frame_clock_wake_all();
-      common_join_thread(&card->flush_thread);
-   }
+   raw_memcard_stop_thread(card);
    free(card->data);
    free(card->filename);
    free(card);
@@ -290,14 +308,33 @@ void raw_memcard_take_header(memory_card_t *base, const memcard_header_data_t *h
       memcard_format(card->data, header_data);
 }
 
+/* The card of who one plays with can be of another size. No file is written any more, so the flush
+ * thread does not look at it. */
+static bool raw_memcard_resize(raw_memcard_t *card, u32 size)
+{
+   u8 *const data = (u8*)malloc(size ? size : 1);
+   if (!data)
+      return false;
+   free(card->data);
+   held_log_free(&card->undo.log);
+   card->data            = data;
+   card->size            = size;
+   card->base.size_mbits = (u16)(size / MBIT_SIZE);
+   raw_memcard_count_blocks(card);
+   held_memory_init(&card->undo, data, size, raw_memcard_mark, card);
+   return true;
+}
+
 void raw_memcard_do_state(memory_card_t *base, struct pointer_wrap *p)
 {
    raw_memcard_t *const card = (raw_memcard_t*)base;
    u32 size                  = card->size;
    POINTER_WRAP_DO(p, card->base.slot);
-   /* the card's size is the one it was made with: a state of another size is not loaded */
+   /* the card's size is the one it was made with: a state of another size is not loaded, but for
+    * the whole card of a netplay session's host */
    POINTER_WRAP_DO(p, size);
-   if (size != card->size)
+   if (size != card->size && !(pointer_wrap_is_read(p) && p->is_shared
+            && size <= (size_t)(p->ptr_end - *p->ptr_current) && raw_memcard_resize(card, size)))
    {
       p->mode = POINTER_WRAP_MEASURE;
       return;

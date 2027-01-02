@@ -10,6 +10,8 @@
  *    run=N            N retro_run calls
  *    save=FILE        save a state
  *    load=FILE        load one
+ *                     With NETPLAY in the environment both are as in a netplay
+ *                     session, by its "host" or a "client"
  *    write=ADDR,BYTE  program the 128 bytes at ADDR (hex) of the card in
  *                     slot A
  *    fill=ADDR,N      program N pages from ADDR on, one per retro_run, each
@@ -277,6 +279,11 @@ static bool env_cb(unsigned cmd, void *data)
          return true;
       case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
          *(int *)data = state_context;
+         return true;
+      case RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX:
+         if (!getenv("NETPLAY"))
+            return false;
+         *(unsigned *)data = !strcmp(getenv("NETPLAY"), "client");
          return true;
       case RETRO_ENVIRONMENT_GET_EXECUTION_PHASE:
          *(int *)data = phase;
@@ -747,6 +754,8 @@ int main(int argc, char **argv)
          FILE *f        = fopen(v, load ? "rb" : "wb");
          size_t size    = 0;
          void *state;
+         if (getenv("NETPLAY"))
+            state_context = RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
          if (!load)
             size = p_serialize_size();
          else if (f && !fseek(f, 0, SEEK_END))
@@ -763,6 +772,7 @@ int main(int argc, char **argv)
          if (f)
             fclose(f);
          free(state);
+         state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
       }
       else if (!strncmp(a, "write=", 6) && sscanf(v, "%x,%x", &x, &y) == 2)
          failed = !card_write(x, y);

@@ -20,6 +20,7 @@ void gci_memcard_read(memory_card_t *card, u32 address, u32 length, u8 *dest);
 void gci_memcard_write(memory_card_t *card, u32 address, u32 length, const u8 *src);
 void gci_memcard_clear_block(memory_card_t *card, u32 address);
 void gci_memcard_do_state(memory_card_t *card, struct pointer_wrap *p);
+void gci_memcard_finish_writes(memory_card_t *card);
 
 RETRO_END_DECLS
 

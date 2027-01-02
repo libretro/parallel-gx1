@@ -574,8 +574,9 @@ static void gci_memcard_queue_saves(gci_memcard_t *card)
 
       /* Only the running game's saves stay in memory, all of them: some games have several and do
        * not write them at once, and those go in a state. Another's file has all of it only once
-       * its job is back: until then what is here is what is read. */
-      if (!is_free && !save->dirty && save->num_save_blocks
+       * its job is back: until then what is here is what is read, and so it is where no file is
+       * written. */
+      if (!is_free && !rfile_is_read_only() && !save->dirty && save->num_save_blocks
             && common_read_be32(save->entry.gamecode) != card->game_id
             && (!card->save_jobs[i] || card->save_jobs[i]->state == JOB_IDLE))
          save->num_save_blocks = 0;
@@ -935,9 +936,8 @@ memory_card_t *gci_memcard_new(exi_slot_t slot, const memcard_header_data_t *hea
    return &card->base;
 }
 
-void gci_memcard_free(memory_card_t *base)
+static void gci_memcard_end_writes(gci_memcard_t *card)
 {
-   gci_memcard_t *const card = (gci_memcard_t*)base;
    common_flag_set(&card->flush_running, false);
    common_event_set(&card->flush_trigger);
    frame_clock_wake_all();
@@ -947,6 +947,22 @@ void gci_memcard_free(memory_card_t *base)
    gci_memcard_queue_saves(card);
    gci_memcard_write_jobs(card);
    gci_memcard_collect_jobs(card);
+}
+
+void gci_memcard_finish_writes(memory_card_t *base)
+{
+   gci_memcard_t *const card = (gci_memcard_t*)base;
+   if (!card->flush_thread)
+      return;
+   gci_memcard_end_writes(card);
+   common_flag_set(&card->flush_running, true);
+   card->flush_thread = sthread_create(gci_memcard_flush_thread, card);
+}
+
+void gci_memcard_free(memory_card_t *base)
+{
+   gci_memcard_t *const card = (gci_memcard_t*)base;
+   gci_memcard_end_writes(card);
    gci_memcard_forget_jobs(card);
    common_event_free(&card->flush_trigger);
    held_log_free(&card->undo.log);
@@ -1098,7 +1114,15 @@ void gci_memcard_do_state(memory_card_t *base, struct pointer_wrap *p)
    u32 num_saves             = card->num_saves;
    u32 i;
    card->last_block = 0;
-   pointer_wrap_do_cstring(p, card->folder, sizeof(card->folder));
+   if (!p->is_shared)
+      pointer_wrap_do_cstring(p, card->folder, sizeof(card->folder));
+   else if (!pointer_wrap_is_read(p))
+   {
+      /* all of the saves, the other games' as well */
+      for (i = 0; card->blocks && i < card->num_saves; i++)
+         if (card->saves[i].num_used_blocks)
+            gci_save_ready(card, &card->saves[i], false);
+   }
    POINTER_WRAP_DO(p, card->header);
    POINTER_WRAP_DO(p, card->directories);
    POINTER_WRAP_DO(p, card->bats);
@@ -1108,13 +1132,13 @@ void gci_memcard_do_state(memory_card_t *base, struct pointer_wrap *p)
       p->mode = POINTER_WRAP_MEASURE;
       return;
    }
-   /* TODO: the loose blocks are in no other state */
    if (pointer_wrap_goes_back(p))
-   {
       held_log_do_state(&card->undo.log, p);
-      POINTER_WRAP_DO(p, card->loose_blocks);
-      POINTER_WRAP_DO(p, card->changed_blocks);
-   }
+   POINTER_WRAP_DO(p, card->loose_blocks);
+   POINTER_WRAP_DO(p, card->changed_blocks);
+   for (i = 0; p->is_shared && i < MEMCARD_MAX_BLOCKS; i++)
+      if (BLOCK_BIT(card->loose_blocks, i))
+         pointer_wrap_do(p, &card->blocks[i * MEMCARD_BLOCK_SIZE], MEMCARD_BLOCK_SIZE);
    for (i = 0; i < num_saves; i++)
       gci_save_do_state(card, &card->saves[i], p);
    if (pointer_wrap_is_read(p))

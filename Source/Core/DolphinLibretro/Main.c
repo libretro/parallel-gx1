@@ -142,6 +142,29 @@ static uint32_t s_unheld_state; /* the number of that one, or 0 */
  * runs ahead on it, and the files are the other's. */
 static bool s_has_run;
 
+/* In front of a state for who joins a netplay session, which has what is outside one as well, as
+ * the memory cards: the game goes on with the host's there. What it writes then is the host's too,
+ * and the player's own files stay as they are until the game is closed. */
+#define SHARED_MAGIC 0x52414853u
+static bool s_is_guest;
+
+static bool is_netplay_client(void)
+{
+   unsigned index = 0;
+   return libretro_environ_cb(RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX, &index) && index;
+}
+
+static void become_guest(core_system_t *system)
+{
+   if (s_is_guest)
+      return;
+   s_is_guest = true;
+   exi_finish_writes(core_system_exi(system));
+   rfile_set_read_only(true);
+   libretro_log_frontend(RETRO_LOG_INFO, "Netplay: playing with the host's saves. Yours stay as "
+         "they are, and nothing is saved until the game is closed.", 6000);
+}
+
 static void forget_unheld_state(void)
 {
    if (!s_unheld_state)
@@ -157,6 +180,7 @@ void libretro_reset_run(void)
    s_is_state_tight  = false;
    s_unheld_state    = 0;
    s_has_run         = false;
+   s_is_guest        = false;
    rfile_set_read_only(false);
    memset(&s_told, 0, sizeof(s_told));
    libretro_video_reset_run();
@@ -749,7 +773,7 @@ void retro_run(void)
    if (!s_has_run)
    {
       s_has_run = !use.is_taken_back;
-      rfile_set_read_only(use.is_taken_back);
+      rfile_set_read_only(use.is_taken_back || s_is_guest);
    }
    retro_atomic_store_release_int(&libretro_field_is_taken_back, use.is_taken_back);
    PERF_START(s_perf_field);
@@ -853,6 +877,8 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    const bool was_cpu          = core_is_cpu_thread();
    bool is_rewound             = is_held
          || context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
+   bool is_shared              = context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
+   uint32_t shared_magic       = SHARED_MAGIC;
    struct unheld_header unheld;
    pointer_wrap_t p;
 
@@ -867,6 +893,9 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
       is_rewound = is_rewound && unheld.magic == UNHELD_MAGIC;
       if (is_rewound && unheld.instance != &s_unheld_state)
          return false; /* another instance's */
+      /* one from before, or of a file, is not for all it is loaded in netplay */
+      is_shared = size >= sizeof(shared_magic) && !memcmp(*data, &shared_magic,
+            sizeof(shared_magic));
    }
 
    libretro_finish_field();
@@ -878,7 +907,15 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    libretro_video_lock();
    if (mode != POINTER_WRAP_MEASURE)
       usb_scan_hold(core_system_usb_scan(system));
+   if (is_shared && mode == POINTER_WRAP_READ && is_netplay_client())
+      become_guest(system);
    pointer_wrap_init(&p, data, size, mode);
+   if (is_shared)
+   {
+      p.is_shared   = true;
+      p.is_outdated = mode == POINTER_WRAP_READ && !s_is_guest;
+      POINTER_WRAP_DO(&p, shared_magic);
+   }
    p.is_held    = is_held;
    p.is_rewound = is_rewound;
    if (is_rewound && !is_held)

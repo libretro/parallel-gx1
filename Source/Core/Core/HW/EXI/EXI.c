@@ -152,6 +152,13 @@ void exi_do_state(exi_t *exi, struct pointer_wrap *p)
       exi_channel_do_state(&exi->channels[i], p);
 }
 
+void exi_finish_writes(exi_t *exi)
+{
+   int i;
+   for (i = 0; i < EXI_MAX_CHANNELS; i++)
+      exi_channel_finish_writes(&exi->channels[i]);
+}
+
 /* In front of the registers, and of each device's: where it is, what it is and how much follows.
  * No device ends them. */
 #define REGISTERS_MAGIC 0x52495845u

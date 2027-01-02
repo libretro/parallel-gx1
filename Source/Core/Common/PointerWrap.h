@@ -41,6 +41,9 @@ typedef struct pointer_wrap
    /* One of those that is not held, and not the last of them: what is outside it has changes that
     * were not kept, and stays as it is */
    bool is_outdated;
+   /* It is for others who join a netplay session, and has what is outside it as well. To be read it
+    * is is_outdated where the files are to stay, as they are the host's own. */
+   bool is_shared;
 } pointer_wrap_t;
 
 /* What do_marker expects after a part of the state */
@@ -55,6 +58,7 @@ static INLINE void pointer_wrap_init(pointer_wrap_t *p, uint8_t **ptr, size_t si
    p->is_held     = false;
    p->is_rewound  = false;
    p->is_outdated = false;
+   p->is_shared   = false;
 }
 
 /* Whether what is outside the state, as files, stays and has the changes since taken back */
