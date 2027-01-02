@@ -160,6 +160,7 @@ typedef struct jit_base
    bool m_fprf;
    bool m_accurate_nans;
    bool m_accurate_fmadds;
+   bool m_use_fma;
    bool m_fastmem_enabled;
    bool m_page_table_fastmem_enabled;
    bool m_accurate_cpu_cache_enabled;

@@ -155,6 +155,9 @@ static void ncd_do_state(ios_device_t *device, pointer_wrap_t *p)
 {
    ios_device_do_state(device, p);
    POINTER_WRAP_DO(p, ((ncd_device_t*)device)->lock_fd);
+   /* Who joins a netplay session has read his own */
+   if (p->is_shared)
+      POINTER_WRAP_DO(p, ((ncd_device_t*)device)->config);
 }
 
 ios_device_t *ios_ncd_device_new(ios_kernel_t *kernel)

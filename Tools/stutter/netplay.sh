@@ -97,6 +97,9 @@ session hosts-clock "$one $fast" "$one"
 session clients-clock "$two" "$two $fast dolphin_cheats_enabled=enabled"
 session clock-changed "$one +$fast" "$one +dolphin_cpu_clock_rate=0.50"
 
+# Who joins is in another time zone, so his clock was another one
+session time-zone "$one TZ=JST-9" "$one TZ=UTC0"
+
 # The players hold this and that, and who joins has other controllers than the host
 session pads "$one port0=1 port1=1" "$one port1=1 port2=1"
 if [ "$(awk '{ print $4 }' "$DIR/pads-host.txt" | sort -u | wc -l)" -le $((FIELDS / 10)) ]; then
@@ -134,6 +137,12 @@ for set in "remote|port0=257 $aim|port0=257 $other" \
       status=1
    fi
 done
+
+play client other-ports $one dolphin_alt_gc_ports_on_wii=enabled
+if ! grep -q "has no ports 5 to 8" "$DIR/other-ports-client.log"; then
+   echo "netplay: FAIL: the client was not told that the host has no ports 5 to 8"
+   status=1
+fi
 
 [ $status -eq 0 ] && echo "netplay: PASS"
 exit $status

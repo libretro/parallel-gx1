@@ -5,7 +5,6 @@
 
 #include "Common/CPUDetect.h"
 #include "Common/Config/Config.h"
-#include "Core/Config/SessionSettings.h"
 
 void jit_arm64_set_fprf_if_needed(jit_arm64_t *jit, bool single, ARM64Reg reg)
 {
@@ -101,7 +100,7 @@ void jit_arm64_fp_arith(jit_arm64_t *jit, UGeckoInstruction inst)
    JIT_ARM64_FALLBACK_IF(
          jit->base.jo.fp_exceptions || (jit->base.jo.div_by_zero_exceptions && inst.SUBOP5 == 18));
 
-   nonfused_requested = fma && !config_get_bool(&SESSION_USE_FMA);
+   nonfused_requested = fma && !jit->base.m_use_fma;
    error_free_transformation_requested = fma && jit->base.m_accurate_fmadds;
    round_c = use_c && output_is_single && !(js->op->fprIsSingle & COMMON_BIT(c));
 

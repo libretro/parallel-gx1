@@ -1447,6 +1447,7 @@ void libretro_input_do_shared(pointer_wrap_t *p)
    const bool is_read = pointer_wrap_is_read(p);
    uint32_t types[LIBRETRO_INPUT_PORTS];
    uint32_t sensor_bar;
+   uint32_t num_ports = s_port_max;
    unsigned port;
 
    if (!is_read)
@@ -1456,8 +1457,15 @@ void libretro_input_do_shared(pointer_wrap_t *p)
       types[port] = s_types[port];
    POINTER_WRAP_DO(p, sensor_bar);
    POINTER_WRAP_DO(p, types);
+   POINTER_WRAP_DO(p, num_ports);
    if (is_read && !pointer_wrap_is_read(p))
       return;
+   if (num_ports != s_port_max)
+      libretro_log_frontend(RETRO_LOG_WARN, num_ports > CONTROLLERS
+            ? "Netplay: the host has ports 5 to 8 for GameCube controllers. Turn \"Alt GC Ports "
+              "(Wii)\" on and start the game again, or you will not stay in step."
+            : "Netplay: the host has no ports 5 to 8. Turn \"Alt GC Ports (Wii)\" off and start "
+              "the game again, or you will not stay in step.", 12000);
    if (is_read)
    {
       retro_atomic_store_release_int(&libretro_session_is_on, 1);

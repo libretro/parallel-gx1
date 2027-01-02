@@ -7,10 +7,10 @@
  *    netplay <core> <dol> <system dir> <save dir> host|client <state> <fields> [option=value]...
  *       The host runs a while and writes its state, and the client runs for another while and loads
  *       it. Either then prints the hash of the console's RAM after each of the fields, and last in
- *       the line that of what the controllers had. An option
- *       with a + in front is changed from there on. What the core has to say is in stderr. Some are
- *       not the core's: port<n>=<type> is the device in a port, and sensors=<x> has the machine's
- *       own say so. From the state on both have the same players, who hold this and that, and as in
+ *       the line that of what the controllers had. An option with a + in front is changed from
+ *       there on. What the core has to say is in stderr. Some are not the core's: port<n>=<type>
+ *       is the device in a port, sensors=<x> has the machine's own say so, and TZ=<zone> is where
+ *       it is. From the state on both have the same players, who hold this and that, and as in
  *       RetroArch nothing but their RetroPads. In the end <state>.<host|client> has the part of a
  *       state that is only there for who joins.
  *
@@ -37,6 +37,7 @@ typedef void (*func_t)(void);
 #define FIFO 0x00100000u
 #define FIFO_SIZE 0x8000u
 #define COUNTS 0x0020u /* the upper half: a ring of 64 KiB */
+#define CLOCK 0x0022u  /* the console's, in seconds */
 #define PADS 0x0021u   /* the same: of 32 KiB, 8 bytes of each of the four */
 
 #define BEQ 0x41820000u
@@ -81,6 +82,18 @@ static void bp(u32 value)
    d_form(38, 5, 10, 0);                          /* stb r5, 0(r10) */
    load(5, value);
    d_form(36, 5, 10, 0);                          /* stw r5, 0(r10) */
+}
+
+/* 4 bytes, to or from what EXI_DATA is */
+static void exi_transfer(u32 control)
+{
+   u32 wait;
+   load(5, control);
+   d_form(36, 5, 4, 0x680c);
+   wait = ncode;
+   d_form(32, 5, 4, 0x680c);
+   d_form(28, 5, 5, 1);                           /* andi. */
+   branch_if(BNE, wait);
 }
 
 static void put32(FILE *f, u32 v)
@@ -170,6 +183,20 @@ static int write_program(const char *path, bool is_wii)
       d_form(32, 5, 4, 0x6408u + i * 12u);
       d_form(36, 5, 9, i * 8u + 4u);
    }
+   if (!is_wii)
+   {
+      load(5, 0x150u);
+      d_form(36, 5, 4, 0x6800);                   /* the ROM's device, which has the clock */
+      load(5, 0x20000000u);
+      d_form(36, 5, 4, 0x6810);
+      exi_transfer(0x35);
+      exi_transfer(0x31);
+      d_form(32, 12, 4, 0x6810);
+      load(5, 0);
+      d_form(36, 5, 4, 0x6800);
+      load(9, 0xc0000000u | (CLOCK << 16));
+      d_form(36, 12, 9, 0);
+   }
    d_form(14, 11, 11, 1);
    emit((18u << 26) | (((again - ncode) * 4u) & 0x03fffffcu));
    while (ncode % 8u)
@@ -212,6 +239,14 @@ static func_t lib_sym(void *lib, const char *name)
    memcpy(&f, &p, sizeof(f));
    return f;
 }
+#endif
+
+#ifdef _WIN32
+#define putenv _putenv
+#define tzset _tzset
+#else
+int putenv(char *string);
+void tzset(void);
 #endif
 
 static const char *system_dir;
@@ -409,6 +444,14 @@ int main(int argc, char **argv)
    options      = argv + 8;
    num_options  = argc - 8;
    sensors      = own_option("sensors");
+   for (i = 0; i < num_options; i++)
+   {
+      if (!strncmp(options[i], "TZ=", 3))
+      {
+         putenv(options[i]);
+         tzset();
+      }
+   }
 
    SYM(p_set, void (*)(retro_environment_t), "retro_set_environment");
    SYM(p_set_video, void (*)(retro_video_refresh_t), "retro_set_video_refresh");

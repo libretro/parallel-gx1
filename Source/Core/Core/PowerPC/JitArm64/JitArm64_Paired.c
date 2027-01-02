@@ -5,7 +5,6 @@
 
 #include "Common/CPUDetect.h"
 #include "Common/Config/Config.h"
-#include "Core/Config/SessionSettings.h"
 
 void jit_arm64_ps_mergexx(jit_arm64_t *jit, UGeckoInstruction inst)
 {
@@ -119,7 +118,7 @@ void jit_arm64_ps_arith(jit_arm64_t *jit, UGeckoInstruction inst)
    JIT_ARM64_FALLBACK_IF(inst.Rc);
    JIT_ARM64_FALLBACK_IF(jit->base.jo.fp_exceptions);
 
-   nonfused_requested = fma && !config_get_bool(&SESSION_USE_FMA);
+   nonfused_requested = fma && !jit->base.m_use_fma;
    error_free_transformation_requested = fma && jit->base.m_accurate_fmadds;
    round_c = use_c && !(js->op->fprIsSingle & COMMON_BIT(c));
 

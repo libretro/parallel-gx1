@@ -7,7 +7,6 @@
 
 #include "Common/CPUDetect.h"
 #include "Common/Config/Config.h"
-#include "Core/Config/SessionSettings.h"
 #include "Core/PowerPC/PPCAnalyst.h"
 
 static const PPC_ALIGNED(16) u64 psSignBits[2] = {
@@ -485,7 +484,7 @@ void jit64_fmaddxx(jit64_t *jit, UGeckoInstruction inst)
     * There is one circumstance where the software FMA path does get used: when an input recording
     * is created on a CPU that has FMA instructions and then gets played back on a CPU that doesn't.
     * (Or if the user just really wants to override the setting and knows how to do so.) */
-   use_fma = config_get_bool(&SESSION_USE_FMA);
+   use_fma = jit->base.m_use_fma;
    software_fma = use_fma && !cpu_info.bFMA;
 
    round_input = single && !(js->op->fprIsSingle & COMMON_BIT(c));

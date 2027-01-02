@@ -1202,6 +1202,34 @@ static bool has_job(const kd_device_t *kd, uint32_t serial)
    return false;
 }
 
+static void load_files(kd_device_t *kd)
+{
+   ios_kernel_t *const kernel = kd->base.kernel;
+   kd_config_load(&kd->config, kernel->nand);
+   kd_downloads_init(&kd->downloads, kernel->nand);
+   kd_mails_init(&kd->mails, kernel->nand);
+   kd->handles_mail = !iosc_has_default_id(&kernel->iosc) && !kd->mails.is_disabled;
+}
+
+/* For who joins a netplay session: what it says of itself. Its files are the host's from there on,
+ * and were read before. */
+static void do_shared(kd_device_t *kd, pointer_wrap_t *p)
+{
+   uint32_t stat[STAT_WORDS];
+   uint32_t num_errors = kd ? kd->num_errors : 0;
+
+   memset(stat, 0, sizeof(stat));
+   if (kd)
+      memcpy(stat, kd->stat, sizeof(stat));
+   POINTER_WRAP_DO(p, stat);
+   POINTER_WRAP_DO(p, num_errors);
+   if (!kd || !pointer_wrap_is_read(p) || p->is_outdated)
+      return;
+   memcpy(kd->stat, stat, sizeof(stat));
+   kd->num_errors = num_errors;
+   load_files(kd);
+}
+
 void ios_kd_do_network(ios_device_t *device, pointer_wrap_t *p, bool is_same)
 {
    kd_device_t *const kd = (kd_device_t*)device;
@@ -1220,6 +1248,8 @@ void ios_kd_do_network(ios_device_t *device, pointer_wrap_t *p, bool is_same)
       kinds[count]     = (uint32_t)job->kind;
       serials[count++] = job->serial;
    }
+   if (p->is_shared)
+      do_shared(kd, p);
    POINTER_WRAP_DO(p, count);
    if (count > MAX_JOBS)
    {
@@ -1265,10 +1295,7 @@ ios_device_t *ios_kd_device_new(ios_kernel_t *kernel, const ios_device_t *time_d
       return NULL;
    ios_device_init(&kd->base, &ops, kernel, "/dev/net/kd/request", IOS_DEVICE_STATIC);
    kd->time_device = time_device;
-   kd_config_load(&kd->config, kernel->nand);
-   kd_downloads_init(&kd->downloads, kernel->nand);
-   kd_mails_init(&kd->mails, kernel->nand);
-   kd->handles_mail  = !iosc_has_default_id(&kernel->iosc) && !kd->mails.is_disabled;
+   load_files(kd);
    kd->download_span = 2;
    kd->mail_span     = 1;
    kd->next_minute   = frame_clock_now() + FRAMES_PER_MINUTE;

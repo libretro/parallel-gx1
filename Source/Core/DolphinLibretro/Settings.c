@@ -18,11 +18,13 @@
 #include "Core/Config/GraphicsSettings.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/Config/SYSCONFSettings.h"
+#include "Core/Config/SessionSettings.h"
 #include "Core/ConfigManager.h"
 #include "Core/GeckoCode.h"
 #include "Core/HW/EXI/EXI.h"
 #include "Core/HW/EXI/EXI_Device.h"
 #include "Core/HW/WiimoteReal/WiimoteReal.h"
+#include "Core/IOS/Network/MacAddress.h"
 #include "Core/PowerPC/CPUCoreBase.h"
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/SystemC.h"
@@ -365,6 +367,8 @@ static const shared_setting_t s_shared_settings[] = {
    { &GFX_HACK_SKIP_XFB_COPY_TO_RAM, NULL, NULL, NULL },
    { &GFX_HACK_DEFER_EFB_COPIES, NULL, NULL, NULL },
    { &GFX_HACK_FORCE_PROGRESSIVE, NULL, NULL, NULL },
+   /* whether his CPU rounds once where the console's does */
+   { &SESSION_USE_FMA, NULL, NULL, NULL },
    /* how wide a patch makes it, which is for the eye only */
    { NULL, &GFX_SUGGESTED_ASPECT_RATIO, NULL, NULL }
 };
@@ -397,6 +401,22 @@ static const char *shared_value_name(const shared_setting_t *shared, int32_t val
          return "the cached interpreter";
       default:
          return "the JIT";
+   }
+}
+
+/* The Wii's MAC address, which is made up for each player */
+static void do_shared_mac_address(pointer_wrap_t *p)
+{
+   common_mac_address_t own, mac;
+   if (!core_system_is_wii())
+      return;
+   own = ios_mac_address();
+   mac = own;
+   POINTER_WRAP_DO(p, mac.bytes);
+   if (pointer_wrap_is_read(p) && memcmp(mac.bytes, own.bytes, sizeof(mac.bytes)))
+   {
+      const common_mac_address_text_t text = common_mac_address_to_string(&mac);
+      config_set_string(CONFIG_LAYER_CURRENT_RUN, &MAIN_WIRELESS_MAC, text.str);
    }
 }
 
@@ -439,6 +459,7 @@ void libretro_settings_do_shared(pointer_wrap_t *p)
          }
       }
    }
+   do_shared_mac_address(p);
    common_config_guard_end();
    if (differ[0])
    {

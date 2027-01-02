@@ -11,6 +11,7 @@
 #include "Common/Logging/LogC.h"
 #include "Core/CPUThreadConfigCallback.h"
 #include "Core/Config/MainSettings.h"
+#include "Core/Config/SessionSettings.h"
 #include "Core/HW/CPU.h"
 #include "Core/HW/Memmap.h"
 #include "Core/MemTools.h"
@@ -54,6 +55,7 @@ static const struct
    {offsetof(jit_base_t, m_fprf), &MAIN_FPRF},
    {offsetof(jit_base_t, m_accurate_nans), &MAIN_ACCURATE_NANS},
    {offsetof(jit_base_t, m_accurate_fmadds), &MAIN_ACCURATE_FMADDS},
+   {offsetof(jit_base_t, m_use_fma), &SESSION_USE_FMA},
    {offsetof(jit_base_t, m_fastmem_enabled), &MAIN_FASTMEM},
    {offsetof(jit_base_t, m_page_table_fastmem_enabled), &MAIN_PAGE_TABLE_FASTMEM},
    {offsetof(jit_base_t, m_accurate_cpu_cache_enabled), &MAIN_ACCURATE_CPU_CACHE}
