@@ -1,7 +1,8 @@
 #!/bin/sh
 # The Wii's SD card image and the folder it is kept in step with: sdsync.c
 # packs a folder, changes what is in the image by chance and unpacks it, also
-# with a disk that is full, and on Linux with what a power loss would leave
+# with a disk that is full and with sessions that stop without unpacking, and on
+# Linux with what a power loss would leave
 # (powerloss.c).
 #
 #    Tools/stutter/sdsync.sh [rounds] [seed]
@@ -40,7 +41,8 @@ $CC -std=gnu89 -Wall -O2 -g $ARCH_FLAGS -D_ARCH_64 -DHAVE_THREADS -D_FILE_OFFSET
    -I"$ROOT/Externals/FatFs" -isystem "$RETRO/include" -o "$OUT/sdsync$EXE" \
    "$HERE/sdsync.c" "$SRC/Common/FatFsUtil.c" \
    "$ROOT/Externals/FatFs/ff.c" "$ROOT/Externals/FatFs/ffunicode.c" \
-   "$SRC/Common/CommonFuncs.c" "$SRC/Common/FileUtil.c" "$SRC/Common/RFile.c" \
+   "$SRC/Common/CommonFuncs.c" "$SRC/Common/FileUtil.c" "$SRC/Common/FrameClock.c" \
+   "$SRC/Common/LastingFiles.c" "$SRC/Common/RFile.c" "$SRC/Common/Thread.c" \
    "$SRC/Common/TimeUtil.c" "$SRC/Common/ValueText.c" \
    "$RETRO/compat/compat_strl.c" "$RETRO/compat/compat_strcasestr.c" \
    "$RETRO/compat/fopen_utf8.c" "$RETRO/encodings/encoding_utf.c" \

@@ -84,6 +84,7 @@ typedef struct common_fst_entry
    struct common_fst_entry *children; /* num_children of them */
    size_t num_children;
    bool is_directory;
+   bool is_marked;                    /* Whoever has the tree's to use, false at first */
 } common_fst_entry_t;
 
 /* The lines of a file, one common_line_reader_next() at a time, without their line endings

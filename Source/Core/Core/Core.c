@@ -203,10 +203,8 @@ static void sync_sd_card_back(void)
 {
    if (!common_fatfs_sync_sd_image_to_folder())
       common_msg_alert(false, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG, __FILE__, __LINE__,
-            "Failed to sync SD card with folder. All changes made this session will be "
-            "discarded on next boot if you do not manually re-issue a resync in Config > "
-            "Wii > SD Card Settings > %s!",
-            COMMON_SD_UNPACK_TEXT);
+            "Failed to sync SD card with folder. The changes made this session are in the SD "
+            "card image, and the next boot tries again.");
 }
 
 static void core_take_down(core_system_t *system)
@@ -364,7 +362,8 @@ static bool core_boot(core_system_t *system, boot_parameters_t *boot)
    s_stages.sd_sync =
          is_wii && config_get_bool(&MAIN_WII_SD_CARD) &&
          config_get_bool(&MAIN_WII_SD_CARD_ENABLE_FOLDER_SYNC) &&
-         common_fatfs_sync_sd_folder_to_image(config_get_u64(&MAIN_WII_SD_CARD_FILESIZE));
+         common_fatfs_sync_sd_folder_to_image(config_get_u64(&MAIN_WII_SD_CARD_FILESIZE),
+               config_get_bool(&MAIN_ALLOW_SD_WRITES));
 
    if (!hw_init(system, NULL))
    {

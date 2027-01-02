@@ -1,7 +1,8 @@
 /* The Wii's SD card image and the folder it is kept in step with (Common/FatFsUtil.c): sdsync.sh
  * builds this with them and runs it. A folder is packed into an image, files in the image are
  * written, moved and deleted by chance as a game would, and the folder unpacked has to have just
- * what the image has, with the files that are the same left alone.
+ * what the image has, with the files that are the same left alone. After a session that stopped
+ * without that, the next has what the image had, and what the user did in the folder since.
  *
  *    sdsync <directory> [rounds] [seed] [left]
  *
@@ -22,10 +23,13 @@
 #include <boolean.h>
 #include <compat/fopen_utf8.h>
 #include <file/file_path.h>
+#include <retro_timers.h>
 #include <streams/file_stream.h>
 
 #include "Common/FatFsUtil.h"
 #include "Common/FileUtil.h"
+#include "Common/FrameClock.h"
+#include "Common/LastingFiles.h"
 #include "Common/Logging/LogC.h"
 #include "Common/Timer.h"
 
@@ -60,7 +64,7 @@ void common_log(int level, int type, const char *file, int line, const char *for
    (void)type;
    (void)file;
    (void)line;
-   if (level > COMMON_LOG_LERROR || s_is_quiet)
+   if (level != COMMON_LOG_LERROR || s_is_quiet)
       return;
    va_start(args, format);
    vprintf(format, args);
@@ -180,6 +184,15 @@ static void note_folder(const common_fst_entry_t *entry)
          was->inode = inode_of(child->physical_name);
       }
    }
+}
+
+static void note(void)
+{
+   common_fst_entry_t tree;
+   s_num_was = 0;
+   common_file_scan_directory_tree(s_folder, true, &tree);
+   note_folder(&tree);
+   common_fst_entry_free(&tree);
 }
 
 static const was_t *find_was(const char *path)
@@ -454,6 +467,119 @@ static void check_image(void *user)
    f_unmount("");
 }
 
+/* ---- Sessions that stop */
+
+typedef struct found
+{
+   char path[300];
+   u32 hash;
+} found_t;
+
+static found_t s_found[MAX_FILES]; /* the image's files */
+static unsigned s_num_found;
+
+static void find_directory(const char *path)
+{
+   DIR directory;
+   FILINFO info;
+   if (f_opendir(&directory, path) != FR_OK)
+      return;
+   while (f_readdir(&directory, &info) == FR_OK && info.fname[0])
+   {
+      char child[1400];
+      FIL file;
+      UINT size;
+      sprintf(child, "%s/%s", path, info.fname);
+      if (info.fattrib & AM_DIR)
+      {
+         find_directory(child);
+         continue;
+      }
+      if (s_num_found == MAX_FILES)
+         break;
+      f_open(&file, child, FA_READ);
+      f_read(&file, s_bytes, sizeof(s_bytes), &size);
+      f_close(&file);
+      strcpy(s_found[s_num_found].path, child);
+      s_found[s_num_found++].hash = hash_bytes(2166136261u + size, s_bytes, size);
+   }
+   f_closedir(&directory);
+}
+
+static void find_image(void *user)
+{
+   FATFS fs;
+   (void)user;
+   s_num_found = 0;
+   f_mount(&fs, "", 1);
+   find_directory("");
+   f_unmount("");
+}
+
+/* The next session packs. Before, the user changes a file the image has as well, and adds one. */
+static void start_again(unsigned round)
+{
+   char edited[1400], added[1400], path[1400];
+   u32 edited_hash = 0, added_hash;
+   unsigned i;
+
+   with_image(find_image, NULL);
+   note();
+   *edited = '\0';
+   for (i = 0; i < s_num_found && !*edited; i++)
+   {
+      if (find_was(s_found[i].path) && !below(3))
+      {
+         FILE *file;
+         sprintf(edited, "%.1000s%.300s", s_folder, s_found[i].path);
+         file = (FILE*)fopen_utf8(edited, "ab");
+         fwrite("more", 1, 4, file);
+         fclose(file);
+         edited_hash = hash_file(edited);
+      }
+   }
+   sprintf(added, "%s/added %u.bin", s_folder, round);
+   write_file(added);
+   added_hash = hash_file(added);
+
+   if (!common_fatfs_sync_sd_folder_to_image(0, true))
+      fail("not packed after a session that stopped", s_folder, round);
+   if (hash_file(added) != added_hash)
+      fail("what the user added is gone", added, round);
+   for (i = 0; i < s_num_found; i++)
+   {
+      sprintf(path, "%.1000s%.300s", s_folder, s_found[i].path);
+      if (hash_file(path) != (strcmp(path, edited) ? s_found[i].hash : edited_hash))
+         fail(strcmp(path, edited) ? "what the game wrote is gone" : "the user's change is gone",
+               s_found[i].path, round);
+   }
+}
+
+/* So that the disk has the image, and the session's file its name */
+static void wait_for_session(unsigned round)
+{
+   char path[1100];
+   unsigned i;
+   for (i = 0; i < 61; i++)
+      frame_clock_advance(16667);
+   sprintf(path, "%s.session", s_image);
+   for (i = 0; i < 1000 && !path_is_valid(path); i++)
+      retro_sleep(5);
+   if (!path_is_valid(path))
+      fail("no file for the session", path, round);
+}
+
+static void expect_no_session(unsigned round)
+{
+   char path[1100];
+   sprintf(path, "%s.session", s_image);
+   if (path_is_valid(path))
+      fail("the session's file is still there", path, round);
+   strcat(path, ".tmp");
+   if (path_is_valid(path))
+      fail("the session's other file is still there", path, round);
+}
+
 /* No file is longer from here on; 0 for no end */
 static void limit_files(unsigned long size)
 {
@@ -465,15 +591,6 @@ static void limit_files(unsigned long size)
 #else
    (void)size;
 #endif
-}
-
-static void note(void)
-{
-   common_fst_entry_t tree;
-   s_num_was = 0;
-   common_file_scan_directory_tree(s_folder, true, &tree);
-   note_folder(&tree);
-   common_fst_entry_free(&tree);
 }
 
 int main(int argc, char **argv)
@@ -501,8 +618,31 @@ int main(int argc, char **argv)
    for (round = 0; round < rounds; round++)
    {
       check_t check;
-      if (!common_fatfs_sync_sd_folder_to_image(0))
+      lasting_files_start();
+      if (!common_fatfs_sync_sd_folder_to_image(0, true))
          fail("not packed", s_folder, round);
+      if (round % 4)
+         wait_for_session(round);
+      if (round % 4 == 3)
+      {
+         with_image(play, NULL);
+         if (round & 4)
+         {
+            /* the next one has no room for it at first */
+            bool is_packed;
+            limit_files(3000);
+            s_is_quiet = true;
+            common_fatfs_sync_sd_image_to_folder();
+            is_packed  = common_fatfs_sync_sd_folder_to_image(0, true);
+            s_is_quiet = false;
+            limit_files(0);
+            if (is_packed)
+               wait_for_session(round);
+            with_image(play, NULL);
+         }
+         start_again(round);
+         wait_for_session(round);
+      }
       note();
       with_image(play, NULL);
       memset(&check, 0, sizeof(check));
@@ -540,6 +680,10 @@ int main(int argc, char **argv)
       with_image(check_image, &check);
       if (check.count != count_folder())
          fail("the folder has others", s_folder, round);
+      if (round & 2)
+         lasting_files_stop();
+      expect_no_session(round);
+      lasting_files_stop();
       if (round % 7 == 6)
       {
          common_file_delete_dir_recursively(s_folder);

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <compat/posix_string.h>
 #include <compat/strl.h>
 #include <file/file_path.h>
 #include <queues/mpsc_stack.h>
@@ -30,6 +31,8 @@ typedef struct lasting_file
 {
    mpsc_stack_node_t node; /* first: it is cast back */
    char path[PATH_MAX_LENGTH];
+   char *waiting; /* owned, as name is, or NULL: see lasting_files_add_before */
+   char *name;
 } lasting_file_t;
 
 static sthread_t *s_thread;
@@ -42,6 +45,16 @@ static retro_atomic_64_t s_last_frame; /* of a write */
  * added, that one is still to be taken */
 static retro_atomic_size_t s_turn;
 
+static void name_waiting(lasting_file_t *file, bool is_lasting)
+{
+   if (is_lasting && file->waiting && file->name && path_sync(file->waiting))
+      filestream_rename(file->waiting, file->name);
+   free(file->waiting);
+   free(file->name);
+   file->waiting = NULL;
+   file->name    = NULL;
+}
+
 static void sync_files(void)
 {
    mpsc_stack_node_t *node;
@@ -49,17 +62,20 @@ static void sync_files(void)
    node = mpsc_stack_reverse(mpsc_stack_drain(&s_files));
    while (node)
    {
-      const char *const path        = ((const lasting_file_t*)node)->path;
+      lasting_file_t *const file    = (lasting_file_t*)node;
+      const char *const path        = file->path;
+      bool is_lasting               = true;
       mpsc_stack_node_t *const next = node->next;
       const mpsc_stack_node_t *later;
-      for (later = next; later; later = later->next)
+      for (later = file->waiting ? NULL : next; later; later = later->next)
       {
          if (!strcmp(((const lasting_file_t*)later)->path, path))
             break;
       }
-      if (!later && !path_sync(path))
+      if (!later && !(is_lasting = path_sync(path)))
          common_log(COMMON_LOG_LERROR, COMMON_LOG_COMMON, __FILE__, __LINE__,
                "The disk did not take all of %s", path);
+      name_waiting(file, is_lasting);
       mpsc_stack_push(&s_spares, node);
       node = next;
    }
@@ -149,13 +165,15 @@ static lasting_file_t *take_spare(void)
    return (lasting_file_t*)node;
 }
 
-static bool add_file(const char *path)
+static bool add_file(const char *path, char *waiting, char *name)
 {
    lasting_file_t *file;
    if (!s_thread || rfile_is_read_only() || strlen(path) >= PATH_MAX_LENGTH
          || !(file = take_spare()))
       return false;
    strlcpy(file->path, path, sizeof(file->path));
+   file->waiting = waiting;
+   file->name    = name;
    lasting_files_touch();
    mpsc_stack_push(&s_files, &file->node);
    common_event_set(&s_added);
@@ -164,7 +182,17 @@ static bool add_file(const char *path)
 
 void lasting_files_add(const char *path)
 {
-   add_file(path);
+   add_file(path, NULL, NULL);
+}
+
+void lasting_files_add_before(const char *path, const char *waiting, const char *name)
+{
+   char *const owned_waiting = strdup(waiting);
+   char *const owned_name    = strdup(name);
+   if (add_file(path, owned_waiting, owned_name))
+      return;
+   free(owned_waiting);
+   free(owned_name);
 }
 
 void lasting_files_add_again(const char *path, size_t *turn)
@@ -173,7 +201,7 @@ void lasting_files_add_again(const char *path, size_t *turn)
    const size_t now = retro_atomic_load_acquire_size(&s_turn);
    if (now == *turn)
       lasting_files_touch();
-   else if (add_file(path))
+   else if (add_file(path, NULL, NULL))
       *turn = now;
 }
 
@@ -183,7 +211,7 @@ bool lasting_files_save(const char *path, const void *data, size_t len)
       return true;
    if (!rfile_save_atomic(path, data, len))
       return false;
-   add_file(path);
+   add_file(path, NULL, NULL);
    return true;
 }
 

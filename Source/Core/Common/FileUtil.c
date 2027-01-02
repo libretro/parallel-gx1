@@ -242,6 +242,7 @@ static void file_scan_into(common_fst_entry_t *parent, bool recursive)
       entry->children      = NULL;
       entry->num_children  = 0;
       entry->is_directory  = retro_dirent_is_dir(dir, NULL);
+      entry->is_marked     = false;
       if (!entry->is_directory && retro_dirent_stat(dir, &size, NULL) && size > 0)
          entry->size = (uint64_t)size;
    }
@@ -270,6 +271,7 @@ void common_file_scan_directory_tree(const char *directory, bool recursive,
    root->children     = NULL;
    root->num_children = 0;
    root->is_directory = false;
+   root->is_marked    = false;
    /* without its trailing separators, and with the empty virtual name at its end */
    while (len > 1 && directory[len - 1] == DIR_SEP_CHR)
       len--;
