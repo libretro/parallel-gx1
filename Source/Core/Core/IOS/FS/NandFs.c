@@ -267,7 +267,8 @@ static bool nand_fs_parse_entry(const uint8_t **data, const uint8_t *end, unsign
    uint32_t num_children;
    uint32_t i;
 
-   if (depth > NAND_FS_MAX_PATH_DEPTH || end - in < NAND_FS_FST_ENTRY_SIZE)
+   /* as deep as a path can name, which what is in a directory that was moved can be */
+   if (depth > NAND_FS_MAX_PATH_LENGTH / 2 || end - in < NAND_FS_FST_ENTRY_SIZE)
       return false;
    *data += NAND_FS_FST_ENTRY_SIZE;
 
