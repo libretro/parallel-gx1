@@ -77,7 +77,7 @@ typedef struct opcode_command
  * first one not run starts. */
 u8 *opcode_decoder_run_fifo(u8 *src, u8 *end, u32 *cycles, u32 *missing);
 /* The deterministic GPU thread's preprocessing pass over them */
-u8 *opcode_decoder_preprocess_fifo(u8 *src, u8 *end);
+u8 *opcode_decoder_preprocess_fifo(u8 *src, u8 *end, u32 *cycles);
 /* The preprocessing pass starts from the state the GPU is in */
 void opcode_decoder_start_preprocessing(void);
 

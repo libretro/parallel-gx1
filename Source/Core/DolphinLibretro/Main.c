@@ -935,6 +935,9 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    libretro_video_lock();
    if (mode != POINTER_WRAP_MEASURE)
       usb_scan_hold(core_system_usb_scan(system));
+   /* Both sides of a netplay session run the same from its state on */
+   if (is_shared)
+      fifo_make_deterministic(core_system_fifo(system));
    if (is_shared && mode == POINTER_WRAP_READ && is_netplay_client())
       become_guest(system);
    pointer_wrap_init(&p, data, size, mode);

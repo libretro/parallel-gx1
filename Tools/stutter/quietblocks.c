@@ -118,7 +118,12 @@ void common_fpu_load_simd_state(void) {}
 void common_fpu_load_default_simd_state(void) {}
 void *common_allocate_memory_pages(size_t size) { return calloc(1, size); }
 void opcode_decoder_start_preprocessing(void) {}
-u8 *opcode_decoder_preprocess_fifo(u8 *src, u8 *end) { (void)src; return end; }
+u8 *opcode_decoder_preprocess_fifo(u8 *src, u8 *end, u32 *cycles)
+{
+   (void)src;
+   *cycles = 0;
+   return end;
+}
 
 bool common_free_memory_pages(void *ptr, size_t size)
 {

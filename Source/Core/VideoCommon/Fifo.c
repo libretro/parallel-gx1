@@ -429,10 +429,12 @@ static u32 fifo_read_data(fifo_manager_t* fifo, u32 read_ptr, u32 blocks)
   return read_ptr;
 }
 
-/* The deterministic GPU thread's: the CPU thread copies and preprocesses a block */
-static void fifo_read_data_on_cpu(fifo_manager_t* fifo, u32 read_ptr)
+/* The deterministic GPU thread's: the CPU thread copies and preprocesses a block.
+ * Returns the cycles its commands take. */
+static u32 fifo_read_data_on_cpu(fifo_manager_t* fifo, u32 read_ptr)
 {
   u8* write_ptr = fifo_write_ptr(fifo);
+  u32 cycles = 0;
   if (GATHER_PIPE_SIZE >
       (size_t)(fifo->video_buffer + FIFO_VIDEO_BUFFER_SIZE - write_ptr))
   {
@@ -441,12 +443,12 @@ static void fifo_read_data_on_cpu(fifo_manager_t* fifo, u32 read_ptr)
     fifo_sync_gpu(fifo, true);
     /* the GPU is shutting down, so what is checked next may not hold */
     if (!gpu_loop_running(&fifo->gpu_loop))
-      return;
+      return 0;
 
     if (fifo->video_buffer_pp_read_ptr != fifo->video_buffer_read_ptr)
     {
       common_msg_alert(FIFO_ALERT, "Desynced read pointers");
-      return;
+      return 0;
     }
     write_ptr = fifo_write_ptr(fifo);
     {
@@ -456,15 +458,16 @@ static void fifo_read_data_on_cpu(fifo_manager_t* fifo, u32 read_ptr)
         common_msg_alert(FIFO_ALERT, "FIFO out of bounds (existing %u + new %u > %u)",
                          (unsigned)existing_len, (unsigned)GATHER_PIPE_SIZE,
                          (unsigned)FIFO_VIDEO_BUFFER_SIZE);
-        return;
+        return 0;
       }
     }
   }
   mem_copy_from_emu(fifo->memory, write_ptr, read_ptr, GATHER_PIPE_SIZE);
   fifo->video_buffer_pp_read_ptr = opcode_decoder_preprocess_fifo(
-      fifo->video_buffer_pp_read_ptr, write_ptr + GATHER_PIPE_SIZE);
+      fifo->video_buffer_pp_read_ptr, write_ptr + GATHER_PIPE_SIZE, &cycles);
   /* the GPU loop polls it */
   fifo_set_write_ptr(fifo, write_ptr + GATHER_PIPE_SIZE);
+  return cycles;
 }
 
 void fifo_reset_video_buffer(fifo_manager_t* fifo)
@@ -741,7 +744,8 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
   {
     if (fifo->use_deterministic_gpu_thread)
     {
-      fifo_read_data_on_cpu(fifo, cp_load_reg(&cp_fifo->CPReadPointer));
+      /* as on one core, for both to be at the same place at any time */
+      available_ticks -= (int)fifo_read_data_on_cpu(fifo, cp_load_reg(&cp_fifo->CPReadPointer));
       gpu_loop_signal(&fifo->gpu_loop);
     }
     else if (missing > GATHER_PIPE_SIZE)
@@ -807,15 +811,8 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
   return -available_ticks + GPU_TIME_SLOT_SIZE;
 }
 
-void fifo_update_deterministic_gpu_thread(fifo_manager_t* fifo, bool is_dual_core)
+static void fifo_set_deterministic_gpu_thread(fifo_manager_t* fifo, bool gpu_thread)
 {
-  /* Paused, or not running yet, so it can change. Auto followed determinism, which only a
-   * movie wanted. */
-  const bool gpu_thread = main_gpu_is_deterministic() && is_dual_core;
-
-  fifo->is_dual_core = is_dual_core;
-  fifo->cp->fifo.quiet_bytes = 0;
-
   if (fifo->use_deterministic_gpu_thread != gpu_thread)
   {
     fifo->use_deterministic_gpu_thread = gpu_thread;
@@ -827,6 +824,25 @@ void fifo_update_deterministic_gpu_thread(fifo_manager_t* fifo, bool is_dual_cor
       opcode_decoder_start_preprocessing();
     }
   }
+}
+
+void fifo_update_deterministic_gpu_thread(fifo_manager_t* fifo, bool is_dual_core)
+{
+  /* Paused, or not running yet, so it can change. Auto is off until fifo_make_deterministic. */
+  fifo->is_dual_core = is_dual_core;
+  fifo->cp->fifo.quiet_bytes = 0;
+  fifo_set_deterministic_gpu_thread(fifo, main_gpu_is_deterministic() && is_dual_core);
+}
+
+void fifo_make_deterministic(fifo_manager_t* fifo)
+{
+  if (!fifo->is_dual_core || fifo->use_deterministic_gpu_thread)
+    return;
+  fifo_end_burst(fifo);
+  fifo->cp->fifo.quiet_bytes = 0;
+  fifo_set_deterministic_gpu_thread(fifo, true);
+  /* the CPU thread takes what is left in the FIFO from here on */
+  fifo_run_gpu(fifo);
 }
 
 /* Sync GPU: the emulated CPU-GPU distance, called by the CPU thread every so often. May wake

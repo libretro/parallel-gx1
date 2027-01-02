@@ -252,13 +252,16 @@ u8 *opcode_decoder_run_fifo(u8 *src, u8 *end, u32 *cycles, u32 *missing)
    return src + size;
 }
 
-u8 *opcode_decoder_preprocess_fifo(u8 *src, u8 *end)
+u8 *opcode_decoder_preprocess_fifo(u8 *src, u8 *end, u32 *cycles)
 {
    struct opcode_run run;
+   u32 size;
    run.cycles  = 0;
    run.missing = 0;
    run.in_display_list = false;
-   return src + run_preprocess(src, (u32)(end - src), &run);
+   size    = run_preprocess(src, (u32)(end - src), &run);
+   *cycles = run.cycles;
+   return src + size;
 }
 
 void opcode_decoder_start_preprocessing(void)

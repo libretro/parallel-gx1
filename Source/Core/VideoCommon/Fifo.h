@@ -137,6 +137,9 @@ void fifo_prepare(fifo_manager_t* fifo);
 void fifo_do_state(fifo_manager_t* fifo, struct pointer_wrap* p);
 /* Sets up the deterministic GPU thread as the GPU determinism mode asks; called while paused */
 void fifo_update_deterministic_gpu_thread(fifo_manager_t* fifo, bool is_dual_core);
+/* On the CPU thread between two fields, with the GPU thread done: what the GPU does is the same
+ * each time from here on, until the next game. */
+void fifo_make_deterministic(fifo_manager_t* fifo);
 
 static INLINE bool fifo_use_deterministic_gpu_thread(const fifo_manager_t* fifo)
 {
