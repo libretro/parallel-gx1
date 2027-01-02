@@ -188,9 +188,9 @@ static ogl_program_t *program_get(const struct gfx_pipeline_config *config,
       const void *cache_data, size_t cache_data_size)
 {
    const ogl_vertex_format_t *format = (const ogl_vertex_format_t*)config->vertex_format;
-   const ogl_shader_t *vertex        = (const ogl_shader_t*)config->vertex_shader;
-   const ogl_shader_t *geometry      = (const ogl_shader_t*)config->geometry_shader;
-   const ogl_shader_t *pixel         = (const ogl_shader_t*)config->pixel_shader;
+   ogl_shader_t *const vertex   = (ogl_shader_t*)config->vertex_shader;
+   ogl_shader_t *const geometry = (ogl_shader_t*)config->geometry_shader;
+   ogl_shader_t *const pixel    = (ogl_shader_t*)config->pixel_shader;
    uint64_t key[3];
    retro_atomic_ptr_t *slot;
    ogl_program_t *program;
@@ -244,10 +244,10 @@ static ogl_program_t *program_get(const struct gfx_pipeline_config *config,
       if (vao != s_last_vao)
          glBindVertexArray(vao);
 
-      glAttachShader(program->id, vertex->gl_id);
-      glAttachShader(program->id, pixel->gl_id);
+      glAttachShader(program->id, ogl_shader_stage(vertex));
+      glAttachShader(program->id, ogl_shader_stage(pixel));
       if (geometry)
-         glAttachShader(program->id, geometry->gl_id);
+         glAttachShader(program->id, ogl_shader_stage(geometry));
       if (g_backend_info.bSupportsPipelineCacheData)
          glProgramParameteri(program->id, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
 

@@ -26,7 +26,8 @@ typedef struct ogl_shader
    uint64_t id;
    struct shader_text source; /* kept for its link's messages */
    GLenum type;
-   GLuint gl_id;           /* a stage's */
+   GLuint gl_id;           /* a stage's, once it was given to the driver; ogl_shader_stage */
+   const char *name;       /* until then, for its label */
    GLuint compute_program; /* a compute stage is a program by itself */
 } ogl_shader_t;
 
@@ -47,6 +48,10 @@ void ogl_program_set_variables(GLuint id);
  * where it did not; a stage may be NULL */
 bool ogl_program_check_link(GLuint id, const ogl_shader_t *vertex, const ogl_shader_t *geometry,
       const ogl_shader_t *pixel);
+
+/* A stage to attach to a program, compiled now where it was only text yet: one that is built may
+ * have been on a thread that has no context */
+GLuint ogl_shader_stage(ogl_shader_t *shader);
 
 void ogl_shader_fill_ops(struct gfx_backend_ops *ops);
 

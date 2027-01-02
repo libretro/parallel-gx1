@@ -8,7 +8,9 @@
  * waits for a busy worker is taken by an idle one, what a draw waits for is not
  * behind much that is less urgent, what is not wanted any more is not compiled,
  * and each item comes back once, compiled or not, with workers started and
- * stopped meanwhile. Prints PASS, or what was wrong; one that waits for ever is
+ * stopped meanwhile. Deferred, the video thread alone starts what is for the
+ * driver's threads, a few at each look, after what the workers make for it.
+ * Prints PASS, or what was wrong; one that waits for ever is
  * what shaderqueue.sh stops.
  *
  * C89: builds on Linux and Windows. */
@@ -28,6 +30,8 @@ struct item
    int is_gate;                   /* compiles for as long as the gate is shut */
    int order;                     /* when it compiled, from 1 */
    int given_back;
+   uintptr_t thread;              /* it compiled on */
+   struct item *needs;            /* queued again until that is back */
 };
 
 static struct item items[ITEMS];
@@ -68,7 +72,18 @@ static void item_compile(struct async_shader_work *work)
    struct item *item = (struct item *)work;
    while (item->is_gate && !retro_atomic_load_acquire_int(&gate))
       retro_sleep(1);
+   item->thread = sthread_get_current_thread_id();
    item->order = retro_atomic_fetch_add_int(&compiled, 1) + 1;
+}
+
+/* A start, as a pipeline whose shader may not be there yet */
+static void start_back(struct async_shader_work *work)
+{
+   struct item *item = (struct item *)work;
+   if (item->needs && !item->needs->given_back)
+      async_shader_compiler_queue(work, work->priority);
+   else
+      item->given_back++;
 }
 
 static void item_back(struct async_shader_work *work) { ((struct item *)work)->given_back++; }
@@ -209,6 +224,48 @@ static void test_once(void)
    finish("each item once", ITEMS, 1);
 }
 
+/* Half of them starts, each of the shader before it, with and without workers */
+static void test_deferred(u32 workers, const char *what)
+{
+   const uintptr_t here = sthread_get_current_thread_id();
+   int is_right = 1;
+   int back = 0;
+   int i;
+   start(workers);
+   async_shader_compiler_set_deferred(true);
+   is_right &= !async_shader_compiler_has_workers() && async_shader_compiler_is_deferred();
+   retro_atomic_store_release_int(&gate, 1);
+   for (i = 0; i < ITEMS; i++)
+   {
+      if (i % 2)
+      {
+         items[i].needs            = &items[i - 1];
+         items[i].work.starts_only = true;
+         items[i].work.retrieve    = start_back;
+      }
+      async_shader_compiler_queue(&items[i].work, i % 3 ? URGENT : LATER);
+      if (i % 5 == 0)
+         async_shader_compiler_poll();
+      if (i == ITEMS / 2)
+         async_shader_compiler_resize(workers ? workers + 1 : 0);
+   }
+   /* none but at a look, and a few at each */
+   for (i = 1; i < ITEMS; i += 2)
+      is_right &= !items[i].order;
+   async_shader_compiler_retrieve();
+   for (i = 1; i < ITEMS; i += 2)
+      back += items[i].given_back;
+   is_right &= back <= DEFERRED_STARTS_PER_RETRIEVE;
+   while (async_shader_compiler_has_pending() || async_shader_compiler_has_completed())
+   {
+      async_shader_compiler_wait();
+      async_shader_compiler_retrieve();
+   }
+   for (i = 0; i < ITEMS; i++)
+      is_right &= (items[i].thread == here) == (i % 2 || !workers);
+   finish(what, ITEMS, is_right);
+}
+
 int main(void)
 {
    test_ahead();
@@ -216,5 +273,8 @@ int main(void)
    test_idle();
    test_drop();
    test_once();
+   test_deferred(0, "deferred, the video thread alone");
+   test_deferred(1, "deferred, with a worker");
+   test_deferred(4, "deferred, with more");
    return failures != 0;
 }

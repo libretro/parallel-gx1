@@ -230,10 +230,16 @@ bool video_config_using_uber_shaders(const video_config_t *config)
       || config->iShaderCompilationMode == SHADER_COMPILATION_ASYNCHRONOUS_UBERSHADERS;
 }
 
+/* Where the driver compiles on threads of its own, they write the shaders it does */
+static bool can_use_compiler_threads(void)
+{
+   return g_backend_info.bSupportsBackgroundCompiling || gfx_compiles_shaders_on_its_own_threads();
+}
+
 uint32_t video_config_shader_compiler_threads(const video_config_t *config)
 {
    int threads = config->iShaderCompilerThreads;
-   if (!g_backend_info.bSupportsBackgroundCompiling)
+   if (!can_use_compiler_threads())
       return 0;
    if (threads < 0)
    {
@@ -251,7 +257,7 @@ uint32_t video_config_shader_precompiler_threads(const video_config_t *config)
    if (!config->bWaitForShadersBeforeStarting && !video_config_using_uber_shaders(config))
       return video_config_shader_compiler_threads(config);
 
-   if (!g_backend_info.bSupportsBackgroundCompiling)
+   if (!can_use_compiler_threads())
       return 0;
    if (threads < 0)
    {

@@ -176,6 +176,7 @@ EOF
 # pictures than this lack something
 WITHOUT=
 "$OUT/gxgen" "$OUT/cut.dff" 1 cut 2 > /dev/null
+"$OUT/gxgen" "$OUT/burst.dff" 1 random 7 > /dev/null
 while read -r STREAM FRAMES most; do
    THREADS=
    run "$CORE" memory "" ${O}shader_compilation_mode=0
@@ -192,8 +193,9 @@ while read -r STREAM FRAMES most; do
       echo "glpictures draws left out, $STREAM: PASS (in $lacking of $pictures pictures)"
    fi
 done <<EOF
-copies 60 20
-cut 130 75
+copies 60 12
+cut 130 57
+burst 200 125
 EOF
 
 # Where ubershaders draw until a draw's own shader is there, none is waited for

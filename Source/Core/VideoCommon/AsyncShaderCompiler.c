@@ -22,8 +22,9 @@
  * nothing less urgent is handed over that far ahead of it. */
 #define WORKER_SLOTS 8
 #define WORKER_SLOTS_ANY 2
-/* How many waiting items each retrieval compiles, deferred: of those whose shader is made here,
- * which takes this thread's time, and of those that only start the driver's threads */
+/* How many waiting items each retrieval compiles, deferred: of those whose shader is made here
+ * where there are no workers, which takes this thread's time, and of those that only start the
+ * driver's threads */
 #define DEFERRED_SHADERS_PER_RETRIEVE 2
 #define DEFERRED_STARTS_PER_RETRIEVE 4
 
@@ -37,15 +38,21 @@ struct worker
    retro_eventcount_t wake;   /* when a slot fills or on exit */
 };
 
+/* The items that wait, a binary heap by priority, then the order queued */
+struct waiting
+{
+   struct async_shader_work **items;
+   size_t count;
+   size_t cap;
+};
+
 static struct
 {
    struct worker *workers;
    u32 num_workers;
 
-   /* The items that wait, a binary heap by priority, then the order queued */
-   struct async_shader_work **pending;
-   size_t num_pending;
-   size_t pending_cap;
+   struct waiting pending; /* for the workers, where there are some */
+   struct waiting starts;  /* deferred, those for this thread alone (starts_only) */
    u32 seq;
 
    /* Compiled by the video thread, without workers, in order */
@@ -71,9 +78,10 @@ void async_shader_compiler_init(void)
 void async_shader_compiler_free(void)
 {
    async_shader_compiler_clear();
-   free(s_compiler.pending);
-   s_compiler.pending = NULL;
-   s_compiler.pending_cap = 0;
+   free(s_compiler.pending.items);
+   free(s_compiler.starts.items);
+   memset(&s_compiler.pending, 0, sizeof(s_compiler.pending));
+   memset(&s_compiler.starts, 0, sizeof(s_compiler.starts));
    retro_eventcount_free(&s_compiler.work_done);
 }
 
@@ -84,12 +92,12 @@ void async_shader_compiler_set_deferred(bool deferred)
 
 bool async_shader_compiler_is_deferred(void)
 {
-   return s_compiler.deferred && !s_compiler.num_workers;
+   return s_compiler.deferred;
 }
 
 bool async_shader_compiler_has_workers(void)
 {
-   return s_compiler.num_workers != 0;
+   return s_compiler.num_workers && !s_compiler.deferred;
 }
 
 static bool work_before(const struct async_shader_work *a, const struct async_shader_work *b)
@@ -99,43 +107,43 @@ static bool work_before(const struct async_shader_work *a, const struct async_sh
    return (s32)(a->seq - b->seq) < 0;
 }
 
-static bool pending_push(struct async_shader_work *work)
+static bool waiting_push(struct waiting *waiting, struct async_shader_work *work)
 {
    size_t i;
-   if (s_compiler.num_pending == s_compiler.pending_cap)
+   if (waiting->count == waiting->cap)
    {
-      const size_t cap = s_compiler.pending_cap ? s_compiler.pending_cap * 2 : 256;
+      const size_t cap = waiting->cap ? waiting->cap * 2 : 256;
       struct async_shader_work **grown = (struct async_shader_work **)realloc(
-            s_compiler.pending, cap * sizeof(*grown));
+            waiting->items, cap * sizeof(*grown));
       if (!grown)
          return false;
-      s_compiler.pending = grown;
-      s_compiler.pending_cap = cap;
+      waiting->items = grown;
+      waiting->cap = cap;
    }
-   i = s_compiler.num_pending++;
+   i = waiting->count++;
    while (i)
    {
       const size_t parent = (i - 1) / 2;
-      if (!work_before(work, s_compiler.pending[parent]))
+      if (!work_before(work, waiting->items[parent]))
          break;
-      s_compiler.pending[i] = s_compiler.pending[parent];
+      waiting->items[i] = waiting->items[parent];
       i = parent;
    }
-   s_compiler.pending[i] = work;
+   waiting->items[i] = work;
    return true;
 }
 
-static struct async_shader_work *pending_pop(void)
+static struct async_shader_work *waiting_pop(struct waiting *waiting)
 {
-   struct async_shader_work **const heap = s_compiler.pending;
+   struct async_shader_work **const heap = waiting->items;
    struct async_shader_work *top;
    struct async_shader_work *last;
    size_t i = 0;
    size_t count;
-   if (!s_compiler.num_pending)
+   if (!waiting->count)
       return NULL;
    top = heap[0];
-   count = --s_compiler.num_pending;
+   count = --waiting->count;
    last = heap[count];
    for (;;)
    {
@@ -171,7 +179,7 @@ static bool feed_worker(struct worker *worker, u32 limit)
       return false;
    /* A worker clears a slot only after taking its item, so an empty one stays empty until this
     * thread fills it */
-   retro_atomic_store_release_ptr(empty, pending_pop());
+   retro_atomic_store_release_ptr(empty, waiting_pop(&s_compiler.pending));
    retro_eventcount_notify(&worker->wake);
    return true;
 }
@@ -186,9 +194,9 @@ static void feed_workers(void)
       u32 w;
       for (w = 0; w < s_compiler.num_workers; w++)
       {
-         if (!s_compiler.num_pending
+         if (!s_compiler.pending.count
                || (limit > WORKER_SLOTS_ANY
-                     && s_compiler.pending[0]->priority > ASYNC_SHADER_PRIORITY_DRAW))
+                     && s_compiler.pending.items[0]->priority > ASYNC_SHADER_PRIORITY_DRAW))
             return;
          feed_worker(&s_compiler.workers[w], limit);
       }
@@ -210,11 +218,16 @@ static bool any_slot_filled(void)
    return false;
 }
 
-bool async_shader_compiler_has_pending(void)
+static bool has_work_on_workers(void)
 {
    feed_workers();
-   return s_compiler.num_pending || any_slot_filled()
+   return s_compiler.pending.count || any_slot_filled()
          || retro_atomic_load_acquire_int(&s_compiler.busy_workers) != 0;
+}
+
+bool async_shader_compiler_has_pending(void)
+{
+   return has_work_on_workers() || s_compiler.starts.count;
 }
 
 bool async_shader_compiler_has_completed(void)
@@ -232,7 +245,7 @@ static void compile_here(struct async_shader_work *work)
 
 void async_shader_compiler_queue(struct async_shader_work *work, u32 priority)
 {
-   const bool deferred = async_shader_compiler_is_deferred();
+   const bool deferred = s_compiler.deferred;
 
    work->priority = priority;
    work->seq = s_compiler.seq++;
@@ -250,15 +263,15 @@ void async_shader_compiler_queue(struct async_shader_work *work, u32 priority)
       return;
    }
 
-   if (!pending_push(work))
+   if (!waiting_push(
+            deferred && work->starts_only ? &s_compiler.starts : &s_compiler.pending, work))
    {
       /* no room to wait in: compiled here, as without workers */
       compile_here(work);
       work->retrieve(work);
       return;
    }
-   if (!deferred)
-      feed_workers();
+   feed_workers();
 }
 
 /* Hands every item of a chain back to its owner: retrieved, or discarded */
@@ -283,23 +296,23 @@ static mpsc_stack_node_t *take_sync_completed(void)
    return node;
 }
 
+/* This thread compiles the most urgent few that wait. An item may queue others, which wait their
+ * turn. */
+static void compile_waiting(struct waiting *waiting, u32 most)
+{
+   while (most-- && waiting->count)
+   {
+      struct async_shader_work *const work = waiting_pop(waiting);
+      compile_here(work);
+      work->retrieve(work);
+   }
+}
+
 void async_shader_compiler_retrieve(void)
 {
+   /* deferred, or waiting since there were workers */
    if (!s_compiler.num_workers)
-   {
-      /* deferred, or waiting since there were workers: the most urgent few; an item may queue
-       * others, which wait their turn */
-      u32 left[2];
-      left[false] = DEFERRED_SHADERS_PER_RETRIEVE;
-      left[true] = DEFERRED_STARTS_PER_RETRIEVE;
-      while (s_compiler.num_pending && left[s_compiler.pending[0]->starts_only])
-      {
-         struct async_shader_work *const work = pending_pop();
-         left[work->starts_only]--;
-         compile_here(work);
-         work->retrieve(work);
-      }
-   }
+      compile_waiting(&s_compiler.pending, DEFERRED_SHADERS_PER_RETRIEVE);
 
    /* Workers that finished take their next items now, before this thread runs the retrievals */
    feed_workers();
@@ -310,6 +323,9 @@ void async_shader_compiler_retrieve(void)
 
    /* The stack hands them back newest first; retrieved in the order they finished */
    give_back(mpsc_stack_reverse(mpsc_stack_drain(&s_compiler.completed)), true);
+
+   /* with the shaders that came */
+   compile_waiting(&s_compiler.starts, DEFERRED_STARTS_PER_RETRIEVE);
 }
 
 void async_shader_compiler_poll(void)
@@ -323,22 +339,38 @@ void async_shader_compiler_poll(void)
 
 size_t async_shader_compiler_num_waiting(void)
 {
-   return s_compiler.num_pending;
+   return s_compiler.pending.count + s_compiler.starts.count;
+}
+
+static void waiting_drop(
+      struct waiting *waiting, bool (*is_unwanted)(struct async_shader_work *work))
+{
+   const size_t count = waiting->count;
+   size_t i;
+   /* pushed again one by one, which never goes past the one looked at */
+   waiting->count = 0;
+   for (i = 0; i < count; i++)
+   {
+      struct async_shader_work *const work = waiting->items[i];
+      if (is_unwanted(work))
+         work->discard(work);
+      else
+         waiting_push(waiting, work);
+   }
 }
 
 void async_shader_compiler_drop(bool (*is_unwanted)(struct async_shader_work *work))
 {
-   const size_t count = s_compiler.num_pending;
-   size_t i;
-   /* pushed again one by one, which never goes past the one looked at */
-   s_compiler.num_pending = 0;
-   for (i = 0; i < count; i++)
+   waiting_drop(&s_compiler.pending, is_unwanted);
+   waiting_drop(&s_compiler.starts, is_unwanted);
+}
+
+static void waiting_clear(struct waiting *waiting)
+{
+   while (waiting->count)
    {
-      struct async_shader_work *const work = s_compiler.pending[i];
-      if (is_unwanted(work))
-         work->discard(work);
-      else
-         pending_push(work);
+      struct async_shader_work *const work = waiting_pop(waiting);
+      work->discard(work);
    }
 }
 
@@ -346,11 +378,8 @@ void async_shader_compiler_clear(void)
 {
    u32 w;
 
-   while (s_compiler.num_pending)
-   {
-      struct async_shader_work *const work = pending_pop();
-      work->discard(work);
-   }
+   waiting_clear(&s_compiler.pending);
+   waiting_clear(&s_compiler.starts);
 
    for (w = 0; w < s_compiler.num_workers; w++)
    {
@@ -374,9 +403,22 @@ bool async_shader_compiler_wait(void)
 
    if (!s_compiler.num_workers)
    {
-      while (s_compiler.num_pending)
+      while (s_compiler.pending.count || s_compiler.starts.count)
          async_shader_compiler_retrieve();
       return true;
+   }
+
+   /* What this thread starts waits for shaders of the workers' */
+   while (s_compiler.starts.count && !core_is_stopping(system))
+   {
+      const int key = retro_eventcount_prepare_wait(&s_compiler.work_done);
+      if (async_shader_compiler_has_completed() || !has_work_on_workers())
+      {
+         retro_eventcount_cancel_wait(&s_compiler.work_done);
+         async_shader_compiler_retrieve();
+      }
+      else
+         retro_eventcount_commit_wait(&s_compiler.work_done, key);
    }
 
    if (!async_shader_compiler_has_pending())
@@ -559,7 +601,7 @@ void async_shader_compiler_stop(void)
          if (!work)
             continue;
          work->priority = 0;
-         if (!pending_push(work))
+         if (!waiting_push(&s_compiler.pending, work))
             work->discard(work);
       }
    }

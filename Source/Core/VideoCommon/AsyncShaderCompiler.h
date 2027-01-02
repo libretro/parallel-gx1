@@ -20,7 +20,7 @@ RETRO_BEGIN_DECLS
 struct async_shader_work
 {
    mpsc_stack_node_t link; /* first: a drained chain is cast back */
-   /* on a worker thread, or on the video thread when there are none */
+   /* on a worker thread, or on the video thread when there are none, or it is for that alone */
    void (*compile)(struct async_shader_work *work);
    /* on the video thread: takes the item back, to insert what it compiled and release it, or to
     * queue it again */
@@ -58,14 +58,16 @@ void async_shader_compiler_clear(void);
 /* Until every queued item is compiled; false when the core stops first */
 bool async_shader_compiler_wait(void);
 
-/* Without workers, queued items wait and each retrieval compiles a few of them, for a backend
- * whose compiles only start work the driver does on threads of its own (its pipelines then tell
- * when they are ready, gfx_pipeline_is_ready). */
+/* For a backend whose driver compiles on threads of its own, and takes work from the video thread
+ * alone (its pipelines then tell when they are ready, gfx_pipeline_is_ready): each retrieval
+ * compiles a few of the starts_only items there. The workers, where there are some, make the
+ * shaders, or each retrieval a few of them too. */
 void async_shader_compiler_set_deferred(bool deferred);
 bool async_shader_compiler_is_deferred(void);
 
 /* So many workers, or as many as there can be */
 void async_shader_compiler_resize(u32 num_workers);
+/* Whether there are some, and they compile whatever is queued: not where it is deferred */
 bool async_shader_compiler_has_workers(void);
 void async_shader_compiler_stop(void);
 

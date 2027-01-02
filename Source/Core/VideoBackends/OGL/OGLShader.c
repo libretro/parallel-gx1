@@ -543,49 +543,79 @@ static void ogl_shader_delete(struct gfx_shader *base)
    free(shader);
 }
 
+static const GLenum s_stage_types[4] = {
+   GL_VERTEX_SHADER, GL_GEOMETRY_SHADER, GL_FRAGMENT_SHADER, GL_COMPUTE_SHADER
+};
+
+static void shader_label(GLenum kind, GLuint id, const char *name, size_t name_len)
+{
+   /* GL copies the label */
+   if (name_len && g_backend_info.bSupportsSettingObjectNames)
+      glObjectLabel(kind, id, (GLsizei)name_len, name);
+}
+
+/* A shader of source, whose block it takes where it is made; nothing of GL's yet */
+static ogl_shader_t *shader_alloc(uint32_t stage, struct shader_text *source)
+{
+   ogl_shader_t *shader = (ogl_shader_t*)malloc(sizeof(*shader));
+   if (!shader)
+      return NULL;
+   shader->base.stage      = stage;
+   shader->id              = (uint64_t)retro_atomic_fetch_add_64(&s_shader_counter, 1) + 1;
+   shader->type            = s_stage_types[stage & 3];
+   shader->gl_id           = 0;
+   shader->compute_program = 0;
+   shader->name            = NULL;
+   shader->source          = *source;
+   shader_text_init(source, 0);
+   return shader;
+}
+
 /* A shader of source, compiled with the header in front where with_header. Takes the source's
  * block where it makes one, and leaves it where not. */
 static struct gfx_shader *shader_create(uint32_t stage, struct shader_text *source,
       bool with_header, const char *name, size_t name_len)
 {
-   static const GLenum types[4] = {
-      GL_VERTEX_SHADER, GL_GEOMETRY_SHADER, GL_FRAGMENT_SHADER, GL_COMPUTE_SHADER
-   };
+   const bool is_compute = stage == GFX_STAGE_COMPUTE;
    const char *code      = shader_text_data(source);
    const size_t code_len = shader_text_len(source);
-   const GLenum type     = types[stage & 3];
-   GLuint id;
    ogl_shader_t *shader;
+   GLuint id;
 
-   if (stage != GFX_STAGE_COMPUTE)
-      id = shader_compile(type, code, code_len, "", with_header);
-   else
+   if (is_compute)
       id = compute_program_compile(code, code_len, with_header);
+   else
+      id = shader_compile(s_stage_types[stage & 3], code, code_len, "", with_header);
    if (!id)
       return NULL;
 
-   shader = (ogl_shader_t*)malloc(sizeof(*shader));
+   shader = shader_alloc(stage, source);
    if (!shader)
    {
-      if (stage != GFX_STAGE_COMPUTE)
-         glDeleteShader(id);
-      else
+      if (is_compute)
          glDeleteProgram(id);
+      else
+         glDeleteShader(id);
       return NULL;
    }
-   shader->base.stage      = stage;
-   shader->id              = (uint64_t)retro_atomic_fetch_add_64(&s_shader_counter, 1) + 1;
-   shader->type            = type;
-   shader->gl_id           = stage != GFX_STAGE_COMPUTE ? id : 0;
-   shader->compute_program = stage != GFX_STAGE_COMPUTE ? 0 : id;
-   shader->source          = *source;
-   shader_text_init(source, 0);
-
-   /* GL copies the label */
-   if (name_len && g_backend_info.bSupportsSettingObjectNames)
-      glObjectLabel(stage != GFX_STAGE_COMPUTE ? GL_SHADER : GL_PROGRAM, id, (GLsizei)name_len,
-            name);
+   if (is_compute)
+      shader->compute_program = id;
+   else
+      shader->gl_id = id;
+   shader_label(is_compute ? GL_PROGRAM : GL_SHADER, id, name, name_len);
    return &shader->base;
+}
+
+GLuint ogl_shader_stage(ogl_shader_t *shader)
+{
+   if (!shader->gl_id)
+   {
+      shader->gl_id = shader_compile(shader->type, shader_text_data(&shader->source),
+            shader_text_len(&shader->source), "", false);
+      if (shader->name)
+         shader_label(GL_SHADER, shader->gl_id, shader->name, strlen(shader->name));
+   }
+   return shader->gl_id;
 }
 
 static struct gfx_shader *ogl_create_shader_from_source(struct gfx_device *self, uint32_t stage,
@@ -642,7 +672,17 @@ static struct gfx_shader *ogl_create_shader_from_build(struct gfx_device *self, 
    shader_text_putn(&code, result.text, result.text_len);
    shader_arena_blob_release(result.blob);
 
-   shader = shader_create(stage, &code, false, name, name_len);
+   /* Where the driver compiles on threads of its own, it says no more of a stage than a program of
+    * it will: it is given to it then, and this may be a worker. The names are literals. */
+   if (g_ogl_config.bSupportsParallelShaderCompile && stage != GFX_STAGE_COMPUTE)
+   {
+      ogl_shader_t *const text = shader_alloc(stage, &code);
+      if (text)
+         text->name = name;
+      shader = text ? &text->base : NULL;
+   }
+   else
+      shader = shader_create(stage, &code, false, name, name_len);
    if (!shader)
       shader_text_free(&code);
    return shader;
