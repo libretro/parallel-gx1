@@ -133,5 +133,16 @@ if ! cmp -s "$DIR/save-40.srm" "$DIR/save-ahead-40.srm"; then
    status=1
 fi
 
+# Who joins a netplay session has what the host's GBA saved, and his own file
+# is as it was
+play save-host "$CORE" save-host 1 300 shared.state
+find "$DIR/save" -name saves.srm -exec cp {} "$DIR/shared.state.srm" \;
+play save-client "$CORE" save-client 1 40 shared.state
+find "$DIR/save" -name saves.srm -exec cp {} "$DIR/save-client.srm" \;
+if ! cmp -s "$DIR/save-40.srm" "$DIR/save-client.srm"; then
+   echo "gbadev: FAIL: the host's save is in the client's file"
+   status=1
+fi
+
 [ $status -eq 0 ] && echo "gbadev: PASS"
 exit $status

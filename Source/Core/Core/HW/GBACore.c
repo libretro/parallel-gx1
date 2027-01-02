@@ -420,9 +420,52 @@ static void detach_screen(void *context)
 
 /* The CPU thread */
 
+/* The controller ports' and the GB Player's */
+#define MAX_CORES 8
+static gba_core_t *s_cores[MAX_CORES];
+
+static void replace_core(gba_core_t *core, gba_core_t *with)
+{
+   u32 i;
+   for (i = 0; i < MAX_CORES; i++)
+      if (s_cores[i] == core)
+      {
+         s_cores[i] = with;
+         return;
+      }
+}
+
+void gba_cores_finish_writes(void)
+{
+   u32 i;
+   for (i = 0; i < MAX_CORES; i++)
+   {
+      struct mCore *mgba;
+      if (!s_cores[i])
+         continue;
+      work_queue_wait(&s_cores[i]->queue);
+      mgba = s_cores[i]->started ? s_cores[i]->core : NULL;
+      if (!mgba)
+         continue;
+      if (mgba->platform(mgba) == mPLATFORM_GBA)
+      {
+         struct GBASavedata *const save = &((struct GBA*)mgba->board)->memory.savedata;
+         if (save->vf && save->data && save->vf->sync(save->vf, save->data, GBASavedataSize(save)))
+            GBASavedataRTCWrite(save);
+      }
+      else
+      {
+         struct GB *const gb = (struct GB*)mgba->board;
+         if (gb->sramVf && gb->memory.sram)
+            gb->sramVf->sync(gb->sramVf, gb->memory.sram, gb->sramSize);
+      }
+   }
+}
+
 void gba_core_init(gba_core_t *core, core_system_t *system, int number)
 {
    gba_event_t *detach;
+   replace_core(NULL, core);
 
    mLogSetDefaultLogger(&s_logger);
    core->system = system;
@@ -441,6 +484,7 @@ void gba_core_init(gba_core_t *core, core_system_t *system, int number)
 void gba_core_deinit(gba_core_t *core)
 {
    gba_core_stop(core);
+   replace_core(core, NULL);
    work_queue_free(&core->queue);
    work_queue_drop_item(core->detach);
    retro_eventcount_free(&core->command_done);
@@ -812,8 +856,8 @@ static void do_mgba_state(gba_core_t *core, pointer_wrap_t *p)
    }
 }
 
-/* What the game saved, for held states: mGBA leaves it out of its own. It goes to its file later
- * and from here, so that has what is taken back only until then. */
+/* What the game saved, for held states and who joins a session: mGBA leaves it out of its own. It
+ * goes to its file later and from here, so that has what is taken back only until then. */
 static void do_held_save(gba_core_t *core, pointer_wrap_t *p)
 {
    struct mCore *const mgba = core->core;
@@ -908,7 +952,7 @@ void gba_core_do_state(gba_core_t *core, pointer_wrap_t *p)
    POINTER_WRAP_DO(p, core->response_size);
    POINTER_WRAP_DO(p, core->joybus);
    do_mgba_state(core, p);
-   if (pointer_wrap_goes_back(p))
+   if (pointer_wrap_goes_back(p) || p->is_shared)
       do_held_save(core, p);
 }
 

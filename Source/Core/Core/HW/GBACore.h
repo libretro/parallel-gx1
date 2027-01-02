@@ -85,6 +85,8 @@ typedef struct gba_core
 /* In zeroed memory, which stays where it is */
 void gba_core_init(gba_core_t *core, core_system_t *system, int number);
 void gba_core_deinit(gba_core_t *core);
+/* What the games of all of them saved is written to their files now */
+void gba_cores_finish_writes(void);
 
 /* With the configured ROM. Times are the console's ticks: it runs from there on. Whether it is
  * started by this. */

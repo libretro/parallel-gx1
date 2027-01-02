@@ -323,6 +323,73 @@ static int save(u32 rounds)
    return !ahead_end();
 }
 
+/* A netplay session: -1 for none, 0 for its host and 1 for who joins */
+static int session = -1;
+
+static bool session_env_cb(unsigned cmd, void *data)
+{
+   if (session >= 0 && cmd == RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT)
+      *(int *)data = RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
+   else if (session >= 0 && cmd == RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX)
+      *(unsigned *)data = (unsigned)session;
+   else
+      return env_cb(cmd, data);
+   return true;
+}
+
+static unsigned char *read_file(const char *path, size_t *size)
+{
+   FILE *const f = fopen(path, "rb");
+   unsigned char *data;
+   if (!f)
+      return NULL;
+   fseek(f, 0, SEEK_END);
+   *size = (size_t)ftell(f);
+   fseek(f, 0, SEEK_SET);
+   data = (unsigned char *)calloc(1, *size + 1u);
+   if (data)
+      *size = fread(data, 1, *size, f);
+   fclose(f);
+   return data;
+}
+
+/* The host's state into the file, or from it, after which one made has what the host's GBA saved,
+ * which is in the file with a name that ends in .srm */
+static int share(u32 rounds, const char *path, int is_client)
+{
+   unsigned char *hosts, *saved;
+   size_t size, saved_size, at;
+   char saved_path[1024];
+   FILE *f;
+   u32 round;
+   for (round = 0; round < rounds; round++)
+      run();
+   session = is_client;
+   if (!save_state())
+      return 1;
+   if (!is_client)
+   {
+      f = fopen(path, "wb");
+      return !f || fwrite(state, 1, state_size, f) != state_size || fclose(f);
+   }
+   sprintf(saved_path, "%.1000s.srm", path);
+   hosts = read_file(path, &size);
+   saved = read_file(saved_path, &saved_size);
+   if (!hosts || !saved || !saved_size || !p_unserialize(hosts, size) || !save_state())
+      return 1;
+   for (at = 0; at + saved_size <= state_size; at++)
+      if (state[at] == saved[0] && !memcmp(state + at, saved, saved_size))
+         break;
+   size = at + saved_size <= state_size;
+   printf("it has %s the host's GBA saved\n", size ? "what" : "not what");
+   /* one who plays on has nothing of it in his own file */
+   for (round = 0; round < 30; round++)
+      run();
+   free(hosts);
+   free(saved);
+   return !size;
+}
+
 /* The GB Player */
 
 static void gbp_dma(u32 to_ram, u32 address, u32 buffer, u32 size)
@@ -443,7 +510,7 @@ static int player(u32 rounds, const char *path)
    return gbp_ends();
 }
 
-static int resume(const char *path)
+static int resume_player(const char *path)
 {
    FILE *const f = fopen(path, "rb");
    u32 round;
@@ -543,7 +610,7 @@ int main(int argc, char **argv)
    SYM(p_memory_data, void *(*)(unsigned), "retro_get_memory_data");
    run_ahead_set();
 
-   p_set_environment(env_cb);
+   p_set_environment(session_env_cb);
    p_set_video_refresh(video_cb);
    p_set_audio_sample(audio_cb);
    p_set_audio_sample_batch(gba_audio_cb);
@@ -583,12 +650,14 @@ int main(int argc, char **argv)
       failed = motor();
    else if (!strcmp(mode, "link"))
       failed = link_cable(rounds);
+   else if (!strcmp(mode, "save-host") || !strcmp(mode, "save-client"))
+      failed = share(rounds, path, !strcmp(mode, "save-client"));
    else if (!strncmp(mode, "save", 4))
       failed = save(rounds);
    else if (!strcmp(mode, "player"))
       failed = player(rounds, path);
    else
-      failed = resume(path);
+      failed = resume_player(path);
 
    p_unload_game();
    p_deinit();

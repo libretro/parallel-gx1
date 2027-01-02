@@ -30,6 +30,9 @@
 #include "Core/HeldLog.h"
 #include "Core/HW/CPU.h"
 #include "Core/HW/EXI/EXI.h"
+#ifdef HAS_LIBMGBA
+#include "Core/HW/GBACore.h"
+#endif
 #include "Core/HW/Memmap.h"
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/HW/SI/SI.h"
@@ -170,6 +173,9 @@ static void become_guest(core_system_t *system)
       return;
    s_is_guest = true;
    exi_finish_writes(core_system_exi(system));
+#ifdef HAS_LIBMGBA
+   gba_cores_finish_writes();
+#endif
    guest_folder(path, sizeof(path), DIR_SEP "Wii");
    nand_fs_set_guest_path(path);
    guest_folder(path, sizeof(path), DIR_SEP);
