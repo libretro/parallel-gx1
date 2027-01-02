@@ -76,7 +76,7 @@ bool common_file_delete(const char *filename)
 {
    const int flags = path_stat(filename);
 
-   if (rfile_is_read_only())
+   if (!rfile_may_write(filename))
       return true;
    FILE_DEBUG1("Delete: file %s", filename);
 
@@ -103,7 +103,7 @@ bool common_file_delete(const char *filename)
 
 bool common_file_create_dir(const char *path)
 {
-   if (rfile_is_read_only())
+   if (!rfile_may_write(path))
       return true;
    FILE_DEBUG1("CreateDir: directory %s", path);
    if (path_mkdir(path))
@@ -135,11 +135,16 @@ bool common_file_create_full_path(const char *full_path)
    return common_file_create_dir(buf);
 }
 
+static bool file_copy_tree(const char *src, const char *dest);
+
 /* Replaces dest if it exists. */
 bool common_file_rename(const char *src, const char *dest)
 {
-   if (rfile_is_read_only())
+   if (!rfile_may_write(dest))
       return true;
+   /* src stays as it is, and dest is as if it were moved there */
+   if (!rfile_may_write(src))
+      return file_copy_tree(src, dest);
    FILE_DEBUG2("Rename: %s --> %s", src, dest);
    if (filestream_rename(src, dest) == 0)
       return true;
@@ -153,7 +158,7 @@ bool common_file_rename(const char *src, const char *dest)
 
 bool common_file_copy_regular(const char *src, const char *dest)
 {
-   if (rfile_is_read_only())
+   if (!rfile_may_write(dest))
       return true;
    FILE_DEBUG2("CopyRegularFile: %s --> %s", src, dest);
    if (filestream_copy(src, dest) == 0)
@@ -315,7 +320,7 @@ bool common_file_delete_dir_recursively(const char *directory)
    common_fst_entry_t tree;
    bool ok;
 
-   if (rfile_is_read_only())
+   if (!rfile_may_write(directory))
       return true;
    FILE_DEBUG1("DeleteDirRecursively: %s", directory);
    if (!common_file_is_directory(directory))
@@ -327,6 +332,27 @@ bool common_file_delete_dir_recursively(const char *directory)
       return true;
    common_log(FILE_LOG(COMMON_LOG_LERROR), "DeleteDirRecursively: %s failed", directory);
    return false;
+}
+
+static bool file_copy_tree(const char *src, const char *dest)
+{
+   common_fst_entry_t tree;
+   bool ok;
+   size_t i;
+
+   if (!common_file_is_directory(src))
+      return common_file_copy_regular(src, dest);
+   common_file_scan_directory_tree(src, false, &tree);
+   ok = common_file_create_dir(dest);
+   for (i = 0; i < tree.num_children; i++)
+   {
+      const common_fst_entry_t *child = &tree.children[i];
+      char *const to                  = file_join_alloc(dest, child->virtual_name, NULL);
+      ok = to && file_copy_tree(child->physical_name, to) && ok;
+      free(to);
+   }
+   common_fst_entry_free(&tree);
+   return ok;
 }
 
 static bool file_move_tree(const char *src, const char *dest)
@@ -368,7 +394,7 @@ static bool file_move_tree(const char *src, const char *dest)
 
 bool common_file_move_with_overwrite(const char *src, const char *dest)
 {
-   if (rfile_is_read_only())
+   if (!rfile_may_write(dest))
       return true;
    FILE_DEBUG2("MoveWithOverwrite: %s --> %s", src, dest);
    if (!file_move_tree(src, dest))

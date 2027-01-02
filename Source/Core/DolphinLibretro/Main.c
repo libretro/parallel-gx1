@@ -9,8 +9,10 @@
 #include <boolean.h>
 #include <libretro.h>
 
+#include "Common/CommonPaths.h"
 #include "Common/CPUDetect.h"
 #include "Common/FPURoundMode.h"
+#include "Common/FileUtil.h"
 #include "Common/FrameClock.h"
 #include "Common/HttpService.h"
 #include "Common/Logging/LogC.h"
@@ -32,6 +34,7 @@
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/HW/SI/SI.h"
 #include "Core/HW/VideoInterface.h"
+#include "Core/IOS/FS/NandFs.h"
 #include "Core/IOS/USB/Bluetooth/BluetoothReal.h"
 #include "Core/IOS/USB/UsbScan.h"
 #include "Core/State.h"
@@ -154,15 +157,40 @@ static bool is_netplay_client(void)
    return libretro_environ_cb(RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX, &index) && index;
 }
 
+/* For what there is of the host's that cannot do without files */
+static void guest_folder(char *path, size_t size, const char *name)
+{
+   snprintf(path, size, "%sNetplay%s", common_file_user_path(D_USER_IDX), name);
+}
+
 static void become_guest(core_system_t *system)
 {
+   char path[PATH_MAX_LENGTH];
    if (s_is_guest)
       return;
    s_is_guest = true;
    exi_finish_writes(core_system_exi(system));
+   guest_folder(path, sizeof(path), DIR_SEP "Wii");
+   nand_fs_set_guest_path(path);
+   guest_folder(path, sizeof(path), DIR_SEP);
+   rfile_set_writable_folder(path);
    rfile_set_read_only(true);
    libretro_log_frontend(RETRO_LOG_INFO, "Netplay: playing with the host's saves. Yours stay as "
          "they are, and nothing is saved until the game is closed.", 6000);
+}
+
+void libretro_leave_session(void)
+{
+   char path[PATH_MAX_LENGTH];
+   if (!s_is_guest)
+      return;
+   s_is_guest = false;
+   nand_fs_set_guest_path(NULL);
+   rfile_set_writable_folder("");
+   rfile_set_read_only(false);
+   guest_folder(path, sizeof(path), "");
+   if (common_file_is_directory(path))
+      common_file_delete_dir_recursively(path);
 }
 
 static void forget_unheld_state(void)
@@ -180,7 +208,7 @@ void libretro_reset_run(void)
    s_is_state_tight  = false;
    s_unheld_state    = 0;
    s_has_run         = false;
-   s_is_guest        = false;
+   libretro_leave_session();
    rfile_set_read_only(false);
    memset(&s_told, 0, sizeof(s_told));
    libretro_video_reset_run();

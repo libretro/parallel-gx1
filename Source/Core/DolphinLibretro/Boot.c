@@ -762,4 +762,5 @@ void retro_unload_game(void)
    libretro_cheats_free();
    libretro_take_shutdown_request();
    forget_game();
+   libretro_leave_session();
 }

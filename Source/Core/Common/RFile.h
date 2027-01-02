@@ -44,6 +44,10 @@ bool rfile_save_atomic(const char *path, const void *data, size_t len);
  * is taken for done and is not. */
 void rfile_set_read_only(bool is_read_only);
 bool rfile_is_read_only(void);
+/* But for what is in this folder of its own: path starts with it, separator and all. "" for none.
+ * Before it is read only. */
+void rfile_set_writable_folder(const char *path);
+bool rfile_may_write(const char *path);
 
 /* 0 for a NULL file or on error */
 uint64_t rfile_size(RFILE *file);

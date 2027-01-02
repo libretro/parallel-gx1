@@ -36,6 +36,9 @@ void libretro_finish_field(void);
 void libretro_resume_after_field(void);
 /* What the frontend was told of the game before is forgotten: before the next one loads */
 void libretro_reset_run(void);
+/* The game is closed: what there was of a netplay session's host goes, and the player's own files
+ * are written again */
+void libretro_leave_session(void);
 
 /* Whether the field that is run is ahead of time and taken back afterwards, by loading a state from
  * before it: what it has the host do cannot be, and is done when it is run again. Changes between

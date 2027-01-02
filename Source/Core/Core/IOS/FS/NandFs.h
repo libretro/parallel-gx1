@@ -130,7 +130,15 @@ nand_fs_t *nand_fs_new(const char *root_path);
 /* NULL is let be */
 void nand_fs_free(nand_fs_t *fs);
 
+/* A state that is shared has the directories a title reads and writes as well: /tmp, /shared2 and
+ * its own data. Loaded, they are in the guest's directory from then on, in place of those of the
+ * NAND, and of any that is made after. */
 void nand_fs_do_state(nand_fs_t *fs, struct pointer_wrap *p);
+/* The title whose data that is */
+void nand_fs_set_shared_title(nand_fs_t *fs, uint64_t title_id);
+/* The directory for that, without a separator at the end, which is emptied; NULL for none, with
+ * which each NAND has its own again, and the directory is the caller's to delete */
+void nand_fs_set_guest_path(const char *path);
 
 nand_fs_result_t nand_fs_format(nand_fs_t *fs, uint32_t uid);
 

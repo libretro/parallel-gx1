@@ -13,6 +13,7 @@
 #include "Common/PointerWrap.h"
 #include "Common/Swap.h"
 #include "Core/Boot/Executable.h"
+#include "Core/ConfigManager.h"
 #include "Core/HW/WII_IPC.h"
 #include "Core/IOS/Crypto/IosCrypto.h"
 #include "Core/IOS/DI/DiDevice.h"
@@ -403,6 +404,7 @@ void ios_kernel_do_state(ios_kernel_t *ios, pointer_wrap_t *p)
       add_first_devices(ios);
       ios_kernel_add_devices(ios);
    }
+   nand_fs_set_shared_title(ios->nand, core_config_title_id());
    nand_fs_do_state(ios->nand, p);
 
    if (ios->sockets)

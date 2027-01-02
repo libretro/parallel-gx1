@@ -48,6 +48,7 @@ static ios_device_t *s_sd;
 static held_file_t s_file_undo;
 static char s_file_path[1024];
 static bool s_is_there[HELD_STATES];
+static bool s_is_sharing;
 static u32 s_current = HELD_STATE_NONE;
 static int s_failures;
 
@@ -333,12 +334,19 @@ static void look(struct snapshot *to)
 
 /* ---- What happens to it */
 
+static const char *const s_shared[] = {
+   "/tmp", "/shared2", "/title/00010000/52535445/data"
+};
+#define TITLE (((u64)0x00010000 << 32) | 0x52535445)
+
 static void any_path(char *path)
 {
    static const char *const names[] = { "a", "b", "c", "d:e", "f*", "g" };
    u32 depth = 1 + below(3);
    *path     = '\0';
-   if (!below(3))
+   if (s_is_sharing && below(4))
+      strcpy(path, s_shared[below(3)]);
+   else if (!below(3))
       strcpy(path, "/tmp");
    while (depth--)
    {
@@ -347,9 +355,19 @@ static void any_path(char *path)
    }
 }
 
+static bool is_shared_path(const char *path)
+{
+   u32 i;
+   for (i = 0; i < 3; i++)
+      if (!strncmp(path, s_shared[i], strlen(s_shared[i])))
+         return true;
+   return false;
+}
+
 static void change_nand(void)
 {
    nand_fs_file_status_t status;
+   nand_fs_metadata_t data;
    nand_fs_modes_t modes;
    char path[80];
    char to[80];
@@ -382,7 +400,11 @@ static void change_nand(void)
          /* one that is replaced while it is open is not in any state */
          for (i = 0; i < 16; i++)
             nand_fs_close(s_nand, i);
-         nand_fs_rename(s_nand, 0, 0, path, to);
+         /* Under /title what is in a directory would get deeper than a NAND goes, and a guest's
+          * file does not go out of what is shared */
+         if (!s_is_sharing || (nand_fs_get_metadata(s_nand, 0, 0, path, &data) == NAND_FS_SUCCESS
+                  && data.is_file && (is_shared_path(to) || !is_shared_path(path))))
+            nand_fs_rename(s_nand, 0, 0, path, to);
          break;
       case 4:
          nand_fs_set_metadata(s_nand, 0, path, below(3), (u16)below(9), (u8)below(9), modes);
@@ -525,12 +547,149 @@ static void play(unsigned round)
    s_nand = nand_fs_new(s_root);
    look(&s_snapshots[0]);
    if (strcmp(s_now.text, s_snapshots[0].text))
+   {
       fail("the next session has another NAND", round);
+      if (getenv("SHOW") && s_failures == 1)
+         printf("%s---- was\n%s", s_snapshots[0].text, s_now.text);
+   }
    memset(s_is_there, 0, sizeof(s_is_there));
    strcpy(s_now.text, s_root);
    strcat(s_now.text, "/deleted-since-a-savestate");
    if (path_is_valid(s_now.text))
       fail("what was deleted is still there", round);
+}
+
+static void close_all(void)
+{
+   u32 i;
+   for (i = 0; i < 16; i++)
+      nand_fs_close(s_nand, i);
+}
+
+static void look_at_shared(struct snapshot *to)
+{
+   u32 i;
+   to->text_size = 0;
+   for (i = 0; i < 3; i++)
+      look_at(s_nand, to, s_shared[i]);
+}
+
+static void load_shared(u8 *state, size_t size, bool is_host, unsigned round)
+{
+   pointer_wrap_t p;
+   pointer_wrap_init(&p, &state, size, POINTER_WRAP_READ);
+   p.is_shared   = true;
+   p.is_outdated = is_host;
+   nand_fs_do_state(s_nand, &p);
+   if (p.mode != POINTER_WRAP_READ || state != p.ptr_end)
+      fail("the host's state does not load", round);
+}
+
+static void expect_shared(const char *what, const struct snapshot *then, unsigned round)
+{
+   look_at_shared(&s_now);
+   if (!strcmp(s_now.text, then->text))
+      return;
+   fail(what, round);
+   if (getenv("SHOW") && s_failures == 1)
+      printf("%s---- was\n%s", s_now.text, then->text);
+}
+
+static void change_many(void)
+{
+   u32 i;
+   for (i = 0; i < 80; i++)
+      change_nand();
+   close_all();
+}
+
+/* One plays along in a session of another's: what the title has of the NAND is the host's, and
+ * nothing of it gets into his own */
+static void share(const char *directory, unsigned round)
+{
+   static const nand_fs_modes_t modes = { 3, 3, 3 };
+   struct snapshot *const host_then   = &s_snapshots[0];
+   struct snapshot *const own         = &s_snapshots[1];
+   struct snapshot *const last        = &s_snapshots[2];
+   nand_fs_t *const host_nand         = s_nand;
+   char root[1100];
+   char folder[1100];
+   char guest[1200];
+   u8 *state = NULL;
+   u8 *at    = NULL;
+   size_t size;
+   pointer_wrap_t p;
+
+   s_is_sharing = true;
+   nand_fs_create_full_path(s_nand, 0, 0, "/title/00010000/52535445/data/x", 0, modes);
+   nand_fs_create_directory(s_nand, 0, 0, s_shared[2], 0, modes);
+   nand_fs_create_directory(s_nand, 0, 0, s_shared[1], 0, modes);
+   change_many();
+   nand_fs_set_shared_title(s_nand, TITLE);
+   pointer_wrap_init(&p, &at, 0, POINTER_WRAP_MEASURE);
+   p.is_shared = true;
+   nand_fs_do_state(s_nand, &p);
+   size  = (size_t)at;
+   state = (u8*)malloc(size);
+   at    = state;
+   pointer_wrap_init(&p, &at, size, POINTER_WRAP_WRITE);
+   p.is_shared = true;
+   nand_fs_do_state(s_nand, &p);
+   if (p.mode != POINTER_WRAP_WRITE || at != state + size)
+      fail("a state for a guest is not as large as was said", round);
+   look_at_shared(host_then);
+
+   /* the host's own, loaded, changes nothing */
+   change_many();
+   look_at_shared(last);
+   load_shared(state, size, true, round);
+   expect_shared("the host's NAND went back", last, round);
+
+   sprintf(root, "%s/own", directory);
+   sprintf(folder, "%s/session/", directory);
+   sprintf(guest, "%sWii", folder);
+   s_nand = nand_fs_new(root);
+   nand_fs_create_full_path(s_nand, 0, 0, "/title/00010000/52535445/data/x", 0, modes);
+   nand_fs_create_directory(s_nand, 0, 0, "/tmp", 0, modes);
+   if (round & 1)
+      change_many();
+   own->text_size = 0;
+   look_at(s_nand, own, "/");
+
+   nand_fs_set_guest_path(guest);
+   rfile_set_writable_folder(folder);
+   rfile_set_read_only(true);
+   load_shared(state, size, false, round);
+   expect_shared("the guest has not the host's", host_then, round);
+   change_many();
+   look_at_shared(last);
+   /* another IOS */
+   nand_fs_free(s_nand);
+   s_nand = nand_fs_new(root);
+   expect_shared("the guest's changes are gone with the IOS", last, round);
+   change_many();
+   load_shared(state, size, false, round);
+   expect_shared("the guest has not the host's again", host_then, round);
+   change_many();
+   nand_fs_free(s_nand);
+
+   nand_fs_set_guest_path(NULL);
+   rfile_set_writable_folder("");
+   rfile_set_read_only(false);
+   common_file_delete_dir_recursively(folder);
+   s_nand          = nand_fs_new(root);
+   s_now.text_size = 0;
+   look_at(s_nand, &s_now, "/");
+   if (strcmp(s_now.text, own->text))
+   {
+      fail("the guest's own NAND changed", round);
+      if (getenv("SHOW") && s_failures == 1)
+         printf("%s---- was\n%s", s_now.text, own->text);
+   }
+   nand_fs_free(s_nand);
+   free(state);
+   s_nand       = host_nand;
+   s_is_sharing = false;
 }
 
 int main(int argc, char **argv)
@@ -560,7 +719,10 @@ int main(int argc, char **argv)
    nand_fs_create_directory(s_nand, 0, 0, "/tmp", 0, modes);
    s_sd->ops->open(s_sd, NULL);
    for (round = 0; round < rounds; round++)
+   {
       play(round);
+      share(argv[1], round);
+   }
    s_sd->ops->destroy(s_sd);
    nand_fs_free(s_nand);
    held_file_deinit(&s_file_undo);

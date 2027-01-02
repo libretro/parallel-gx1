@@ -7,8 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <compat/strl.h>
 #include <file/file_path.h>
 #include <retro_dirent.h>
+#include <retro_miscellaneous.h>
 #include <streams/file_stream.h>
 
 #include "Common/CommonPaths.h"
@@ -102,12 +104,21 @@ typedef struct nand_fs_change
    /* a write's bytes come after it */
 } nand_fs_change_t;
 
+/* In a netplay session of another's: where the directories are that came with its state */
+#define NAND_FS_SHARED_DIRECTORIES 3
+static struct
+{
+   char path[PATH_MAX_LENGTH]; /* "" for none */
+   char directories[NAND_FS_SHARED_DIRECTORIES][NAND_FS_MAX_PATH_LENGTH + 1];
+} s_guest;
+
 struct nand_fs
 {
    held_log_t log;
    bool has_kept; /* the kept directory was made */
    nand_fs_entry_t root;
    char *root_path; /* owned, without a trailing separator */
+   uint64_t shared_title;
    nand_fs_host_file_t host_files[NAND_FS_NUM_HANDLES];
    nand_fs_handle_t handles[NAND_FS_NUM_HANDLES];
 };
@@ -156,10 +167,20 @@ static const char *nand_fs_split_path(const char *path, char *parent)
 /* The host's path into out, of NAND_FS_HOST_PATH_SIZE; false when it does not fit */
 static bool nand_fs_host_path(const nand_fs_t *fs, const char *path, char *out)
 {
-   const size_t root_length = strlen(fs->root_path);
+   const char *root = fs->root_path;
+   size_t root_length;
+   unsigned i;
+   for (i = 0; s_guest.path[0] && i < NAND_FS_SHARED_DIRECTORIES; i++)
+   {
+      const size_t length = strlen(s_guest.directories[i]);
+      if (length && !strncmp(path, s_guest.directories[i], length)
+            && (!path[length] || path[length] == '/'))
+         root = s_guest.path;
+   }
+   root_length = strlen(root);
    if (path[0] != '/' || root_length >= NAND_FS_HOST_PATH_SIZE)
       return false;
-   memcpy(out, fs->root_path, root_length);
+   memcpy(out, root, root_length);
    return common_nand_escape_path(path, out + root_length, NAND_FS_HOST_PATH_SIZE - root_length);
 }
 
@@ -232,7 +253,9 @@ static void nand_fs_reset_fst(nand_fs_t *fs)
 
 static bool nand_fs_fst_path(const nand_fs_t *fs, const char *suffix, char *out)
 {
-   const int length = snprintf(out, NAND_FS_HOST_PATH_SIZE, "%s/fst.bin%s", fs->root_path, suffix);
+   /* a guest's has the whole NAND too */
+   const int length = snprintf(out, NAND_FS_HOST_PATH_SIZE, "%s/fst.bin%s",
+         s_guest.directories[0][0] ? s_guest.path : fs->root_path, suffix);
    return length >= 0 && length < NAND_FS_HOST_PATH_SIZE;
 }
 
@@ -460,7 +483,7 @@ static int nand_fs_open_host_file(nand_fs_t *fs, const char *host_path)
    host_file = &fs->host_files[free_index];
    while (!(host_file->file = rfile_open(host_path, "r+b")))
    {
-      if (rfile_is_read_only()
+      if (!rfile_may_write(host_path)
             || !common_msg_alert(true, COMMON_MSG_WARNING, COMMON_LOG_MASTER_LOG,
                __FILE__, __LINE__,
                "File \"%s\" could not be opened!\n"
@@ -560,6 +583,21 @@ nand_fs_t *nand_fs_new(const char *root_path)
    nand_fs_reset_fst(fs);
    nand_fs_load_fst(fs);
    return fs;
+}
+
+void nand_fs_set_shared_title(nand_fs_t *fs, uint64_t title_id)
+{
+   fs->shared_title = title_id;
+}
+
+void nand_fs_set_guest_path(const char *path)
+{
+   memset(&s_guest, 0, sizeof(s_guest));
+   if (!path)
+      return;
+   strlcpy(s_guest.path, path, sizeof(s_guest.path));
+   if (path_is_directory(path))
+      common_file_delete_dir_recursively(path);
 }
 
 void nand_fs_free(nand_fs_t *fs)
@@ -1609,6 +1647,24 @@ static void nand_fs_do_file(nand_fs_t *fs, pointer_wrap_t *p, const char *path, 
    nand_fs_close(fs, fd);
 }
 
+/* They are listed the newest first, and were made in that order */
+static void nand_fs_reverse_children(nand_fs_t *fs, const char *path)
+{
+   nand_fs_entry_t *parent;
+   nand_fs_entry_t *const entry = nand_fs_find_entry(fs, path, &parent);
+   uint32_t i;
+   if (!entry || entry->child_count < 2)
+      return;
+   for (i = 0; i < entry->child_count / 2; i++)
+   {
+      nand_fs_entry_t *const other = &entry->children[entry->child_count - 1 - i];
+      const nand_fs_entry_t kept   = entry->children[i];
+      entry->children[i]           = *other;
+      *other                       = kept;
+   }
+   nand_fs_save_fst(fs);
+}
+
 /* path is a buffer of NAND_FS_MAX_PATH_LENGTH + 1 */
 static void nand_fs_load_directory(nand_fs_t *fs, pointer_wrap_t *p, char *path, uint8_t *buffer)
 {
@@ -1655,6 +1711,7 @@ static void nand_fs_load_directory(nand_fs_t *fs, pointer_wrap_t *p, char *path,
          nand_fs_do_file(fs, p, path, metadata.size, buffer);
       path[length] = '\0';
    }
+   nand_fs_reverse_children(fs, path);
 }
 
 /* For the modes that do not read the state */
@@ -1759,6 +1816,68 @@ static void nand_fs_do_held_state(nand_fs_t *fs, pointer_wrap_t *p)
    nand_fs_do_handles(fs, p);
 }
 
+/* What a title has of the NAND that others can have otherwise. The size in front is for who keeps
+ * his own. */
+static void nand_fs_do_shared(nand_fs_t *fs, pointer_wrap_t *p, uint8_t *buffer)
+{
+   char directories[NAND_FS_SHARED_DIRECTORIES][NAND_FS_MAX_PATH_LENGTH + 1];
+   char path[NAND_FS_MAX_PATH_LENGTH + 1];
+   uint8_t *const size_at = pointer_wrap_skip(p, sizeof(uint32_t));
+   uint32_t size          = 0;
+   unsigned i;
+
+   if (size_at && pointer_wrap_is_read(p))
+   {
+      memcpy(&size, size_at, sizeof(size));
+      if (p->is_outdated || !s_guest.path[0])
+      {
+         pointer_wrap_skip(p, size);
+         return;
+      }
+   }
+
+   memset(directories, 0, sizeof(directories));
+   strcpy(directories[0], "/tmp");
+   strcpy(directories[1], "/shared2");
+   snprintf(directories[2], sizeof(directories[2]), "/title/%08x/%08x/data",
+         (unsigned)(fs->shared_title >> 32), (unsigned)fs->shared_title);
+   for (i = 0; i < NAND_FS_SHARED_DIRECTORIES; i++)
+   {
+      nand_fs_metadata_t metadata;
+      bool is_there;
+      pointer_wrap_do(p, directories[i], sizeof(directories[i]));
+      directories[i][NAND_FS_MAX_PATH_LENGTH] = '\0';
+      strcpy(path, directories[i]);
+      is_there = nand_fs_get_metadata(fs, 0, 0, path, &metadata) == NAND_FS_SUCCESS;
+      if (!pointer_wrap_is_read(p))
+      {
+         pointer_wrap_do_bool(p, &is_there);
+         if (is_there)
+            nand_fs_save_directory(fs, p, path, buffer);
+         continue;
+      }
+
+      /* the player's own stays where it is, as no file is written but the guest's */
+      if (is_there)
+         nand_fs_delete(fs, 0, 0, path);
+      strcpy(s_guest.directories[i], path);
+      pointer_wrap_do_bool(p, &is_there);
+      if (is_there && pointer_wrap_is_read(p))
+      {
+         char host_path[NAND_FS_HOST_PATH_SIZE];
+         if (nand_fs_host_path(fs, path, host_path))
+            common_file_create_full_path(host_path);
+         nand_fs_load_directory(fs, p, path, buffer);
+      }
+   }
+
+   if (size_at && p->mode == POINTER_WRAP_WRITE)
+   {
+      size = (uint32_t)(*p->ptr_current - size_at - sizeof(size));
+      memcpy(size_at, &size, sizeof(size));
+   }
+}
+
 void nand_fs_do_state(nand_fs_t *fs, pointer_wrap_t *p)
 {
    char path[NAND_FS_MAX_PATH_LENGTH + 1] = "/tmp";
@@ -1787,16 +1906,22 @@ void nand_fs_do_state(nand_fs_t *fs, pointer_wrap_t *p)
    memcpy(handles, fs->handles, sizeof(fs->handles));
    nand_fs_close_all(fs);
 
-   pointer_wrap_do_bool(p, &has_nand);
+   if (p->is_shared)
+      nand_fs_do_shared(fs, p, buffer);
+   else
+      pointer_wrap_do_bool(p, &has_nand);
    if (!pointer_wrap_is_read(p))
    {
-      nand_fs_save_directory(fs, p, path, buffer);
-      POINTER_WRAP_DO(p, nand_size);
+      if (!p->is_shared)
+      {
+         nand_fs_save_directory(fs, p, path, buffer);
+         POINTER_WRAP_DO(p, nand_size);
+      }
       memcpy(fs->handles, handles, sizeof(fs->handles));
       for (i = 0; i < NAND_FS_NUM_HANDLES; i++)
          fs->handles[i].host_file = -1;
    }
-   else
+   else if (!p->is_shared)
    {
       nand_fs_load_directory(fs, p, path, buffer);
       pointer_wrap_do_external(p, &nand_size);
