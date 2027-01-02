@@ -51,6 +51,9 @@ typedef struct es_content_transfer
 typedef struct es_title_transfer
 {
    bool valid;
+   /* Whether to wait for the disk to have what is imported before the title is replaced: not while
+    * a game runs */
+   bool is_lasting;
    es_blob_t tmd;
    uint32_t key; /* an IOSC handle, 0 for none */
    es_content_transfer_t content;

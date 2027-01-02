@@ -75,6 +75,8 @@ static bool wad_import(es_core_t *es, const disc_volume_t *wad)
    es_blob_t ticket             = {0};
    bool imported                = false;
 
+   /* no game runs yet */
+   transfer.is_lasting = true;
    disc_wad_ticket(wad, &ticket);
    if (es_ticket_is_valid(&ticket))
    {
@@ -119,6 +121,16 @@ static bool wad_installed_version(const es_core_t *es, uint64_t title_id, uint16
    return installed;
 }
 
+static bool wad_has_ticket(const es_core_t *es, uint64_t title_id)
+{
+   es_blob_t ticket = {0};
+   bool has_ticket;
+   es_find_ticket(es, title_id, ES_ANY_TICKET_VERSION, &ticket);
+   has_ticket = es_ticket_is_valid(&ticket);
+   es_blob_free(&ticket);
+   return has_ticket;
+}
+
 /* tid_entry has the ID of the temporary title there is, 0 for none, in the host's byte order */
 static bool wad_install_with(es_core_t *es, const disc_volume_t *wad, bool temporary,
       sysconf_entry_t *tid_entry)
@@ -130,7 +142,8 @@ static bool wad_install_with(es_core_t *es, const disc_volume_t *wad, bool tempo
    uint16_t installed_version           = 0;
    bool has_another_version;
 
-   if (es_stored_content_count(es, tmd, true) == es_tmd_num_contents(tmd))
+   if (es_stored_content_count(es, tmd, true) == es_tmd_num_contents(tmd)
+         && wad_has_ticket(es, title_id))
    {
       /* One that was temporary can be there to stay from now on */
       if (previous_temporary_id == title_id && !temporary)

@@ -164,6 +164,8 @@ bool nand_fs_read_file(nand_fs_t *fs, const char *path, void *data, uint32_t siz
  * are the directories it is in, where there is none */
 bool nand_fs_write_file(nand_fs_t *fs, uint32_t uid, uint16_t gid, const char *path,
       const void *data, uint32_t size);
+/* Waits until the disk has all of a file, which is closed: not while a game runs */
+bool nand_fs_sync(const nand_fs_t *fs, const char *path);
 
 nand_fs_result_t nand_fs_create_file(nand_fs_t *fs, uint32_t uid, uint16_t gid, const char *path,
       uint8_t attribute, nand_fs_modes_t modes);

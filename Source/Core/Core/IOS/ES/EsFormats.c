@@ -611,7 +611,7 @@ bool es_shared_map_path(const es_shared_map_t *map, const uint8_t *sha1, char *o
    return length >= 0 && (size_t)length < out_size;
 }
 
-static bool es_shared_map_save(const es_shared_map_t *map, nand_fs_t *nand)
+bool es_shared_map_save(const es_shared_map_t *map, nand_fs_t *nand)
 {
    nand_fs_result_t result = NAND_FS_SUCCESS;
    uint32_t size;
@@ -623,13 +623,13 @@ static bool es_shared_map_save(const es_shared_map_t *map, nand_fs_t *nand)
    if (map->count)
       result = nand_fs_write(nand, fd, map->entries,
             (uint32_t)(map->count * sizeof(*map->entries)), &size);
-   nand_fs_close(nand, fd);
+   if (nand_fs_close(nand, fd) != NAND_FS_SUCCESS)
+      return false;
    return result == NAND_FS_SUCCESS && nand_fs_rename(nand, 0, 0, ES_SHARED_MAP_TEMP_PATH,
          ES_SHARED_MAP_PATH) == NAND_FS_SUCCESS;
 }
 
-bool es_shared_map_add(es_shared_map_t *map, nand_fs_t *nand, const uint8_t *sha1, char *out,
-      size_t out_size)
+bool es_shared_map_add(es_shared_map_t *map, const uint8_t *sha1, char *out, size_t out_size)
 {
    if (!es_shared_map_find(map, sha1))
    {
@@ -641,7 +641,6 @@ bool es_shared_map_add(es_shared_map_t *map, nand_fs_t *nand, const uint8_t *sha
       memcpy(entry.sha1, sha1, sizeof(entry.sha1));
       if (!es_shared_map_append(map, &entry))
          return false;
-      es_shared_map_save(map, nand);
    }
    return es_shared_map_path(map, sha1, out, out_size);
 }

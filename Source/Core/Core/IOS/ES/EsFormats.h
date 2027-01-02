@@ -340,8 +340,8 @@ void es_shared_map_free(es_shared_map_t *map);
 bool es_shared_map_path(const es_shared_map_t *map, const uint8_t *sha1, char *out,
       size_t out_size);
 /* The same, for one that is added when it is new */
-bool es_shared_map_add(es_shared_map_t *map, nand_fs_t *nand, const uint8_t *sha1, char *out,
-      size_t out_size);
+bool es_shared_map_add(es_shared_map_t *map, const uint8_t *sha1, char *out, size_t out_size);
+bool es_shared_map_save(const es_shared_map_t *map, nand_fs_t *nand);
 bool es_shared_map_remove(es_shared_map_t *map, nand_fs_t *nand, const uint8_t *sha1);
 
 /* The users titles run as: /sys/uid.sys */

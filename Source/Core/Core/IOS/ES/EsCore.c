@@ -68,8 +68,9 @@ static int32_t es_load_file(nand_fs_t *nand, const char *path, es_blob_t *out)
 static int32_t es_write_and_close(nand_fs_t *nand, uint32_t fd, const uint8_t *data, size_t size)
 {
    uint32_t written;
-   const nand_fs_result_t result = nand_fs_write(nand, fd, data, (uint32_t)size, &written);
-   nand_fs_close(nand, fd);
+   nand_fs_result_t result = nand_fs_write(nand, fd, data, (uint32_t)size, &written);
+   if (nand_fs_close(nand, fd) != NAND_FS_SUCCESS)
+      result = NAND_FS_ACCESS_DENIED;
    return result == NAND_FS_SUCCESS ? IPC_SUCCESS : ES_EIO;
 }
 
@@ -95,6 +96,25 @@ static const char *es_file_name(const char *path)
 {
    const char *const separator = strrchr(path, '/');
    return separator ? separator + 1 : path;
+}
+
+/* All of a file, in the place of one that is there once it is whole */
+static int32_t es_replace_file(nand_fs_t *nand, const char *path, const uint8_t *data,
+      size_t size, bool is_lasting)
+{
+   char temp_path[COMMON_NAND_PATH_SIZE];
+   int32_t ret;
+
+   snprintf(temp_path, sizeof(temp_path), "/tmp/%.12s", es_file_name(path));
+   nand_fs_delete(nand, 0, 0, temp_path);
+   ret = es_save_file(nand, temp_path, es_private, data, size);
+   if (ret == IPC_SUCCESS && is_lasting && !nand_fs_sync(nand, temp_path))
+      ret = ES_EIO;
+   if (ret == IPC_SUCCESS)
+      ret = nand_fs_ipc_result(nand_fs_rename(nand, 0, 0, temp_path, path));
+   if (ret != IPC_SUCCESS)
+      nand_fs_delete(nand, 0, 0, temp_path);
+   return ret;
 }
 
 /* Whether a name is of 8 characters and then the extension */
@@ -580,7 +600,77 @@ int32_t es_seek_content(es_core_t *es, uint32_t cfd, uint32_t offset, uint32_t w
    return ret == IPC_SUCCESS ? fs_core_seek(es->fs, content->fd, offset, whence, ticks) : ret;
 }
 
-/* Imports on the NAND: they are put together in /import */
+/* Imports on the NAND: they are put together in /import. What is installed of the title is there
+ * meanwhile, in content, and what is imported next to it, in new, with the new TMD last. Once that
+ * is there, the rest is to move what is new to content, which can be done again after it stopped;
+ * until then the title is as it was. */
+
+/* "/import/00010001/12345678/new", or name in it */
+static void es_import_new_path(uint64_t title_id, const char *name, char *out)
+{
+   snprintf(out, COMMON_NAND_PATH_SIZE, "/import/%08x/%08x/new%s%s", ES_ID_HIGH(title_id),
+         ES_ID_LOW(title_id), name ? "/" : "", name ? name : "");
+}
+
+static bool es_is_file(nand_fs_t *nand, const char *path)
+{
+   nand_fs_metadata_t metadata;
+   return nand_fs_get_metadata(nand, 0, 0, path, &metadata) == NAND_FS_SUCCESS
+      && metadata.is_file;
+}
+
+/* Whether all that was imported is there, and is to take the place of the title */
+static bool es_is_import_new(const es_core_t *es, uint64_t title_id)
+{
+   char path[COMMON_NAND_PATH_SIZE];
+   es_blob_t tmd = { NULL, 0 };
+   bool is_new;
+   es_import_new_path(title_id, "title.tmd", path);
+   es_find_tmd_at(es->fs, path, &tmd, NULL);
+   is_new = es_tmd_is_valid(&tmd);
+   es_blob_free(&tmd);
+   return is_new;
+}
+
+/* Moves what is new to content, the TMD last */
+static bool es_move_new_import(es_core_t *es, uint64_t title_id)
+{
+   nand_fs_t *const nand = es->nand;
+   char new_path[COMMON_NAND_PATH_SIZE];
+   char path[COMMON_NAND_PATH_SIZE + 1];
+   nand_fs_list_t entries;
+   nand_fs_result_t result;
+   uint32_t i;
+
+   es_import_path(title_id, NULL, path);
+   strcat(path, "/");
+   nand_fs_create_full_path(nand, 0, 0, path, 0, es_private);
+   es_import_new_path(title_id, NULL, new_path);
+   result = nand_fs_read_directory(nand, 0, 0, new_path, &entries);
+   for (i = 0; result == NAND_FS_SUCCESS && i < entries.count; i++)
+   {
+      if (!es_has_extension(entries.names[i], ".app"))
+         continue;
+      es_import_new_path(title_id, entries.names[i], new_path);
+      es_import_path(title_id, entries.names[i], path);
+      result = nand_fs_rename(nand, 0, 0, new_path, path);
+   }
+   nand_fs_list_free(&entries);
+   if (result == NAND_FS_SUCCESS)
+   {
+      es_import_new_path(title_id, "title.tmd", new_path);
+      es_import_path(title_id, "title.tmd", path);
+      result = nand_fs_rename(nand, 0, 0, new_path, path);
+   }
+   if (result != NAND_FS_SUCCESS)
+   {
+      es_fail("Failed to move what was imported", title_id, nand_fs_ipc_result(result));
+      return false;
+   }
+   es_import_new_path(title_id, NULL, new_path);
+   nand_fs_delete(nand, 0, 0, new_path);
+   return true;
+}
 
 static bool es_begin_import(es_core_t *es, const es_blob_t *tmd)
 {
@@ -591,8 +681,20 @@ static bool es_begin_import(es_core_t *es, const es_blob_t *tmd)
    nand_fs_metadata_t metadata;
    nand_fs_result_t result;
 
-   if (!es_create_title_directories(es, title_id, es_tmd_group_id(tmd)))
+   /* one that could not be moved yet stays */
+   if (es_is_import_new(es, title_id)
+         || !es_create_title_directories(es, title_id, es_tmd_group_id(tmd)))
       return false;
+
+   es_import_new_path(title_id, NULL, path);
+   nand_fs_delete(nand, 0, 0, path);
+   strcat(path, "/");
+   result = nand_fs_create_full_path(nand, 0, 0, path, 0, es_private);
+   if (result != NAND_FS_SUCCESS)
+   {
+      es_fail("Failed to create the import's directory", title_id, nand_fs_ipc_result(result));
+      return false;
+   }
 
    es_import_path(title_id, NULL, import_path);
    snprintf(path, sizeof(path), "%s/", import_path);
@@ -661,13 +763,25 @@ static bool es_finish_import(es_core_t *es, const es_blob_t *tmd)
    return result == NAND_FS_SUCCESS;
 }
 
-/* Finishes an import that has its TMD already, and removes another */
+/* Finishes an import that has its TMD already, and removes another: what was installed is there
+ * again, and nothing is where there was nothing */
 static bool es_finish_stale_import(uint64_t title_id, void *context)
 {
    es_core_t *const es = (es_core_t*)context;
    es_blob_t tmd       = { NULL, 0 };
    char path[COMMON_NAND_PATH_SIZE];
 
+   if (es_is_import_new(es, title_id))
+   {
+      /* the next time again, if not now */
+      if (!es_move_new_import(es, title_id))
+         return true;
+   }
+   else
+   {
+      es_import_new_path(title_id, NULL, path);
+      nand_fs_delete(es->nand, 0, 0, path);
+   }
    es_import_path(title_id, "title.tmd", path);
    es_find_tmd_at(es->fs, path, &tmd, NULL);
    if (es_tmd_is_valid(&tmd))
@@ -902,7 +1016,7 @@ int32_t es_import_ticket(es_core_t *es, const uint8_t *ticket, size_t ticket_siz
       char path[COMMON_NAND_PATH_SIZE];
       es_ticket_path(es_ticket_title_id(blob), es_ticket_is_v1(blob), path);
       nand_fs_create_full_path(es->nand, 0, 0, path, 0, es_private);
-      ret = es_save_file(es->nand, path, es_private, blob->bytes, blob->size);
+      ret = es_replace_file(es->nand, path, blob->bytes, blob->size, false);
    }
    es_blob_free(&own);
    return ret;
@@ -991,10 +1105,9 @@ int32_t es_import_content_end(es_core_t *es, es_title_transfer_t *transfer)
 {
    es_content_transfer_t *const content = &transfer->content;
    char path[COMMON_NAND_PATH_SIZE];
-   char temp_path[COMMON_NAND_PATH_SIZE];
    uint8_t digest[ES_SHA1_SIZE];
+   es_shared_map_t map;
    es_content_t info;
-   nand_fs_result_t result;
    uint64_t title_id;
    int32_t ret;
 
@@ -1016,32 +1129,29 @@ int32_t es_import_content_end(es_core_t *es, es_title_transfer_t *transfer)
 
    if (es_content_is_shared(&info))
    {
-      es_shared_map_t map;
-      bool added;
-      es_shared_map_load(&map, es->fs, NULL);
-      added = es_shared_map_add(&map, es->nand, info.sha1, path, sizeof(path));
-      es_shared_map_free(&map);
-      if (!added)
-         return es_fail("ImportContentEnd: failed to add a shared content", title_id, ES_EIO);
+      /* Titles that are installed can have it, and it is the same for all */
+      if (!es_is_content_stored(es, title_id, &info, true))
+      {
+         /* the file first: the map has only what is there */
+         es_shared_map_load(&map, es->fs, NULL);
+         ret = es_shared_map_add(&map, info.sha1, path, sizeof(path))
+            ? es_replace_file(es->nand, path, content->buffer, (size_t)info.size,
+                  transfer->is_lasting) : ES_ENOMEM;
+         if (ret == IPC_SUCCESS && !es_shared_map_save(&map, es->nand))
+            ret = ES_EIO;
+         es_shared_map_free(&map);
+      }
    }
    else
    {
       char name[NAND_FS_MAX_FILE_NAME_LENGTH + 1];
       es_content_name(content->id, name);
-      es_import_path(title_id, name, path);
+      es_import_new_path(title_id, name, path);
+      ret = es_replace_file(es->nand, path, content->buffer, (size_t)info.size,
+            transfer->is_lasting);
    }
-
-   snprintf(temp_path, sizeof(temp_path), "/tmp/%.12s", es_file_name(path));
-   if (es_save_file(es->nand, temp_path, es_private, content->buffer, (size_t)info.size)
-         != IPC_SUCCESS)
+   if (ret != IPC_SUCCESS)
       return es_fail("ImportContentEnd: failed to write a content", title_id, ES_EIO);
-   result = nand_fs_rename(es->nand, 0, 0, temp_path, path);
-   if (result != NAND_FS_SUCCESS)
-   {
-      nand_fs_delete(es->nand, 0, 0, temp_path);
-      return es_fail("ImportContentEnd: failed to move a content", title_id,
-            nand_fs_ipc_result(result));
-   }
    es_content_transfer_reset(content);
    return IPC_SUCCESS;
 }
@@ -1065,11 +1175,16 @@ static bool es_import_is_complete(const es_core_t *es, const es_blob_t *tmd)
          complete = es_shared_map_path(&map, content.sha1, path, sizeof(path));
       else
       {
-         nand_fs_metadata_t metadata;
          char name[NAND_FS_MAX_FILE_NAME_LENGTH + 1];
          es_content_name(content.id, name);
-         es_import_path(es_tmd_title_id(tmd), name, path);
-         complete = nand_fs_get_metadata(es->nand, 0, 0, path, &metadata) == NAND_FS_SUCCESS;
+         es_import_new_path(es_tmd_title_id(tmd), name, path);
+         complete = es_is_file(es->nand, path);
+         if (!complete)
+         {
+            /* one that was installed */
+            es_import_path(es_tmd_title_id(tmd), name, path);
+            complete = es_is_file(es->nand, path);
+         }
       }
    }
    es_shared_map_free(&map);
@@ -1088,10 +1203,10 @@ int32_t es_import_done(es_core_t *es, es_title_transfer_t *transfer)
    if (title_id - 0x100000001ULL <= 0x100 && !es_import_is_complete(es, &transfer->tmd))
       return es_fail("ImportTitleDone: some contents are missing", title_id, ES_EINVAL);
 
-   es_import_path(title_id, "title.tmd", path);
-   if (es_save_file(es->nand, ES_TEMP_TMD_PATH, es_private, transfer->tmd.bytes,
-            transfer->tmd.size) != IPC_SUCCESS
-         || nand_fs_rename(es->nand, 0, 0, ES_TEMP_TMD_PATH, path) != NAND_FS_SUCCESS
+   es_import_new_path(title_id, "title.tmd", path);
+   if (es_replace_file(es->nand, path, transfer->tmd.bytes, transfer->tmd.size,
+            transfer->is_lasting) != IPC_SUCCESS
+         || !es_move_new_import(es, title_id)
          || !es_finish_import(es, &transfer->tmd))
       return es_fail("ImportTitleDone", title_id, ES_EIO);
 

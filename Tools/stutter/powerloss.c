@@ -2,12 +2,14 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 /* What a power loss would leave of the files with saves, for memcard.sh, nand.sh, gbadev.sh,
- * sdsync.sh and tricards.sh: a library loaded before the core, on Linux, that has in the folder
- * POWERLOSS the bytes of each file as they were when the disk last had them for certain. A rename
- * reaches the disk at once, as on file systems that write names first, so a file renamed without
- * waiting for the disk is an empty one there.
+ * sdsync.sh, tricards.sh and esimport.sh: a library loaded before the core, on Linux, that has in
+ * the folder POWERLOSS the bytes of each file as they were when the disk last had them for certain.
+ * A rename reaches the disk at once, as on file systems that write names first, so a file renamed
+ * without waiting for the disk is an empty one there.
  *
- * With POWERLOSS_FAILS=n the disk takes none of the first n files it is waited for. */
+ * With POWERLOSS_FAILS=n the disk takes none of the first n files it is waited for. With
+ * POWERLOSS_STOPS=n the program ends, with 99, where it is about to rename, delete or make a file
+ * or directory for the nth time. */
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -21,7 +23,7 @@ static int waited;
 
 static const char *kept_name(const char *path)
 {
-   static const char *const kinds[] = { ".gci", ".raw", ".srm", ".bin", ".tmp" };
+   static const char *const kinds[] = { ".gci", ".raw", ".srm", ".bin", ".tmp", ".app", ".tmd" };
    const char *name                 = strrchr(path, '/');
    unsigned i;
    for (i = 0; getenv("POWERLOSS") && i < sizeof(kinds) / sizeof(*kinds); i++)
@@ -51,6 +53,30 @@ static void keep(const char *from, const char *name)
    if (out)
       fclose(out);
 }
+
+static void maybe_stop(void)
+{
+   static int changes;
+   const char *stops = getenv("POWERLOSS_STOPS");
+   if (stops && ++changes == atoi(stops))
+      _exit(99);
+}
+
+/* Those that take a path, and what goes with it, alone */
+#define CHANGE(name, parameters, arguments) \
+   int name parameters \
+   { \
+      static int (*next) parameters; \
+      if (!next) \
+         *(void **)&next = dlsym(RTLD_NEXT, #name); \
+      maybe_stop(); \
+      return next arguments; \
+   }
+
+CHANGE(unlink, (const char *path), (path))
+CHANGE(remove, (const char *path), (path))
+CHANGE(rmdir, (const char *path), (path))
+CHANGE(mkdir, (const char *path, mode_t mode), (path, mode))
 
 int fsync(int fd)
 {
@@ -83,6 +109,7 @@ int rename(const char *from, const char *to)
    int result;
    if (!next)
       *(void **)&next = dlsym(RTLD_NEXT, "rename");
+   maybe_stop();
    result = next(from, to);
    /* only moved elsewhere, it is as it was there */
    if (!result && name && (!kept_name(from) || strcmp(kept_name(from), name)))

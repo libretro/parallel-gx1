@@ -543,6 +543,9 @@ delivery summary, not in the commit message.
   and `tricards.sh` uses the Triforce's cards, both with a full disk and a
   power loss as well; neither needs a core, and both must print PASS. Run them
   for any change to `Common/FatFsUtil.c`, and to the card readers.
+  `Tools/stutter/esimport.sh` installs titles to the Wii's NAND, and stops at
+  every step on the way; the same goes for it and the imports in
+  `Core/IOS/ES/EsCore.c`.
   `Tools/stutter/gbadev.sh <core> [reference core]` runs `gbadev.c`'s two
   programs, a GameCube's and a GBA's, over the link cable and through the
   GB Player, with states in between and one loaded while the player is
