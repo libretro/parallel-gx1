@@ -286,7 +286,9 @@ void video_config_activate(void)
          | (now->bPerfQueriesEnable ? VIDEO_CPU_PERF_QUERIES : 0)
          | (now->bBBoxEnable ? VIDEO_CPU_BBOX : 0)
          | (now->bEFBAccessEnable ? VIDEO_CPU_EFB_ACCESS : 0)
-         | (now->bSkipEFBCopyToRam && now->bSkipXFBCopyToRam ? 0 : VIDEO_CPU_COPIES_TO_RAM)
+         /* as texture_cache_copy_efb has it */
+         | (now->bSkipEFBCopyToRam && now->bSkipXFBCopyToRam && !now->bDisableCopyToVRAM
+               && g_backend_info.bSupportsCopyToVram ? 0 : VIDEO_CPU_COPIES_TO_RAM)
          | (now->stereo_mode == STEREO_MODE_SIDE_BY_SIDE ? VIDEO_CPU_SIDE_BY_SIDE : 0));
 }
 

@@ -36,6 +36,7 @@
 #include "DolphinLibretro/Log.h"
 #include "DolphinLibretro/VR.h"
 #include "VideoCommon/GBAScreens.h"
+#include "VideoCommon/VideoBackendKind.h"
 #include "VideoCommon/VideoConfig.h"
 
 /* ---- The options that are a setting */
@@ -360,11 +361,13 @@ static const shared_setting_t s_shared_settings[] = {
    /* what the CPU reads of the picture */
    { &GFX_HACK_EFB_ACCESS_ENABLE, NULL, NULL, NULL },
    { &GFX_HACK_EFB_DEFER_INVALIDATION, NULL, NULL, NULL },
+   { NULL, &GFX_HACK_EFB_ACCESS_TILE_SIZE, NULL, NULL },
    { &GFX_HACK_EFB_EMULATE_FORMAT_CHANGES, NULL, NULL, NULL },
    { &GFX_HACK_BBOX_ENABLE, NULL, NULL, NULL },
    { &GFX_PERF_QUERIES_ENABLE, NULL, NULL, NULL },
    { &GFX_HACK_SKIP_EFB_COPY_TO_RAM, NULL, NULL, NULL },
    { &GFX_HACK_SKIP_XFB_COPY_TO_RAM, NULL, NULL, NULL },
+   { &GFX_HACK_DISABLE_COPY_TO_VRAM, NULL, NULL, NULL },
    { &GFX_HACK_DEFER_EFB_COPIES, NULL, NULL, NULL },
    { &GFX_HACK_FORCE_PROGRESSIVE, NULL, NULL, NULL },
    /* whether his CPU rounds once where the console's does */
@@ -378,9 +381,94 @@ static bool is_shared(const void *setting)
    size_t i;
    for (i = 0; i < COUNT(s_shared_settings); i++)
       if (       (const void*)s_shared_settings[i].is_on == setting
+            || (const void*)s_shared_settings[i].number == setting
             || (const void*)s_shared_settings[i].factor == setting)
          return true;
    return false;
+}
+
+/* What else the picture goes by, which is each player's own: where the game reads the picture, it
+ * can read something else for one with others. label is the option's. */
+typedef struct picture_setting
+{
+   config_bool_t *is_on;
+   config_int_t *number;
+   const char *label;
+} picture_setting_t;
+
+static const picture_setting_t s_picture_settings[] = {
+   { NULL, &GFX_EFB_SCALE, "Internal Resolution" },
+   { &GFX_WIDESCREEN_HACK, NULL, "Widescreen Hack" },
+   { &GFX_ENABLE_PIXEL_LIGHTING, NULL, "Pixel Lighting" },
+   { &GFX_FAST_DEPTH_CALC, NULL, "Fast Depth Calculation" },
+   { &GFX_MODS_ENABLE, NULL, "Enable Mods" },
+   { NULL, &GFX_ENHANCE_FORCE_TEXTURE_FILTERING, "Texture Filtering" },
+   { NULL, &GFX_ENHANCE_MAX_ANISOTROPY, "Anisotropic Filtering" },
+   { &GFX_HIRES_TEXTURES, NULL, "Load Custom Textures" },
+   { &GFX_ENHANCE_FORCE_TRUE_COLOR, NULL, "Force True Color" },
+   { &GFX_ENHANCE_DISABLE_COPY_FILTER, NULL, "Disable Copy Filter" },
+   { &GFX_HACK_VERTEX_ROUNDING, NULL, "Vertex Rounding" }
+};
+
+/* What is told of them, once the game reads the picture */
+static char s_picture_differs[512];
+
+static void add_to_list(char *list, size_t size, const char *label)
+{
+   if (*list)
+      strlcat(list, ", ", size);
+   strlcat(list, label, size);
+}
+
+static void do_shared_picture(pointer_wrap_t *p)
+{
+   char differ[sizeof(s_picture_differs)];
+   const int32_t own_backend = (int32_t)g_video_backend_kind;
+   const int32_t own_aa      = (int32_t)(config_get_uint(&GFX_MSAA) * 2
+         + config_get_bool(&GFX_SSAA));
+   int32_t backend           = own_backend;
+   int32_t aa                = own_aa;
+   size_t i;
+
+   differ[0] = '\0';
+   POINTER_WRAP_DO(p, backend);
+   POINTER_WRAP_DO(p, aa);
+   if (backend != own_backend)
+      add_to_list(differ, sizeof(differ), "Graphics Backend");
+   if (aa != own_aa)
+      add_to_list(differ, sizeof(differ), "Anti-Aliasing");
+   for (i = 0; i < COUNT(s_picture_settings); i++)
+   {
+      const picture_setting_t *const setting = &s_picture_settings[i];
+      const int32_t own = setting->is_on ? config_get_bool(setting->is_on)
+         : config_get_int(setting->number);
+      int32_t value     = own;
+      POINTER_WRAP_DO(p, value);
+      if (value != own)
+         add_to_list(differ, sizeof(differ), setting->label);
+   }
+   if (!pointer_wrap_is_read(p))
+      return;
+   strlcpy(s_picture_differs, differ, sizeof(s_picture_differs));
+   /* The software renderer has all copies in RAM, and the others a pattern in place of most */
+   retro_atomic_store_release_int(&libretro_picture, !*differ ? LIBRETRO_PICTURE_SAME
+         : backend != own_backend && (backend == VIDEO_BACKEND_SOFTWARE
+               || own_backend == VIDEO_BACKEND_SOFTWARE)
+         ? LIBRETRO_PICTURE_DIFFERS_AND_READ : LIBRETRO_PICTURE_DIFFERS);
+}
+
+static void tell_of_picture(void)
+{
+   char text[sizeof(s_picture_differs) + 256];
+   if (retro_atomic_load_acquire_int(&libretro_picture) != LIBRETRO_PICTURE_DIFFERS_AND_READ)
+      return;
+   retro_atomic_store_release_int(&libretro_picture, LIBRETRO_PICTURE_SAME);
+   if (!libretro_is_in_session())
+      return;
+   snprintf(text, sizeof(text), "Netplay: this game reads its own picture, and yours is drawn "
+         "otherwise than the host's. If you do not stay in step, set these core options as he has "
+         "them: %s", s_picture_differs);
+   libretro_log_frontend(RETRO_LOG_WARN, text, 12000);
 }
 
 /* The JIT of one kind of CPU is that of the other */
@@ -460,6 +548,7 @@ void libretro_settings_do_shared(pointer_wrap_t *p)
       }
    }
    do_shared_mac_address(p);
+   do_shared_picture(p);
    common_config_guard_end();
    if (differ[0])
    {
@@ -507,7 +596,8 @@ void libretro_settings_update(void)
    for (i = 0; i < COUNT(s_int_options); i++)
    {
       const int_option_t *const option = &s_int_options[i];
-      if (option->is_live && libretro_options_is_updated(option->key))
+      if (       option->is_live && !(stays && is_shared(option->setting))
+            && libretro_options_is_updated(option->key))
          config_set_int(CONFIG_LAYER_BASE, option->setting,
                libretro_options_get_cached_int(option->key, option->def));
    }
@@ -525,4 +615,5 @@ void libretro_settings_update(void)
       config_set_bool(CONFIG_LAYER_CURRENT_RUN, &MAIN_WII_SPEAK_MUTED,
             libretro_options_get_cached_bool(libretro_option_sysconf_wii_speak_muted, false));
    update_wiimotes();
+   tell_of_picture();
 }

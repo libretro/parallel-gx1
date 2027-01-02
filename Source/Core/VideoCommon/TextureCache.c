@@ -26,6 +26,7 @@
 #include "Core/FifoPlayer/FifoPlayer.h"
 #include "Core/HW/MemmapC.h"
 #include "Core/SystemC.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 #include "VideoBackends/Software/TextureEncoder.h"
 #include "VideoCommon/CustomTexture.h"
 #include "VideoCommon/FramebufferManager.h"
@@ -717,6 +718,7 @@ static void write_copy_to_ram(
       struct gfx_staging_texture *staging, u8 *data, u32 words, u32 rows, u32 stride)
 {
    const struct gfx_rect rect = gfx_rect_make(0, 0, (int)words, (int)rows);
+   libretro_picture_is_read();
    gfx_staging_read_texels(staging, &rect, data, stride);
    release_staging(staging);
 }

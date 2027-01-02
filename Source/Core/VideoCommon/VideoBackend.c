@@ -15,6 +15,7 @@
 #include "Core/HW/SystemTimers.h"
 #include "Core/HW/VideoInterface.h"
 #include "Core/SystemC.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 #include "DolphinLibretro/VideoContexts/ContextStatus.h"
 #include "VideoCommon/AsyncRequests.h"
 #include "VideoCommon/BPStructs.h"
@@ -207,6 +208,7 @@ u32 video_query_result(u32 type)
    if (!video_config_cpu_has(VIDEO_CPU_PERF_QUERIES))
       return 0;
    s_reads_queries = true;
+   libretro_picture_is_read();
    fifo_sync_gpu(core_system_fifo(system), true);
    /* on a single core what was gathered last may be yet to be drawn */
    if (!gfx_is_query_flushed() || !core_system_is_dual_core(system))
@@ -251,6 +253,8 @@ u16 video_bounding_box(u32 side)
    }
 
    fifo_sync_gpu(core_system_fifo(core_system_instance()), true);
+   if (video_config_cpu_has(VIDEO_CPU_BBOX))
+      libretro_picture_is_read();
    read.side = side;
    read.value = 0;
    async_requests_push_blocking(read_bounding_box_on_gpu, &read);

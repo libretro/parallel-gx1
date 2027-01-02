@@ -9,6 +9,7 @@
 #include "Common/Logging/LogC.h"
 #include "Common/MsgHandler.h"
 #include "Core/SystemC.h"
+#include "DolphinLibretro/Common/GlobalsC.h"
 #include "VideoBackends/Software/SWGfx.h"
 #include "VideoCommon/AsyncRequests.h"
 #include "VideoCommon/Fifo.h"
@@ -144,6 +145,7 @@ u32 efb_peek_color(u16 x, u16 y)
 
    if (skips_access(x, y))
       return 0;
+   libretro_picture_is_read();
    color = read_color(x, y);
 
    /* GX_PokeAlphaRead */
@@ -166,6 +168,7 @@ u32 efb_peek_depth(u16 x, u16 y)
    if (skips_access(x, y) || g_video_backend_kind == VIDEO_BACKEND_NULL)
       return 0;
 
+   libretro_picture_is_read();
    peek.x = x;
    peek.y = y;
    access_efb(peek_depth_on_gpu, &peek, false);

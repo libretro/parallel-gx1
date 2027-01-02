@@ -61,6 +61,23 @@ static INLINE bool libretro_is_in_session(void)
    return retro_atomic_load_acquire_int(&libretro_session_is_on) != 0;
 }
 
+/* Who joined a netplay session draws the picture with other settings than the host, so what the
+ * game reads of it can differ: he is told when it reads any. */
+enum
+{
+   LIBRETRO_PICTURE_SAME = 0,
+   LIBRETRO_PICTURE_DIFFERS,
+   LIBRETRO_PICTURE_DIFFERS_AND_READ
+};
+extern retro_atomic_int_t libretro_picture;
+
+/* Any thread: the game is given something of the picture */
+static INLINE void libretro_picture_is_read(void)
+{
+   if (retro_atomic_load_relaxed_int(&libretro_picture) == LIBRETRO_PICTURE_DIFFERS)
+      retro_atomic_store_release_int(&libretro_picture, LIBRETRO_PICTURE_DIFFERS_AND_READ);
+}
+
 #define LIBRETRO_GBPLAYER_SUBSYSTEM 0x101
 
 #define LIBRETRO_MAX_ACTIVE_MICROPHONES 4

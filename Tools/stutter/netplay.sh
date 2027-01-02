@@ -105,6 +105,15 @@ later="$reads dolphin_efb_access_defer_invalidation=enabled"
 session reads-later "$one $later" "$one dolphin_efb_access_tile_size=8"
 session reads-later-two "$two $later" "$two dolphin_efb_access_tile_size=8"
 
+# He is told where the game reads a picture that he draws otherwise
+play host picture "$one" dolphin_efb_access_enable=enabled
+play client picture "$one" dolphin_efb_scale=2 dolphin_fast_depth_calculation=disabled
+if ! grep "reads its own picture" "$DIR/picture-client.log" \
+      | grep -q "as he has them: Internal Resolution, Fast Depth Calculation$"; then
+   echo "netplay: FAIL: the client was not told that his picture is another one"
+   status=1
+fi
+
 # Who joins is in another time zone, so his clock was another one
 session time-zone "$one TZ=JST-9" "$one TZ=UTC0"
 
