@@ -12,6 +12,8 @@
 
 RETRO_BEGIN_DECLS
 
+struct pointer_wrap;
+
 struct ini_data;
 
 /* The codes a game's INI file names in section_Enabled are turned on, then those it names in
@@ -25,6 +27,9 @@ void cheat_codes_read_enabled(const struct ini_data *ini, const char *section, v
 /* What the readers of the codes share. Room for one more item behind the count there are, of size
  * bytes each: the items, moved where there was none, or NULL, with them as they were. */
 void *cheat_codes_grow(void *items, uint32_t count, uint32_t *capacity, size_t size);
+/* The count of items of size bytes each that a state goes on with, or none where it has not as much
+ * left: then it does not load */
+uint32_t cheat_codes_do_count(struct pointer_wrap *p, uint32_t count, size_t size);
 /* A terminated copy, from malloc */
 char *cheat_codes_copy_text(const char *text, size_t length);
 /* The next field of a line, which goes past it; fields are one separator or more apart */

@@ -54,6 +54,15 @@ for cpu in 0 5 -; do
       > "$DIR/cpu$cpu.txt" 2> "$DIR/cpu$cpu.log" || fail "CPU core $cpu; see $DIR/cpu$cpu.txt"
 done
 
+# Who joins a netplay session, with no codes of his own, has the host's
+rm -rf "$DIR/save/User/Wii" "$DIR/save-client"
+mkdir -p "$DIR/save-client"
+for who in "host save" "client save-client"; do
+   (cd "$DIR" && "$OUT/cheats$EXE" "$CORE" counter.dol "$DIR/system" "$DIR/${who#* }" - \
+      "${who% *}" netplay.state) > "$DIR/${who% *}.txt" 2> "$DIR/${who% *}.log" \
+      || fail "netplay, the ${who% *}; see $DIR/${who% *}.txt"
+done
+
 has() { tr -d '\r' < "$CHT" 2> /dev/null | grep -Fqx "$1" || fail "no '$1' in the cheat file"; }
 has 'cheats = 19'
 has 'cheat0_desc = "on"'

@@ -320,3 +320,40 @@ void gecko_do_state(pointer_wrap_t *p)
    POINTER_WRAP_DO(p, s_handler_state);
    /* FIXME: The active codes list will disagree with the embedded GCT */
 }
+
+void gecko_do_shared(gecko_code_list_t *list, pointer_wrap_t *p)
+{
+   const bool is_read = pointer_wrap_is_read(p);
+   uint32_t count, i;
+
+   pointer_wrap_do_bool(p, &s_is_handler_enabled);
+   count = cheat_codes_do_count(p, s_num_active_codes, sizeof(uint32_t));
+   if (is_read)
+   {
+      gecko_set_active_codes(NULL);
+      gecko_free_codes(list);
+   }
+   for (i = 0; i < count; i++)
+   {
+      gecko_code_t code;
+      uint32_t num_lines, l;
+      memset(&code, 0, sizeof(code));
+      if (!is_read)
+         code = *s_active_codes[i];
+      num_lines = cheat_codes_do_count(p, code.num_lines, LINE_SIZE);
+      if (is_read)
+      {
+         code.name      = cheat_codes_copy_text("host's", 6);
+         code.lines     = (gecko_line_t*)calloc(num_lines ? num_lines : 1, sizeof(*code.lines));
+         code.num_lines = code.lines ? num_lines : 0;
+         code.capacity  = code.num_lines;
+         code.enabled   = true;
+      }
+      for (l = 0; l < code.num_lines; l++)
+         POINTER_WRAP_DO(p, code.lines[l].words);
+      if (is_read)
+         keep_code(list, &code);
+   }
+   if (is_read)
+      gecko_set_active_codes(list);
+}

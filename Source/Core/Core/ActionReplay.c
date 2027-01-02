@@ -25,6 +25,7 @@
 #include "Common/IniData.h"
 #include "Common/Logging/LogManager.h"
 #include "Common/MsgHandler.h"
+#include "Common/PointerWrap.h"
 #include "Core/ARDecrypt.h"
 #include "Core/CheatCodes.h"
 #include "Core/Config/MainSettings.h"
@@ -548,4 +549,39 @@ void ar_run_active_codes(void)
    }
    s_num_active_codes = kept;
    s_was_run          = true;
+}
+
+void ar_do_shared(ar_code_list_t *list, pointer_wrap_t *p)
+{
+   const bool is_read   = pointer_wrap_is_read(p);
+   const uint32_t count = cheat_codes_do_count(p, s_num_active_codes, sizeof(uint32_t));
+   uint32_t i;
+
+   if (is_read)
+   {
+      ar_set_active_codes(NULL);
+      ar_free_codes(list);
+   }
+   for (i = 0; i < count; i++)
+   {
+      ar_code_t code;
+      uint32_t num_lines;
+      memset(&code, 0, sizeof(code));
+      if (!is_read)
+         code = *s_active_codes[i];
+      num_lines = cheat_codes_do_count(p, code.num_lines, sizeof(*code.lines));
+      if (is_read)
+      {
+         code.name      = cheat_codes_copy_text("host's", 6);
+         code.lines     = (ar_line_t*)calloc(num_lines ? num_lines : 1, sizeof(*code.lines));
+         code.num_lines = code.lines ? num_lines : 0;
+         code.capacity  = code.num_lines;
+         code.enabled   = true;
+      }
+      pointer_wrap_do(p, code.lines, code.num_lines * (uint32_t)sizeof(*code.lines));
+      if (is_read)
+         keep_code(list, &code);
+   }
+   if (is_read)
+      ar_set_active_codes(list);
 }

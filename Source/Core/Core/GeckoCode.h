@@ -12,6 +12,7 @@
 RETRO_BEGIN_DECLS
 
 struct ini_data;
+struct pointer_wrap;
 
 typedef struct gecko_line
 {
@@ -53,6 +54,9 @@ uint32_t gecko_num_active_codes(void);
 /* Has the CPU go through the code handler, which is installed when there are codes, before it goes
  * on */
 void gecko_run_code_handler(void);
+/* The codes that run and whether the code handler does, for a state that is shared: read, those of
+ * list are free for them, and run from here on */
+void gecko_do_shared(gecko_code_list_t *list, struct pointer_wrap *p);
 
 RETRO_END_DECLS
 

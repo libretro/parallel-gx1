@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "Common/IniData.h"
+#include "Common/PointerWrap.h"
 
 void cheat_codes_read_enabled(const struct ini_data *ini, const char *section, void *codes,
       size_t count, size_t stride, size_t name_offset, size_t enabled_offset)
@@ -110,4 +111,13 @@ bool cheat_codes_parse_hex(const char *field, size_t length, uint32_t *value)
    }
    *value = parsed;
    return length != 0;
+}
+
+uint32_t cheat_codes_do_count(pointer_wrap_t *p, uint32_t count, size_t size)
+{
+   POINTER_WRAP_DO(p, count);
+   if (!pointer_wrap_is_read(p) || count <= (size_t)(p->ptr_end - *p->ptr_current) / size)
+      return count;
+   p->mode = POINTER_WRAP_MEASURE;
+   return 0;
 }

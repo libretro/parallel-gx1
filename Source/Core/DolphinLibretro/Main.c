@@ -40,6 +40,7 @@
 #include "Core/HW/VideoInterface.h"
 #include "Core/IOS/FS/NandFs.h"
 #include "Core/IOS/USB/Bluetooth/BluetoothReal.h"
+#include "Core/PatchEngine.h"
 #include "Core/IOS/USB/UsbScan.h"
 #include "Core/State.h"
 #include "Core/SystemC.h"
@@ -173,9 +174,9 @@ bool libretro_is_guest(void)
    return s_is_guest;
 }
 
-/* Who plays along has the same settings, which are in front as much of the
+/* Who plays along has the same settings, patches and cheats, which are in front as much of the
  * state goes by them. The size is for the host, who keeps his. */
-static void do_shared_settings(pointer_wrap_t *p)
+static void do_shared_settings(core_system_t *system, pointer_wrap_t *p)
 {
    uint8_t *const size_at = pointer_wrap_skip(p, sizeof(uint32_t));
    uint32_t size          = 0;
@@ -189,6 +190,7 @@ static void do_shared_settings(pointer_wrap_t *p)
       }
    }
    libretro_settings_do_shared(p);
+   patch_engine_do_shared(system, p);
    if (size_at && p->mode == POINTER_WRAP_WRITE)
    {
       size = (uint32_t)(*p->ptr_current - size_at - sizeof(size));
@@ -988,7 +990,7 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
       p.is_shared   = true;
       p.is_outdated = mode == POINTER_WRAP_READ && !s_is_guest;
       POINTER_WRAP_DO(&p, shared_magic);
-      do_shared_settings(&p);
+      do_shared_settings(system, &p);
    }
    p.is_held    = is_held;
    p.is_rewound = is_rewound;
@@ -1221,6 +1223,14 @@ static bool are_cheats_imported(void)
    return libretro_options_get_bool(libretro_option_retroarch_core_cheats_import, true);
 }
 
+/* Who plays together has the same, those of the state he joined with */
+static bool do_cheats_stay(void)
+{
+   unsigned index;
+   return s_is_guest
+      || libretro_environ_cb(RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX, &index);
+}
+
 void retro_cheat_reset(void)
 {
    if (gbp_hle_active())
@@ -1228,7 +1238,7 @@ void retro_cheat_reset(void)
       gbp_hle_cheat_reset();
       return;
    }
-   if (!config_get_bool(&MAIN_ENABLE_CHEATS) || !are_cheats_imported())
+   if (!config_get_bool(&MAIN_ENABLE_CHEATS) || !are_cheats_imported() || do_cheats_stay())
       return;
    libretro_finish_field();
    libretro_cheats_reset();
@@ -1252,6 +1262,11 @@ void retro_cheat_set(unsigned index, bool enabled, const char *code)
    {
       core_display_message("You cannot apply any cheats until you enabled the following option:\n"
                            "Core > Automatically Import Cheats into RetroArch - set this to ON");
+      return;
+   }
+   if (do_cheats_stay())
+   {
+      core_display_message("Cheats stay as they are in a netplay session");
       return;
    }
    libretro_finish_field();

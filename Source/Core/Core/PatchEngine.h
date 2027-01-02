@@ -13,6 +13,8 @@
 
 RETRO_BEGIN_DECLS
 
+struct pointer_wrap;
+
 /* The game's memory patches, those of its INI files and the built-in ones, and its cheats. All of
  * this is the CPU thread's, or before there is one. */
 
@@ -23,6 +25,9 @@ void patch_engine_reload(core_system_t *system);
 /* Once a field: the patches and cheats that are on. False where the CPU is in no state for them
  * now, and it is to be tried again soon. */
 bool patch_engine_apply_frame_patches(core_system_t *system);
+/* The patches and cheats that are on, for a state that is shared. Read, they are the title's from
+ * here on, until it is another, and nothing is written yet: the state has what they did. */
+void patch_engine_do_shared(core_system_t *system, struct pointer_wrap *p);
 
 /* The low size bytes of value, 1, 2 or 4, written to memory where they are not there yet, and the
  * instructions there are read anew. Not outside of RAM. */

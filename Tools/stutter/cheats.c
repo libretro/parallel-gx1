@@ -2,7 +2,10 @@
  * turns them on and off.
  *
  *    cheats <out.dol> <out.ini>
- *    cheats <core> <dol> <system dir> <save dir> <cpu core>
+ *    cheats <core> <dol> <system dir> <save dir> <cpu core> [host|client <state>]
+ *
+ * With host it writes its state for a netplay session, and with client it joins with that, without
+ * an INI file and with cheats off: what the host has on has to go on.
  *
  * The INI file has a code for each thing codes do, and patches. The program's registers have to be
  * the same whatever runs, and the memory what the codes on at the time, and no others, make it:
@@ -174,9 +177,21 @@ static int write_files(const char *dol, const char *ini)
 
 static const char *cpu_core;
 static int failed;
+/* Of a netplay session, 0 for none; the host's index is 0 and the client's 1 */
+static int is_host, is_client, is_joined;
 
 static bool cheats_env_cb(unsigned cmd, void *data)
 {
+   if (is_joined && cmd == RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT)
+   {
+      *(int *)data = RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
+      return true;
+   }
+   if (is_joined && cmd == RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX)
+   {
+      *(unsigned *)data = (unsigned)is_client;
+      return true;
+   }
    if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE)
    {
       struct retro_variable *const v = (struct retro_variable *)data;
@@ -186,7 +201,7 @@ static bool cheats_env_cb(unsigned cmd, void *data)
          v->value = "0.05"; /* the program waits most of the time */
       else if (!strcmp(v->key, "dolphin_cheats_enabled")
             || !strcmp(v->key, "dolphin_cheats_import"))
-         v->value = "enabled";
+         v->value = is_client ? "disabled" : "enabled";
       else
          return env_cb(cmd, data);
       return true;
@@ -386,6 +401,49 @@ static void check_codes(void)
    }
 }
 
+/* One game of the session, its first frames done */
+static void share(const char *path)
+{
+   const size_t size    = p_serialize_size();
+   unsigned char *state = (unsigned char *)calloc(1, size ? size : 1);
+   FILE *const f        = fopen(path, is_host ? "wb" : "rb");
+   bool is_done         = state && f;
+   if (is_host)
+   {
+      turn_on(AR(FILL));
+      turn_on(GECKO(GECKO_WRITES));
+      run_frames(4);
+      is_joined = 1;
+      is_done   = is_done && p_serialize(state, size) && fwrite(state, 1, size, f) == size;
+   }
+   else
+   {
+      expect("nothing of the host's yet", AREA + 0x20, 0);
+      is_joined = 1;
+      is_done   = is_done && fread(state, 1, size, f) > 0 && p_unserialize(state, size);
+      expect("the host's RAM", AREA + 0x20, 0xdeadbeefu);
+      /* neither does anything */
+      p_cheat_reset();
+      turn_on(AR(LAST));
+      memset(ram + AREA, 0, AREA_SIZE);
+      run_frames(4);
+      check_patches("the host's patches");
+      expect("the host's INI file's code", AREA + 0x800, 0x0a0a0a0au);
+      expect("the host's INI file's Gecko code", AREA + 0xa00, 0x0a0a0a0au);
+      expect("the host's code", AREA + 0x20, 0xdeadbeefu);
+      expect("the host's Gecko code", AREA + 0x500, 0x12345678u);
+      expect("a code turned on in a session", AREA + 0x7c, 0);
+   }
+   if (f)
+      fclose(f);
+   free(state);
+   if (!is_done)
+   {
+      printf("FAIL no state\n");
+      failed = 1;
+   }
+}
+
 int main(int argc, char **argv)
 {
    void *core;
@@ -409,7 +467,8 @@ int main(int argc, char **argv)
    if (argc < 6 || !(core = lib_open(argv[1])))
    {
       fprintf(stderr, "usage: cheats <out.dol> <out.ini>\n"
-            "       cheats <core> <dol> <system dir> <save dir> <cpu core>\n");
+            "       cheats <core> <dol> <system dir> <save dir> <cpu core>"
+            " [host|client <state>]\n");
       return 2;
    }
    SYM(p_set_environment, void (*)(retro_environment_t), "retro_set_environment");
@@ -427,11 +486,16 @@ int main(int argc, char **argv)
    SYM(p_cheat_set, void (*)(unsigned, bool, const char *), "retro_cheat_set");
    SYM(p_cheat_reset, void (*)(void), "retro_cheat_reset");
    SYM(run, void (*)(void), "retro_run");
+   SYM(p_serialize_size, size_t (*)(void), "retro_serialize_size");
+   SYM(p_serialize, bool (*)(void *, size_t), "retro_serialize");
+   SYM(p_unserialize, bool (*)(const void *, size_t), "retro_unserialize");
 
    system_dir        = argv[3];
    save_dir          = argv[4];
    cpu_core          = argv[5];
    cpu_thread_option = "disabled";
+   is_host           = argc > 7 && !strcmp(argv[6], "host");
+   is_client         = argc > 7 && !is_host;
    setvbuf(stdout, NULL, _IONBF, 0);
    p_set_environment(cheats_env_cb);
    p_set_video_refresh(video_cb);
@@ -465,6 +529,12 @@ int main(int argc, char **argv)
       {
          fprintf(stderr, "the core has no RAM\n");
          return 1;
+      }
+      if (is_host || is_client)
+      {
+         share(argv[7]);
+         p_unload_game();
+         break;
       }
       run_frames(3);
       check_patches("patches from the start");

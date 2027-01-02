@@ -11,12 +11,14 @@
 
 #include "Common/IniData.h"
 #include "Common/Logging/LogManager.h"
+#include "Common/PointerWrap.h"
 #include "Common/Swap.h"
 #include "Common/ValueText.h"
 #include "Core/ActionReplay.h"
 #include "Core/CheatCodes.h"
 #include "Core/ConfigManager.h"
 #include "Core/GeckoCode.h"
+#include "Core/HLE/HLE.h"
 #include "Core/HW/Memmap.h"
 #include "Core/PowerPC/MMU.h"
 #include "Core/PowerPC/PowerPC.h"
@@ -519,4 +521,71 @@ bool patch_engine_apply_frame_patches(core_system_t *system)
    gecko_run_code_handler();
    ar_run_active_codes();
    return true;
+}
+
+/* One that is on: its writes, field by field */
+static void do_shared_patch(patch_t *patch, pointer_wrap_t *p)
+{
+   uint32_t i;
+   pointer_wrap_do_bool(p, &patch->built_in);
+   for (i = 0; i < patch->num_entries; i++)
+   {
+      patch_entry_t *const entry = &patch->entries[i];
+      POINTER_WRAP_DO(p, entry->address);
+      POINTER_WRAP_DO(p, entry->value);
+      POINTER_WRAP_DO(p, entry->comparand);
+      POINTER_WRAP_DO(p, entry->size);
+      pointer_wrap_do_bool(p, &entry->conditional);
+   }
+}
+
+void patch_engine_do_shared(core_system_t *system, pointer_wrap_t *p)
+{
+   const bool is_read = pointer_wrap_is_read(p);
+   const patch_manager_game_t *game;
+   char game_id[CORE_GAME_ID_SIZE];
+   uint32_t selected, count;
+   uint32_t i;
+
+   core_config_game_id(game_id, sizeof(game_id));
+   selected = patch_manager_selected(game_id, &game);
+   POINTER_WRAP_DO(p, selected);
+   count = 0;
+   for (i = 0; i < s_num_patches; i++)
+      count += s_patches[i].enabled;
+   count = cheat_codes_do_count(p, count, sizeof(uint32_t));
+   if (!is_read)
+   {
+      for (i = 0; i < s_num_patches; i++)
+         if (s_patches[i].enabled)
+         {
+            cheat_codes_do_count(p, s_patches[i].num_entries, 1);
+            do_shared_patch(&s_patches[i], p);
+         }
+   }
+   else
+   {
+      game = patch_manager_find(game_id);
+      patch_manager_select(game, game ? selected : 0);
+      patch_engine_shutdown();
+      for (i = 0; i < count; i++)
+      {
+         patch_t patch;
+         memset(&patch, 0, sizeof(patch));
+         patch.num_entries = cheat_codes_do_count(p, 0, 1);
+         patch.entries     = (patch_entry_t*)calloc(patch.num_entries ? patch.num_entries : 1,
+               sizeof(*patch.entries));
+         if (!patch.entries)
+            patch.num_entries = 0;
+         patch.capacity = patch.num_entries;
+         patch.enabled  = true;
+         do_shared_patch(&patch, p);
+         keep_patch(&patch);
+      }
+   }
+   ar_do_shared(&s_ar_codes, p);
+   gecko_do_shared(&s_gecko_codes, p);
+   /* the trap of a patch is one, and a program's loader is none where there are cheats */
+   if (is_read)
+      hle_reload(system);
 }

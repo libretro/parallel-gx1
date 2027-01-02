@@ -12,6 +12,7 @@
 RETRO_BEGIN_DECLS
 
 struct ini_data;
+struct pointer_wrap;
 
 typedef struct ar_line
 {
@@ -52,6 +53,9 @@ void ar_set_active_codes(const ar_code_list_t *list);
 uint32_t ar_num_active_codes(void);
 /* Runs each of them; one that fails does not run again */
 void ar_run_active_codes(void);
+/* The codes that run, for a state that is shared: read, those of list are free for them, and run
+ * from here on */
+void ar_do_shared(ar_code_list_t *list, struct pointer_wrap *p);
 
 RETRO_END_DECLS
 
