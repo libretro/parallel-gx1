@@ -3,7 +3,8 @@
  *
  *    netplay <out.dol> [wii]
  *       writes the program: it gives the GPU work of its own, and counts until the GPU says it is
- *       done. How far it came each time, and what the controllers have by then, is in RAM.
+ *       done. How far it came each time, and what the controllers and the picture have by then, is
+ *       in RAM.
  *    netplay <core> <dol> <system dir> <save dir> host|client <state> <fields> [option=value]...
  *       The host runs a while and writes its state, and the client runs for another while and loads
  *       it. Either then prints the hash of the console's RAM after each of the fields, and last in
@@ -38,12 +39,13 @@ typedef void (*func_t)(void);
 #define FIFO_SIZE 0x8000u
 #define COUNTS 0x0020u /* the upper half: a ring of 64 KiB */
 #define CLOCK 0x0022u  /* the console's, in seconds */
+#define PICTURE 0x0023u /* the same: of 4 KiB, what was read of it */
 #define PADS 0x0021u   /* the same: of 32 KiB, 8 bytes of each of the four */
 
 #define BEQ 0x41820000u
 #define BNE 0x40820000u
 
-static u32 code[512];
+static u32 code[1024];
 static u32 ncode;
 
 static void emit(u32 op) { code[ncode++] = op; }
@@ -95,6 +97,30 @@ static void exi_transfer(u32 control)
    d_form(28, 5, 5, 1);                           /* andi. */
    branch_if(BNE, wait);
 }
+
+/* The round's color, whose lower byte this register has */
+static void bp_round(u32 reg)
+{
+   load(5, 0x61u);
+   d_form(38, 5, 10, 0);
+   load(9, reg << 24);
+   emit((21u << 26) | (11u << 21) | (12u << 16) | (24u << 6) | (31u << 1)); /* r12 = r11 & 0xff */
+   emit((31u << 26) | (9u << 21) | (5u << 16) | (12u << 11) | (444u << 1)); /* or r5, r9, r12 */
+   d_form(36, 5, 10, 0);
+}
+
+/* A word from there into the round's entry */
+static void keep_word(u32 address, u32 index)
+{
+   load(9, address);
+   d_form(32, 5, 9, 0);
+   emit((21u << 26) | (11u << 21) | (8u << 16) | (4u << 11) | (20u << 6) | (27u << 1));
+   load(9, 0xc0000000u | (PICTURE << 16));
+   emit((31u << 26) | (9u << 21) | (9u << 16) | (8u << 11) | (266u << 1)); /* add r9, r9, r8 */
+   d_form(36, 5, 9, index * 4u);
+}
+
+#define EFB(x, y) (0xc8000000u | ((x) << 2) | ((y) << 12))
 
 static void put32(FILE *f, u32 v)
 {
@@ -151,7 +177,11 @@ static int write_program(const char *path, bool is_wii)
       d_form(36, 5, 10, 0);
    d_form(13, 12, 12, 0xffffu);                   /* addic. r12, r12, -1 */
    branch_if(BNE, more);
-   /* the EFB is copied to a texture, and cleared */
+   /* the EFB is copied to a texture, and cleared to another color each time */
+   bp(0x41000018u);
+   bp(0x40000010u);
+   bp_round(0x4f);
+   bp_round(0x50);
    bp(0x49000000u);
    bp(0x4a000000u | (31u << 10) | 31u);
    bp(0x4b000000u | (0x00300000u >> 5));
@@ -163,12 +193,18 @@ static int write_program(const char *path, bool is_wii)
    for (i = 0; i < 8; i++)
       d_form(36, 5, 10, 0);
 
+   keep_word(EFB(8u, 8u), 0);                     /* whether the GPU is there yet or not */
    d_form(14, 6, 0, 0);
    wait = ncode;
    d_form(14, 6, 6, 1);
    d_form(32, 7, 4, 0x3000);                      /* lwz r7: what interrupts there are */
    d_form(28, 7, 7, 0x400);                       /* andi. */
    branch_if(BEQ, wait);
+   keep_word(EFB(8u, 8u), 1);
+   keep_word(0xc0300000u, 2);
+   load(9, EFB(100u, 100u));
+   d_form(36, 11, 9, 0);
+   keep_word(EFB(100u, 100u), 3);
 
    emit((21u << 26) | (11u << 21) | (8u << 16) | (2u << 11) | (16u << 6) | (29u << 1));
    load(9, 0xc0000000u | (COUNTS << 16));

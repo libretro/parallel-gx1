@@ -165,6 +165,8 @@ void texture_cache_copy_efb(const struct efb_copy *copy);
 struct tcache_entry *texture_cache_take_xfb_copy(void);
 /* Writes the copies that wait for it to RAM */
 void texture_cache_flush_efb_copies(void);
+/* Whether any waits to be written to RAM */
+bool texture_cache_has_pending_copies(void);
 
 /* A texture in a savestate, as config has it. Loaded, it comes with a framebuffer where it is a
  * render target, both the caller's; NULL where it could not be. */

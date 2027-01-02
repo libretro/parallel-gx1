@@ -204,6 +204,8 @@ void fbm_flag_peeks_out_of_date(void);
 void fbm_invalidate_peeks(bool forced);
 /* Starts reading back the tiles the game read lately, ahead of its asking */
 void fbm_refresh_peeks(void);
+/* As if the CPU had read none yet: for who joins a netplay session, who has read none */
+void fbm_forget_peeks(void);
 
 /* The CPU's writes, drawn a batch at a time */
 void fbm_poke_color(u32 x, u32 y, u32 color);

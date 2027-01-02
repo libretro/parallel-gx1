@@ -24,7 +24,8 @@ enum
    VIDEO_CPU_PERF_QUERIES  = 1 << 1,
    VIDEO_CPU_BBOX          = 1 << 2,
    VIDEO_CPU_EFB_ACCESS    = 1 << 3,
-   VIDEO_CPU_SIDE_BY_SIDE  = 1 << 4
+   VIDEO_CPU_SIDE_BY_SIDE  = 1 << 4,
+   VIDEO_CPU_COPIES_TO_RAM = 1 << 5 /* of the EFB or the XFB */
 };
 bool video_config_cpu_has(int setting);
 
@@ -38,6 +39,10 @@ void video_config_activate(void);
 /* The constants made from the viewport and the projection depend on settings as well: made again
  * with the next draw */
 void video_config_redo_constants(void);
+
+/* The settings that changed, in place now and not after the next frame: the video thread, or the
+ * one that has its state between two fields */
+void video_config_take_changes(void);
 
 RETRO_END_DECLS
 

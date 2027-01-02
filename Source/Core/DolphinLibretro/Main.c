@@ -28,6 +28,7 @@
 #include "Core/Config/MainSettings.h"
 #include "Core/Config/SYSCONFSettings.h"
 #include "Core/ConfigManager.h"
+#include "Core/CPUThreadConfigCallback.h"
 #include "Core/Core.h"
 #include "Core/HeldLog.h"
 #include "Core/HW/CPU.h"
@@ -175,6 +176,13 @@ bool libretro_is_guest(void)
    return s_is_guest;
 }
 
+/* What the picture's settings are goes for the game from here on, with the host and who joins */
+static void take_video_settings(void)
+{
+   cpu_config_check_for_changes();
+   video_config_take_changes();
+}
+
 /* Who plays along has the same settings, patches and cheats, which are in front as much of the
  * state goes by them. The size is for the host, who keeps his. */
 static void do_shared_settings(core_system_t *system, pointer_wrap_t *p)
@@ -190,9 +198,13 @@ static void do_shared_settings(core_system_t *system, pointer_wrap_t *p)
          return;
       }
    }
+   if (!pointer_wrap_is_read(p))
+      take_video_settings();
    libretro_settings_do_shared(p);
    patch_engine_do_shared(system, p);
    libretro_input_do_shared(p);
+   if (pointer_wrap_is_read(p))
+      take_video_settings();
    if (size_at && p->mode == POINTER_WRAP_WRITE)
    {
       size = (uint32_t)(*p->ptr_current - size_at - sizeof(size));
@@ -393,7 +405,7 @@ static void flush_before_requests(void)
 /* The CPU thread, after it asked something of the video thread */
 static void wake_for_request(void)
 {
-   fifo_run_gpu(core_system_fifo(core_system_instance()));
+   fifo_wake_for_request(core_system_fifo(core_system_instance()));
 }
 
 /* What a state starts with whose pictures stay on the GPU (HeldStates.h), before what any other

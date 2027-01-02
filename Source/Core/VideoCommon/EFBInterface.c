@@ -11,6 +11,7 @@
 #include "Core/SystemC.h"
 #include "VideoBackends/Software/SWGfx.h"
 #include "VideoCommon/AsyncRequests.h"
+#include "VideoCommon/Fifo.h"
 #include "VideoCommon/FramebufferManager.h"
 #include "VideoCommon/PixelEngine.h"
 #include "VideoCommon/VertexManager.h"
@@ -96,6 +97,18 @@ static bool skips_poke(u16 x, u16 y)
    return g_video_backend_kind == VIDEO_BACKEND_NULL || skips_access(x, y);
 }
 
+/* With the deterministic GPU thread the CPU has it do what it was given first, for a peek to see
+ * the same each time and a poke to be over the same */
+static void access_efb(async_request_fn fn, struct efb_access *access, bool is_poke)
+{
+   fifo_manager_t *const fifo = core_system_fifo(core_system_instance());
+   fifo_sync_gpu(fifo, true);
+   if (is_poke && !fifo_use_deterministic_gpu_thread(fifo))
+      async_requests_push(fn, access, sizeof(*access));
+   else
+      async_requests_push_blocking(fn, access);
+}
+
 /* Between RGBA and the BGRA the CPU sees */
 static u32 swap_red_blue(u32 color)
 {
@@ -112,7 +125,7 @@ static u32 read_color(u16 x, u16 y)
 
    peek.x = x;
    peek.y = y;
-   async_requests_push_blocking(peek_color_on_gpu, &peek);
+   access_efb(peek_color_on_gpu, &peek, false);
    if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
       return peek.value.color;
    color = swap_red_blue(peek.value.color);
@@ -155,7 +168,7 @@ u32 efb_peek_depth(u16 x, u16 y)
 
    peek.x = x;
    peek.y = y;
-   async_requests_push_blocking(peek_depth_on_gpu, &peek);
+   access_efb(peek_depth_on_gpu, &peek, false);
    if (g_video_backend_kind == VIDEO_BACKEND_SOFTWARE)
       z24 = peek.value.z24;
    else
@@ -184,7 +197,7 @@ void efb_poke_color(u16 x, u16 y, u32 color)
    poke.y = y;
    poke.value.color =
       g_video_backend_kind == VIDEO_BACKEND_SOFTWARE ? color : swap_red_blue(color);
-   async_requests_push(poke_color_on_gpu, &poke, sizeof(poke));
+   access_efb(poke_color_on_gpu, &poke, true);
 }
 
 void efb_poke_depth(u16 x, u16 y, u32 depth)
@@ -195,5 +208,5 @@ void efb_poke_depth(u16 x, u16 y, u32 depth)
    poke.x = x;
    poke.y = y;
    poke.value.z24 = depth;
-   async_requests_push(poke_depth_on_gpu, &poke, sizeof(poke));
+   access_efb(poke_depth_on_gpu, &poke, true);
 }

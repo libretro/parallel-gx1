@@ -773,6 +773,11 @@ void texture_cache_flush_efb_copies(void)
    clear_pending_copies();
 }
 
+bool texture_cache_has_pending_copies(void)
+{
+   return s_cache.num_pending != 0;
+}
+
 void texture_cache_flush_stale_binds(void)
 {
    u32 i;

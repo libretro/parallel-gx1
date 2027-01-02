@@ -17,6 +17,7 @@
 #include "Core/SystemC.h"
 #include "VideoBackends/Software/SWGfx.h"
 #include "VideoCommon/DriverDetails.h"
+#include "VideoCommon/Fifo.h"
 #include "VideoCommon/FramebufferShaderGen.h"
 #include "VideoCommon/GfxState.h"
 #include "VideoCommon/HeldStates.h"
@@ -969,12 +970,21 @@ static bool refresh_cache(struct fbm_cache *cache)
    return begun;
 }
 
-void fbm_refresh_peeks(void)
+static void refresh_peeks(void)
 {
    const bool color = refresh_cache(&g_fbm.color_cache);
    const bool depth = refresh_cache(&g_fbm.depth_cache);
    if (color || depth)
       gfx_flush();
+}
+
+void fbm_refresh_peeks(void)
+{
+   /* Before they are read, when the GPU thread has nothing else to do: not where they are to be the
+    * same each time */
+   if (fifo_use_deterministic_gpu_thread(core_system_fifo(core_system_instance())))
+      return;
+   refresh_peeks();
 }
 
 static void invalidate_cache(struct fbm_cache *cache, bool forced)
@@ -1007,6 +1017,15 @@ void fbm_flag_peeks_out_of_date(void)
 
    if (!g_ActiveConfig.bEFBAccessDeferInvalidation)
       fbm_invalidate_peeks(true);
+}
+
+void fbm_forget_peeks(void)
+{
+   fbm_invalidate_peeks(true);
+   memset(g_fbm.color_cache.tiles, 0, g_fbm.num_tiles * sizeof(*g_fbm.color_cache.tiles));
+   memset(g_fbm.depth_cache.tiles, 0, g_fbm.num_tiles * sizeof(*g_fbm.depth_cache.tiles));
+   g_fbm.color_cache.needs_refresh = false;
+   g_fbm.depth_cache.needs_refresh = false;
 }
 
 static void on_end_of_frame(void *user, void *arg)
@@ -1405,6 +1424,8 @@ void fbm_do_state(struct pointer_wrap *p)
    bool save_efb_state = held || config_get_bool(&GFX_SAVE_TEXTURE_CACHE_TO_STATE);
 
    fbm_flush_pokes();
+   if (p->is_shared && !p->is_outdated)
+      fbm_forget_peeks();
    POINTER_WRAP_DO(p, g_fbm.pixel_format);
    pointer_wrap_do_bool(p, &save_efb_state);
    if (!save_efb_state)

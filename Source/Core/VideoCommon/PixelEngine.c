@@ -14,6 +14,7 @@
 #include "Core/SystemC.h"
 #include "VideoCommon/BoundingBox.h"
 #include "VideoCommon/Fifo.h"
+#include "VideoCommon/VideoConfig.h"
 #include "VideoCommon/Gfx.h"
 #include "VideoCommon/VideoC.h"
 
@@ -224,6 +225,11 @@ static void pe_set_token_finish_event(core_system_t *system, u64 userdata, s64 c
    (void)cycles_late;
    while (!retro_atomic_cas_int(&pe->pending, pending, pending & 0xFFFF))
       pending = retro_atomic_load_acquire_int(&pe->pending);
+
+   /* The deterministic GPU thread can be yet to do what the game is told is done. The copies it
+    * makes in RAM are what the game then looks at without asking for them. */
+   if (video_config_cpu_has(VIDEO_CPU_COPIES_TO_RAM))
+      fifo_sync_gpu(core_system_fifo(system), true);
 
    pe->token = (u16)pending;
 

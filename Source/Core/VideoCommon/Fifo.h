@@ -165,6 +165,8 @@ void fifo_flush_gpu(fifo_manager_t* fifo);
  * need not be running yet. */
 void fifo_wait_for_gpu_to_take_fifo(fifo_manager_t* fifo);
 void fifo_run_gpu(fifo_manager_t* fifo);
+/* The CPU thread, which asked something of the GPU thread (AsyncRequests.h) */
+void fifo_wake_for_request(fifo_manager_t* fifo);
 /* The CPU thread, a block of the gather pipe gone into the FIFO, which has distance bytes with it
  * (FIFO_BURST_SIGNAL_AT) */
 void fifo_run_gpu_burst(fifo_manager_t* fifo, u32 distance);

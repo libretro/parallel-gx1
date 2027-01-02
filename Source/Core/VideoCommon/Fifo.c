@@ -483,6 +483,9 @@ void fifo_reset_video_buffer(fifo_manager_t* fifo)
 /* Keeps the hardware told of the CPU-GPU distance */
 static void fifo_take_what_is_there(fifo_manager_t* fifo)
 {
+  /* the signal was taken: what was there before one that found it still there is seen
+   * (fifo_signal_loop) */
+  retro_atomic_thread_fence_seq_cst();
   /* what the CPU thread asked */
   async_requests_pull();
 
@@ -508,9 +511,6 @@ static void fifo_take_what_is_there(fifo_manager_t* fifo)
   {
     command_processor_t* const command_processor = fifo->cp;
     cp_fifo_t* const cp_fifo = &command_processor->fifo;
-    /* the signal was taken: what was written before one that found it still there is seen
-     * (fifo_signal_loop) */
-    retro_atomic_thread_fence_seq_cst();
     cp_set_status_from_gpu(command_processor);
 
     while (!cp_is_interrupt_waiting(command_processor) &&
@@ -720,6 +720,18 @@ void fifo_run_gpu(fifo_manager_t* fifo)
   }
 }
 
+void fifo_wake_for_request(fifo_manager_t* fifo)
+{
+  if (!fifo->use_deterministic_gpu_thread)
+  {
+    fifo_run_gpu(fifo);
+    return;
+  }
+  /* the request is there before the signal is looked at, as in fifo_signal_loop */
+  retro_atomic_thread_fence_seq_cst();
+  gpu_loop_signal(&fifo->gpu_loop);
+}
+
 void fifo_run_gpu_unlinked(fifo_manager_t* fifo)
 {
   const cp_fifo_t* const cp_fifo = &fifo->cp->fifo;
@@ -746,6 +758,9 @@ static int fifo_run_gpu_on_cpu(fifo_manager_t* fifo, int ticks)
     {
       /* as on one core, for both to be at the same place at any time */
       available_ticks -= (int)fifo_read_data_on_cpu(fifo, cp_load_reg(&cp_fifo->CPReadPointer));
+      /* the write pointer is there before the signal is looked at, as in fifo_signal_loop: or else
+       * the GPU thread could be done without the block */
+      retro_atomic_thread_fence_seq_cst();
       gpu_loop_signal(&fifo->gpu_loop);
     }
     else if (missing > GATHER_PIPE_SIZE)

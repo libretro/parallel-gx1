@@ -97,6 +97,14 @@ session hosts-clock "$one $fast" "$one"
 session clients-clock "$two" "$two $fast dolphin_cheats_enabled=enabled"
 session clock-changed "$one +$fast" "$one +dolphin_cpu_clock_rate=0.50"
 
+# What the CPU reads of the picture, which the GPU draws meanwhile
+reads="dolphin_efb_access_enable=enabled dolphin_efb_to_texture=disabled"
+session reads "$one $reads" "$one"
+session reads-two "$two $reads" "$two"
+later="$reads dolphin_efb_access_defer_invalidation=enabled"
+session reads-later "$one $later" "$one dolphin_efb_access_tile_size=8"
+session reads-later-two "$two $later" "$two dolphin_efb_access_tile_size=8"
+
 # Who joins is in another time zone, so his clock was another one
 session time-zone "$one TZ=JST-9" "$one TZ=UTC0"
 

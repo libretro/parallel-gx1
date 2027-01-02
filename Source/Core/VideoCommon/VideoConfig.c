@@ -76,7 +76,7 @@ static void video_config_changed(void *user)
    refresh();
 }
 
-static void take_changes(void)
+static void read_changes(void)
 {
    const bool is_wanted = retro_atomic_load_acquire_int(&s_refresh_wanted)
       && retro_atomic_exchange_int(&s_refresh_wanted, 0);
@@ -286,6 +286,7 @@ void video_config_activate(void)
          | (now->bPerfQueriesEnable ? VIDEO_CPU_PERF_QUERIES : 0)
          | (now->bBBoxEnable ? VIDEO_CPU_BBOX : 0)
          | (now->bEFBAccessEnable ? VIDEO_CPU_EFB_ACCESS : 0)
+         | (now->bSkipEFBCopyToRam && now->bSkipXFBCopyToRam ? 0 : VIDEO_CPU_COPIES_TO_RAM)
          | (now->stereo_mode == STEREO_MODE_SIDE_BY_SIDE ? VIDEO_CPU_SIDE_BY_SIDE : 0));
 }
 
@@ -384,7 +385,7 @@ static void check_changes(void *user, void *data)
    (void)user;
    (void)data;
 
-   take_changes();
+   read_changes();
    if (!memcmp(&g_ActiveConfig, &g_Config, sizeof(g_Config)))
    {
       if (s_reload_in && !--s_reload_in)
@@ -455,6 +456,11 @@ static void check_changes(void *user, void *data)
       bp_set_scissor_and_viewport();
 
    hookable_event_trigger(&video_events_get()->config_changed_event, &changed_bits);
+}
+
+void video_config_take_changes(void)
+{
+   check_changes(NULL, NULL);
 }
 
 void video_config_init(void)

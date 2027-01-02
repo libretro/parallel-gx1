@@ -150,6 +150,12 @@ static void vi_swap_on_gpu(void *data)
    presenter_vi_swap(swap->xfb_addr, swap->fb_width, swap->fb_stride, swap->fb_height, swap->ticks);
 }
 
+static void flush_copies_on_gpu(void *data)
+{
+   (void)data;
+   texture_cache_flush_efb_copies();
+}
+
 static void set_next_swap_on_gpu(void *data)
 {
    presenter_set_next_swap_ticks(*(const u64 *)data);
@@ -173,6 +179,11 @@ void video_output_xfb(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_height, 
       swap.fb_height = fb_height;
       swap.ticks = ticks;
       fifo_sync_gpu(core_system_fifo(system), true);
+      /* The swap has them written to RAM, which is to be at the same time for the CPU each time.
+       * The GPU thread is done, so this one can look. */
+      if (       fifo_use_deterministic_gpu_thread(core_system_fifo(system))
+            && texture_cache_has_pending_copies())
+         async_requests_push_blocking(flush_copies_on_gpu, NULL);
       async_requests_push(vi_swap_on_gpu, &swap, sizeof(swap));
    }
 
