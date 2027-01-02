@@ -16,6 +16,7 @@
 #include "Common/FileUtil.h"
 #include "Common/FrameClock.h"
 #include "Common/HttpService.h"
+#include "Common/LastingFiles.h"
 #include "Common/Logging/LogC.h"
 #include "Common/Logging/LogManager.h"
 #include "Common/MemoryUtil.h"
@@ -452,6 +453,8 @@ void retro_deinit(void)
    libretro_options_free_patch_options();
    async_requests_free();
    core_system_destroy();
+   /* after a load that failed */
+   lasting_files_stop();
 #ifdef __SWITCH__
    common_executable_memory_release();
 #endif
@@ -794,6 +797,8 @@ void retro_run(void)
 
    if (gbp_hle_active())
    {
+      if (use.is_heard)
+         frame_clock_advance(16743); /* 280896 cycles at 16.78 MHz */
       gbp_hle_run(!use.is_heard);
       return;
    }

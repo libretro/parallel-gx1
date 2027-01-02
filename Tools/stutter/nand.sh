@@ -4,8 +4,11 @@
 #
 #    Tools/stutter/nand.sh [rounds] [seed]
 #
+# On Linux also that what titles write is on the disk before long, for a power
+# loss to leave it (powerloss.c).
+#
 # Exits 0 and prints PASS when it is. By hand, for any change to
-# Core/IOS/FS/NandFs.c, Core/IOS/SDIO, Core/HeldLog.c or Core/HeldFile.c, and
+# Core/IOS/FS/NandFs.c, Common/LastingFiles.c, Core/IOS/SDIO, Core/HeldLog.c or Core/HeldFile.c, and
 # also with
 #
 #    CFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
@@ -40,7 +43,8 @@ $CC -std=gnu89 -Wall -O2 -g $ARCH_FLAGS -D_ARCH_64 -DHAVE_THREADS -D_FILE_OFFSET
    -isystem "$RETRO/include" -o "$OUT/nand$EXE" "$HERE/nand.c" \
    "$SRC/Core/HeldLog.c" "$SRC/Core/HeldFile.c" \
    "$SRC/Core/IOS/FS/NandFs.c" "$SRC/Core/IOS/SDIO/SdioDevice.c" \
-   "$SRC/Common/CommonFuncs.c" "$SRC/Common/FileUtil.c" "$SRC/Common/NandPaths.c" \
+   "$SRC/Common/CommonFuncs.c" "$SRC/Common/FileUtil.c" "$SRC/Common/FrameClock.c" \
+   "$SRC/Common/LastingFiles.c" "$SRC/Common/NandPaths.c" "$SRC/Common/Thread.c" \
    "$SRC/Common/PointerWrap.c" "$SRC/Common/RFile.c" "$SRC/Common/ValueText.c" \
    "$RETRO/compat/compat_strl.c" "$RETRO/compat/compat_strcasestr.c" \
    "$RETRO/compat/fopen_utf8.c" "$RETRO/encodings/encoding_utf.c" \
@@ -50,8 +54,17 @@ $CC -std=gnu89 -Wall -O2 -g $ARCH_FLAGS -D_ARCH_64 -DHAVE_THREADS -D_FILE_OFFSET
    "$RETRO/vfs/vfs_implementation.c" "$RETRO/rthreads/rthreads.c" \
    "$RETRO/rthreads/retro_eventcount.c" $LIBS
 
+lasting() {
+   case "$(uname -s)$RUN$EXE$CFLAGS" in Linux) ;; *) return 0 ;; esac
+   $CC -std=c89 -pedantic -Wall -Wextra -O2 -shared -fPIC -o "$OUT/powerloss.so" \
+      "$HERE/powerloss.c" -ldl
+   mkdir -p "$OUT/nand.d/left"
+   POWERLOSS=$OUT/nand.d/left LD_PRELOAD=$OUT/powerloss.so \
+      "$OUT/nand" "$OUT/nand.d" lasting "$OUT/nand.d/left"
+}
+
 rm -rf "$OUT/nand.d"
-if $RUN "$OUT/nand$EXE" "$OUT/nand.d" "$ROUNDS" "$SEED"; then
+if $RUN "$OUT/nand$EXE" "$OUT/nand.d" "$ROUNDS" "$SEED" && lasting; then
    echo "nand: PASS"
 else
    echo "nand: FAIL"

@@ -9,6 +9,7 @@
 #include <mgba-util/vfs.h>
 #include <streams/file_stream.h>
 
+#include "Common/LastingFiles.h"
 #include "Common/RFile.h"
 #include "Core/HW/GBAVFile.h"
 
@@ -28,13 +29,23 @@ struct gba_vfile
    const unsigned char  *map;      /* the whole file, lent, or NULL */
    int64_t               map_size;
    struct gba_vfile_map *maps;     /* writable maps outstanding */
+   bool                  is_written; /* since LastingFiles.h was told */
+   char                  path[1];  /* as long as it is */
 };
+
+static void gba_vfile_add_lasting(struct gba_vfile *f)
+{
+   if (f->is_written)
+      lasting_files_add(f->path);
+   f->is_written = false;
+}
 
 static bool gba_vfile_close(struct VFile *vf)
 {
    struct gba_vfile *f = (struct gba_vfile*)vf;
    int ok              = filestream_close(f->file) == 0;
 
+   gba_vfile_add_lasting(f);
    while (f->maps)
    {
       struct gba_vfile_map *next = f->maps->next;
@@ -76,6 +87,7 @@ static ssize_t gba_vfile_read(struct VFile *vf, void *buffer, size_t size)
 static ssize_t gba_vfile_write(struct VFile *vf, const void *buffer, size_t size)
 {
    struct gba_vfile *f = (struct gba_vfile*)vf;
+   f->is_written = true;
    return rfile_is_read_only() ? (ssize_t)size
       : (ssize_t)filestream_write(f->file, buffer, (int64_t)size);
 }
@@ -145,6 +157,7 @@ static void gba_vfile_write_back(struct gba_vfile *f, const struct gba_vfile_map
    free(there);
    if (filestream_seek(f->file, 0, RETRO_VFS_SEEK_POSITION_START) >= 0)
    {
+      f->is_written = true;
       filestream_write(f->file, data, (int64_t)m->size);
       filestream_flush(f->file);
    }
@@ -175,6 +188,7 @@ static void gba_vfile_unmap(struct VFile *vf, void *memory, size_t size)
 static void gba_vfile_truncate(struct VFile *vf, size_t size)
 {
    struct gba_vfile *f = (struct gba_vfile*)vf;
+   f->is_written = true;
    rfile_truncate(f->file, size);
 }
 
@@ -185,11 +199,15 @@ static bool gba_vfile_sync(struct VFile *vf, void *buffer, size_t size)
 
    if (buffer && size && !rfile_is_read_only())
    {
+      f->is_written = true;
       if (filestream_seek(f->file, 0, RETRO_VFS_SEEK_POSITION_START) < 0
             || filestream_write(f->file, buffer, (int64_t)size) != (int64_t)size)
          return false;
    }
-   return filestream_flush(f->file) == 0;
+   if (filestream_flush(f->file) != 0)
+      return false;
+   gba_vfile_add_lasting(f);
+   return true;
 }
 
 struct VFile *gba_vfile_open(const char *path, int writable)
@@ -211,12 +229,13 @@ struct VFile *gba_vfile_open(const char *path, int writable)
    if (!file)
       return NULL;
 
-   f = (struct gba_vfile*)calloc(1, sizeof(*f));
+   f = (struct gba_vfile*)calloc(1, sizeof(*f) + strlen(path));
    if (!f)
    {
       filestream_close(file);
       return NULL;
    }
+   strcpy(f->path, path);
    f->file       = file;
    f->map        = writable ? NULL : filestream_get_mapped_ptr(file, &f->map_size);
    f->d.close    = gba_vfile_close;

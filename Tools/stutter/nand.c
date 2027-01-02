@@ -3,7 +3,11 @@
  * chance, held states are made in between, released and gone back to, forwards as well, and all
  * that is there then has to be what there was.
  *
- *    nand <directory> [rounds] [seed] */
+ *    nand <directory> [rounds] [seed]
+ *    nand <directory> lasting <left>
+ *
+ * The second writes files as titles do, with powerloss.c loaded, which has in left what a power
+ * loss would leave of them: all, once nothing is written for a while, and nothing before. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,9 +16,12 @@
 #include <boolean.h>
 #include <file/file_path.h>
 #include <retro_atomic.h>
+#include <retro_timers.h>
 #include <streams/file_stream.h>
 
 #include "Common/FileUtil.h"
+#include "Common/FrameClock.h"
+#include "Common/LastingFiles.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MsgHandler.h"
 #include "Common/ParallelFor.h"
@@ -769,6 +776,91 @@ static void share_file(const char *directory, unsigned round)
    common_file_delete_dir_recursively(folder);
 }
 
+/* Whether a power loss would leave all of a file */
+static bool is_left(const char *host_path, const char *left)
+{
+   static char is[0x8000], was[0x8000];
+   char path[1200];
+   sprintf(path, "%s%s", left, strrchr(host_path, '/'));
+   memset(is, 0, sizeof(is));
+   memset(was, 0, sizeof(was));
+   return rfile_read_first(host_path, is, (size_t)path_get_size(host_path))
+      && path_get_size(path) == path_get_size(host_path)
+      && rfile_read_first(path, was, (size_t)path_get_size(host_path))
+      && !memcmp(is, was, sizeof(is));
+}
+
+static void write_title_file(const char *path, const char *text)
+{
+   if (!nand_fs_write_file(s_nand, 0, 0, path, text, (u32)strlen(text)))
+      fail("a file is not written", 0);
+}
+
+/* The thread has its turn */
+static void wait_until_left(const char *host_path, const char *left)
+{
+   unsigned i;
+   for (i = 0; i < 1000 && !is_left(host_path, left); i++)
+      retro_sleep(5);
+}
+
+static int play_lasting(const char *directory, const char *left)
+{
+   static const nand_fs_modes_t modes  = { 3, 3, 3 };
+   static const char *const files[]    = { "/fst.bin", "/title/a/one.bin", "/title/a/two.bin",
+      "/title/b/content/three.bin" };
+   char path[1200];
+   unsigned i, k;
+
+   sprintf(s_root, "%s/nand", directory);
+   common_file_delete_dir_recursively(s_root);
+   lasting_files_start();
+   s_nand = nand_fs_new(s_root);
+   nand_fs_create_directory(s_nand, 0, 0, "/tmp", 0, modes);
+   nand_fs_create_directory(s_nand, 0, 0, "/title", 0, modes);
+
+   /* in its place, from /tmp, and with a whole directory, over and over */
+   write_title_file("/title/a/two.bin", "the one before");
+   for (i = 0; i < 100; i++)
+   {
+      char text[32];
+      sprintf(text, "%u", i);
+      write_title_file("/title/a/one.bin", text);
+      for (k = 0; k < 30; k++)
+         frame_clock_advance(16667);
+   }
+   write_title_file("/tmp/two.bin", "the next one");
+   if (nand_fs_rename(s_nand, 0, 0, "/tmp/two.bin", "/title/a/two.bin") != NAND_FS_SUCCESS)
+      fail("a file is not moved", 0);
+   write_title_file("/import/b/content/three.bin", "a title's");
+   if (nand_fs_rename(s_nand, 0, 0, "/import/b", "/title/b") != NAND_FS_SUCCESS)
+      fail("a directory is not moved", 0);
+   retro_sleep(50);
+   sprintf(path, "%s/title/a/one.bin", s_root);
+   if (is_left(path, left))
+      fail("the disk is waited for while files are written", 0);
+
+   for (i = 0; i < 61; i++)
+      frame_clock_advance(16667);
+   for (i = 0; i < 4; i++)
+   {
+      sprintf(path, "%s%s", s_root, files[i]);
+      wait_until_left(path, left);
+      if (!is_left(path, left))
+         fail(files[i], 0);
+   }
+
+   /* and at the end at once */
+   write_title_file("/title/a/one.bin", "the last");
+   nand_fs_free(s_nand);
+   lasting_files_stop();
+   sprintf(path, "%s%s", s_root, files[1]);
+   if (!is_left(path, left))
+      fail("what is written last is not on the disk at the end", 0);
+   printf("lasting files, %d failures\n", s_failures);
+   return s_failures != 0;
+}
+
 int main(int argc, char **argv)
 {
    static const nand_fs_modes_t modes = { 3, 3, 3 };
@@ -777,6 +869,8 @@ int main(int argc, char **argv)
 
    if (argc < 2)
       return 2;
+   if (argc > 3 && !strcmp(argv[2], "lasting"))
+      return play_lasting(argv[1], argv[3]);
    s_seed = argc > 3 ? (u32)atoi(argv[3]) : 1;
    sprintf(s_root, "%s/nand", argv[1]);
    sprintf(s_card_path, "%s/card.raw", argv[1]);

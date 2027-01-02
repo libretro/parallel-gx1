@@ -1,10 +1,11 @@
 /* Copyright 2026 Dolphin Emulator Project
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
-/* What a power loss would leave of the memory cards' files, for memcard.sh: a library loaded before
- * the core, on Linux, that has in the folder POWERLOSS the bytes of each file as they were when
- * the disk last had them for certain. A rename reaches the disk at once, as on file systems that
- * write names first, so a file renamed without waiting for the disk is an empty one there.
+/* What a power loss would leave of the files with saves, for memcard.sh, nand.sh and gbadev.sh: a
+ * library loaded before the core, on Linux, that has in the folder POWERLOSS the bytes of each
+ * file as they were when the disk last had them for certain. A rename reaches the disk at once, as
+ * on file systems that write names first, so a file renamed without waiting for the disk is an
+ * empty one there.
  *
  * With POWERLOSS_FAILS=n the disk takes none of the first n files it is waited for. */
 
@@ -21,8 +22,8 @@ static int waited;
 static const char *kept_name(const char *path)
 {
    const char *name = strrchr(path, '/');
-   return getenv("POWERLOSS") && (strstr(path, ".gci") || strstr(path, ".raw"))
-      ? (name ? name + 1 : path) : NULL;
+   return getenv("POWERLOSS") && (strstr(path, ".gci") || strstr(path, ".raw")
+         || strstr(path, ".srm") || strstr(path, ".bin")) ? (name ? name + 1 : path) : NULL;
 }
 
 /* A file, or an empty one for none, into the folder */
@@ -77,7 +78,8 @@ int rename(const char *from, const char *to)
    if (!next)
       *(void **)&next = dlsym(RTLD_NEXT, "rename");
    result = next(from, to);
-   if (!result && name)
+   /* only moved elsewhere, it is as it was there */
+   if (!result && name && (!kept_name(from) || strcmp(kept_name(from), name)))
    {
       char synced[4096];
       const char *old = kept_name(from);

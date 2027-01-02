@@ -133,6 +133,22 @@ if ! cmp -s "$DIR/save-40.srm" "$DIR/save-ahead-40.srm"; then
    status=1
 fi
 
+# A power loss soon after has it too (powerloss.c)
+if [ "$(uname -s)$RUN" = Linux ]; then
+   $CC -std=c89 -pedantic -Wall -Wextra -O2 -shared -fPIC -o "$OUT/powerloss.so" \
+      "$HERE/powerloss.c" -ldl
+   export POWERLOSS=$DIR/left
+   mkdir -p "$POWERLOSS"
+   LD_PRELOAD=$OUT/powerloss.so
+   export LD_PRELOAD
+   play save-left "$CORE" save 1 40
+   unset LD_PRELOAD POWERLOSS
+   if ! cmp -s "$DIR/save-40.srm" "$DIR/left/saves.srm"; then
+      echo "gbadev: FAIL: a power loss takes what was saved last"
+      status=1
+   fi
+fi
+
 # Who joins a netplay session has what the host's GBA saved, and his own file
 # is as it was
 play save-host "$CORE" save-host 1 300 shared.state

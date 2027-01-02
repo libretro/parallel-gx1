@@ -15,6 +15,7 @@
 
 #include "Common/CommonPaths.h"
 #include "Common/FileUtil.h"
+#include "Common/LastingFiles.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MsgHandler.h"
 #include "Common/NandPaths.h"
@@ -76,6 +77,7 @@ typedef struct nand_fs_host_file
    RFILE *file;
    char path[NAND_FS_HOST_PATH_SIZE];
    unsigned refs;
+   bool is_written;
 } nand_fs_host_file_t;
 
 /* What it takes to undo a change of the NAND, for held_log_add. Each is undone by one of the
@@ -182,6 +184,14 @@ static bool nand_fs_host_path(const nand_fs_t *fs, const char *path, char *out)
       return false;
    memcpy(out, root, root_length);
    return common_nand_escape_path(path, out + root_length, NAND_FS_HOST_PATH_SIZE - root_length);
+}
+
+/* What was written is to last, but for what is in /tmp */
+static void nand_fs_add_lasting(const nand_fs_t *fs, const char *path)
+{
+   char host_path[NAND_FS_HOST_PATH_SIZE];
+   if (strncmp(path, "/tmp/", 5) && nand_fs_host_path(fs, path, host_path))
+      lasting_files_add(host_path);
 }
 
 /* The FST */
@@ -367,6 +377,8 @@ static void nand_fs_save_fst(nand_fs_t *fs)
       nand_fs_alert("Failed to write new FST");
    else if (!common_file_rename(temp_path, path))
       nand_fs_alert("Failed to rename temporary FST file");
+   else
+      lasting_files_add(path);
    free(data);
 }
 
@@ -496,7 +508,8 @@ static int nand_fs_open_host_file(nand_fs_t *fs, const char *host_path)
       }
    }
    strcpy(host_file->path, host_path);
-   host_file->refs = 1;
+   host_file->refs       = 1;
+   host_file->is_written = false;
    return free_index;
 }
 
@@ -522,6 +535,8 @@ static void nand_fs_close_host_file(nand_fs_t *fs, nand_fs_handle_t *handle)
    {
       rfile_close(host_file->file);
       host_file->file = NULL;
+      if (host_file->is_written)
+         nand_fs_add_lasting(fs, handle->path);
    }
    handle->host_file = -1;
 }
@@ -748,6 +763,27 @@ static bool nand_fs_take(nand_fs_t *fs, const char *path, uint32_t *index)
    return true;
 }
 
+/* The files of an entry at path, which were moved there, perhaps before the disk had them. path, of
+ * NAND_FS_HANDLE_PATH_SIZE, is as it was after. */
+static void nand_fs_add_lasting_entry(const nand_fs_t *fs, char *path,
+      const nand_fs_entry_t *entry)
+{
+   const size_t length = strlen(path);
+   uint32_t i;
+   if (entry->data.is_file)
+      nand_fs_add_lasting(fs, path);
+   for (i = 0; i < entry->child_count; i++)
+   {
+      const nand_fs_entry_t *const child = &entry->children[i];
+      if (length + 1 + strlen(child->name) >= NAND_FS_HANDLE_PATH_SIZE)
+         continue;
+      path[length] = '/';
+      strcpy(path + length + 1, child->name);
+      nand_fs_add_lasting_entry(fs, path, child);
+      path[length] = '\0';
+   }
+}
+
 /* Moves it on the host, where nothing is in the way, and its entry to index among those of the new
  * parent once it is out of the old one's */
 static bool nand_fs_move(nand_fs_t *fs, const char *old_path, const char *new_path,
@@ -770,6 +806,9 @@ static bool nand_fs_move(nand_fs_t *fs, const char *old_path, const char *new_pa
    entry = nand_fs_find_entry(fs, old_path, &parent);
    if (entry && parent)
    {
+      char path[NAND_FS_HANDLE_PATH_SIZE];
+      strlcpy(path, new_path, sizeof(path));
+      nand_fs_add_lasting_entry(fs, path, entry);
       old_index = (uint32_t)(entry - parent->children);
       moved     = *entry;
       nand_fs_drop_child(parent, entry);
@@ -847,6 +886,7 @@ static void nand_fs_write_back(nand_fs_t *fs, const nand_fs_change_t *change)
          || (rfile_size(file) > change->size && !rfile_truncate(file, change->size)))
       nand_fs_log_error("Failed to take back a write", host_path);
    rfile_close(file);
+   nand_fs_add_lasting(fs, change->path);
 }
 
 static void nand_fs_keep_metadata(nand_fs_t *fs, const char *path,
@@ -1002,6 +1042,8 @@ nand_fs_result_t nand_fs_write(nand_fs_t *fs, uint32_t fd, const void *data, uin
 
    nand_fs_keep_bytes(fs, handle->path, file, handle->offset, size);
    rfile_seek(file, handle->offset, RETRO_VFS_SEEK_POSITION_START);
+   fs->host_files[handle->host_file].is_written = true;
+   lasting_files_touch();
    if (!rfile_write(file, data, size))
       return NAND_FS_ACCESS_DENIED;
    handle->offset += size;

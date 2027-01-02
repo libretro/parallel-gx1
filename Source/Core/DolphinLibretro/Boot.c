@@ -14,6 +14,7 @@
 
 #include "Common/CommonPaths.h"
 #include "Common/FileUtil.h"
+#include "Common/LastingFiles.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MsgHandler.h"
 #include "Common/NandPaths.h"
@@ -580,6 +581,7 @@ static bool load_disc(const char *game)
    path_list_t discs;
    bool is_booted;
 
+   lasting_files_start();
    libretro_disks_reset();
    libretro_reset_run();
    find_directories(game);
@@ -678,6 +680,7 @@ bool retro_load_game(const struct retro_game_info *game)
       return load_disc(gbp_disc);
    }
    frontend_directory(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, s_dirs.save);
+   lasting_files_start();
    if (gbp_hle_load(game->path, s_dirs.system, s_dirs.save))
       return true;
    libretro_log_frontend(RETRO_LOG_ERROR, "Game Boy Player: the ROM cannot run", 5000);
@@ -721,6 +724,7 @@ void retro_unload_game(void)
    if (gbp_hle_active())
    {
       gbp_hle_unload();
+      lasting_files_stop();
       return;
    }
 
@@ -763,4 +767,5 @@ void retro_unload_game(void)
    libretro_take_shutdown_request();
    forget_game();
    libretro_leave_session();
+   lasting_files_stop();
 }
