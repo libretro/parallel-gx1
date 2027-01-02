@@ -1455,7 +1455,7 @@ int main(int argc, char **argv)
    rounds       = argc > 10 ? (u32)atoi(argv[10]) : 200u;
    has_mic      = !strncmp(mode, "mic", 3) || !strcmp(mode, "keep") || !strcmp(mode, "resume");
    wild         = !strcmp(mode, "wild");
-   is_in_session = !strcmp(mode, "mic-netplay");
+   is_in_session = !strcmp(mode, "mic-netplay") || getenv("NETPLAY");
    is_ahead     = !strcmp(mode, "ahead") || !strcmp(mode, "mic-ahead");
 
    core = lib_open(argv[1]);

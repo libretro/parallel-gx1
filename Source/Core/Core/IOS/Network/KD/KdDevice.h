@@ -17,6 +17,8 @@ ios_device_t *ios_kd_device_new(ios_kernel_t *kernel, const ios_device_t *time_d
 /* What a title waits for, for ios_network_do_state. device can be NULL, and is_same is for a state
  * of this run. */
 void ios_kd_do_network(ios_device_t *device, struct pointer_wrap *p, bool is_same);
+/* For ios_network_cut_off; device can be NULL */
+void ios_kd_cut_off(ios_device_t *device);
 
 RETRO_END_DECLS
 

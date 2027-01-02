@@ -75,6 +75,7 @@ static void expect(const char *what, uint32_t is, uint32_t expected)
 /* ---- What the two need */
 
 retro_atomic_int_t libretro_field_is_taken_back;
+retro_atomic_int_t libretro_session_is_on;
 config_string_t MAIN_TRIFORCE_IP_REDIRECTIONS;
 
 struct core_timing *core_system_timing(core_system_t *system)

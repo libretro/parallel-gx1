@@ -493,9 +493,11 @@ void exi_ethernet_loaded(exi_device_t *device, bool is_rewound, bool is_all)
    /* One that receives was reset first */
    if (!is_all)
       eth->is_active |= (eth->mem[BBA_NCRA] & NCRA_SR) != 0;
-   /* That a frame came was told in what is gone */
-   if (eth->is_net_outdated || retro_atomic_load_relaxed_int(&eth->frames_read)
-         != retro_atomic_load_acquire_int(&eth->frames_write))
+   /* That a frame came was told in what is gone. In a netplay session none does, and only who joins
+    * would look. */
+   if (!libretro_is_in_session() && (eth->is_net_outdated
+            || retro_atomic_load_relaxed_int(&eth->frames_read)
+            != retro_atomic_load_acquire_int(&eth->frames_write)))
       exi_schedule_update_interrupts(core_system_exi(device->system), CT_FROM_CPU, 0);
 }
 
@@ -654,6 +656,8 @@ static void bba_update_net(exi_ethernet_t *eth)
  * lost; true where it got any */
 static bool bba_take_frames(exi_ethernet_t *eth)
 {
+   /* The others of a netplay session do not get them */
+   const bool is_cut_off    = libretro_is_in_session();
    const bool is_taken_back = libretro_is_taken_back();
    const int first = is_taken_back && eth->is_ahead
          ? eth->frames_read_ahead : retro_atomic_load_relaxed_int(&eth->frames_read);
@@ -662,12 +666,12 @@ static bool bba_take_frames(exi_ethernet_t *eth)
    bool is_any     = false;
 
    eth->is_ahead = is_taken_back;
-   if (!is_taken_back && eth->is_net_outdated)
+   if (!is_taken_back && !is_cut_off && eth->is_net_outdated)
       bba_update_net(eth);
 
    while (next != end)
    {
-      if (eth->mem[BBA_NCRA] & NCRA_SR)
+      if ((eth->mem[BBA_NCRA] & NCRA_SR) && !is_cut_off)
       {
          if (!bba_has_room(eth))
             break;
@@ -715,7 +719,8 @@ void exi_ethernet_push_frame(struct exi_ethernet *eth)
    }
    retro_atomic_store_release_int(&eth->frames_write,
          (retro_atomic_load_relaxed_int(&eth->frames_write) + 1) & (NUM_FRAMES - 1));
-   exi_schedule_update_interrupts(core_system_exi(eth->base.system), CT_FROM_NON_CPU, 0);
+   if (!libretro_is_in_session())
+      exi_schedule_update_interrupts(core_system_exi(eth->base.system), CT_FROM_NON_CPU, 0);
 }
 
 static void bba_fifo_write(exi_ethernet_t *eth, const u8 *data, u32 size)
@@ -741,7 +746,8 @@ static void bba_fifo_send(exi_ethernet_t *eth)
    if (size > BBA_TXFIFO_SIZE)
       size = BBA_TXFIFO_SIZE;
    /* One that cannot be sent is lost, as on any network: the adapter is done with it either way */
-   if (!libretro_is_taken_back() && bba_net_send(eth, eth->tx_fifo, size))
+   if (       !libretro_is_taken_back() && !libretro_is_in_session()
+         && bba_net_send(eth, eth->tx_fifo, size))
       network_capture_frame(eth->tx_fifo, size);
 
    eth->mem[BBA_NCRA] &= (u8)~(NCRA_ST0 | NCRA_ST1);

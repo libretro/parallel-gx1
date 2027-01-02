@@ -80,6 +80,7 @@ static void expect(const char *what, uint32_t is, uint32_t expected)
 /* ---- What the devices need */
 
 retro_atomic_int_t libretro_field_is_taken_back;
+retro_atomic_int_t libretro_session_is_on;
 retro_atomic_64_t common_config_version = { 1 };
 config_bool_t MAIN_NETWORK_SSL_DUMP_ROOT_CA;
 config_bool_t MAIN_NETWORK_SSL_VERIFY_CERTIFICATES;
@@ -1420,6 +1421,100 @@ static void run_field(saved_t *state, bool runs_ahead)
       retro_sleep(0);
 }
 
+/* Before and after an update, as the request has it */
+static void expect_reply(const char *what, uint32_t which, bool is_ssl, int32_t expected)
+{
+   int32_t value = 0x55555555;
+   if (!take_reply(which, is_ssl, &value))
+   {
+      s_ip->ops->update(s_ip);
+      s_kd->ops->update(s_kd);
+      if (!take_reply(which, is_ssl, &value))
+         value = 0x55555555;
+   }
+   expect(what, (uint32_t)value, (uint32_t)expected);
+}
+
+/* A netplay session begins at some time or other: what waited ends with the next update, and from
+ * then on a request has the same reply on every machine, in the same update */
+static void check_netplay(void)
+{
+   static saved_t state;
+   uint32_t i, fields, sizes;
+   uint32_t vectors[8];
+
+   start_session();
+   memset(&s_title, 0, sizeof(s_title));
+   s_title.seed = s_seed ^ 0x777u;
+   s_title.fd   = -1;
+   s_is_other   = false;
+   for (fields = any() % 200; fields; fields--)
+      run_field(&state, false);
+   s_is_other = true;
+   for (i = 0; i < s_num_clients; i++)
+      s_clients[i].is_other = true;
+   retro_atomic_store_release_int(&libretro_session_is_on, 1);
+   s_ip->ops->update(s_ip);
+   s_kd->ops->update(s_kd);
+   for (i = 0; i < NUM_REQUESTS; i++)
+      expect("a request that waits in a netplay session",
+            s_title.is_waiting[i] && !s_title.has_reply[i] ? i : 0xffffffff, 0xffffffff);
+   memset(s_title.is_waiting, 0, sizeof(s_title.is_waiting));
+   memset(s_title.has_reply, 0, sizeof(s_title.has_reply));
+   s_title.ssl_id = 1;
+
+   put(data_of(CONTROL, 0), 2);
+   put(data_of(CONTROL, 0) + 4, 1);
+   put(data_of(CONTROL, 0) + 8, 0);
+   ioctl_to(s_ip, CONTROL, 15, 12, 0);
+   expect_reply("a socket in a netplay session", CONTROL, false, -SO_ENETDOWN);
+   put(data_of(CONTROL, 0), 0);
+   ioctl_to(s_ip, CONTROL, 3, 4, 0);
+   expect_reply("a close in a netplay session", CONTROL, false, -SO_EBADF);
+   ioctl_to(s_ip, CONTROL, IOS_SO_CONNECT, 16, 0);
+   expect_reply("a connect in a netplay session", CONTROL, false, -SO_EBADF);
+   ioctl_to(s_ip, CONTROL, 16, 0, 0);
+   expect_reply("the address in a netplay session", CONTROL, false, 0);
+   ssl_to(CONTROL, 1, 0, 0, data_of(CONTROL, 0), 64);
+   expect_reply("an SSL connection in a netplay session", CONTROL, true, SSL_ERR_FAILED);
+   ssl_to(CONTROL, IOS_SSL_DOHANDSHAKE, 0, 0, 0, 0);
+   expect_reply("a handshake in a netplay session", CONTROL, true, SSL_ERR_ID);
+
+   put(data_of(RECEIVE, 0), 0);
+   put(data_of(RECEIVE, 0) + 4, 5000);
+   put(data_of(RECEIVE, 1), 0);
+   put(data_of(RECEIVE, 1) + 4, 1);
+   put(data_of(RECEIVE, 1) + 8, 0);
+   ioctl_to(s_ip, RECEIVE, 11, 8, 12);
+   expect_reply("a poll in a netplay session", RECEIVE, false, 0);
+
+   strcpy((char*)s_ram + data_of(LOOK_UP, 0), "127.0.0.1");
+   ioctl_to(s_ip, LOOK_UP, 21, 10, 4);
+   expect_reply("an address in a netplay session", LOOK_UP, false, 0);
+   ioctl_to(s_ip, LOOK_UP, 17, 10, 0x460);
+   expect_reply("a host in a netplay session", LOOK_UP, false, -1);
+   memset(vectors, 0, sizeof(vectors));
+   vectors[0] = data_of(LOOK_UP, 0);
+   vectors[1] = 10;
+   vectors[6] = data_of(LOOK_UP, 1);
+   vectors[7] = 0x834;
+   ioctlv_to(s_ip, LOOK_UP, 24, 3, 1, vectors);
+   expect_reply("the addresses in a netplay session", LOOK_UP, false, -305);
+
+   ioctl_to(s_kd, MAIL, 0x0b, 0, 32);
+   expect_reply("a mail in a netplay session", MAIL, false, 0);
+   expect("its result", common_read_be32(s_ram + data_of(MAIL, 1)), (uint32_t)KD_ERR_SERVER);
+
+   /* Nothing of it is in the state, but who made it */
+   save(&state);
+   for (i = 16, sizes = 0; i < 64; i++)
+      sizes += state.bytes[i];
+   expect("what a netplay session's state has of the network", sizes, 0);
+   retro_atomic_store_release_int(&libretro_session_is_on, 0);
+   end_session();
+   run_server(s_title.sent);
+}
+
 int main(int argc, char **argv)
 {
    static saved_t ahead;
@@ -1472,6 +1567,7 @@ int main(int argc, char **argv)
       printf("%u connections, %u lookups, %u mails\n", (unsigned)s_num_clients,
             (unsigned)s_title.num_lookups, (unsigned)s_title.num_mails);
    end_session();
+   check_netplay();
    host_socket_close(s_listener);
    return s_failures ? 1 : 0;
 }

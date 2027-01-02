@@ -101,8 +101,9 @@ static u8 *modem_room(void *user, size_t size)
 
 static void modem_answered(void *user)
 {
-   exi_schedule_update_interrupts(core_system_exi(((exi_modem_t*)user)->base.system),
-         CT_FROM_NON_CPU, 0);
+   if (!libretro_is_in_session())
+      exi_schedule_update_interrupts(core_system_exi(((exi_modem_t*)user)->base.system),
+            CT_FROM_NON_CPU, 0);
 }
 
 static void modem_received(void *user, u8 *data, size_t size)
@@ -112,7 +113,8 @@ static void modem_received(void *user, u8 *data, size_t size)
       retro_spsc_write_end(&modem->received, size);
    else if (!retro_spsc_write_pair(&modem->received, data, size, NULL, 0))
       common_log(MODEM_LOG(COMMON_LOG_LERROR), "Modem receive ring full; dropped a frame");
-   exi_schedule_update_interrupts(core_system_exi(modem->base.system), CT_FROM_NON_CPU, 0);
+   if (!libretro_is_in_session())
+      exi_schedule_update_interrupts(core_system_exi(modem->base.system), CT_FROM_NON_CPU, 0);
 }
 
 exi_device_t *exi_modem_new(core_system_t *system)
@@ -143,6 +145,14 @@ void exi_modem_free(exi_device_t *device)
 /* How much came that was not read */
 static size_t modem_received_size(exi_modem_t *modem)
 {
+   /* The others of a netplay session do not get what comes */
+   if (libretro_is_in_session())
+   {
+      if (!libretro_is_taken_back())
+         retro_spsc_skip(&modem->received, retro_spsc_read_avail(&modem->received));
+      modem->read_ahead = 0;
+      return 0;
+   }
    if (!libretro_is_taken_back())
       modem->read_ahead = 0;
    return retro_spsc_read_avail(&modem->received) - modem->read_ahead;
@@ -156,7 +166,7 @@ static void modem_read_received(exi_modem_t *modem, u8 *data, u32 size)
    size_t first_size;
    size_t skipped;
 
-   if (!libretro_is_taken_back())
+   if (!libretro_is_taken_back() && !libretro_is_in_session())
    {
       retro_spsc_read(&modem->received, data, size);
       return;
@@ -234,9 +244,11 @@ static void modem_sync_dial(exi_modem_t *modem)
    tap_server_state_t state;
    if (!modem->is_dialing)
       return;
-   state = tap_server_state(&modem->server);
+   /* Nobody answers in a netplay session */
+   state = libretro_is_in_session() ? TAP_SERVER_GONE : tap_server_state(&modem->server);
    /* A dial that is taken back is none for the server yet */
-   if (state == TAP_SERVER_CONNECTING || (state == TAP_SERVER_GONE && libretro_is_taken_back()))
+   if (state == TAP_SERVER_CONNECTING || (state == TAP_SERVER_GONE && libretro_is_taken_back()
+            && !libretro_is_in_session()))
       return;
    modem->is_dialing = false;
    /* Maximum baud rate */
@@ -245,7 +257,7 @@ static void modem_sync_dial(exi_modem_t *modem)
 
 static void modem_update_line(exi_modem_t *modem)
 {
-   if (!modem->is_line_outdated || libretro_is_taken_back())
+   if (!modem->is_line_outdated || libretro_is_taken_back() || libretro_is_in_session())
       return;
    modem->is_line_outdated = false;
    if (modem->is_off_hook)
@@ -284,7 +296,10 @@ void exi_modem_loaded(exi_device_t *device, bool is_rewound, bool is_all)
    exi_modem_t *const modem = (exi_modem_t*)device;
    modem->read_ahead        = 0;
    modem->is_line_outdated |= !is_rewound && is_all;
-   /* That something came or the server answered was told in what is gone */
+   /* That something came or the server answered was told in what is gone. Nothing does in a netplay
+    * session, in which only who joins would look. */
+   if (libretro_is_in_session())
+      return;
    if (modem->is_line_outdated || modem->is_dialing || retro_spsc_read_avail(&modem->received))
       exi_schedule_update_interrupts(core_system_exi(device->system), CT_FROM_CPU, 0);
 }
@@ -325,7 +340,7 @@ static void modem_run_at_command(exi_modem_t *modem, const char *command)
    else if (strncmp(command, "ATD", 3) == 0)
    {
       /* Dial. The answer comes when the server's does, as it takes a modem its time. */
-      if (!libretro_is_taken_back())
+      if (!libretro_is_taken_back() && !libretro_is_in_session())
          tap_server_activate(&modem->server);
       modem->is_dialing  = true;
       modem->is_off_hook = true;
@@ -375,7 +390,8 @@ static void modem_append(u8 *buffer, u32 *size, u32 capacity, const u8 *data, u3
 /* How much of data is whole frames, which are sent but where that is taken back */
 static u32 modem_send_frames(exi_modem_t *modem, const u8 *data, u32 size)
 {
-   return (u32)tap_server_send_hdlc(libretro_is_taken_back() ? NULL : &modem->server, data, size);
+   const bool is_sent = !libretro_is_taken_back() && !libretro_is_in_session();
+   return (u32)tap_server_send_hdlc(is_sent ? &modem->server : NULL, data, size);
 }
 
 static void modem_send(exi_modem_t *modem, const u8 *data, u32 size)

@@ -1015,8 +1015,9 @@ static void kd_update(ios_device_t *device)
    };
    kd_device_t *const kd = (kd_device_t*)device;
 
-   /* What is done here stays done, in the NAND and with the servers */
-   if (libretro_is_taken_back())
+   /* What is done here stays done, in the NAND and with the servers. In a netplay session nothing
+    * is, as each player would have it at another time. */
+   if (libretro_is_taken_back() || libretro_is_in_session())
       return;
    run_scheduler(kd);
    if (kd->is_waiting)
@@ -1033,6 +1034,25 @@ static void kd_update(ios_device_t *device)
 static bool is_buffer(uint32_t address, uint32_t size, uint32_t least)
 {
    return address != 0 && address % 4 == 0 && size >= least;
+}
+
+void ios_kd_cut_off(ios_device_t *device)
+{
+   kd_device_t *const kd = (kd_device_t*)device;
+   uint32_t i;
+   if (!kd)
+      return;
+   for (i = 0; i < kd->num_jobs; i++)
+   {
+      job_t *const job = &kd->jobs[(kd->first_job + i) % MAX_JOBS];
+      if (job->is_scheduled || job->is_forgotten)
+         continue;
+      mem_write_u32(device->kernel->memory, (uint32_t)KD_ERR_SERVER, job->request.buffer_out);
+      ios_kernel_reply(device->kernel, &job->request.base, IPC_SUCCESS);
+      job->is_forgotten = true;
+   }
+   /* The first one's exchange can still be under way */
+   kd->num_jobs = kd->is_waiting ? 1 : 0;
 }
 
 /* Besides to reply: that waits for a field that is not taken back */
@@ -1063,6 +1083,21 @@ static ios_reply_t kd_ioctl(ios_device_t *device, const ios_ioctl_request_t *req
 
    if (libretro_is_taken_back() && does_something(request->request))
       return ios_reply_none();
+   switch (request->request)
+   {
+      case KD_REQUEST_REGISTER_USER_ID:
+      case KD_CHECK_MAIL_NOW:
+      case KD_SEND_MAIL_NOW:
+      case KD_DOWNLOAD_NOW_EX:
+         if (libretro_is_in_session())
+         {
+            mem_write_u32(memory, (uint32_t)KD_ERR_SERVER, out);
+            return ios_reply(IPC_SUCCESS);
+         }
+         break;
+      default:
+         break;
+   }
    switch (request->request)
    {
       case KD_REQUEST_REGISTER_USER_ID:

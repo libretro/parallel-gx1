@@ -150,6 +150,21 @@ if [ "$(uname -s)" = Linux ]; then
    fi
 fi
 
+# In a netplay session no adapter has a network, so it is the same each time and for all
+for set in "255 255 5 0" "255 255 10 0" "255 255 11 0" "255 255 12 0" "255 255 13 0"; do
+   name=$(echo $set | tr ' ' '-')
+   for run in netplay netplay-other; do
+      NETPLAY=1
+      export NETPLAY
+      play "$name-$run" "$CORE" $set fuzz 3 "$ROUNDS"
+      unset NETPLAY
+   done
+   if ! cmp -s "$DIR/$name-netplay.txt" "$DIR/$name-netplay-other.txt"; then
+      echo "exidev: FAIL (devices $name): not the same twice in a netplay session"
+      status=1
+   fi
+done
+
 play mic "$CORE" 255 4 255 0 mic
 play mic-ahead "$CORE" 255 4 255 0 mic-ahead
 play mic-netplay "$CORE" 255 4 255 0 mic-netplay

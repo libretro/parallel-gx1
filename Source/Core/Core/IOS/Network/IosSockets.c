@@ -1022,7 +1022,8 @@ static void update_polls(ios_sockets_t *sockets)
 
       if (command->timeout > 0)
          command->timeout = command->timeout > passed ? command->timeout - passed : 0;
-      if (result != 0 || command->timeout == 0)
+      /* In a session there is nothing to wait for, and the clock's part is not the others' */
+      if (result != 0 || command->timeout == 0 || libretro_is_in_session())
       {
          finish_poll(sockets, command, result);
          continue;
@@ -1219,6 +1220,20 @@ static void do_polls(ios_sockets_t *sockets, pointer_wrap_t *p, bool is_rewound)
    }
    if (pointer_wrap_is_read(p) && !is_rewound)
       sockets->last_time = core_clock_now();
+}
+
+void ios_network_cut_off(ios_kernel_t *kernel)
+{
+   ios_sockets_t *const sockets = kernel->sockets;
+   int32_t fd;
+   if (!sockets)
+      return;
+   ios_sockets_close_all(sockets);
+   for (fd = 0; fd < IOS_MAX_SOCKETS; fd++)
+      fail_ops(sockets, &sockets->sockets[fd]);
+   ios_ssl_cut_off();
+   ios_ip_top_cut_off(ios_kernel_find_device(kernel, "/dev/net/ip/top"));
+   ios_kd_cut_off(ios_kernel_find_device(kernel, "/dev/net/kd/request"));
 }
 
 void ios_network_do_state(ios_kernel_t *kernel, pointer_wrap_t *p, bool is_rewound)

@@ -1025,6 +1025,8 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
       *held = held_state_take();
    /* to measure, any will do */
    held_state_select(!is_held ? HELD_STATE_NONE : mode == POINTER_WRAP_MEASURE ? 0 : *held);
+   if (is_shared && mode != POINTER_WRAP_READ && core_system_ios(system))
+      ios_network_cut_off(core_system_ios(system));
    if (is_held && !held_state_current())
       p.mode = POINTER_WRAP_VERIFY; /* there is none */
    else

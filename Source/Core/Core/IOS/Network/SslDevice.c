@@ -512,6 +512,13 @@ static ios_reply_t ssl_device_ioctlv(ios_device_t *device, const ios_ioctlv_requ
          && request->request != IOS_SSL_READ && request->request != IOS_SSL_WRITE)
       return ios_reply_none();
 
+   if (libretro_is_in_session())
+   {
+      mem_write_u32(memory, (uint32_t)(request->request == SSL_NEW ? SSL_ERR_FAILED : SSL_ERR_ID),
+            request->in_vectors[0].address);
+      return ios_reply(IPC_SUCCESS);
+   }
+
    switch (request->request)
    {
       case SSL_NEW:
@@ -572,6 +579,11 @@ static void reset_connections(void)
    uint32_t i;
    for (i = 0; i < MAX_CONNECTIONS; i++)
       reset_connection(&s_connections[i]);
+}
+
+void ios_ssl_cut_off(void)
+{
+   reset_connections();
 }
 
 void ios_ssl_do_network(pointer_wrap_t *p, bool is_same)

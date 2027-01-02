@@ -542,8 +542,11 @@ static int am_free_socket(void)
    return AM_NO_SOCKET;
 }
 
+/* None in a netplay session, whose others do not get what comes from it */
 static int am_host_socket(u32 socket)
 {
+   if (libretro_is_in_session())
+      return -1;
    if (socket < AM_MAX_SOCKETS)
       return s_sockets[socket];
    common_log(AM_LOG(COMMON_LOG_LWARNING), "GC-AM: Bad socket: %u", socket);
@@ -663,7 +666,7 @@ static void am_reply(u32 value)
 static void am_socket(const u32 *parameter)
 {
    /* The protocol is not sent (determined automatically) */
-   int result = am_free_socket();
+   int result = libretro_is_in_session() ? AM_NO_SOCKET : am_free_socket();
    if (result != AM_NO_SOCKET && !libretro_is_taken_back())
    {
       const int host = (int)socket((int)parameter[0], (int)parameter[1], 0);
@@ -689,7 +692,7 @@ static void am_close_socket(const u32 *parameter)
 {
    const u32 index          = parameter[0];
    const int host           = am_host_socket(index);
-   const bool is_taken_back = libretro_is_taken_back();
+   const bool is_taken_back = libretro_is_taken_back() || libretro_is_in_session();
    const int result         = !is_taken_back ? host_socket_close(host) : host < 0 ? -1 : 0;
    common_log(AM_NET_LOG(COMMON_LOG_LNOTICE), "GC-AM: closesocket( %d(%u) ):%d", host, index,
          result);
@@ -1092,7 +1095,8 @@ static void am_select(const u32 *parameter)
       }
    }
 
-   result = am_poll(fds, num_fds, libretro_is_taken_back() ? 0 : timeout);
+   result = am_poll(fds, num_fds,
+         libretro_is_taken_back() || libretro_is_in_session() ? 0 : timeout);
    for (i = 0; i < num_fds && result > 0; i++)
    {
       if (!s_is_read_ahead[sockets[i]] || !(fds[i].revents & POLLIN))
@@ -1933,6 +1937,8 @@ void am_mediaboard_do_state(struct pointer_wrap *p)
    if (p->is_shared)
       for (i = 0; i < sizeof(s_files) / sizeof(s_files[0]); i++)
          held_file_do_shared(s_files[i], s_files[i]->path, p);
+   if (p->is_shared && !pointer_wrap_is_read(p))
+      am_close_sockets();
    memset(sockets, 0, sizeof(sockets));
    for (i = 0; i < AM_MAX_SOCKETS; i++)
       if (s_sockets[i] >= 0)

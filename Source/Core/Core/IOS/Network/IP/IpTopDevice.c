@@ -124,6 +124,7 @@ typedef struct ip_top_device
    /* In the order they came */
    waiting_lookup_t waiting[MAX_LOOKUPS];
    uint32_t num_waiting;
+   bool is_cut_off; /* for a netplay session */
 } ip_top_device_t;
 
 /* Text in emulated memory, terminated or, when size is not 0, at most that long, into out of
@@ -371,10 +372,19 @@ static int32_t address_to_text(ios_kernel_t *kernel, const ios_ioctl_request_t *
    return 0;
 }
 
+/* In a netplay session there is none, as each player has his own */
+static void get_interface(host_interface_t *host)
+{
+   if (libretro_is_in_session())
+      memset(host, 0, sizeof(*host));
+   else
+      host_default_interface(host);
+}
+
 static int32_t get_host_id(void)
 {
    host_interface_t host;
-   host_default_interface(&host);
+   get_interface(&host);
    return (int32_t)host.address;
 }
 
@@ -421,7 +431,7 @@ static int32_t get_interface_option(ios_kernel_t *kernel, const ios_ioctlv_reque
          /* XXX: this isn't exactly right; the buffer can be larger than 12 bytes, in which case,
           * depending on some interface settings, SO can write 12 more bytes */
          mem_write_u32(memory, 0xc, out_size);
-         host_default_interface(&host);
+         get_interface(&host);
          mem_write_u32(memory, host.address, out);
          mem_write_u32(memory, host.netmask, out + 4);
          mem_write_u32(memory, host.broadcast, out + 8);
@@ -438,7 +448,7 @@ static int32_t get_interface_option(ios_kernel_t *kernel, const ios_ioctlv_reque
          host_interface_t host;
          uint32_t i;
 
-         host_default_interface(&host);
+         get_interface(&host);
          for (i = 0; i < host.num_routes; i++)
          {
             const host_route_t *const route = &host.routes[i];
@@ -465,7 +475,7 @@ static int32_t get_interface_option(ios_kernel_t *kernel, const ios_ioctlv_reque
          break;
       case 0xb003: /* dns server table */
       {
-         const uint32_t server = host_dns_server();
+         const uint32_t server = libretro_is_in_session() ? 0 : host_dns_server();
          mem_write_u32(memory, server ? server : HOST_IPV4(8, 8, 8, 8), out);
          mem_write_u32(memory, HOST_IPV4(8, 8, 4, 4), out + 4);
          break;
@@ -716,6 +726,62 @@ static void finish_lookup(ip_top_device_t *device, const lookup_reply_t *reply)
          (device->num_waiting - i) * sizeof(device->waiting[0]));
 }
 
+static int32_t failed_lookup(uint32_t type)
+{
+   switch (type)
+   {
+      case IOCTLV_SO_GETADDRINFO:
+         return SO_ERROR_HOST_NOT_FOUND;
+      case IOCTL_SO_INETATON:
+         return 0;
+      default:
+         return -1;
+   }
+}
+
+void ios_ip_top_cut_off(ios_device_t *device)
+{
+   ip_top_device_t *const top = (ip_top_device_t*)device;
+   uint32_t i;
+   if (!top)
+      return;
+   /* The worker's replies are for nobody from here on */
+   for (i = 0; i < top->num_waiting; i++)
+      ios_kernel_reply_at(device->kernel, top->waiting[i].address,
+            failed_lookup(top->waiting[i].type), CT_FROM_CPU);
+   top->num_waiting = 0;
+}
+
+/* What a netplay session has of the requests that need the network; false for the others */
+static bool is_cut_off(uint32_t request, int32_t *value)
+{
+   if (!libretro_is_in_session())
+      return false;
+   switch (request)
+   {
+      case IOCTL_SO_SOCKET:
+      case IOCTL_SO_ICMPSOCKET:
+         *value = -SO_ENETDOWN;
+         return true;
+      case IOCTL_SO_CLOSE:
+      case IOCTL_SO_ICMPCLOSE:
+      case IOCTL_SO_SHUTDOWN:
+      case IOCTL_SO_LISTEN:
+      case IOCTL_SO_GETSOCKOPT:
+      case IOCTL_SO_SETSOCKOPT:
+      case IOCTL_SO_GETSOCKNAME:
+      case IOCTL_SO_GETPEERNAME:
+         *value = -SO_EBADF;
+         return true;
+      case IOCTL_SO_INETATON:
+      case IOCTL_SO_GETHOSTBYNAME:
+         *value = failed_lookup(request);
+         return true;
+      default:
+         return false;
+   }
+}
+
 void ios_ip_top_do_network(ios_device_t *device, pointer_wrap_t *p, bool is_same)
 {
    ip_top_device_t *const top = (ip_top_device_t*)device;
@@ -800,6 +866,8 @@ static ios_reply_t ip_top_ioctl(ios_device_t *device, const ios_ioctl_request_t 
 
    if (waits_for_field(kernel, request))
       return ios_reply_none();
+   if (is_cut_off(request->request, &value))
+      return ios_reply(value);
    switch (request->request)
    {
       case IOS_SO_ACCEPT:
@@ -888,6 +956,8 @@ static ios_reply_t ip_top_ioctlv(ios_device_t *device, const ios_ioctlv_request_
       case IOCTLV_SO_GETADDRINFO:
          if (libretro_is_taken_back())
             return ios_reply_none();
+         if (libretro_is_in_session())
+            return ios_reply(failed_lookup(request->request));
          return queue_lookup((ip_top_device_t*)device, &request->base, request->request);
       case IOCTLV_SO_GETINTERFACEOPT:
          return ios_reply(get_interface_option(kernel, request));
@@ -911,6 +981,13 @@ static void ip_top_update(ios_device_t *device)
    ip_top_device_t *const top = (ip_top_device_t*)device;
    uint32_t i;
 
+   /* What was there as a session began, once */
+   if (!libretro_is_taken_back() && top->is_cut_off != libretro_is_in_session())
+   {
+      top->is_cut_off = !top->is_cut_off;
+      if (top->is_cut_off)
+         ios_network_cut_off(device->kernel);
+   }
    /* What a field that is taken back was told would not be told again */
    if (!libretro_is_taken_back() && !mpsc_stack_empty(&top->replies))
    {
@@ -964,6 +1041,7 @@ ios_device_t *ios_ip_top_device_new(ios_kernel_t *kernel)
    common_socket_context_init(&device->socket_context);
    mpsc_stack_init(&device->replies);
    device->num_waiting = 0;
+   device->is_cut_off  = false;
    work_queue_init(&device->lookups, sizeof(lookup_t));
 #ifndef SKIP_NETWORK_WORKER_THREAD
    work_queue_start(&device->lookups, "Network Worker", run_lookup, device);

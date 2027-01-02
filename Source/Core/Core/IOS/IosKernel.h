@@ -178,6 +178,9 @@ void ios_sockets_do_state(struct ios_sockets *sockets, struct pointer_wrap *p);
 /* And what the title waits for from the network, behind the end of a state, where older ones have
  * nothing. is_rewound is for one that is gone back to in play. */
 void ios_network_do_state(ios_kernel_t *kernel, struct pointer_wrap *p, bool is_rewound);
+/* For a netplay session, whose others do not get what comes from the network: what there is of it
+ * ends, and what waits for it fails. In the session it is as if nobody could be reached. */
+void ios_network_cut_off(ios_kernel_t *kernel);
 
 RETRO_END_DECLS
 
