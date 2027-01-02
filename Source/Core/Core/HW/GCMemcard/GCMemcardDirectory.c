@@ -11,6 +11,7 @@
 #include <compat/strl.h>
 #include <encodings/shiftjis.h>
 #include <queues/mpsc_stack.h>
+#include <file/file_path.h>
 #include <retro_atomic.h>
 #include <retro_miscellaneous.h>
 #include <rthreads/rthreads.h>
@@ -40,6 +41,8 @@
 /* The card's header, for one that is not to be made up */
 #define HEADER_FILE "MC_SYSTEM_AREA"
 #define DELETED_SUFFIX ".deleted"
+/* Next to the folder while a raw card's saves are not all in it */
+#define UNFINISHED_SUFFIX ".unfinished"
 
 /* About a second of frontend frames without a write, before the files are written */
 #define FLUSH_QUIET_FRAMES 60
@@ -757,74 +760,111 @@ static void gci_memcard_load_saves(gci_memcard_t *card)
             "Warning: Save file(s) of the current game failed to load.");
 }
 
-/* The saves of the slot's raw card, if that has a file, to files in the folder */
-static void gci_migrate_raw_card(const char *folder, exi_slot_t slot)
+/* A raw card's save to a new file, straight from the card, the blocks in a row at once; true once
+ * the disk has all of it */
+static bool gci_write_raw_save(const char *path, const memcard_image_t *image,
+      const memcard_dentry_t *entry)
 {
-   char *const card_name = main_memcard_path(slot, g_core_config.region, 0);
-   const size_t base     = strlen(folder);
+   RFILE *const file = rfile_open(path, "wb");
+   bool ok           = file && rfile_write(file, entry, sizeof(*entry));
+   u16 block         = common_be16_get(entry->first_block);
+   u32 left          = common_be16_get(entry->block_count);
+   while (ok && left)
+   {
+      const u16 first = block;
+      u32 count       = 0;
+      do
+      {
+         block = memcard_bat_next(image->bat, block);
+         count++;
+      } while (count < left && block == first + count);
+      ok    = rfile_write(file, &image->data[first * MEMCARD_BLOCK_SIZE],
+            count * MEMCARD_BLOCK_SIZE);
+      left -= count;
+   }
+   return rfile_close(file) && ok && path_sync(path);
+}
+
+/* The name of a raw card's save's file, of GCI_RAW_NAME_SIZE. The parts are as they are on the
+ * card, unlike a new save's. */
+#define GCI_RAW_NAME_SIZE (sizeof(memcard_dentry_t) * 6 + sizeof(".gci"))
+static void gci_raw_save_name(const memcard_dentry_t *entry, char *out)
+{
+   char name[sizeof(entry->makercode) + sizeof(entry->gamecode) + MEMCARD_DENTRY_STRLEN + 3];
+   size_t length = 0;
+
+   memcpy(name, entry->makercode, 2);
+   name[2] = '-';
+   memcpy(&name[3], entry->gamecode, 4);
+   name[7] = '-';
+   while (length < MEMCARD_DENTRY_STRLEN && entry->filename[length])
+      length++;
+   memcpy(&name[8], entry->filename, length);
+   /* a character of the name is six escaped at most */
+   common_nand_escape_file_name(name, 8 + length, out, sizeof(memcard_dentry_t) * 6);
+   strcat(out, ".gci");
+}
+
+/* The saves of the slot's raw card, if that has a file, to files in the folder: all of them to the
+ * one called unfinished first, which is there until they are in the folder, and for another try the
+ * next time where that does not work. A save that the folder has by then is the newer one. */
+static void gci_migrate_raw_card(const char *folder, const char *unfinished, exi_slot_t slot)
+{
+   char *const card_name  = main_memcard_path(slot, g_core_config.region, 0);
+   const size_t base      = strlen(folder);
+   const size_t from_base = strlen(unfinished);
    memcard_image_t image;
    rfile_loan_t loan;
    char *path;
+   char *from;
+   bool ok;
    u32 i;
 
-   if (!common_file_exists(card_name) || !rfile_loan_begin(&loan, card_name))
+   if (rfile_is_read_only() || !common_file_exists(card_name))
    {
       free(card_name);
+      common_file_delete_dir_recursively(unfinished);
       return;
    }
-   /* a character of the name is six escaped at most */
-   path = (char*)malloc(base + sizeof(memcard_dentry_t) * 6 + 16);
-   if (path && memcard_image_open(&image, loan.data, loan.size))
+   path = (char*)malloc(base + GCI_RAW_NAME_SIZE);
+   from = (char*)malloc(from_base + 1 + GCI_RAW_NAME_SIZE);
+   ok   = path && from && rfile_loan_begin(&loan, card_name);
+   if (ok)
    {
-      memcpy(path, folder, base);
-      for (i = 0; i < MEMCARD_DIRLEN; i++)
+      if (memcard_image_open(&image, loan.data, loan.size))
       {
-         const memcard_dentry_t *const entry = memcard_image_save(&image, i);
-         char name[sizeof(entry->makercode) + sizeof(entry->gamecode) + MEMCARD_DENTRY_STRLEN + 3];
-         size_t length                       = 0;
-         u16 block;
-         u32 left;
-         RFILE *file;
-         bool ok;
-         if (!entry)
-            continue;
-
-         /* the parts of the name as they are on the card, unlike a new save's */
-         memcpy(name, entry->makercode, 2);
-         name[2] = '-';
-         memcpy(&name[3], entry->gamecode, 4);
-         name[7] = '-';
-         while (length < MEMCARD_DENTRY_STRLEN && entry->filename[length])
-            length++;
-         memcpy(&name[8], entry->filename, length);
-         common_nand_escape_file_name(name, 8 + length, path + base,
-               sizeof(memcard_dentry_t) * 6);
-         strcat(path + base, ".gci");
-
-         /* straight from the card, the blocks in a row at once */
-         file  = rfile_open(path, "wb");
-         ok    = file && rfile_write(file, entry, sizeof(*entry));
-         block = common_be16_get(entry->first_block);
-         left  = common_be16_get(entry->block_count);
-         while (ok && left)
+         memcpy(path, folder, base);
+         memcpy(from, unfinished, from_base);
+         from[from_base] = '/';
+         for (i = 0; ok && i < MEMCARD_DIRLEN; i++)
          {
-            const u16 first = block;
-            u32 count       = 0;
-            do
-            {
-               block = memcard_bat_next(image.bat, block);
-               count++;
-            } while (count < left && block == first + count);
-            ok    = rfile_write(file, &image.data[first * MEMCARD_BLOCK_SIZE],
-                  count * MEMCARD_BLOCK_SIZE);
-            left -= count;
+            const memcard_dentry_t *const entry = memcard_image_save(&image, i);
+            if (!entry)
+               continue;
+            gci_raw_save_name(entry, from + from_base + 1);
+            ok = gci_write_raw_save(from, &image, entry);
          }
-         if (!rfile_close(file) || !ok)
-            common_log(CARD_LOG(COMMON_LOG_LERROR), "Failed to write %s", path);
+         for (i = 0; ok && i < MEMCARD_DIRLEN; i++)
+         {
+            const memcard_dentry_t *const entry = memcard_image_save(&image, i);
+            if (!entry)
+               continue;
+            gci_raw_save_name(entry, from + from_base + 1);
+            strcpy(path + base, from + from_base + 1);
+            ok = common_file_exists(path) || common_file_rename(from, path);
+         }
       }
+      rfile_loan_end(&loan);
    }
+   common_file_delete_dir_recursively(unfinished);
+   if (!ok)
+   {
+      common_file_create_dir(unfinished);
+      common_msg_alert(CARD_ALERT, "Not all saves of %s could be written to %s.\n"
+            "Is the disk full? The next start tries again", card_name, folder);
+   }
+   free(from);
    free(path);
-   rfile_loan_end(&loan);
    free(card_name);
 }
 
@@ -836,6 +876,7 @@ static void gci_copy_text(void *user, const char *value)
 /* The slot's folder, with a separator at the end, at folder: PATH_MAX_LENGTH octets */
 static void gci_open_folder(char *folder, exi_slot_t slot)
 {
+   char unfinished[PATH_MAX_LENGTH + sizeof(UNFINISHED_SUFFIX)];
    common_file_info_t info;
    bool migrate;
 
@@ -869,13 +910,22 @@ static void gci_open_folder(char *folder, exi_slot_t slot)
                folder);
       free(moved);
    }
+   strlcpy(unfinished, folder, sizeof(unfinished));
+   strlcat(unfinished, UNFINISHED_SUFFIX, sizeof(unfinished));
    strlcat(folder, DIR_SEP, PATH_MAX_LENGTH);
+   migrate = migrate && (!info.exists || common_file_is_directory(unfinished));
    if (!info.exists)
    {
-      common_file_create_full_path(folder);
+      /* there before the folder, which says that there is nothing to do */
       if (migrate)
-         gci_migrate_raw_card(folder, slot);
+      {
+         common_file_create_full_path(unfinished);
+         common_file_create_dir(unfinished);
+      }
+      common_file_create_full_path(folder);
    }
+   if (migrate)
+      gci_migrate_raw_card(folder, unfinished, slot);
 }
 
 /* The game whose saves are the ones to load: the first four characters of its ID */

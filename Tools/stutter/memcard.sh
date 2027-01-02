@@ -48,7 +48,11 @@ play() {
    shift 2
    if [ ! -d "$home" ]; then
       mkdir -p "$home/system/parallel-gx1" "$home/save"
-      cp -r "$ROOT/Data/Sys" "$home/system/parallel-gx1/Sys"
+      # where it can be, a link: a copy for each of them fills a disk
+      case "$EXE" in
+         .exe) cp -r "$ROOT/Data/Sys" "$home/system/parallel-gx1/Sys" ;;
+         *) ln -s "$ROOT/Data/Sys" "$home/system/parallel-gx1/Sys" ;;
+      esac
    fi
    got=$(cd "$DIR" && "$OUT/memcard$EXE" "$CORE" "$DIR/$content.dol" "$home/system" \
       "$home/save" "$shared" "$@" 2>> "$DIR/log.txt") || got="$got (stopped)"
@@ -220,6 +224,30 @@ play z enabled file=GAME,12,10 run=200 old=c000,22 oops=c000,99 run=200 read=c00
 check "a save after an older state" "$got" "read c000 22222222222222222222222222222222"
 unset AHEAD
 
+# The saves of a raw card that was there first are in the folder, and the card
+# stays. Where the disk does not take one of them, none is, and the next session
+# has them all but for what was saved since.
+old_card() { # <folder>: with such a card
+   play "$1" disabled read=0
+   region=$(basename "$(dirname "$(ls -d "$DIR"/n0/save/User/GC/*/"Card A")")")
+   mkdir -p "$DIR/$1/save/User/GC"
+   "$OUT/memcard$EXE" "$DIR/$1/save/User/GC/MemoryCardA.$region.raw"
+   set -- "$DIR/$1/save/User/GC/$region/Card A"
+   folder=$1
+}
+old_saves() { # the blocks that are not as they were in the card's three saves
+   echo "$(saved "$folder/01-GAME-file0.gci" 16) $(saved "$folder/01-GAME-file1.gci" 48)" \
+      "$(saved "$folder/01-GAME-file2.gci" 80)"
+}
+play n0 enabled read=0
+old_card m
+play m enabled read=c000
+check "an old card's saves" "$(old_saves)" "0 0 0"
+check "the files of an old card" "$(ls "$folder" | wc -l | tr -d ' ')" 3
+check "what is next to them" "$(ls "$(dirname "$folder")")" "Card A"
+check "an old card after" "$(wc -c < "$DIR/m/save/User/GC/MemoryCardA.$region.raw" | tr -d ' ')" \
+   524288
+
 # What a power loss would leave of a card's file is what was saved, of either
 # kind (powerloss.c). Where the disk does not take a save, its file stays as it
 # was and nothing else is left there, and it is written again later.
@@ -259,6 +287,22 @@ if [ "$(uname -s)" = Linux ]; then
    POWERLOSS_FAILS=1
    lossy q enabled file=GAME,12,40 run=200
    check "a save the disk did not take at first" "$(left "$1") $(saved "$1" 64)" "all 0"
+
+   # the first and the third of the three files, then the next session's
+   old_card w
+   POWERLOSS_FAILS=1
+   lossy w enabled file=GAME,12,70 run=200
+   check "the files of an old card the disk did not take" "$(ls "$folder")" 01-GAME-file.gci
+   check "what says so" "$(ls "$(dirname "$folder")")" "$(printf 'Card A\nCard A.unfinished')"
+   POWERLOSS_FAILS=0
+   rm -f "$POWERLOSS"/*
+   lossy w enabled read=0
+   check "an old card's saves the next time" "$(old_saves)" "0 0 0"
+   check "what was saved before" "$(saved "$folder/01-GAME-file.gci" 112)" 0
+   check "nothing says so any more" "$(ls "$(dirname "$folder")")" "Card A"
+   for k in 0 1 2; do
+      check "an old card's save $k after a power loss" "$(left "$folder/01-GAME-file$k.gci")" all
+   done
    unset POWERLOSS POWERLOSS_FAILS
 fi
 

@@ -3,7 +3,10 @@
  * saving and loading states.
  *
  *    memcard <out.dol>
+ *    memcard <out.raw>
  *    memcard <core> <content> <system dir> <save dir> <shared> [step]...
+ *
+ * The second writes a card with three saves of that program's, file0 to file2.
  *
  * shared is the value of the core option for shared memory cards. A step is
  *
@@ -586,6 +589,72 @@ static int card_write_directory(const char *code, u32 blocks, u32 time)
    return card_write_block(1u + (updates & 1u), block);
 }
 
+static void put_checksums(unsigned char *p, const unsigned char *data, u32 size)
+{
+   u32 sum = 0, inv = 0, i;
+   for (i = 0; i < size; i += 2)
+   {
+      const u32 v = ((u32)data[i] << 8) | data[i + 1];
+      sum += v;
+      inv += v ^ 0xffffu;
+   }
+   put_be16(p, (sum & 0xffffu) == 0xffffu ? 0 : sum);
+   put_be16(p + 2, (inv & 0xffffu) == 0xffffu ? 0 : inv);
+}
+
+/* A card of 59 blocks in a file, with three saves of 12 blocks, file0 with the bytes of
+ * file=GAME,12,10, the others from 30 and 50 on. The blocks of the second and the third take
+ * turns. */
+static int write_card(const char *path)
+{
+   const u32 size       = 64u * BLOCK_SIZE;
+   unsigned char *card  = (unsigned char *)malloc(size);
+   unsigned char *map, *directory;
+   FILE *file;
+   u32 save, i;
+   int ok;
+   if (!card)
+      return 1;
+   memset(card, 0xff, size);
+   put_be16(card + 0x20, 0);
+   put_be16(card + 0x22, 4);
+   put_be16(card + 0x24, 0);
+   put_checksums(card + 0x1fc, card, 0x1fc);
+   directory = card + BLOCK_SIZE;
+   map       = card + 3 * BLOCK_SIZE;
+   memset(map, 0, BLOCK_SIZE);
+   put_be16(map + 6, 59 - 36);
+   put_be16(map + 8, SYSTEM_BLOCKS + 35);
+   for (save = 0; save < 3; save++)
+   {
+      unsigned char *entry = directory + save * 0x40;
+      u32 block            = SYSTEM_BLOCKS + (save ? 11 + save : 0);
+      memset(entry, 0, 0x40);
+      memcpy(entry, "GAME01", 6);
+      sprintf((char *)entry + 8, "file%u", save);
+      put_be16(entry + 0x36, block);
+      put_be16(entry + 0x38, 12);
+      for (i = 0; i < 12; i++)
+      {
+         const u32 next = block + (save ? 2 : 1);
+         memset(card + block * BLOCK_SIZE, (int)(0x10 + save * 0x20 + i), BLOCK_SIZE);
+         put_be16(map + 10 + (block - SYSTEM_BLOCKS) * 2u, i < 11 ? next : 0xffffu);
+         block = next;
+      }
+   }
+   put_be16(directory + 0x1ffa, 0);
+   put_checksums(directory + 0x1ffc, directory, 0x1ffc);
+   put_checksums(map, map + 4, BLOCK_SIZE - 4);
+   memcpy(directory + BLOCK_SIZE, directory, BLOCK_SIZE);
+   memcpy(map + BLOCK_SIZE, map, BLOCK_SIZE);
+   file = fopen(path, "wb");
+   ok   = file && fwrite(card, 1, size, file) == size;
+   if (file && fclose(file))
+      ok = 0;
+   free(card);
+   return !ok;
+}
+
 static int card_write_data(u32 blocks, u32 byte)
 {
    unsigned char block[BLOCK_SIZE];
@@ -677,7 +746,7 @@ int main(int argc, char **argv)
    unsigned k;
 
    if (argc == 2)
-      return write_program(argv[1]);
+      return strstr(argv[1], ".raw") ? write_card(argv[1]) : write_program(argv[1]);
    if (argc < 6)
    {
       fprintf(stderr, "usage: memcard <out.dol>\n"
