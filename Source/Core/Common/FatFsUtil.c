@@ -4,6 +4,7 @@
 #include "Common/FatFsUtil.h"
 
 #include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -12,8 +13,11 @@
 #include "ff.h"
 #include "diskio.h"
 
+#include <compat/posix_string.h>
+#include <file/file_path.h>
 #include <retro_atomic.h>
 #include <retro_miscellaneous.h>
+#include <streams/file_stream.h>
 
 #include "Common/CommonPaths.h"
 #include "Common/FileUtil.h"
@@ -512,6 +516,16 @@ static bool fatfs_pack(const common_fst_entry_t *entry, bool is_root, uint8_t *t
    return true;
 }
 
+/* A file is written under this name in the folder until it is whole and on the disk. The card never
+ * has it. */
+#define FATFS_TEMP_NAME "parallel-gx1-sd-card-unpacking.tmp"
+
+/* folder ends in a separator */
+static bool fatfs_temp_path(char *out, size_t size, const char *folder)
+{
+   return (size_t)snprintf(out, size, "%s" FATFS_TEMP_NAME, folder) < size;
+}
+
 bool common_fatfs_sync_sd_folder_to_image(uint64_t image_size)
 {
    char temp_image_path[PATH_MAX_LENGTH];
@@ -539,6 +553,11 @@ bool common_fatfs_sync_sd_folder_to_image(uint64_t image_size)
       common_log(FATFS_ERROR, "%s is not a directory, not converting", source_dir);
       return false;
    }
+
+   /* one that an end in the middle of unpacking left */
+   if (fatfs_temp_path(temp_image_path, sizeof(temp_image_path), source_dir)
+         && common_file_exists(temp_image_path))
+      common_file_delete(temp_image_path);
 
    common_file_scan_directory_tree(source_dir, true, &root);
    if (!fatfs_check_compatible(&root))
@@ -660,40 +679,90 @@ free_root:
    return result;
 }
 
-/* The rest of src, a file in the SD image, copied into dst, the host file at path */
-static bool fatfs_unpack_file(FIL *src, RFILE *dst, const char *path, uint8_t *tmp_buffer)
+/* ---- From the image to the folder */
+
+typedef struct fatfs_unpacker
 {
-   uint32_t size = (uint32_t)f_size(src);
+   char path[PATH_MAX_LENGTH];      /* of what is unpacked, in the folder */
+   char temp_path[PATH_MAX_LENGTH];
+   uint8_t from_image[FATFS_MAX_CLUSTER_SIZE];
+   uint8_t from_folder[FATFS_MAX_CLUSTER_SIZE];
+} fatfs_unpacker_t;
 
-   while (size > 0)
+/* The next bytes of src, a file in the image, as many as fit or as it has left */
+static bool fatfs_read_image(fatfs_unpacker_t *unpacker, FIL *src, UINT *size)
+{
+   const FSIZE_t left = f_size(src) - f_tell(src);
+   const UINT wanted  = left < FATFS_MAX_CLUSTER_SIZE ? (UINT)left : FATFS_MAX_CLUSTER_SIZE;
+   FRESULT error_code = f_read(src, unpacker->from_image, wanted, size);
+
+   if (error_code == FR_OK && *size != wanted)
+      error_code = FR_DISK_ERR;
+   if (error_code == FR_OK)
+      return true;
+   common_log(FATFS_ERROR, "Failed to read from file %s in SD image: %s", unpacker->path,
+              fatfs_error_to_string(error_code));
+   return false;
+}
+
+/* Whether the folder has just that file */
+static bool fatfs_is_unpacked(fatfs_unpacker_t *unpacker, FIL *src)
+{
+   RFILE *const file = rfile_open(unpacker->path, "rb");
+   bool is_same      = file && rfile_size(file) == f_size(src);
+
+   while (is_same && !f_eof(src))
    {
-      const UINT chunk_size = size < FATFS_MAX_CLUSTER_SIZE ? size : FATFS_MAX_CLUSTER_SIZE;
-      UINT read_size;
-      const FRESULT error_code = f_read(src, tmp_buffer, chunk_size, &read_size);
-
-      if (error_code != FR_OK)
-      {
-         common_log(FATFS_ERROR, "Failed to read from file %s in SD image: %s", path,
-                    fatfs_error_to_string(error_code));
-         return false;
-      }
-
-      if (read_size != chunk_size)
-      {
-         common_log(FATFS_ERROR, "Failed to read bytes of file %s in SD image (%u != %u)", path,
-                    read_size, chunk_size);
-         return false;
-      }
-
-      if (!rfile_write(dst, tmp_buffer, chunk_size))
-      {
-         common_log(FATFS_ERROR, "Failed to write to file %s", path);
-         return false;
-      }
-
-      size -= chunk_size;
+      UINT size;
+      is_same = fatfs_read_image(unpacker, src, &size)
+         && rfile_read(file, unpacker->from_folder, size)
+         && !memcmp(unpacker->from_image, unpacker->from_folder, size);
    }
-   return true;
+   rfile_close(file);
+   return is_same;
+}
+
+/* The file called name in the directory FatFs is in. What the folder has there is left alone when
+ * it is the same, and otherwise until the new one is on the disk. */
+static bool fatfs_unpack_file(fatfs_unpacker_t *unpacker, const char *name)
+{
+   FIL src;
+   RFILE *dst;
+   bool is_whole;
+   FRESULT error_code;
+
+   memset(&src, 0, sizeof(src));
+   error_code = f_open(&src, name, FA_READ);
+   if (error_code != FR_OK)
+   {
+      common_log(FATFS_ERROR, "Failed to open file %s in SD image: %s", unpacker->path,
+                 fatfs_error_to_string(error_code));
+      return false;
+   }
+   if (fatfs_is_unpacked(unpacker, &src))
+   {
+      f_close(&src);
+      return true;
+   }
+
+   dst      = rfile_open(unpacker->temp_path, "wb");
+   is_whole = dst && f_rewind(&src) == FR_OK;
+   while (is_whole && !f_eof(&src))
+   {
+      UINT size;
+      is_whole = fatfs_read_image(unpacker, &src, &size)
+         && rfile_write(dst, unpacker->from_image, size);
+   }
+   f_close(&src);
+   is_whole = rfile_close(dst) && is_whole && path_sync(unpacker->temp_path);
+   if (is_whole && common_file_is_directory(unpacker->path))
+      is_whole = common_file_delete_dir_recursively(unpacker->path);
+   if (filestream_finish_atomic_temp(unpacker->path, unpacker->temp_path, is_whole) == 0)
+      return true;
+   if (is_whole)
+      filestream_delete(unpacker->temp_path);
+   common_log(FATFS_ERROR, "Failed to write file %s", unpacker->path);
+   return false;
 }
 
 /* A child's name that would leave its directory: one with a separator, or made of dots */
@@ -706,172 +775,284 @@ static bool fatfs_is_path_traversal(const char *name)
    return *name == '\0';
 }
 
-static bool fatfs_unpack_one(char *path, size_t path_len, bool is_directory, const char *name,
-                             uint8_t *tmp_buffer);
+/* name after the path, which is path_len characters; the new length, or 0 where it does not fit */
+static size_t fatfs_append_name(fatfs_unpacker_t *unpacker, size_t path_len, const char *name)
+{
+   const size_t name_len = strlen(name);
 
-/* The directory FatFs is in, unpacked into the host directory at path: path is a buffer of
- * PATH_MAX_LENGTH that holds path_len characters, and is lent to the children's paths */
-static bool fatfs_unpack_directory(char *path, size_t path_len, uint8_t *tmp_buffer)
+   if (path_len >= sizeof(unpacker->path) - 1
+         || name_len >= sizeof(unpacker->path) - 1 - path_len)
+   {
+      common_log(FATFS_ERROR, "Path of %s in directory %s in SD image is too long", name,
+                 unpacker->path);
+      return 0;
+   }
+   unpacker->path[path_len] = '/';
+   memcpy(unpacker->path + path_len + 1, name, name_len + 1);
+   return path_len + 1 + name_len;
+}
+
+static void fatfs_cut_path(fatfs_unpacker_t *unpacker, size_t path_len)
+{
+   if (path_len < sizeof(unpacker->path))
+      unpacker->path[path_len] = '\0';
+}
+
+static bool fatfs_change_directory(const fatfs_unpacker_t *unpacker, const char *name)
+{
+   const FRESULT error_code = f_chdir(name);
+
+   if (error_code == FR_OK)
+      return true;
+   common_log(FATFS_ERROR, "Failed to go to directory %s of %s in SD image: %s", name,
+              unpacker->path, fatfs_error_to_string(error_code));
+   return false;
+}
+
+/* What the image has in a directory */
+typedef struct fatfs_listing
+{
+   FILINFO *entries; /* owned */
+   size_t count;
+   size_t capacity;
+   size_t next; /* where fatfs_find starts: the folder is mostly in the same order */
+} fatfs_listing_t;
+
+/* Of the directory FatFs is in, which is the one at the path. False on error; the entries are to be
+ * freed either way. */
+static bool fatfs_list(const fatfs_unpacker_t *unpacker, fatfs_listing_t *listing)
 {
    DIR directory;
-   FILINFO entry;
    FRESULT error_code;
 
+   memset(listing, 0, sizeof(*listing));
    memset(&directory, 0, sizeof(directory));
    error_code = f_opendir(&directory, ".");
-   if (error_code != FR_OK)
+   while (error_code == FR_OK)
    {
-      common_log(FATFS_ERROR, "Failed to open directory %s in SD image: %s", path,
-                 fatfs_error_to_string(error_code));
-      return false;
-   }
-
-   memset(&entry, 0, sizeof(entry));
-   for (;;)
-   {
-      size_t name_len;
-      bool unpacked;
-
-      error_code = f_readdir(&directory, &entry);
-      if (error_code != FR_OK)
+      FILINFO *info;
+      if (listing->count == listing->capacity)
       {
-         common_log(FATFS_ERROR, "Failed to read directory %s in SD image: %s", path,
-                    fatfs_error_to_string(error_code));
-         return false;
+         const size_t capacity = listing->capacity ? listing->capacity * 2 : 32;
+         FILINFO *const grown  = (FILINFO*)realloc(listing->entries, capacity * sizeof(*grown));
+         if (!grown)
+         {
+            error_code = FR_NOT_ENOUGH_CORE;
+            break;
+         }
+         listing->entries  = grown;
+         listing->capacity = capacity;
       }
-
-      if (entry.fname[0] == '\0')
+      info = &listing->entries[listing->count];
+      memset(info, 0, sizeof(*info));
+      error_code = f_readdir(&directory, info);
+      if (error_code != FR_OK)
          break;
+      if (info->fname[0] == '\0')
+      {
+         f_closedir(&directory);
+         return true;
+      }
 
       /* FATFS indicates entries that have neither a short nor a long filename this way.
        * These are likely corrupted file entries so just skip them. */
-      if (entry.fname[0] == '?' && entry.fname[1] == '\0' && entry.altname[0] == '\0')
+      if (info->fname[0] == '?' && info->fname[1] == '\0' && info->altname[0] == '\0')
          continue;
 
       /* Check for path traversal attacks. */
-      if (fatfs_is_path_traversal(entry.fname))
+      if (fatfs_is_path_traversal(info->fname))
       {
          common_log(FATFS_ERROR,
                     "Path traversal attack detected in directory %s in SD image, child filename "
                     "is %s",
-                    path, entry.fname);
+                    unpacker->path, info->fname);
          return false;
       }
+      listing->count++;
+   }
+   common_log(FATFS_ERROR, "Failed to read directory %s in SD image: %s", unpacker->path,
+              fatfs_error_to_string(error_code));
+   return false;
+}
 
-      name_len = strlen(entry.fname);
-      if (path_len + 1 + name_len >= PATH_MAX_LENGTH)
+/* What the image has by a name of the folder's, in the directory FatFs is in, which the listing is
+ * of: FatFs has no regard to case, so the name found can be another. NULL in found for nothing,
+ * false on error. */
+static bool fatfs_find(fatfs_listing_t *listing, const char *name, const FILINFO **found)
+{
+   FILINFO info;
+   FRESULT error_code;
+   size_t i;
+
+   *found = NULL;
+   for (i = 0; i < listing->count; i++)
+   {
+      const size_t at = (listing->next + i) % listing->count;
+      if (!strcmp(listing->entries[at].fname, name))
       {
-         common_log(FATFS_ERROR, "Path of %s in directory %s in SD image is too long",
-                    entry.fname, path);
-         return false;
+         listing->next = at + 1;
+         *found        = &listing->entries[at];
+         return true;
       }
-      path[path_len] = '/';
-      memcpy(path + path_len + 1, entry.fname, name_len + 1);
-      unpacked = fatfs_unpack_one(path, path_len + 1 + name_len, (entry.fattrib & AM_DIR) != 0,
-                                  entry.fname, tmp_buffer);
-      path[path_len] = '\0';
-      if (!unpacked)
-         return false;
    }
 
-   error_code = f_closedir(&directory);
+   memset(&info, 0, sizeof(info));
+   error_code = f_stat(name, &info);
+   if (error_code == FR_NO_FILE || error_code == FR_NO_PATH || error_code == FR_INVALID_NAME
+         || error_code == FR_INVALID_DRIVE)
+      return true;
    if (error_code != FR_OK)
    {
-      common_log(FATFS_ERROR, "Failed to close directory %s in SD image: %s", path,
+      common_log(FATFS_ERROR, "Failed to look for %s in SD image: %s", name,
                  fatfs_error_to_string(error_code));
       return false;
    }
-
+   /* f_stat has the name it was given for a long one: the short one says which it is */
+   for (i = 0; i < listing->count && !*found; i++)
+   {
+      const FILINFO *const entry = &listing->entries[i];
+      if (info.altname[0] ? !strcmp(entry->altname, info.altname)
+            : !strcmp(entry->fname, info.fname))
+         *found = entry;
+   }
    return true;
 }
 
-/* The file or directory called name in the directory FatFs is in, unpacked to path */
-static bool fatfs_unpack_one(char *path, size_t path_len, bool is_directory, const char *name,
-                             uint8_t *tmp_buffer)
+/* The entry of that very name in a directory of the folder's, which may be NULL; NULL for none */
+static common_fst_entry_t *fatfs_find_entry(const common_fst_entry_t *folder, const char *name)
 {
-   FRESULT error_code;
-
-   if (!is_directory)
+   size_t i;
+   for (i = 0; folder && i < folder->num_children; i++)
    {
-      FIL src;
-      RFILE *dst;
-      bool copied;
+      if (!strcmp(folder->children[i].virtual_name, name))
+         return &folder->children[i];
+   }
+   return NULL;
+}
 
-      memset(&src, 0, sizeof(src));
-      error_code = f_open(&src, name, FA_READ);
-      if (error_code != FR_OK)
+/* What the image has in another case, as where the game wrote it again, gets that name in the
+ * folder too: where the host tells the two apart there would be both, and where it does not, the
+ * old name would be taken for that of a file which is gone */
+static bool fatfs_match_case(fatfs_unpacker_t *unpacker, size_t path_len,
+      fatfs_listing_t *listing, common_fst_entry_t *folder)
+{
+   size_t i;
+   for (i = 0; i < folder->num_children; i++)
+   {
+      common_fst_entry_t *const entry = &folder->children[i];
+      const FILINFO *info;
+      char *old_path;
+      char *name;
+      bool is_renamed;
+
+      if (!fatfs_find(listing, entry->virtual_name, &info))
+         return false;
+      if (!info || !strcmp(info->fname, entry->virtual_name)
+            || fatfs_find_entry(folder, info->fname))
+         continue;
+
+      old_path   = fatfs_append_name(unpacker, path_len, entry->virtual_name)
+         ? strdup(unpacker->path) : NULL;
+      name       = strdup(info->fname);
+      is_renamed = old_path && name && fatfs_append_name(unpacker, path_len, name)
+         && common_file_rename(old_path, unpacker->path);
+      fatfs_cut_path(unpacker, path_len);
+      free(old_path);
+      if (!is_renamed)
       {
-         common_log(FATFS_ERROR, "Failed to open file %s in SD image: %s", path,
-                    fatfs_error_to_string(error_code));
+         free(name);
          return false;
       }
-
-      dst = rfile_open(path, "wb");
-      if (!dst)
-      {
-         common_log(FATFS_ERROR, "Failed to open file %s", path);
-         return false;
-      }
-      copied = fatfs_unpack_file(&src, dst, path, tmp_buffer);
-      if (!rfile_close(dst) && copied)
-      {
-         common_log(FATFS_ERROR, "Failed to close file %s", path);
-         return false;
-      }
-      if (!copied)
-         return false;
-
-      error_code = f_close(&src);
-      if (error_code != FR_OK)
-      {
-         common_log(FATFS_ERROR, "Failed to close file %s in SD image: %s", path,
-                    fatfs_error_to_string(error_code));
-         return false;
-      }
-
-      return true;
+      free(entry->physical_name);
+      entry->physical_name = name;
+      entry->virtual_name  = name;
    }
-
-   if (!common_file_create_dir(path))
-   {
-      common_log(FATFS_ERROR, "Failed to create directory %s", path);
-      return false;
-   }
-
-   error_code = f_chdir(name);
-   if (error_code != FR_OK)
-   {
-      common_log(FATFS_ERROR, "Failed to enter directory %s in SD image: %s", path,
-                 fatfs_error_to_string(error_code));
-      return false;
-   }
-
-   if (!fatfs_unpack_directory(path, path_len, tmp_buffer))
-      return false;
-
-   error_code = f_chdir("..");
-   if (error_code != FR_OK)
-   {
-      common_log(FATFS_ERROR, "Failed to leave directory %s in SD image: %s", path,
-                 fatfs_error_to_string(error_code));
-      return false;
-   }
-
    return true;
+}
+
+/* The directory FatFs is in, into that at the path, which is path_len characters. folder is what
+ * was there, NULL for nothing. */
+static bool fatfs_unpack_directory(fatfs_unpacker_t *unpacker, size_t path_len,
+      common_fst_entry_t *folder)
+{
+   fatfs_listing_t listing;
+   bool is_unpacked = fatfs_list(unpacker, &listing);
+   size_t i;
+
+   if (is_unpacked && folder)
+      is_unpacked = fatfs_match_case(unpacker, path_len, &listing, folder);
+   else if (is_unpacked)
+   {
+      if (common_file_exists(unpacker->path) && !common_file_is_directory(unpacker->path))
+         common_file_delete(unpacker->path);
+      is_unpacked = common_file_create_dir(unpacker->path);
+   }
+
+   for (i = 0; is_unpacked && i < listing.count; i++)
+   {
+      const FILINFO *const info = &listing.entries[i];
+      const size_t child_len    = fatfs_append_name(unpacker, path_len, info->fname);
+
+      if (!child_len)
+         is_unpacked = false;
+      else if (!(info->fattrib & AM_DIR))
+         is_unpacked = fatfs_unpack_file(unpacker, info->fname);
+      else
+      {
+         common_fst_entry_t *const was = fatfs_find_entry(folder, info->fname);
+         is_unpacked = fatfs_change_directory(unpacker, info->fname)
+            && fatfs_unpack_directory(unpacker, child_len, was && was->is_directory ? was : NULL)
+            && fatfs_change_directory(unpacker, "..");
+      }
+      fatfs_cut_path(unpacker, path_len);
+   }
+   free(listing.entries);
+   return is_unpacked;
+}
+
+/* Once all is unpacked: what was in the folder and is not in the image goes */
+static bool fatfs_delete_missing(fatfs_unpacker_t *unpacker, size_t path_len,
+      const common_fst_entry_t *folder)
+{
+   fatfs_listing_t listing;
+   bool is_done = fatfs_list(unpacker, &listing);
+   size_t i;
+
+   for (i = 0; is_done && i < folder->num_children; i++)
+   {
+      const common_fst_entry_t *const entry = &folder->children[i];
+      const size_t child_len = fatfs_append_name(unpacker, path_len, entry->virtual_name);
+      const FILINFO *info;
+
+      if (!child_len || !fatfs_find(&listing, entry->virtual_name, &info))
+         is_done = false;
+      else if (!info || strcmp(info->fname, entry->virtual_name))
+      {
+         /* One that cannot be deleted is logged */
+         if (entry->is_directory)
+            common_file_delete_dir_recursively(unpacker->path);
+         else
+            common_file_delete(unpacker->path);
+      }
+      else if (entry->is_directory && (info->fattrib & AM_DIR))
+         is_done = fatfs_change_directory(unpacker, entry->virtual_name)
+            && fatfs_delete_missing(unpacker, child_len, entry)
+            && fatfs_change_directory(unpacker, "..");
+      fatfs_cut_path(unpacker, path_len);
+   }
+   free(listing.entries);
+   return is_done;
 }
 
 bool common_fatfs_sync_sd_image_to_folder(void)
 {
    common_fatfs_callbacks_t callbacks;
+   common_fst_entry_t folder;
    fatfs_sd_card_t card;
    FATFS fs;
    FRESULT error_code;
-   char *paths            = NULL;
-   char *target           = NULL; /* the target directory without its trailing separator */
-   char *backup           = NULL;
-   uint8_t *tmp_buffer    = NULL;
+   fatfs_unpacker_t *unpacker;
    size_t target_len;
-   bool target_dir_exists;
    bool mounted           = false;
    bool result            = false;
    const char *image_path = common_file_user_path(F_WIISDCARDIMAGE_IDX);
@@ -879,6 +1060,9 @@ bool common_fatfs_sync_sd_image_to_folder(void)
 
    if (!*image_path || !*target_dir)
       return false;
+   /* the folder is not this session's to write */
+   if (rfile_is_read_only())
+      return true;
 
    if (!fatfs_acquire())
       return false;
@@ -891,6 +1075,15 @@ bool common_fatfs_sync_sd_image_to_folder(void)
 
    common_log(FATFS_LOG(COMMON_LOG_LINFO),
               "Starting SD card conversion from file %s to folder %s", image_path, target_dir);
+
+   /* without the trailing separator */
+   target_len = strlen(target_dir) - 1;
+   unpacker   = (fatfs_unpacker_t*)malloc(sizeof(*unpacker));
+   if (!unpacker || target_len >= sizeof(unpacker->path)
+         || !fatfs_temp_path(unpacker->temp_path, sizeof(unpacker->temp_path), target_dir))
+      goto release;
+   memcpy(unpacker->path, target_dir, target_len);
+   fatfs_cut_path(unpacker, target_len);
 
    card.image = rfile_open(image_path, "r+b");
    if (!card.image)
@@ -905,71 +1098,27 @@ bool common_fatfs_sync_sd_image_to_folder(void)
    {
       common_log(FATFS_ERROR, "Failed to mount SD image file system: %s",
                  fatfs_error_to_string(error_code));
-      goto close_image;
+      goto release;
    }
    mounted = true;
 
-   target_len = strlen(target_dir) - 1;
-   paths      = (char*)malloc(2 * PATH_MAX_LENGTH);
-   tmp_buffer = (uint8_t*)calloc(1, FATFS_MAX_CLUSTER_SIZE);
-   if (!paths || !tmp_buffer || target_len >= PATH_MAX_LENGTH)
-      goto close_image;
-   target = paths;
-   backup = paths + PATH_MAX_LENGTH;
-   memcpy(target, target_dir, target_len);
-   target[target_len] = '\0';
+   common_file_scan_directory_tree(unpacker->path, true, &folder);
+   result = fatfs_unpack_directory(unpacker, target_len, folder.is_directory ? &folder : NULL)
+      && fatfs_change_directory(unpacker, "/")
+      && fatfs_delete_missing(unpacker, target_len, &folder);
+   common_fst_entry_free(&folder);
 
-   /* Most systems don't offer atomic directory renaming, so it's simpler to directly work on
-    * the actual one and rollback if needed. */
-   target_dir_exists = common_file_is_directory(target_dir);
-   if (!common_file_temp_name(target, backup, PATH_MAX_LENGTH))
-      goto close_image;
-
-   if (target_dir_exists)
-   {
-      if (!common_file_rename(target, backup))
-      {
-         common_log(FATFS_ERROR, "Failed to move old SD folder to %s", backup);
-         goto close_image;
-      }
-   }
-
-   if (!fatfs_unpack_one(target, target_len, true, "", tmp_buffer))
-   {
+   if (result)
+      common_log(FATFS_LOG(COMMON_LOG_LINFO), "Successfully unpacked SD image %s to %s",
+                 image_path, target_dir);
+   else
       common_log(FATFS_ERROR, "Failed to unpack SD image %s to %s", image_path, target_dir);
-      target[target_len] = '\0';
-      common_file_delete_dir_recursively(target);
-      if (target_dir_exists)
-         common_file_rename(backup, target);
-      goto close_image;
-   }
 
-   /* unmount before closing the image */
-   f_unmount("");
-   mounted = false;
-
-   if (target_dir_exists)
-      common_file_delete_dir_recursively(backup);
-
-   /* even if this fails the conversion has already succeeded, so we still return true */
-   {
-      const bool closed = rfile_close(card.image);
-      card.image        = NULL;
-      if (!closed)
-         common_log(FATFS_ERROR, "Failed to close SD image %s", image_path);
-   }
-
-   common_log(FATFS_LOG(COMMON_LOG_LINFO), "Successfully unpacked SD image %s to %s",
-              image_path, target_dir);
-   result = true;
-
-close_image:
+release:
    if (mounted)
       f_unmount("");
-   free(tmp_buffer);
-   free(paths);
    rfile_close(card.image);
-release:
+   free(unpacker);
    s_callbacks = NULL;
    fatfs_release();
    return result;

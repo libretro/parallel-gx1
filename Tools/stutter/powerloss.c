@@ -1,11 +1,11 @@
 /* Copyright 2026 Dolphin Emulator Project
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
-/* What a power loss would leave of the files with saves, for memcard.sh, nand.sh and gbadev.sh: a
- * library loaded before the core, on Linux, that has in the folder POWERLOSS the bytes of each
- * file as they were when the disk last had them for certain. A rename reaches the disk at once, as
- * on file systems that write names first, so a file renamed without waiting for the disk is an
- * empty one there.
+/* What a power loss would leave of the files with saves, for memcard.sh, nand.sh, gbadev.sh,
+ * sdsync.sh and tricards.sh: a library loaded before the core, on Linux, that has in the folder
+ * POWERLOSS the bytes of each file as they were when the disk last had them for certain. A rename
+ * reaches the disk at once, as on file systems that write names first, so a file renamed without
+ * waiting for the disk is an empty one there.
  *
  * With POWERLOSS_FAILS=n the disk takes none of the first n files it is waited for. */
 
@@ -21,9 +21,15 @@ static int waited;
 
 static const char *kept_name(const char *path)
 {
-   const char *name = strrchr(path, '/');
-   return getenv("POWERLOSS") && (strstr(path, ".gci") || strstr(path, ".raw")
-         || strstr(path, ".srm") || strstr(path, ".bin")) ? (name ? name + 1 : path) : NULL;
+   static const char *const kinds[] = { ".gci", ".raw", ".srm", ".bin", ".tmp" };
+   const char *name                 = strrchr(path, '/');
+   unsigned i;
+   for (i = 0; getenv("POWERLOSS") && i < sizeof(kinds) / sizeof(*kinds); i++)
+   {
+      if (strstr(path, kinds[i]))
+         return name ? name + 1 : path;
+   }
+   return NULL;
 }
 
 /* A file, or an empty one for none, into the folder */

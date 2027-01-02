@@ -539,6 +539,10 @@ delivery summary, not in the commit message.
   power loss would leave of it (`powerloss.c`); it must print PASS.
   Run it for any change to the memory cards, the EXI channels' savestates
   or where the core keeps its files.
+  `Tools/stutter/sdsync.sh` keeps the SD card's image and its folder in step
+  and `tricards.sh` uses the Triforce's cards, both with a full disk and a
+  power loss as well; neither needs a core, and both must print PASS. Run them
+  for any change to `Common/FatFsUtil.c`, and to the card readers.
   `Tools/stutter/gbadev.sh <core> [reference core]` runs `gbadev.c`'s two
   programs, a GameCube's and a GBA's, over the link cable and through the
   GB Player, with states in between and one loaded while the player is
