@@ -174,6 +174,14 @@ bool settings_reader_get(const settings_reader_t *reader, const char *key, char 
    return false;
 }
 
+bool rfile_save(const char *path, const void *data, size_t len)
+{
+   (void)path;
+   (void)data;
+   (void)len;
+   return true;
+}
+
 bool rfile_loan_begin(rfile_loan_t *loan, const char *path)
 {
    (void)path;
