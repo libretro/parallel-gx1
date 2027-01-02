@@ -14,7 +14,10 @@
 #include "Common/IniData.h"
 #include "Common/Logging/LogC.h"
 #include "Common/PathList.h"
+#include "Common/PointerWrap.h"
 #include "Core/Config/MainSettings.h"
+#include "Core/CheatCodes.h"
+#include "Core/Config/SYSCONFSettings.h"
 #include "Core/Config/WiimoteSettings.h"
 #include "Core/ConfigManager.h"
 #include "Core/HW/EXI/EXI.h"
@@ -115,6 +118,8 @@ static bool s_is_sensor_init_pending;
 static bool s_is_sensor_enabled[LIBRETRO_INPUT_SENSOR_PORTS][SENSOR_COUNT];
 /* The port's device for them is listed */
 static bool s_has_sensor_device[LIBRETRO_INPUT_SENSOR_PORTS];
+/* The ports are as the host of the session has them */
+static bool s_has_hosts_ports;
 /* Player 1's Wii Remote is driven by the right VR controller (VR was on at boot) */
 static bool s_vr_motion;
 
@@ -692,7 +697,7 @@ static void update_references(cemu_container_t *container)
 /* The config's file is written unless it is what the user has set up */
 static void save_mappings(input_config_t *config)
 {
-   if (!option_bool(libretro_option_retroarch_core_save_load_settings))
+   if (!s_has_hosts_ports && !option_bool(libretro_option_retroarch_core_save_load_settings))
       input_config_save(config);
 }
 
@@ -1069,7 +1074,7 @@ static bool load_game_profile(cemu_container_t *wm, unsigned port)
  * config's file has for the remote. False where there are none. */
 static bool load_saved_wiimote(cemu_container_t *wm, unsigned port, unsigned device)
 {
-   if (!option_bool(libretro_option_retroarch_core_save_load_settings))
+   if (s_has_hosts_ports || !option_bool(libretro_option_retroarch_core_save_load_settings))
       return false;
    if (!load_game_profile(wm, port))
    {
@@ -1299,11 +1304,32 @@ static void set_up_wiimote(unsigned port, unsigned device)
          : WIIMOTE_SOURCE_EMULATED);
 }
 
-void retro_set_controller_port_device(unsigned port, unsigned device)
+/* Its device after the Wii Remote device option */
+static void set_up_port(unsigned port, unsigned device)
 {
    const bool is_wii       = core_system_is_wii();
    const bool alt_gc_ports = has_alt_gc_ports();
-   bool has_wiimote;
+
+   s_types[port] = device;
+   if (device == RETRO_DEVICE_NONE)
+   {
+      if (is_wii && port < CONTROLLERS)
+         set_wiimote_source(port, WIIMOTE_SOURCE_NONE);
+      if (!alt_gc_ports || port >= CONTROLLERS)
+         set_si_device(port % CONTROLLERS, SIDEVICE_NONE);
+   }
+   else if (!is_wii && device == RETRO_DEVICE_GBA)
+      set_up_gba(port);
+   else if (is_gc_port(port))
+      set_up_gc_pad(port);
+   /* The passthrough has the remotes itself */
+   else if (is_wii && !config_get_bool(&MAIN_BLUETOOTH_PASSTHROUGH_ENABLED))
+      set_up_wiimote(port, device);
+}
+
+void retro_set_controller_port_device(unsigned port, unsigned device)
+{
+   const bool alt_gc_ports = has_alt_gc_ports();
 
    if (port >= LIBRETRO_INPUT_PORTS)
       return;
@@ -1317,27 +1343,13 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
    if (port >= CONTROLLERS && !alt_gc_ports)
       return;
 
-   /* The passthrough has the remotes itself */
-   has_wiimote = is_wii && port < CONTROLLERS
-      && !config_get_bool(&MAIN_BLUETOOTH_PASSTHROUGH_ENABLED);
    s_frontend_types[port] = device;
-   if (has_wiimote && device != RETRO_DEVICE_NONE)
+   if (s_has_hosts_ports)
+      return; /* they are the host's for now */
+   if (       core_system_is_wii() && port < CONTROLLERS && device != RETRO_DEVICE_NONE
+         && !config_get_bool(&MAIN_BLUETOOTH_PASSTHROUGH_ENABLED))
       device = wii_port_device(device, alt_gc_ports);
-   s_types[port] = device;
-
-   if (device == RETRO_DEVICE_NONE)
-   {
-      if (is_wii && port < CONTROLLERS)
-         set_wiimote_source(port, WIIMOTE_SOURCE_NONE);
-      if (!alt_gc_ports || port >= CONTROLLERS)
-         set_si_device(port % CONTROLLERS, SIDEVICE_NONE);
-   }
-   else if (!is_wii && device == RETRO_DEVICE_GBA)
-      set_up_gba(port);
-   else if (is_gc_port(port))
-      set_up_gc_pad(port);
-   else if (has_wiimote)
-      set_up_wiimote(port, device);
+   set_up_port(port, device);
 }
 
 void libretro_input_reset_ports(void)
@@ -1370,11 +1382,101 @@ static void update_session(void)
    if (is_on == libretro_is_in_session())
       return;
    retro_atomic_store_release_int(&libretro_session_is_on, is_on);
+   s_has_hosts_ports = false;
    /* or else they are yet to be set up */
    if (!s_is_sensor_init_pending)
       libretro_input_reset_ports();
    if (is_on)
       warn_of_real_wiimotes();
+}
+
+/* A text and its length. Read, it is lent from the state. */
+static const char *do_shared_text(pointer_wrap_t *p, const char *text, uint32_t *len)
+{
+   uint8_t *bytes;
+   *len  = cheat_codes_do_count(p, *len, 1);
+   bytes = pointer_wrap_skip(p, *len);
+   if (pointer_wrap_is_read(p))
+      return (const char*)bytes;
+   if (bytes && p->mode == POINTER_WRAP_WRITE)
+      memcpy(bytes, text, *len);
+   return text;
+}
+
+/* A controller's mappings, as its file has them */
+static void do_shared_mappings(cemu_container_t *container, pointer_wrap_t *p)
+{
+   const bool is_read = pointer_wrap_is_read(p);
+   struct ini_section section;
+   uint32_t count, i;
+
+   ini_section_init(&section);
+   if (!is_read)
+      cemu_controller_save(input_config_controller_state(container), container, &section);
+   count = cheat_codes_do_count(p, (uint32_t)section.num_keys, 2 * sizeof(uint32_t));
+   /* one that is read can stop on the way */
+   for (i = 0; i < count && pointer_wrap_is_read(p) == is_read; i++)
+   {
+      const char *key    = is_read ? NULL : section.keys[i].name;
+      const char *value  = is_read ? NULL : section.keys[i].value;
+      uint32_t key_len   = is_read ? 0 : (uint32_t)strlen(key);
+      uint32_t value_len = is_read ? 0 : (uint32_t)strlen(value);
+      key                = do_shared_text(p, key, &key_len);
+      value              = do_shared_text(p, value, &value_len);
+      if (is_read && pointer_wrap_is_read(p) && key && value)
+         ini_section_set(&section, key, key_len, value, value_len);
+   }
+   if (pointer_wrap_is_read(p))
+      cemu_controller_load(input_config_controller_state(container), container, &section);
+   ini_section_clear(&section);
+}
+
+void libretro_input_do_shared(pointer_wrap_t *p)
+{
+   const bool is_read = pointer_wrap_is_read(p);
+   uint32_t types[LIBRETRO_INPUT_PORTS];
+   uint32_t sensor_bar;
+   unsigned port;
+
+   if (!is_read)
+      update_session(); /* it can be new since the last retro_run */
+   sensor_bar = config_get_uint(&SYSCONF_SENSOR_BAR_POSITION);
+   for (port = 0; port < LIBRETRO_INPUT_PORTS; port++)
+      types[port] = s_types[port];
+   POINTER_WRAP_DO(p, sensor_bar);
+   POINTER_WRAP_DO(p, types);
+   if (is_read && !pointer_wrap_is_read(p))
+      return;
+   if (is_read)
+   {
+      retro_atomic_store_release_int(&libretro_session_is_on, 1);
+      s_has_hosts_ports = true;
+      if (sensor_bar != config_get_uint(&SYSCONF_SENSOR_BAR_POSITION))
+         config_set_uint(CONFIG_LAYER_CURRENT_RUN, &SYSCONF_SENSOR_BAR_POSITION, sensor_bar);
+      for (port = 0; port < s_port_max; port++)
+         set_up_port(port, types[port]);
+   }
+   for (port = 0; port < CONTROLLERS; port++)
+   {
+      do_shared_mappings(input_config_controller(pad_get_config(), (int)port), p);
+      do_shared_mappings(input_config_controller(pad_get_gba_config(), (int)port), p);
+      if (core_system_is_wii())
+         do_shared_mappings(get_wiimote(port), p);
+   }
+   if (!is_read)
+      return;
+   /* The rumble is the player's own */
+   for (port = 0; port < s_port_max; port++)
+      if (s_types[port] != RETRO_DEVICE_NONE && s_types[port] != RETRO_DEVICE_REAL_WIIMOTE)
+         map_rumble(port);
+   for (port = 0; port < CONTROLLERS; port++)
+   {
+      update_references(input_config_controller(pad_get_config(), (int)port));
+      update_references(input_config_controller(pad_get_gba_config(), (int)port));
+      update_references(get_wiimote(port));
+   }
+   update_descriptors();
+   warn_of_real_wiimotes();
 }
 
 /* ---- The frontend's side */
@@ -1530,6 +1632,7 @@ void libretro_input_shutdown(void)
    }
    retro_atomic_store_release_int(&libretro_session_is_on, 0);
    s_vr_motion              = false;
+   s_has_hosts_ports        = false;
    s_is_sensor_init_pending = false;
    s_are_ports_ready        = false;
 

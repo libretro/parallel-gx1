@@ -7,8 +7,9 @@
 #    Tools/stutter/netplay.sh <core>
 #
 # The console's RAM has to be the same on both after each field, on one core and
-# on two, and where who joins has other settings than the host or either changes
-# them on the way. Of those that only a start of the game changes he is told.
+# on two, and where who joins has other settings, controllers or mappings than
+# the host, or either changes a setting on the way. Of those that only a start
+# of the game changes he is told.
 #
 # Exits 0 and prints PASS when every check holds, 1 and a FAIL line for
 # each that does not. FIELDS (120) is how many are compared. By hand, for any
@@ -43,8 +44,10 @@ rm -rf "$DIR"
 mkdir -p "$DIR/system/parallel-gx1"
 cp -r "$ROOT/Data/Sys" "$DIR/system/parallel-gx1/Sys"
 "$OUT/netplay$EXE" "$DIR/netplay.dol"
+"$OUT/netplay$EXE" "$DIR/wii.dol" wii
 
 status=0
+program=netplay.dol
 
 # play <host|client> <name> [option=value]...: a hash for each field in <name>-<who>.txt
 play() {
@@ -53,7 +56,7 @@ play() {
    shift 2
    rm -rf "$DIR/save"
    mkdir -p "$DIR/save"
-   if ! (cd "$DIR" && "$OUT/netplay$EXE" "$CORE" netplay.dol "$DIR/system" "$DIR/save" \
+   if ! (cd "$DIR" && "$OUT/netplay$EXE" "$CORE" "$program" "$DIR/system" "$DIR/save" \
          "$who" netplay.state "$FIELDS" "$@") > "$DIR/$name-$who.txt" 2> "$DIR/$name-$who.log"
    then
       echo "netplay: FAIL ($name, the $who; see $DIR/$name-$who.txt and .log)"
@@ -67,6 +70,10 @@ session() {
    play client "$1" $3
    if ! cmp -s "$DIR/$1-host.txt" "$DIR/$1-client.txt"; then
       echo "netplay: FAIL ($1): not the same on both; see $DIR/$1-host.txt and -client.txt"
+      status=1
+   fi
+   if ! cmp -s "$DIR/netplay.state.host" "$DIR/netplay.state.client"; then
+      echo "netplay: FAIL ($1): the settings or the controllers are not the host's"
       status=1
    fi
    # the program does go on
@@ -90,10 +97,40 @@ session hosts-clock "$one $fast" "$one"
 session clients-clock "$two" "$two $fast dolphin_cheats_enabled=enabled"
 session clock-changed "$one +$fast" "$one +dolphin_cpu_clock_rate=0.50"
 
+# The players hold this and that, and who joins has other controllers than the host
+session pads "$one port0=1 port1=1" "$one port1=1 port2=1"
+if [ "$(awk '{ print $4 }' "$DIR/pads-host.txt" | sort -u | wc -l)" -le $((FIELDS / 10)) ]; then
+   echo "netplay: FAIL (pads): nobody held anything"
+   status=1
+fi
+
 play client other-cores dolphin_main_cpu_thread=enabled dolphin_cpu_core=5
 for what in "Dual Core Mode (disabled)" "CPU Core (the JIT)"; do
    if ! grep -Fq "$what" "$DIR/other-cores-client.log"; then
       echo "netplay: FAIL: the client was not told that the host has $what"
+      status=1
+   fi
+done
+
+session pads-two "$two port0=1 port1=1 port3=1" "$two"
+
+# Wii Remotes: each side has other options for them, and only one has sensors
+program=wii.dol
+aim="dolphin_ir_mode=0 dolphin_ir_offset=7 dolphin_ir_yaw=33 dolphin_swing_angle=45"
+other="dolphin_ir_mode=2 dolphin_ir_offset=3 dolphin_sensor_bar_position=1"
+for set in "remote|port0=257 $aim|port0=257 $other" \
+      "nunchuk|port0=769 port1=513 $aim|port0=257 $other sensors=2" \
+      "sensors|port0=257 port1=513 sensors=1 $aim|port1=1025 $other" \
+      "mouse|port0=769 port2=1025 $other|$aim sensors=1"; do
+   host=${set#*|}
+   session "${set%%|*}" "$one ${host%%|*}" "$one ${host#*|}"
+   # neither the sensors nor the mouse is one for the others
+   if grep -aq 'Accel[XYZ]\|Gyro[XYZ]\|Pointer' "$DIR/netplay.state.host"; then
+      echo "netplay: FAIL (${set%%|*}): the others do not get what the host maps"
+      status=1
+   fi
+   if ! grep -aq 'Total Yaw\|Vertical Offset' "$DIR/netplay.state.host"; then
+      echo "netplay: FAIL (${set%%|*}): no mappings for who joins"
       status=1
    fi
 done

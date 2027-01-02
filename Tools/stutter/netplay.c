@@ -1,13 +1,18 @@
 /* netplay: two of the core in lockstep, as RetroArch plays a game in a netplay session: who joins
  * gets the host's state, and from then on both run the same fields of their own.
  *
- *    netplay <out.dol>
+ *    netplay <out.dol> [wii]
  *       writes the program: it gives the GPU work of its own, and counts until the GPU says it is
- *       done. How far it came each time, and what it did meanwhile, is in RAM.
+ *       done. How far it came each time, and what the controllers have by then, is in RAM.
  *    netplay <core> <dol> <system dir> <save dir> host|client <state> <fields> [option=value]...
  *       The host runs a while and writes its state, and the client runs for another while and loads
- *       it. Either then prints the hash of the console's RAM after each of the fields. An option
- *       with a + in front is changed from there on. What the core has to say is in stderr.
+ *       it. Either then prints the hash of the console's RAM after each of the fields, and last in
+ *       the line that of what the controllers had. An option
+ *       with a + in front is changed from there on. What the core has to say is in stderr. Some are
+ *       not the core's: port<n>=<type> is the device in a port, and sensors=<x> has the machine's
+ *       own say so. From the state on both have the same players, who hold this and that, and as in
+ *       RetroArch nothing but their RetroPads. In the end <state>.<host|client> has the part of a
+ *       state that is only there for who joins.
  *
  * C89, no dependencies but libretro.h and the loader of shared libraries. */
 
@@ -32,6 +37,7 @@ typedef void (*func_t)(void);
 #define FIFO 0x00100000u
 #define FIFO_SIZE 0x8000u
 #define COUNTS 0x0020u /* the upper half: a ring of 64 KiB */
+#define PADS 0x0021u   /* the same: of 32 KiB, 8 bytes of each of the four */
 
 #define BEQ 0x41820000u
 #define BNE 0x40820000u
@@ -87,7 +93,7 @@ static void put32(FILE *f, u32 v)
    fwrite(b, 1, 4, f);
 }
 
-static int write_program(const char *path)
+static int write_program(const char *path, bool is_wii)
 {
    u32 header[64];
    u32 again, more, wait, i;
@@ -109,7 +115,18 @@ static int write_program(const char *path)
    load(5, FIFO + FIFO_SIZE - 32u);
    d_form(36, 5, 4, 0x3010);
    put16(0x02, 0x11);                             /* linked, and read */
+   for (i = 0; i < 4; i++)
+   {
+      load(5, 0x00400300u);
+      d_form(36, 5, 4, 0x6400u + i * 12u);        /* what each controller is asked */
+   }
+   load(5, 0x80000000u);
+   d_form(36, 5, 4, 0x6438);
+   load(5, 0x00f702f0u);
+   d_form(36, 5, 4, 0x6430);                      /* and when */
    d_form(14, 11, 0, 0);                          /* r11: the round */
+   if (is_wii)
+      emit(0x7cb3fba6u);                          /* mtspr HID4, r5: only a Wii has it */
 
    again = ncode;
    put16(0x100a, 0x0a);                           /* done: heard of, and to be told again */
@@ -143,6 +160,16 @@ static int write_program(const char *path)
    emit((21u << 26) | (11u << 21) | (8u << 16) | (2u << 11) | (16u << 6) | (29u << 1));
    load(9, 0xc0000000u | (COUNTS << 16));
    emit((31u << 26) | (6u << 21) | (9u << 16) | (8u << 11) | (151u << 1)); /* stwx r6, r9, r8 */
+   emit((21u << 26) | (11u << 21) | (8u << 16) | (5u << 11) | (17u << 6) | (26u << 1));
+   load(9, 0xc0000000u | (PADS << 16));
+   emit((31u << 26) | (9u << 21) | (9u << 16) | (8u << 11) | (266u << 1)); /* add r9, r9, r8 */
+   for (i = 0; i < 4; i++)
+   {
+      d_form(32, 5, 4, 0x6404u + i * 12u);
+      d_form(36, 5, 9, i * 8u);
+      d_form(32, 5, 4, 0x6408u + i * 12u);
+      d_form(36, 5, 9, i * 8u + 4u);
+   }
    d_form(14, 11, 11, 1);
    emit((18u << 26) | (((again - ncode) * 4u) & 0x03fffffcu));
    while (ncode % 8u)
@@ -194,6 +221,30 @@ static int num_options;
 static unsigned client_index;
 static bool is_in_session;
 static bool is_changed;
+static int field;
+static const char *sensors;
+
+/* One that is not the core's, or NULL */
+static const char *own_option(const char *key)
+{
+   const size_t length = strlen(key);
+   int i;
+   for (i = num_options - 1; i >= 0; i--)
+      if (!strncmp(options[i], key, length) && options[i][length] == '=')
+         return options[i] + length + 1;
+   return NULL;
+}
+
+static bool set_sensor(unsigned port, enum retro_sensor_action action, unsigned rate)
+{
+   (void)port; (void)action; (void)rate;
+   return true;
+}
+
+static float get_sensor(unsigned port, unsigned id)
+{
+   return (float)atof(sensors) + (float)(port + id) * 0.1f;
+}
 
 static bool env_cb(unsigned cmd, void *data)
 {
@@ -207,6 +258,12 @@ static bool env_cb(unsigned cmd, void *data)
          return true;
       case RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX:
          *(unsigned *)data = client_index;
+         return !client_index || is_in_session;
+      case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE:
+         if (!sensors)
+            return false;
+         ((struct retro_sensor_interface *)data)->set_sensor_state = set_sensor;
+         ((struct retro_sensor_interface *)data)->get_sensor_input = get_sensor;
          return true;
       case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
          *(const char **)data = system_dir;
@@ -257,7 +314,15 @@ static size_t audio_batch_cb(const int16_t *d, size_t n) { (void)d; return n; }
 static void input_poll_cb(void) {}
 static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
 {
-   (void)p; (void)d; (void)i; (void)id;
+   /* each holds something else every seventh field */
+   const u32 held = (p * 8191u + (u32)(field / 7) * 127u + i * 31u + 1u) * 2654435761u;
+   if (!is_in_session)
+      return 0;
+   if (d == RETRO_DEVICE_JOYPAD)
+      return id == RETRO_DEVICE_ID_JOYPAD_MASK ? (int16_t)(held >> 16)
+         : (int16_t)((held >> (16u + id)) & 1u);
+   if (d == RETRO_DEVICE_ANALOG && i <= RETRO_DEVICE_INDEX_ANALOG_RIGHT)
+      return (int16_t)(held >> (id ? 12 : 4));
    return 0;
 }
 
@@ -268,6 +333,29 @@ static u32 hash(const unsigned char *p, size_t size)
    for (i = 0; i < size; i++)
       h = (h ^ p[i]) * 0x01000193u;
    return h;
+}
+
+/* It is behind its size, and that behind a word that says that it is there */
+static bool save_shared(const char *state_path, const char *who, size_t (*serialize_size)(void),
+      bool (*serialize)(void *, size_t))
+{
+   char path[1024];
+   const size_t size    = serialize_size();
+   unsigned char *state = (unsigned char *)calloc(1, size + 8);
+   bool ok              = state && serialize(state, size);
+   FILE *f;
+   u32 length;
+   if (!ok)
+      fprintf(stderr, "no state at the end\n");
+   sprintf(path, "%.1000s.%s", state_path, who);
+   f = ok ? fopen(path, "wb") : NULL;
+   if (ok)
+      memcpy(&length, state + 4, 4);
+   ok = f && length < size && fwrite(state + 8, 1, length, f) == length;
+   if (f)
+      fclose(f);
+   free(state);
+   return ok;
 }
 
 #define SYM(var, type, name) do { var = (type)lib_sym(core, name); \
@@ -283,6 +371,7 @@ int main(int argc, char **argv)
    void (*p_set_state)(retro_input_state_t);
    void (*p_init)(void);
    void (*p_run)(void);
+   void (*p_set_port)(unsigned, unsigned);
    void (*p_unload_game)(void);
    void (*p_deinit)(void);
    bool (*p_load_game)(const struct retro_game_info *);
@@ -300,8 +389,8 @@ int main(int argc, char **argv)
    int fields, i;
    bool ok;
 
-   if (argc == 2)
-      return write_program(argv[1]);
+   if (argc == 2 || argc == 3)
+      return write_program(argv[1], argc == 3);
    if (argc < 8)
    {
       fprintf(stderr, "see the top of netplay.c\n");
@@ -319,6 +408,7 @@ int main(int argc, char **argv)
    fields       = atoi(argv[7]);
    options      = argv + 8;
    num_options  = argc - 8;
+   sensors      = own_option("sensors");
 
    SYM(p_set, void (*)(retro_environment_t), "retro_set_environment");
    SYM(p_set_video, void (*)(retro_video_refresh_t), "retro_set_video_refresh");
@@ -329,6 +419,7 @@ int main(int argc, char **argv)
    SYM(p_init, void (*)(void), "retro_init");
    SYM(p_load_game, bool (*)(const struct retro_game_info *), "retro_load_game");
    SYM(p_run, void (*)(void), "retro_run");
+   SYM(p_set_port, void (*)(unsigned, unsigned), "retro_set_controller_port_device");
    SYM(p_unload_game, void (*)(void), "retro_unload_game");
    SYM(p_deinit, void (*)(void), "retro_deinit");
    SYM(p_serialize_size, size_t (*)(void), "retro_serialize_size");
@@ -351,11 +442,23 @@ int main(int argc, char **argv)
       return 1;
    }
 
+   for (i = 0; i < 8; i++)
+   {
+      char key[8];
+      const char *type;
+      sprintf(key, "port%d", i);
+      type = own_option(key);
+      if (type)
+         p_set_port((unsigned)i, (unsigned)atoi(type));
+   }
+
    for (i = client_index ? 17 : 60; i > 0; i--)
       p_run();
    size  = p_serialize_size();
    state = (unsigned char *)calloc(1, size ? size : 1);
    f     = fopen(argv[6], client_index ? "rb" : "wb");
+   if (client_index)
+      is_in_session = true;
    if (client_index)
       ok = state && f && fread(state, 1, size, f) > 0 && p_unserialize(state, size);
    else
@@ -376,11 +479,14 @@ int main(int argc, char **argv)
    for (i = 0; i <= fields; i++)
    {
       const unsigned char *const count = ram + (COUNTS << 16) + (size_t)(i % 16) * 4u;
+      field = i;
       if (i)
          p_run();
-      printf("%d %08x %02x%02x\n", i, hash(ram, size), count[2], count[3]);
+      printf("%d %08x %02x%02x %08x\n", i, hash(ram, size), count[2], count[3],
+            hash(ram + (PADS << 16), 0x8000));
    }
+   ok = save_shared(argv[6], argv[5], p_serialize_size, p_serialize);
    p_unload_game();
    p_deinit();
-   return 0;
+   return !ok;
 }

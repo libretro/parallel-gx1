@@ -191,6 +191,7 @@ static void do_shared_settings(core_system_t *system, pointer_wrap_t *p)
    }
    libretro_settings_do_shared(p);
    patch_engine_do_shared(system, p);
+   libretro_input_do_shared(p);
    if (size_at && p->mode == POINTER_WRAP_WRITE)
    {
       size = (uint32_t)(*p->ptr_current - size_at - sizeof(size));

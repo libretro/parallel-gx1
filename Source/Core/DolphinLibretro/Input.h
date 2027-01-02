@@ -10,6 +10,8 @@
 
 RETRO_BEGIN_DECLS
 
+struct pointer_wrap;
+
 /* The core's controller ids, beside libretro's own */
 #define RETRO_DEVICE_WIIMOTE RETRO_DEVICE_JOYPAD
 #define RETRO_DEVICE_WIIMOTE_SW ((2 << 8) | RETRO_DEVICE_JOYPAD)
@@ -61,6 +63,9 @@ void libretro_input_update(void);
 void libretro_input_apply_options(void);
 /* Sets every port up again */
 void libretro_input_reset_ports(void);
+/* For who joins a netplay session: each port's controller and its mappings. Read, they are in place
+ * of the player's own until the session ends. */
+void libretro_input_do_shared(struct pointer_wrap *p);
 /* retro_run, with the Bluetooth passthrough: F12 is the module's sync button */
 void libretro_input_poll_sync_button(void);
 /* retro_run, after the frame: records the field that was run, with so many of them a second */
