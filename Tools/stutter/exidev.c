@@ -39,6 +39,9 @@
  *    modem-keep  dials, and saves a state to the file named after
  *    modem-resume  the same as modem, on from that file instead of a dial
  *
+ * With LARGEST=n no file is written past n bytes as the game closes, as on a
+ * full disk.
+ *
  * exidev.sh runs it.
  *
  * The program: a mailbox at MAILBOX, and a list of (address, value) pairs
@@ -60,6 +63,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <sys/resource.h>
 #include <time.h>
 #endif
 
@@ -1518,6 +1522,15 @@ int main(int argc, char **argv)
    else
       failed = fuzz(rounds);
 
+#ifndef _WIN32
+   /* No file is longer than that from here on, as on a full disk */
+   if (getenv("LARGEST"))
+   {
+      struct rlimit limit;
+      limit.rlim_cur = limit.rlim_max = (rlim_t)atoi(getenv("LARGEST"));
+      setrlimit(RLIMIT_FSIZE, &limit);
+   }
+#endif
    p_unload_game();
    p_deinit();
    return failed;

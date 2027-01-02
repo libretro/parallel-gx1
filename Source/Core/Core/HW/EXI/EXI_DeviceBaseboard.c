@@ -185,6 +185,7 @@ void exi_baseboard_dma_write(exi_device_t *device, u32 address, u32 size)
    rfile_seek(bb->backup.file, bb->backup_offset, RETRO_VFS_SEEK_POSITION_START);
    rfile_write(bb->backup.file, data, size);
    rfile_flush(bb->backup.file);
+   held_file_written(&bb->backup);
 }
 
 void exi_baseboard_dma_read(exi_device_t *device, u32 address, u32 size)
@@ -244,6 +245,7 @@ static u8 baseboard_run_command(exi_baseboard_t *bb)
       case BB_BACKUP_WRITE:
          baseboard_write_byte(bb, command[1]);
          rfile_flush(bb->backup.file);
+         held_file_written(&bb->backup);
          return 0x01;
       case BB_BACKUP_READ:
          return 0x01;

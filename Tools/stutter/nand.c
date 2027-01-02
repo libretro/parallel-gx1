@@ -779,7 +779,7 @@ static void share_file(const char *directory, unsigned round)
 /* Whether a power loss would leave all of a file */
 static bool is_left(const char *host_path, const char *left)
 {
-   static char is[0x8000], was[0x8000];
+   static char is[CARD_SIZE], was[CARD_SIZE];
    char path[1200];
    sprintf(path, "%s%s", left, strrchr(host_path, '/'));
    memset(is, 0, sizeof(is));
@@ -814,6 +814,13 @@ static int play_lasting(const char *directory, const char *left)
 
    sprintf(s_root, "%s/nand", directory);
    common_file_delete_dir_recursively(s_root);
+   sprintf(s_card_path, "%s/lasting.raw", directory);
+   if (!filestream_write_file(s_card_path, s_now.card, CARD_SIZE))
+      return 2;
+   common_file_set_user_path(F_WIISDCARDIMAGE_IDX, s_card_path);
+   s_kernel.memory = (memory_manager_t*)s_ram;
+   s_sd            = ios_sdio_device_new(&s_kernel);
+   s_sd->ops->open(s_sd, NULL);
    lasting_files_start();
    s_nand = nand_fs_new(s_root);
    nand_fs_create_directory(s_nand, 0, 0, "/tmp", 0, modes);
@@ -835,9 +842,12 @@ static int play_lasting(const char *directory, const char *left)
    write_title_file("/import/b/content/three.bin", "a title's");
    if (nand_fs_rename(s_nand, 0, 0, "/import/b", "/title/b") != NAND_FS_SUCCESS)
       fail("a directory is not moved", 0);
+   /* the SD card's image stays open */
+   for (i = 0; i < 200; i++)
+      write_card();
    retro_sleep(50);
    sprintf(path, "%s/title/a/one.bin", s_root);
-   if (is_left(path, left))
+   if (is_left(path, left) || is_left(s_card_path, left))
       fail("the disk is waited for while files are written", 0);
 
    for (i = 0; i < 61; i++)
@@ -850,10 +860,25 @@ static int play_lasting(const char *directory, const char *left)
          fail(files[i], 0);
    }
 
+   wait_until_left(s_card_path, left);
+   if (!is_left(s_card_path, left))
+      fail("the SD card", 0);
+   /* once more, after its turn */
+   write_card();
+   for (i = 0; i < 61; i++)
+      frame_clock_advance(16667);
+   wait_until_left(s_card_path, left);
+   if (!is_left(s_card_path, left))
+      fail("the SD card, written again", 0);
+
    /* and at the end at once */
    write_title_file("/title/a/one.bin", "the last");
+   write_card();
+   s_sd->ops->destroy(s_sd);
    nand_fs_free(s_nand);
    lasting_files_stop();
+   if (!is_left(s_card_path, left))
+      fail("the SD card at the end", 0);
    sprintf(path, "%s%s", s_root, files[1]);
    if (!is_left(path, left))
       fail("what is written last is not on the disk at the end", 0);

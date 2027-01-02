@@ -12,6 +12,7 @@
 #include <retro_atomic.h>
 #include <retro_miscellaneous.h>
 #include <rthreads/rthreads.h>
+#include <streams/file_stream.h>
 
 #include "Common/Event.h"
 #include "Common/Flag.h"
@@ -37,10 +38,15 @@ static mpsc_stack_t s_spares; /* for who adds one */
 static common_event_t s_added;
 static common_flag_t s_running;
 static retro_atomic_64_t s_last_frame; /* of a write */
+/* Goes on before the files are taken, and is never 0: as long as it is what it was when one was
+ * added, that one is still to be taken */
+static retro_atomic_size_t s_turn;
 
 static void sync_files(void)
 {
-   mpsc_stack_node_t *node = mpsc_stack_reverse(mpsc_stack_drain(&s_files));
+   mpsc_stack_node_t *node;
+   retro_atomic_fetch_add_size(&s_turn, 2);
+   node = mpsc_stack_reverse(mpsc_stack_drain(&s_files));
    while (node)
    {
       const char *const path        = ((const lasting_file_t*)node)->path;
@@ -106,6 +112,8 @@ void lasting_files_start(void)
    common_event_init(&s_added);
    common_flag_init(&s_running, true);
    retro_atomic_64_init(&s_last_frame, 0);
+   /* odd, and not one that a file has from before */
+   retro_atomic_store_release_size(&s_turn, (retro_atomic_load_acquire_size(&s_turn) + 2) | 1);
    s_thread = sthread_create(lasting_files_thread, NULL);
    if (!s_thread)
       free_files();
@@ -141,16 +149,42 @@ static lasting_file_t *take_spare(void)
    return (lasting_file_t*)node;
 }
 
-void lasting_files_add(const char *path)
+static bool add_file(const char *path)
 {
    lasting_file_t *file;
    if (!s_thread || rfile_is_read_only() || strlen(path) >= PATH_MAX_LENGTH
          || !(file = take_spare()))
-      return;
+      return false;
    strlcpy(file->path, path, sizeof(file->path));
    lasting_files_touch();
    mpsc_stack_push(&s_files, &file->node);
    common_event_set(&s_added);
+   return true;
+}
+
+void lasting_files_add(const char *path)
+{
+   add_file(path);
+}
+
+void lasting_files_add_again(const char *path, size_t *turn)
+{
+   /* before the file goes in: if its turn is over by then, it is only added once more */
+   const size_t now = retro_atomic_load_acquire_size(&s_turn);
+   if (now == *turn)
+      lasting_files_touch();
+   else if (add_file(path))
+      *turn = now;
+}
+
+bool lasting_files_save(const char *path, const void *data, size_t len)
+{
+   if (filestream_matches_buf(path, data, len))
+      return true;
+   if (!rfile_save_atomic(path, data, len))
+      return false;
+   add_file(path);
+   return true;
 }
 
 void lasting_files_touch(void)

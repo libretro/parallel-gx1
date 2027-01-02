@@ -373,6 +373,7 @@ static void am_write_file(held_file_t *file, u32 offset, u32 address, u32 length
    rfile_seek(file->file, offset, RETRO_VFS_SEEK_POSITION_START);
    rfile_write(file->file, data, length);
    rfile_flush(file->file);
+   held_file_written(file);
 }
 
 static void am_read_file(const held_file_t *file, u32 offset, u32 address, u32 length)

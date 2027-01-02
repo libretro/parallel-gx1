@@ -92,12 +92,11 @@ static void card_path(ic_card_reader_t *reader, u32 index)
    core_game_exit();
 }
 
-/* A range of a card's data to its file.
- * TODO: Maybe in the future we should write to disk after a delay. Games seem to write many chunks
- * when saving. */
+/* A range of a card's data to its file. Games seem to write many chunks when saving. */
 static void flush_card(ic_card_reader_t *reader, u32 index, u32 offset, u32 size)
 {
    RFILE *file;
+   bool is_written;
    card_path(reader, index);
    held_file_init(&reader->files[index], reader->path);
    held_file_keep(&reader->files[index], offset, size);
@@ -105,10 +104,11 @@ static void flush_card(ic_card_reader_t *reader, u32 index, u32 offset, u32 size
    file = rfile_open(reader->path, "r+b");
    if (!file)
       file = rfile_open(reader->path, "w+b");
-   if (!rfile_seek(file, offset, RETRO_VFS_SEEK_POSITION_START)
-         || !rfile_write(file, reader->cards[index].data + offset, size))
+   is_written = rfile_seek(file, offset, RETRO_VFS_SEEK_POSITION_START)
+         && rfile_write(file, reader->cards[index].data + offset, size);
+   if (!rfile_close(file) || !is_written)
       common_log(TRI_LOG_CARD(COMMON_LOG_LERROR), "Failed to write to: %s", reader->path);
-   rfile_close(file);
+   held_file_written(&reader->files[index]);
 }
 
 static bool load_card(ic_card_reader_t *reader, u32 index)

@@ -231,6 +231,8 @@ void held_file_do_state(held_file_t *held, struct pointer_wrap *p)
    (void)p;
 }
 
+void held_file_written(held_file_t *held) { (void)held; }
+
 void held_file_deinit(held_file_t *held)
 {
    (void)held;

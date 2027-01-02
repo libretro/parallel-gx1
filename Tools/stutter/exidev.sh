@@ -137,6 +137,19 @@ for set in "1 1 3 0" "8 4 6 0" "9 255 0 512" "9 4 3 32768" "7 0 6 0" "255 255 12
    fi
 done
 
+# A cartridge's save that the disk has no room for stays as it was
+if [ "$(uname -s)" = Linux ]; then
+   trap '' XFSZ
+   export LARGEST=8192
+   play full "$CORE" 9 255 0 32768 fuzz 1 "$ROUNDS"
+   unset LARGEST
+   trap - XFSZ
+   if ! head -c 32768 "$HERE/memcard.c" | cmp -s - "$DIR/save/cart.sav"; then
+      echo "exidev: FAIL (a cartridge's save without room for it)"
+      status=1
+   fi
+fi
+
 play mic "$CORE" 255 4 255 0 mic
 play mic-ahead "$CORE" 255 4 255 0 mic-ahead
 play mic-netplay "$CORE" 255 4 255 0 mic-netplay

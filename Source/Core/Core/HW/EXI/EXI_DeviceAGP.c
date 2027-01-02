@@ -8,6 +8,7 @@
 
 #include <file/file_path.h>
 
+#include "Common/LastingFiles.h"
 #include "Common/Logging/LogC.h"
 #include "Common/PointerWrap.h"
 #include "Common/RFile.h"
@@ -190,14 +191,11 @@ void exi_agp_free(exi_device_t *device)
 
    if (save_path)
    {
-      RFILE *const file = rfile_open(save_path, "wb");
-      if (file)
-      {
-         if (agp_is_eeprom(agp))
-            agp_swap_eeprom(agp);
-         rfile_write(file, agp->eeprom, agp->eeprom_size);
-         rfile_close(file);
-      }
+      if (agp_is_eeprom(agp))
+         agp_swap_eeprom(agp);
+      if (!lasting_files_save(save_path, agp->eeprom, agp->eeprom_size))
+         common_log(COMMON_LOG_LERROR, COMMON_LOG_EXPANSIONINTERFACE, __FILE__, __LINE__,
+               "Failed to write %s", save_path);
    }
    free(save_path);
    free(cart_path);

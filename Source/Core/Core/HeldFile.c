@@ -11,6 +11,7 @@
 #include <retro_miscellaneous.h>
 
 #include "Common/FileUtil.h"
+#include "Common/LastingFiles.h"
 #include "Common/Logging/LogC.h"
 #include "Common/PointerWrap.h"
 
@@ -91,6 +92,8 @@ static void undo(void *user, void *data)
       rfile_flush(file);
    else
       rfile_close(file);
+   if (file)
+      held_file_written(held);
 }
 
 void held_file_init(held_file_t *held, const char *path)
@@ -120,6 +123,12 @@ void held_file_keep(held_file_t *held, u64 offset, u64 size)
       keep(held, file, offset, size);
       rfile_close(file);
    }
+}
+
+void held_file_written(held_file_t *held)
+{
+   if (held->path)
+      lasting_files_add_again(held->path, &held->turn);
 }
 
 void held_file_do_state(held_file_t *held, pointer_wrap_t *p)

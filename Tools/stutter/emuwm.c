@@ -108,7 +108,7 @@ bool rfile_read_first(const char *path, void *data, size_t len)
    return true;
 }
 
-bool rfile_save(const char *path, const void *data, size_t size)
+bool lasting_files_save(const char *path, const void *data, size_t size)
 {
    s_has_file = !strcmp(path, "user/Wiimote1.bin") && size == sizeof(s_file);
    if (s_has_file)

@@ -15,6 +15,7 @@
 #include <compat/strl.h>
 
 #include "Common/FileUtil.h"
+#include "Common/LastingFiles.h"
 #include "Common/PointerWrap.h"
 #include "Common/RFile.h"
 #include "Common/StringUtil.h"
@@ -185,11 +186,12 @@ static void read_card_file(mag_card_reader_t *reader)
  * writes, so this won't happen. */
 static void write_card_file(mag_card_reader_t *reader)
 {
-   RFILE *file;
+   u8 data[MAG_CARD_TRACKS * MAG_CARD_TRACK_SIZE];
+   u32 size = 0;
    u32 i;
 
+   memset(data, 0, sizeof(data));
    held_file_keep(&reader->held, 0, UINT64_MAX);
-   file = rfile_open(reader->path, "wb");
    common_log(TRI_LOG_CARD(COMMON_LOG_LNOTICE), "Writing card data to: %s", reader->path);
    for (i = 0; i < MAG_CARD_TRACKS; i++)
    {
@@ -199,11 +201,11 @@ static void write_card_file(mag_card_reader_t *reader)
       /* FYI: Our simple file format assumes contiguously filled tracks. I don't think games ever
        * just skip the 2nd track, but we better write out every used tracks at the correct offset in
        * case they do. */
-      if (!rfile_seek(file, i * MAG_CARD_TRACK_SIZE, RETRO_VFS_SEEK_POSITION_START)
-            || !rfile_write(file, track->data, sizeof(track->data)))
-         common_log(TRI_LOG_CARD(COMMON_LOG_LERROR), "File write failed.");
+      memcpy(data + i * MAG_CARD_TRACK_SIZE, track->data, sizeof(track->data));
+      size = (i + 1) * MAG_CARD_TRACK_SIZE;
    }
-   rfile_close(file);
+   if (!lasting_files_save(reader->path, data, size))
+      common_log(TRI_LOG_CARD(COMMON_LOG_LERROR), "File write failed.");
 }
 
 /* The commands, each called once a step until it is finished */

@@ -38,9 +38,9 @@
 #include <string.h>
 #include <time.h>
 
+#include <retro_miscellaneous.h>
 #include <streams/file_stream.h>
 
-#include "Common/CommonFuncs.h"
 #include "Common/Logging/LogC.h"
 #include "Common/RFile.h"
 #include "Common/Timer.h"
@@ -229,6 +229,7 @@ bool common_sd_card_create(uint64_t disk_size_mb, const char *filename)
    /* Convert MB to bytes */
    const uint64_t disk_size = disk_size_mb * 1024 * 1024;
    uint8_t sectors[SD_SECTORS_SIZE];
+   char temp_path[PATH_MAX_LENGTH];
    uint32_t sectors_per_cluster;
    uint32_t sectors_per_disk;
    uint32_t sectors_per_fat;
@@ -253,7 +254,9 @@ bool common_sd_card_create(uint64_t disk_size_mb, const char *filename)
                        sectors_per_cluster, sectors_per_fat);
    sd_fat_init(sectors + SD_FAT_HEAD);
 
-   file = rfile_open(filename, "wb");
+   /* under another name until it is whole */
+   file = filestream_atomic_temp_name(temp_path, sizeof(temp_path), filename)
+      ? rfile_open(temp_path, "wb") : NULL;
    if (!file)
    {
       common_log(COMMON_LOG_LERROR, COMMON_LOG_COMMON, __FILE__, __LINE__,
@@ -262,17 +265,12 @@ bool common_sd_card_create(uint64_t disk_size_mb, const char *filename)
    }
 
    ok = sd_write_image(file, sectors, sectors_per_disk, sectors_per_fat);
-   rfile_close(file);
-   if (ok)
+   ok = rfile_close(file) && ok;
+   if (filestream_finish_atomic_temp(filename, temp_path, ok) == 0)
       return true;
 
    common_log(COMMON_LOG_LERROR, COMMON_LOG_COMMON, __FILE__, __LINE__,
               "Could not write to '%s', aborting...", filename);
-   if (filestream_delete(filename) != 0)
-   {
-      const common_error_string_t error = common_last_strerror();
-      common_log(COMMON_LOG_LERROR, COMMON_LOG_COMMON, __FILE__, __LINE__,
-                 "Deleting '%s' failed: %s", filename, error.str);
-   }
+   filestream_delete(temp_path);
    return false;
 }

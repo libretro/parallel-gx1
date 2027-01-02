@@ -4,7 +4,9 @@
 #ifndef DOLPHIN_COMMON_LASTING_FILES_H
 #define DOLPHIN_COMMON_LASTING_FILES_H
 
+#include <boolean.h>
 #include <retro_common_api.h>
+#include <stddef.h>
 
 RETRO_BEGIN_DECLS
 
@@ -21,6 +23,11 @@ void lasting_files_stop(void);
  * system. It may be moved or deleted until its turn. Nothing where no file is to be written
  * (rfile_is_read_only). */
 void lasting_files_add(const char *path);
+/* The same for one that is written again and again, which is in there once until its turn. turn is
+ * the file's, 0 at first, and one thread's at a time. */
+void lasting_files_add_again(const char *path, size_t *turn);
+/* Any thread: rfile_save_atomic(), and added; nothing where the file has just that */
+bool lasting_files_save(const char *path, const void *data, size_t len);
 /* Any thread: a file is being written, so those wait */
 void lasting_files_touch(void);
 

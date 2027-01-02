@@ -275,8 +275,12 @@ static int32_t write_card(sdio_device_t *sd, uint32_t position, uint32_t address
    }
    if (data)
       held_file_keep(&sd->card, card_offset(sd, position), size);
-   if (seek_card(sd, card_offset(sd, position)) && data && rfile_write(sd->card.file, data, size))
+   if (seek_card(sd, card_offset(sd, position)) && data && rfile_write(sd->card.file, data, size)
+         && rfile_flush(sd->card.file))
+   {
+      held_file_written(&sd->card);
       return SD_OK;
+   }
    common_log(COMMON_LOG_LERROR, COMMON_LOG_IOS_SD, __FILE__, __LINE__, "Write Failed");
    return SD_FAIL;
 }

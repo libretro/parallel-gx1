@@ -9,6 +9,7 @@
 #include <compat/strl.h>
 
 #include "Common/FileUtil.h"
+#include "Common/LastingFiles.h"
 #include "Common/Logging/LogC.h"
 #include "Common/NandPaths.h"
 #include "Common/RFile.h"
@@ -58,6 +59,7 @@ typedef struct wfs_fd
 {
    RFILE *file; /* NULL when it is free */
    char path[WFS_PATH_SIZE];
+   bool is_written;
 } wfs_fd_t;
 
 typedef struct wfssrv_device
@@ -174,10 +176,13 @@ static wfs_fd_t *find_fd(wfssrv_device_t *wfs, uint32_t fd)
 static void close_fd(wfssrv_device_t *wfs, uint32_t fd)
 {
    wfs_fd_t *const open_fd = find_fd(wfs, fd);
+   wfs_native_path_t native;
    if (!open_fd)
       return;
    rfile_close(open_fd->file);
    open_fd->file = NULL;
+   if (open_fd->is_written)
+      lasting_files_add(wfs_native_path(open_fd->path, &native));
 }
 
 static bool is_open(const wfssrv_device_t *wfs, const char *path)
@@ -220,6 +225,7 @@ static int32_t wfs_open(wfssrv_device_t *wfs, const ios_ioctl_request_t *request
       return WFS_ENOENT;
    }
    memcpy(wfs->fds[fd].path, path, sizeof(path));
+   wfs->fds[fd].is_written = mode == 2;
    common_log(COMMON_LOG_LINFO, COMMON_LOG_IOS_WFS, __FILE__, __LINE__,
          "IOCTL_WFS_OPEN(%s, %u) -> %u", path, (unsigned)mode, (unsigned)fd);
    mem_write_u16(memory, (uint16_t)fd, request->buffer_out + (create ? 0 : 0x14));
@@ -239,7 +245,7 @@ static int32_t wfs_transfer(wfssrv_device_t *wfs, const ios_ioctl_request_t *req
          || request->request == IOCTL_WFS_WRITE_ABSOLUTE;
    const bool is_absolute = request->request == IOCTL_WFS_READ_ABSOLUTE
          || request->request == IOCTL_WFS_WRITE_ABSOLUTE;
-   const wfs_fd_t *const open_fd = find_fd(wfs, fd);
+   wfs_fd_t *const open_fd       = find_fd(wfs, fd);
    uint64_t previous             = 0;
    int64_t done                  = 0;
    uint8_t *data;
@@ -262,7 +268,11 @@ static int32_t wfs_transfer(wfssrv_device_t *wfs, const ios_ioctl_request_t *req
    }
    /* TODO(wfs): Handle errors. */
    if (is_write)
+   {
+      open_fd->is_written = true;
+      lasting_files_touch();
       rfile_write(open_fd->file, data, size);
+   }
    else
       done = filestream_read(open_fd->file, data, size);
    if (is_absolute)
@@ -336,6 +346,8 @@ static bool rename_file(const char *source, const char *dest)
    const bool renamed              = native
          && common_file_rename(wfs_native_path(source, &native[0]),
             wfs_native_path(dest, &native[1]));
+   if (renamed)
+      lasting_files_add(native[1].path);
    free(native);
    return renamed;
 }

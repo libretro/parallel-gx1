@@ -36,7 +36,8 @@ RETRO="$ROOT/Externals/libretro-common"
 $CC -std=gnu89 -Wall -O2 -g $ARCH_FLAGS -D_ARCH_64 -DHAVE_THREADS -D_FILE_OFFSET_BITS=64 \
    -D_DEFAULT_SOURCE $CFLAGS -I"$SRC" -isystem "$RETRO/include" -o "$OUT/wfs$EXE" \
    "$HERE/wfs.c" "$SRC"/Core/IOS/WFS/*.c "$SRC/Core/IOS/ES/EsFormats.c" \
-   "$SRC/Common/CommonFuncs.c" "$SRC/Common/FileUtil.c" "$SRC/Common/NandPaths.c" \
+   "$SRC/Common/CommonFuncs.c" "$SRC/Common/FileUtil.c" "$SRC/Common/FrameClock.c" \
+   "$SRC/Common/LastingFiles.c" "$SRC/Common/NandPaths.c" "$SRC/Common/Thread.c" \
    "$SRC/Common/RFile.c" "$SRC/Common/ValueText.c" \
    "$RETRO/crypto/crypto.c" "$RETRO/compat/compat_strl.c" "$RETRO/compat/compat_strcasestr.c" \
    "$RETRO/compat/fopen_utf8.c" "$RETRO"/encodings/encoding_utf.c \

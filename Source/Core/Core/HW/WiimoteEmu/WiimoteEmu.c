@@ -16,6 +16,7 @@
 #include "Common/CommonPaths.h"
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
+#include "Common/LastingFiles.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MathUtil.h"
 #include "Common/Matrix.h"
@@ -1206,8 +1207,8 @@ static void reload_eeprom(wiimote_emu_t *self)
          self->name);
    if (self->eeprom_dirty)
    {
-      common_log(LOG_INFO, "Wrote EEPROM for %s", self->name);
-      rfile_save(path, &self->eeprom, sizeof(self->eeprom));
+      if (lasting_files_save(path, &self->eeprom, sizeof(self->eeprom)))
+         common_log(LOG_INFO, "Wrote EEPROM for %s", self->name);
       self->eeprom_dirty = false;
    }
    if (       !common_file_exists(path)
