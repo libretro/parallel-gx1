@@ -20,6 +20,7 @@
 #include "AudioCommon/FieldAudio.h"
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
+#include "Common/FrameClock.h"
 #include "Common/Hash.h"
 #include "Common/PointerWrap.h"
 #include "Common/RFile.h"
@@ -45,6 +46,8 @@ static int s_failures;
 static uint8_t s_file[0x1700]; /* the EEPROM's */
 static bool s_has_file;
 static int s_played;
+static bool s_is_in_play; /* the states are for a game that goes on */
+static bool s_is_rewound; /* and it is this one, which goes back to them */
 
 /* ---- The core around it */
 
@@ -353,6 +356,8 @@ static size_t save(uint8_t *data)
    uint8_t *end = data;
    pointer_wrap_t p;
    pointer_wrap_init(&p, &end, STATE_SIZE, POINTER_WRAP_WRITE);
+   p.is_in_play = s_is_in_play;
+   p.is_rewound = s_is_rewound;
    wiimote_emu_do_state(s_remote, &p);
    return (size_t)(end - data);
 }
@@ -362,6 +367,8 @@ static bool load(uint8_t *data, size_t size)
    uint8_t *end = data;
    pointer_wrap_t p;
    pointer_wrap_init(&p, &end, size, POINTER_WRAP_READ);
+   p.is_in_play = s_is_in_play;
+   p.is_rewound = s_is_rewound;
    wiimote_emu_do_state(s_remote, &p);
    return pointer_wrap_is_read(&p) && end == data + size;
 }
@@ -602,6 +609,111 @@ static void play(int rounds, bool swaps)
    }
 }
 
+static void control(enum wiimote_emu_group group, int index, const char *expression)
+{
+   cemu_group_set_control_expression(
+         wiimote_emu_get_group(s_remote, group), index, expression);
+}
+
+/* Fields in which the pointer goes to the right, and what was answered in them */
+static uint32_t point(int fields)
+{
+   s_hash = 2166136261u;
+   while (fields-- > 0)
+   {
+      frame_clock_advance(16667);
+      update();
+   }
+   return s_hash;
+}
+
+/* A field ahead of each that is taken back: the pointer comes as far as without */
+static void test_ahead(void)
+{
+   static uint8_t state[STATE_SIZE];
+   double x[2];
+   int is_ahead, field;
+
+   s_is_in_play = true;
+   s_is_rewound = true;
+   for (is_ahead = 0; is_ahead < 2; is_ahead++)
+   {
+      cemu_group_t *aim;
+      make_remote();
+      aim = wiimote_emu_get_group(s_remote, WIIMOTE_EMU_GROUP_POINT);
+      cemu_numeric_setting_set_value(aim->numeric_settings[4], 1);
+      control(WIIMOTE_EMU_GROUP_POINT, 3, "0.3");
+      for (field = 0; field < 30; field++)
+      {
+         size_t size;
+         /* the clock goes on with the one that is shown */
+         if (!is_ahead)
+         {
+            point(1);
+            continue;
+         }
+         update();
+         size = save(state);
+         point(1);
+         check("a state is gone back to", load(state, size));
+      }
+      if (is_ahead)
+         update();
+      x[is_ahead] = aim->u.cursor.state.x;
+      free_remote();
+   }
+   check("the pointer moves", x[0] > 0.1);
+   check("and as far where fields are taken back", x[0] - x[1] < 0.001 && x[1] - x[0] < 0.001);
+   s_is_in_play = false;
+   s_is_rewound = false;
+}
+
+/* What the player's controls are in the middle of */
+static void test_controls(void)
+{
+   static const uint8_t tracking = 0x08;
+   static const uint8_t mode     = 3;
+   static uint8_t state[STATE_SIZE];
+   cemu_group_t *aim;
+   uint32_t hash_before, hash_other, hash_after;
+   size_t size;
+   int i;
+
+   s_is_in_play = true;
+   for (i = 0; i < 2; i++)
+   {
+      make_remote();
+      attach(WM_EXTENSION_NONE, false);
+      aim = wiimote_emu_get_group(s_remote, WIIMOTE_EMU_GROUP_POINT);
+      cemu_numeric_setting_set_value(aim->numeric_settings[4], 1); /* relative */
+      control(WIIMOTE_EMU_GROUP_POINT, 3, "0.3");
+      control(WIIMOTE_EMU_GROUP_DPAD, 0, "1");
+      s_source->ops->linked(s_source);
+      if (i)
+         break;
+      /* turned sideways, and let go of */
+      control(WIIMOTE_EMU_GROUP_HOTKEYS, 0, "1");
+      output2(0x13, 0x04);
+      write_data(0x58, 0x30, &tracking, 1);
+      write_data(0x58, 0x33, &mode, 1);
+      set_mode(0x33);
+      point(20);
+      control(WIIMOTE_EMU_GROUP_HOTKEYS, 0, "0");
+      point(1);
+      size        = save(state);
+      hash_before = point(5);
+      free_remote();
+      frame_clock_advance(1000000); /* it is another's clock */
+   }
+   hash_other = point(5);
+   check("another remote is held otherwise", hash_other != hash_before);
+   check("a state is read whole", load(state, size));
+   hash_after = point(5);
+   check("the pointer and what is turned go on from a state in play", hash_after == hash_before);
+   free_remote();
+   s_is_in_play = false;
+}
+
 static void test_random(unsigned seed)
 {
    static uint8_t state[STATE_SIZE];
@@ -650,6 +762,8 @@ int main(int argc, char **argv)
       test_reports();
       test_speaker();
       test_extensions();
+      test_controls();
+      test_ahead();
    }
    test_random(seed);
    return s_failures ? 1 : 0;

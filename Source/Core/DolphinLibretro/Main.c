@@ -994,6 +994,9 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    }
    p.is_held    = is_held;
    p.is_rewound = is_rewound;
+   /* as do_state_in_play has it: what is kept of a file's has none of it */
+   p.is_in_play = is_shared || (context != RETRO_SAVESTATE_CONTEXT_NORMAL
+         && context != RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
    if (is_rewound && !is_held)
    {
       if (mode != POINTER_WRAP_READ)

@@ -185,6 +185,7 @@ enum cemu_default_value
 /* Room for a key: a group's prefix, a control's name and "/Range" */
 #define CEMU_INI_KEY_SIZE 256
 
+struct pointer_wrap;
 typedef struct cemu_container cemu_container_t;
 typedef struct cemu_group cemu_group_t;
 typedef struct cemu_controller cemu_controller_t;
@@ -340,6 +341,9 @@ void cemu_group_add_virtual_notch_setting(cemu_group_t *group, cemu_setting_valu
 void cemu_group_add_deadzone_setting(cemu_group_t *group, cemu_setting_value_t *value,
                                      double maximum_deadzone);
 void cemu_group_set_control_expression(cemu_group_t *group, int index, const char *expression);
+/* What the group keeps from one look at its inputs to the next, for a state: where a cursor is, and
+ * which settings are turned */
+void cemu_group_do_state(cemu_group_t *group, struct pointer_wrap *p);
 
 /* These branch on the group's type */
 void cemu_group_load(cemu_group_t *group, struct ini_section *section, const char *base);

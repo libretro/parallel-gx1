@@ -1294,6 +1294,11 @@ void wiimote_emu_do_state(cemu_container_t *remote, pointer_wrap_t *p)
    POINTER_WRAP_DO(p, self->tilt_state);
    POINTER_WRAP_DO(p, self->point_state);
    POINTER_WRAP_DO(p, self->shake_state);
+   if (p->is_in_play)
+   {
+      cemu_group_do_state(self->groups[WIIMOTE_EMU_GROUP_POINT], p);
+      cemu_group_do_state(self->groups[WIIMOTE_EMU_GROUP_HOTKEYS], p);
+   }
    pointer_wrap_do_marker(p, "Wiimote");
 }
 

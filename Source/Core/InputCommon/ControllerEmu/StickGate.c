@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "Common/FrameClock.h"
+#include "Common/PointerWrap.h"
 #include "Common/StringUtil.h"
 #include "Common/ValueText.h"
 #include "InputCommon/ControllerEmu/ControllerEmu.h"
@@ -683,6 +684,33 @@ void cemu_cursor_init(cemu_group_t *group, const char *name, const char *ui_name
    cemu_group_add_setting(group, &group->u.cursor.pitch, CEMU_SETTING_DOUBLE, "Total Pitch", 20);
    cemu_group_add_setting(group, &group->u.cursor.relative, CEMU_SETTING_BOOL, "Relative Input", 0);
    cemu_group_add_setting(group, &group->u.cursor.autohide, CEMU_SETTING_BOOL, "Auto-Hide", 0);
+}
+
+void cemu_group_do_state(cemu_group_t *group, pointer_wrap_t *p)
+{
+   if (group->type == CEMU_GROUP_CURSOR)
+   {
+      const int64_t now = (int64_t)frame_clock_time_us();
+      int64_t age       = now - group->u.cursor.last_update;
+      POINTER_WRAP_DO(p, group->u.cursor.state);
+      POINTER_WRAP_DO(p, group->u.cursor.prev_result);
+      POINTER_WRAP_DO(p, group->u.cursor.auto_hide_timer);
+      /* Where it is gone back to the clock has gone on, and elsewhere it is another one */
+      POINTER_WRAP_DO(p, age);
+      if (pointer_wrap_goes_back(p))
+         POINTER_WRAP_DO(p, group->u.cursor.last_update);
+      else if (pointer_wrap_is_read(p))
+         group->u.cursor.last_update = now - age;
+   }
+   else if (group->type == CEMU_GROUP_BUTTONS)
+   {
+      int i;
+      for (i = 0; i < group->num_controls && i < CEMU_MAX_HOTKEYS; i++)
+      {
+         pointer_wrap_do_bool(p, &group->u.modify.hotkeys[i].threshold_passed);
+         pointer_wrap_do_bool(p, &group->u.modify.hotkeys[i].active);
+      }
+   }
 }
 
 static cemu_cursor_state_t cursor_update_state(cemu_group_t *group, common_dvec2_t input)

@@ -44,6 +44,9 @@ typedef struct pointer_wrap
    /* It is for others who join a netplay session, and has what is outside it as well. To be read it
     * is is_outdated where the files are to stay, as they are the host's own. */
    bool is_shared;
+   /* It is not kept for longer than the game runs, here or where it is loaded: it has what the
+    * player's controls are in the middle of too */
+   bool is_in_play;
 } pointer_wrap_t;
 
 /* What do_marker expects after a part of the state */
@@ -59,6 +62,7 @@ static INLINE void pointer_wrap_init(pointer_wrap_t *p, uint8_t **ptr, size_t si
    p->is_rewound  = false;
    p->is_outdated = false;
    p->is_shared   = false;
+   p->is_in_play  = false;
 }
 
 /* Whether what is outside the state, as files, stays and has the changes since taken back */
