@@ -6493,6 +6493,19 @@ int retro_vfs_stat_64_impl(const char *path, int64_t *size)
    return flags;
 }
 
+bool retro_vfs_quiet_impl(const char *path, int waits)
+{
+#ifdef HAVE_SMBCLIENT
+   if (path_is_smb(path))
+      return retro_vfs_quiet_smb(waits);
+#endif
+#ifdef HAVE_NFSCLIENT
+   if (path_is_nfs(path))
+      return retro_vfs_quiet_nfs(path, waits);
+#endif
+   return false;
+}
+
 int retro_vfs_presence_impl(const char *path)
 {
 #ifdef HAVE_SMBCLIENT
@@ -6549,6 +6562,14 @@ int retro_vfs_stat_impl(const char *path, int32_t *size)
 
 int retro_vfs_mkdir_impl(const char *dir)
 {
+#ifdef HAVE_SMBCLIENT
+   if (path_is_smb(dir))
+      return retro_vfs_mkdir_smb(dir);
+#endif
+#ifdef HAVE_NFSCLIENT
+   if (path_is_nfs(dir))
+      return retro_vfs_mkdir_nfs(dir);
+#endif
 #if defined(ANDROID) && defined(HAVE_SAF)
    if (path_is_saf(dir))
    {
@@ -6625,6 +6646,14 @@ int retro_vfs_mkdir_impl(const char *dir)
  * directory removal here, where an empty directory is simply left. */
 int retro_vfs_rmdir_impl(const char *dir)
 {
+#ifdef HAVE_SMBCLIENT
+   if (path_is_smb(dir))
+      return retro_vfs_rmdir_smb(dir);
+#endif
+#ifdef HAVE_NFSCLIENT
+   if (path_is_nfs(dir))
+      return retro_vfs_rmdir_nfs(dir);
+#endif
    if (!dir || !*dir)
       return -1;
 #if defined(ANDROID) && defined(HAVE_SAF)
@@ -6703,7 +6732,7 @@ int retro_vfs_rmdir_impl(const char *dir)
 #define VFS_WIN32_NAME_UTF8_MAX (MAX_PATH * 3 + 1)
 #endif
 
-#if defined(HAVE_NFSCLIENT) || (defined(ANDROID) && defined(HAVE_SAF)) \
+#if (defined(ANDROID) && defined(HAVE_SAF)) \
       || !(defined(_WIN32) || defined(VITA) \
             || defined(VFS_HAVE_FSTATAT))
 #define VFS_NEED_DIRENT_PATH
@@ -8540,7 +8569,8 @@ int retro_vfs_dirent_stat_impl(libretro_vfs_implementation_dir *rdir,
 #endif
 #ifdef HAVE_NFSCLIENT
    if (rdir->nfs_handle)
-      return retro_vfs_dirent_stat_slow(rdir, size, mtime);
+      return retro_vfs_dirent_stat_nfs(rdir->nfs_handle, rdir->orig_path,
+            size, mtime);
 #endif
 #if defined(ANDROID) && defined(HAVE_SAF)
    if (rdir->saf_directory != NULL)

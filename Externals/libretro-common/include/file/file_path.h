@@ -226,6 +226,8 @@ size_t path_parent_dir(char *s, size_t len);
  * Note: The current working dir might not be what you expect,
  *       e.g. on Android it is "/"
  *       Use of fill_pathname_resolve_relative() should be preferred
+ * Note: A URL (smb://server/share/...) stays one: "." and ".." are
+ *       resolved below its server, on every platform
  **/
 char *path_resolve_realpath(char *s, size_t len, bool resolve_symlinks);
 
@@ -813,6 +815,34 @@ bool path_is_valid(const char *path);
  */
 int path_presence(const char *path);
 
+/**
+ * path_is_quiet:
+ * @path               : path
+ *
+ * Whether @path is on a network share whose server has left the last
+ * connections unanswered. For the next seconds reads of it fail at
+ * once; path_presence() and writes ask it all the same, and wait.
+ */
+bool path_is_quiet(const char *path);
+
+/**
+ * path_is_unanswered:
+ * @path               : path
+ *
+ * Whether the server of the share @path is on let the last two waits
+ * for it run out, seconds ago: one alone may have been a connection
+ * that broke. For one of many that is not worth a wait of its own: the
+ * logs, lists and settings written as a game is left.
+ */
+bool path_is_unanswered(const char *path);
+
+/* path_presence() for one that only loads, and could not: -1 at once
+ * for a server that has just not answered. */
+static INLINE int path_presence_soon(const char *path)
+{
+   return path_is_unanswered(path) ? -1 : path_presence(path);
+}
+
 /* A path on a share that RetroArch's own client reaches: a file there
  * that cannot be read may be sound. */
 static INLINE bool path_is_share(const char *path)
@@ -866,6 +896,21 @@ bool path_set_readonly(const char *path, bool readonly);
  * @return true on success, false if unavailable.
  **/
 bool path_get_mtime(const char *path, int64_t *mtime);
+
+/**
+ * path_sync:
+ * @path               : path of a file that is written and closed
+ *
+ * Waits until what is in the file is on the disk. Before a rename that
+ * puts it in the place of another, it keeps a power loss from leaving
+ * an empty file there on file systems that write the name first. This
+ * can take a good part of a second on flash: for what cannot be lost,
+ * and not for each small file.
+ *
+ * @return false if the disk could not take it. True as well where there
+ * is no way to ask, as on a share.
+ **/
+bool path_sync(const char *path);
 
 /**
  * path_set_mtime:

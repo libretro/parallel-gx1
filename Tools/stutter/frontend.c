@@ -113,6 +113,10 @@ static bool frontend_env_cb(unsigned cmd, void *data)
    {
       case RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME:
          lifetime = *(const struct retro_savestate_lifetime *)data;
+         /* version 1 is the 16 states a core that says nothing else keeps */
+         if (lifetime.version != 1 && (lifetime.version != 2 || lifetime.max_states > 4096))
+            printf("FAIL the states the core says it keeps: version %u, %u\n",
+                  (unsigned)lifetime.version, lifetime.max_states);
          return is_managed;
       case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
          *(int *)data = state_context;

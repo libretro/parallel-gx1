@@ -430,8 +430,10 @@ void retro_init(void)
    async_requests_set_hooks(flush_before_requests, wake_for_request);
 
    libretro_environ_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
-   lifetime.version = RETRO_SAVESTATE_LIFETIME_VERSION;
-   lifetime.release = release_state;
+   /* what every frontend that has it takes: 16 states at a time, which is HELD_STATES */
+   lifetime.version    = 1;
+   lifetime.release    = release_state;
+   lifetime.max_states = 0;
    libretro_environ_cb(RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME, &lifetime);
    libretro_environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
    libretro_environ_cb(RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION,
