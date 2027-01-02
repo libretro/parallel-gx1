@@ -404,6 +404,7 @@ typedef struct check
    unsigned round;
    size_t count;
    bool is_partial; /* a file can be the one from before still */
+   bool is_start;   /* nothing is unpacked yet */
 } check_t;
 
 static void check_directory(check_t *check, const char *path)
@@ -450,7 +451,7 @@ static void check_directory(check_t *check, const char *path)
          fail("another file", child, check->round);
       if (was && was->hash == hash && was->inode != inode_of(host) && check->round != 5)
          fail("written again", child, check->round);
-      if (!s_left || is_left_alone(hash, inode_of(host)))
+      if (!s_left || check->is_start || is_left_alone(hash, inode_of(host)))
          continue;
       sprintf(left, "%s/%s", s_left, info.fname);
       if (hash_file(left) != hash)
@@ -580,6 +581,59 @@ static void expect_no_session(unsigned round)
       fail("the session's other file is still there", path, round);
 }
 
+/* After a session. Whether the next is to go on with the same image. */
+static bool change_folder(unsigned round, unsigned kind)
+{
+   common_fst_entry_t tree;
+   char path[1100];
+   bool is_changed = true;
+   size_t i;
+
+   common_file_scan_directory_tree(s_folder, true, &tree);
+   for (i = 0; i < tree.num_children && tree.children[i].is_directory; i++)
+      ;
+   switch (kind)
+   {
+      case 1:
+         sprintf(path, "%s/new %u.bin", s_folder, round);
+         write_file(path);
+         break;
+      case 2: /* an empty one, which has no file to tell */
+         sprintf(path, "%s/New directory %u.bin", s_folder, round);
+         common_file_create_dir(path);
+         break;
+      case 3:
+         is_changed = i < tree.num_children && common_file_delete(tree.children[i].physical_name);
+         break;
+      case 4: /* as long as it was */
+         is_changed = i < tree.num_children && tree.children[i].size;
+         if (is_changed)
+         {
+            FILE *const file = (FILE*)fopen_utf8(tree.children[i].physical_name, "r+b");
+            const int byte   = fgetc(file);
+            rewind(file);
+            fputc(byte ^ 1, file);
+            fclose(file);
+            path_set_mtime(tree.children[i].physical_name, 900000000 + (int64_t)round);
+         }
+         break;
+      case 5: /* the image, in a session without the folder */
+         with_image(play, NULL);
+         break;
+      default:
+         is_changed = false;
+         break;
+   }
+   common_fst_entry_free(&tree);
+   return !is_changed;
+}
+
+/* So that what is written to it from here on is another time's */
+static void age_image(unsigned round)
+{
+   path_set_mtime(s_image, 1000000000 + (int64_t)round);
+}
+
 /* No file is longer from here on; 0 for no end */
 static void limit_files(unsigned long size)
 {
@@ -598,6 +652,7 @@ int main(int argc, char **argv)
    const unsigned rounds = argc > 2 ? (unsigned)atoi(argv[2]) : 20;
    char path[1100];
    unsigned round;
+   bool is_same = false;
 
    if (argc < 2)
       return 2;
@@ -617,10 +672,34 @@ int main(int argc, char **argv)
    fill_folder(s_folder, 0);
    for (round = 0; round < rounds; round++)
    {
+      const unsigned long inode = inode_of(s_image);
       check_t check;
       lasting_files_start();
       if (!common_fatfs_sync_sd_folder_to_image(0, true))
          fail("not packed", s_folder, round);
+#ifndef _WIN32
+      if (is_same != (inode_of(s_image) == inode))
+         fail(is_same ? "packed again" : "not packed again", s_folder, round);
+#endif
+      memset(&check, 0, sizeof(check));
+      check.round = round;
+      note();
+      check.is_start = true;
+      with_image(check_image, &check);
+      if (check.count != count_folder())
+         fail("the image has not what the folder has", s_folder, round);
+      if (is_same && !(round % 2))
+      {
+         /* a session that writes nothing, and a user who does */
+         char added[1100];
+         sprintf(added, "%s/meanwhile %u.bin", s_folder, round);
+         write_file(added);
+         if (!common_fatfs_sync_sd_image_to_folder())
+            fail("not unpacked", s_folder, round);
+         if (!path_is_valid(added))
+            fail("what the user added meanwhile is gone", added, round);
+         common_fatfs_sync_sd_folder_to_image(0, true);
+      }
       if (round % 4)
          wait_for_session(round);
       if (round % 4 == 3)
@@ -633,6 +712,8 @@ int main(int argc, char **argv)
             limit_files(3000);
             s_is_quiet = true;
             common_fatfs_sync_sd_image_to_folder();
+            lasting_files_stop();
+            lasting_files_start();
             is_packed  = common_fatfs_sync_sd_folder_to_image(0, true);
             s_is_quiet = false;
             limit_files(0);
@@ -675,6 +756,7 @@ int main(int argc, char **argv)
       }
       if (round == 5)
          common_file_delete_dir_recursively(s_folder);
+      age_image(round);
       if (!common_fatfs_sync_sd_image_to_folder())
          fail("not unpacked", s_folder, round);
       with_image(check_image, &check);
@@ -689,7 +771,10 @@ int main(int argc, char **argv)
          common_file_delete_dir_recursively(s_folder);
          common_file_create_dir(s_folder);
          fill_folder(s_folder, 0);
+         is_same = false;
       }
+      else
+         is_same = change_folder(round, below(7));
    }
    remove(s_image);
    printf("%u rounds, %d failures\n", rounds, s_failures);

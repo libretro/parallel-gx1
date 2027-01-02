@@ -532,19 +532,28 @@ static bool fatfs_temp_path(char *out, size_t size, const char *folder)
 /* ---- A session that ends without the image unpacked
  *
  * While the image can have what the folder has not, there is a file next to it that says what the
- * folder had as it was packed: which image that was, then a line for each file with its size, its
- * time and its path. Files that are still like that, and those the image was unpacked to, are not
- * the user's doing since. It is there once the disk has all of the image.
+ * folder had as it was packed: a line for the image, with its size and time as well, then one for
+ * each file with its size, its time and its path, and one for each directory. Files that are still
+ * like that, and those the image was unpacked to, are not the user's doing since. It is there once
+ * the disk has all of the image.
  *
- * Once it is unpacked there is one with another name, for a next session that cannot pack the
- * folder and goes on with the image as it is. */
+ * Once it is unpacked there is one with another name. The next session goes on with the image where
+ * both are still as that says, and also where it cannot pack the folder. */
 
 #define FATFS_SESSION_SUFFIX ".session"
 #define FATFS_SESSION_OVER_SUFFIX ".session.over"
 #define FATFS_SESSION_TEMP_SUFFIX ".session.tmp"
+#define FATFS_SESSION_OVER_TEMP_SUFFIX ".session.over.tmp"
 
-/* The last until the disk has the image */
-enum { FATFS_SESSION, FATFS_SESSION_OVER, FATFS_SESSION_TEMP, FATFS_SESSION_PATHS };
+/* The last two until the disk has the image */
+enum
+{
+   FATFS_SESSION,
+   FATFS_SESSION_OVER,
+   FATFS_SESSION_TEMP,
+   FATFS_SESSION_OVER_TEMP,
+   FATFS_SESSION_PATHS
+};
 
 typedef struct fatfs_session_paths
 {
@@ -554,7 +563,8 @@ typedef struct fatfs_session_paths
 static bool fatfs_session_paths(fatfs_session_paths_t *out, const char *image_path)
 {
    static const char *const suffixes[] = {
-      FATFS_SESSION_SUFFIX, FATFS_SESSION_OVER_SUFFIX, FATFS_SESSION_TEMP_SUFFIX
+      FATFS_SESSION_SUFFIX, FATFS_SESSION_OVER_SUFFIX, FATFS_SESSION_TEMP_SUFFIX,
+      FATFS_SESSION_OVER_TEMP_SUFFIX
    };
    int i;
    for (i = 0; i < FATFS_SESSION_PATHS; i++)
@@ -566,7 +576,7 @@ static bool fatfs_session_paths(fatfs_session_paths_t *out, const char *image_pa
    return true;
 }
 
-/* The one that waits first: it can get its name meanwhile */
+/* Those that wait first: they can get their names meanwhile */
 static void fatfs_end_session(const fatfs_session_paths_t *session)
 {
    int i;
@@ -599,6 +609,9 @@ static bool fatfs_write_session_line(RFILE *file, const char *path, const char *
       && rfile_write(file, "\n", 1);
 }
 
+/* A directory's line starts with that */
+#define FATFS_DIRECTORY_LINE "directory "
+
 static bool fatfs_write_session_entries(RFILE *file, const common_fst_entry_t *entry,
       size_t folder_len)
 {
@@ -606,6 +619,12 @@ static bool fatfs_write_session_entries(RFILE *file, const common_fst_entry_t *e
    if (!entry->is_directory)
       return fatfs_write_session_line(file, entry->physical_name,
             entry->physical_name + folder_len + 1);
+   if (entry->virtual_name[0]
+         && (!rfile_write(file, FATFS_DIRECTORY_LINE, strlen(FATFS_DIRECTORY_LINE))
+            || !rfile_write(file, entry->physical_name + folder_len + 1,
+               strlen(entry->physical_name + folder_len + 1))
+            || !rfile_write(file, "\n", 1)))
+      return false;
    for (i = 0; i < entry->num_children; i++)
    {
       if (!fatfs_write_session_entries(file, &entry->children[i], folder_len))
@@ -619,10 +638,13 @@ static bool fatfs_write_session(const fatfs_session_paths_t *session, int which,
       const char *image_path, const common_fst_entry_t *root)
 {
    RFILE *const file = rfile_open(session->paths[which], "wb");
-   char line[16];
+   char line[64];
+   int64_t time = 0;
    bool is_written;
 
-   snprintf(line, sizeof(line), "%08x\n", (unsigned)fatfs_image_identity(image_path));
+   path_get_mtime(image_path, &time);
+   snprintf(line, sizeof(line), "%08x %" PRId64 " %" PRId64 "\n",
+         (unsigned)fatfs_image_identity(image_path), (int64_t)path_get_size(image_path), time);
    is_written = file && rfile_write(file, line, strlen(line))
       && fatfs_write_session_entries(file, root, strlen(root->physical_name));
    if (rfile_close(file) && is_written)
@@ -633,6 +655,8 @@ static bool fatfs_write_session(const fatfs_session_paths_t *session, int which,
 }
 
 static bool fatfs_recover_session(const fatfs_session_paths_t *session);
+static bool fatfs_is_image_unpacked(const fatfs_session_paths_t *session, const char *image_path,
+      const common_fst_entry_t *root);
 
 bool common_fatfs_sync_sd_folder_to_image(uint64_t image_size, bool is_writable)
 {
@@ -646,6 +670,7 @@ bool common_fatfs_sync_sd_folder_to_image(uint64_t image_size, bool is_writable)
    FRESULT error_code;
    uint64_t size          = image_size;
    uint8_t *tmp_buffer    = NULL;
+   uint64_t least;        /* what an image that is there already is to have */
    bool mounted           = false;
    bool result            = false;
    const char *source_dir = common_file_user_path(D_WIISDCARDSYNCFOLDER_IDX);
@@ -687,9 +712,23 @@ bool common_fatfs_sync_sd_folder_to_image(uint64_t image_size, bool is_writable)
          extra = 512 * FATFS_MEBIBYTE;
       else if (extra > 8 * FATFS_GIBIBYTE)
          extra = 8 * FATFS_GIBIBYTE;
+      least = size + extra / 2;
       size += extra;
    }
+   else
+      least = size;
    size = fatfs_align_up(size);
+
+   if (!rfile_is_read_only() && common_file_size(image_path) >= least
+         && (!image_size || common_file_size(image_path) == size)
+         && fatfs_is_image_unpacked(&session, image_path, &root))
+   {
+      common_log(FATFS_LOG(COMMON_LOG_LINFO), "%s has what the folder has already", image_path);
+      result = !is_writable || common_file_rename(session.paths[FATFS_SESSION_OVER],
+            session.paths[FATFS_SESSION]);
+      if (result)
+         goto free_root;
+   }
 
    if (!fatfs_acquire())
       goto free_root;
@@ -1269,15 +1308,43 @@ static bool fatfs_delete_missing(fatfs_unpacker_t *unpacker, size_t path_len,
    return is_done;
 }
 
+/* Whether the session's file has the line for an entry as it is. The text, with an end, is from
+ * before the first entry's line on. */
+static bool fatfs_has_line(const common_fst_entry_t *entry, size_t folder_len, const char *text,
+      const char **next)
+{
+   const char *const name = entry->physical_name + folder_len + 1;
+   const char *found;
+   char *line;
+   char start[64] = FATFS_DIRECTORY_LINE;
+
+   if (!entry->is_directory)
+   {
+      int64_t time = 0;
+      path_get_mtime(entry->physical_name, &time);
+      snprintf(start, sizeof(start), "%" PRId64 " %" PRId64 " ",
+            (int64_t)path_get_size(entry->physical_name), time);
+   }
+   line = (char*)malloc(strlen(start) + strlen(name) + 3);
+   if (!line)
+      return false;
+   sprintf(line, "\n%s%s\n", start, name);
+   /* They are mostly in the same order */
+   found = strstr(*next, line);
+   if (!found)
+      found = strstr(text, line);
+   if (found)
+      *next = found + 1;
+   free(line);
+   return found != NULL;
+}
+
 /* Marks what the folder has otherwise than the session's file says, and the directories with any of
- * that. The file's text, with an end, is from before the first file's line on. */
+ * that */
 static void fatfs_mark_changes(common_fst_entry_t *entry, size_t folder_len, const char *text,
       const char **next)
 {
    size_t i;
-   char *line;
-   char start[64];
-   int64_t time = 0;
 
    if (entry->is_directory)
    {
@@ -1289,29 +1356,47 @@ static void fatfs_mark_changes(common_fst_entry_t *entry, size_t folder_len, con
       return;
    }
 
-   entry->is_marked = true;
-   path_get_mtime(entry->physical_name, &time);
-   snprintf(start, sizeof(start), "%" PRId64 " %" PRId64 " ",
-         (int64_t)path_get_size(entry->physical_name), time);
-   line = (char*)malloc(strlen(start) + strlen(entry->physical_name + folder_len) + 3);
-   if (!line)
-      return;
-   sprintf(line, "\n%s%s\n", start, entry->physical_name + folder_len + 1);
-   {
-      /* They are mostly in the same order */
-      const char *found = strstr(*next, line);
-      if (!found)
-         found = strstr(text, line);
-      if (found)
-      {
-         *next            = found + 1;
-         entry->is_marked = false;
-      }
-   }
-   free(line);
+   entry->is_marked = !fatfs_has_line(entry, folder_len, text, next);
 }
 
-/* The session's file, with an end, or NULL; what is after the image's identity in text */
+/* How many entries are under one, or SIZE_MAX where the session's file does not have all of them as
+ * they are */
+static size_t fatfs_count_listed(const common_fst_entry_t *entry, size_t folder_len,
+      const char *text, const char **next)
+{
+   size_t count = entry->num_children;
+   size_t i;
+   for (i = 0; i < entry->num_children; i++)
+   {
+      const common_fst_entry_t *const child = &entry->children[i];
+      size_t under;
+      if (!fatfs_has_line(child, folder_len, text, next))
+         return SIZE_MAX;
+      under = fatfs_count_listed(child, folder_len, text, next);
+      if (under == SIZE_MAX)
+         return SIZE_MAX;
+      count += under;
+   }
+   return count;
+}
+
+/* Whether the image is as it was when the session's file, which data is of, was written. In the
+ * same second it could have been written after. */
+static bool fatfs_is_image_as_listed(const char *path, const char *data, const char *image_path)
+{
+   char line[64];
+   int64_t image_time = 0;
+   int64_t time       = 0;
+   if (!path_get_mtime(image_path, &image_time) || !path_get_mtime(path, &time)
+         || image_time >= time)
+      return false;
+   snprintf(line, sizeof(line), " %" PRId64 " %" PRId64 "\n", (int64_t)path_get_size(image_path),
+         image_time);
+   /* after its identity */
+   return !strncmp(data + strcspn(data, " \n"), line, strlen(line));
+}
+
+/* The session's file, with an end, or NULL; what is after the line for the image in text */
 static char *fatfs_read_session(const char *path, const char *image_path, const char **text)
 {
    const int64_t size = path_get_size(path);
@@ -1321,7 +1406,8 @@ static char *fatfs_read_session(const char *path, const char *image_path, const 
    {
       char *end;
       data[size] = '\0';
-      if (strtoul(data, &end, 16) == fatfs_image_identity(image_path) && *end == '\n')
+      if (strtoul(data, &end, 16) == fatfs_image_identity(image_path)
+            && (end = strchr(end, '\n')) != NULL)
       {
          *text = end;
          return data;
@@ -1440,6 +1526,46 @@ static bool fatfs_recover_session(const fatfs_session_paths_t *session)
    return result;
 }
 
+/* Whether the last session ended with the image unpacked, and neither it nor the folder was changed
+ * since */
+static bool fatfs_is_image_unpacked(const fatfs_session_paths_t *session, const char *image_path,
+      const common_fst_entry_t *root)
+{
+   const char *const path = session->paths[FATFS_SESSION_OVER];
+   const char *text       = NULL;
+   char *const data       = common_file_exists(path)
+      ? fatfs_read_session(path, image_path, &text) : NULL;
+   bool result            = data && fatfs_is_image_as_listed(path, data, image_path);
+
+   if (result)
+   {
+      const char *next   = text;
+      const char *at     = text + 1;
+      const size_t count = fatfs_count_listed(root, strlen(root->physical_name), text, &next);
+      size_t lines       = 0;
+      while ((at = strchr(at, '\n')) != NULL)
+      {
+         lines++;
+         at++;
+      }
+      result = count == lines;
+   }
+   free(data);
+   return result;
+}
+
+/* Whether nothing was written to the image since the session began */
+static bool fatfs_is_image_unwritten(const fatfs_session_paths_t *session, const char *image_path)
+{
+   const char *const path = session->paths[FATFS_SESSION];
+   const char *text       = NULL;
+   char *const data       = common_file_exists(path)
+      ? fatfs_read_session(path, image_path, &text) : NULL;
+   const bool result      = data && fatfs_is_image_as_listed(path, data, image_path);
+   free(data);
+   return result;
+}
+
 bool common_fatfs_sync_sd_image_to_folder(void)
 {
    const char *const image_path = common_file_user_path(F_WIISDCARDIMAGE_IDX);
@@ -1452,13 +1578,18 @@ bool common_fatfs_sync_sd_image_to_folder(void)
    /* the folder is not this session's to write */
    if (rfile_is_read_only())
       return true;
+   if (fatfs_is_image_unwritten(&session, image_path)
+         && common_file_rename(session.paths[FATFS_SESSION], session.paths[FATFS_SESSION_OVER]))
+      return true;
    if (!fatfs_unpack_image(&session, NULL))
       return false;
    fatfs_end_session(&session);
    common_file_scan_directory_tree(common_file_user_path(D_WIISDCARDSYNCFOLDER_IDX), true,
          &folder);
-   if (folder.physical_name)
-      fatfs_write_session(&session, FATFS_SESSION_OVER, image_path, &folder);
+   if (folder.physical_name
+         && fatfs_write_session(&session, FATFS_SESSION_OVER_TEMP, image_path, &folder))
+      lasting_files_add_before(image_path, session.paths[FATFS_SESSION_OVER_TEMP],
+            session.paths[FATFS_SESSION_OVER]);
    common_fst_entry_free(&folder);
    return true;
 }
