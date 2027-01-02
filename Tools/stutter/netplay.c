@@ -6,7 +6,8 @@
  *       done. How far it came each time, and what it did meanwhile, is in RAM.
  *    netplay <core> <dol> <system dir> <save dir> host|client <state> <fields> [option=value]...
  *       The host runs a while and writes its state, and the client runs for another while and loads
- *       it. Either then prints the hash of the console's RAM after each of the fields.
+ *       it. Either then prints the hash of the console's RAM after each of the fields. An option
+ *       with a + in front is changed from there on. What the core has to say is in stderr.
  *
  * C89, no dependencies but libretro.h and the loader of shared libraries. */
 
@@ -191,6 +192,8 @@ static const char *save_dir;
 static char **options;
 static int num_options;
 static unsigned client_index;
+static bool is_in_session;
+static bool is_changed;
 
 static bool env_cb(unsigned cmd, void *data)
 {
@@ -198,6 +201,9 @@ static bool env_cb(unsigned cmd, void *data)
    {
       case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
          *(int *)data = RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
+         return true;
+      case RETRO_ENVIRONMENT_SET_MESSAGE:
+         fprintf(stderr, "message: %s\n", ((const struct retro_message *)data)->msg);
          return true;
       case RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX:
          *(unsigned *)data = client_index;
@@ -209,18 +215,22 @@ static bool env_cb(unsigned cmd, void *data)
          *(const char **)data = save_dir;
          return true;
       case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
-         *(bool *)data = false;
+         *(bool *)data = is_changed;
+         is_changed    = false;
          return true;
       case RETRO_ENVIRONMENT_GET_VARIABLE:
       {
          struct retro_variable *v = (struct retro_variable *)data;
          int i;
-         for (i = 0; i < num_options; i++)
+         for (i = num_options - 1; i >= 0; i--)
          {
-            const size_t length = strlen(v->key);
-            if (!strncmp(options[i], v->key, length) && options[i][length] == '=')
+            const size_t length      = strlen(v->key);
+            const char *const option = options[i] + (options[i][0] == '+');
+            if (options[i][0] == '+' && !is_in_session)
+               continue;
+            if (!strncmp(option, v->key, length) && option[length] == '=')
             {
-               v->value = options[i] + length + 1;
+               v->value = option + length + 1;
                return true;
             }
          }
@@ -359,8 +369,10 @@ int main(int argc, char **argv)
       return 1;
    }
 
-   ram  = (const unsigned char *)p_memory_data(RETRO_MEMORY_SYSTEM_RAM);
-   size = p_memory_size(RETRO_MEMORY_SYSTEM_RAM);
+   is_in_session = true;
+   is_changed    = true;
+   ram           = (const unsigned char *)p_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+   size          = p_memory_size(RETRO_MEMORY_SYSTEM_RAM);
    for (i = 0; i <= fields; i++)
    {
       const unsigned char *const count = ram + (COUNTS << 16) + (size_t)(i % 16) * 4u;

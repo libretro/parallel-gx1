@@ -7,7 +7,8 @@
 #    Tools/stutter/netplay.sh <core>
 #
 # The console's RAM has to be the same on both after each field, on one core and
-# on two.
+# on two, and where who joins has other settings than the host or either changes
+# them on the way. Of those that only a start of the game changes he is told.
 #
 # Exits 0 and prints PASS when every check holds, 1 and a FAIL line for
 # each that does not. FIELDS (120) is how many are compared. By hand, for any
@@ -60,9 +61,10 @@ play() {
    fi
 }
 
+# session <name> "[the host's option=value]..." "[the client's]..."
 session() {
-   play host "$@"
-   play client "$@"
+   play host "$1" $2
+   play client "$1" $3
    if ! cmp -s "$DIR/$1-host.txt" "$DIR/$1-client.txt"; then
       echo "netplay: FAIL ($1): not the same on both; see $DIR/$1-host.txt and -client.txt"
       status=1
@@ -74,10 +76,27 @@ session() {
    fi
 }
 
-session one-core dolphin_main_cpu_thread=disabled
-session two-cores dolphin_main_cpu_thread=enabled
-session two-cores-ram dolphin_main_cpu_thread=enabled dolphin_efb_to_texture=disabled
-session two-cores-sync dolphin_main_cpu_thread=enabled dolphin_sync_gpu=enabled
+one=dolphin_main_cpu_thread=disabled
+two=dolphin_main_cpu_thread=enabled
+session one-core $one $one
+session two-cores $two $two
+for more in dolphin_efb_to_texture=disabled dolphin_sync_gpu=enabled; do
+   session "two-cores-${more%=*}" "$two $more" "$two $more"
+done
+
+# Other settings, and the host's changed on the way, which waits
+fast=dolphin_cpu_clock_rate=1.50
+session hosts-clock "$one $fast" "$one"
+session clients-clock "$two" "$two $fast dolphin_cheats_enabled=enabled"
+session clock-changed "$one +$fast" "$one +dolphin_cpu_clock_rate=0.50"
+
+play client other-cores dolphin_main_cpu_thread=enabled dolphin_cpu_core=5
+for what in "Dual Core Mode (disabled)" "CPU Core (the JIT)"; do
+   if ! grep -Fq "$what" "$DIR/other-cores-client.log"; then
+      echo "netplay: FAIL: the client was not told that the host has $what"
+      status=1
+   fi
+done
 
 [ $status -eq 0 ] && echo "netplay: PASS"
 exit $status

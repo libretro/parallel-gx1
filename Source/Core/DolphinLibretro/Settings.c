@@ -3,15 +3,18 @@
 
 #include "DolphinLibretro/Settings.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <boolean.h>
+#include <compat/strl.h>
 #include <libretro.h>
 
 #include "Common/CommonFuncs.h"
 #include "Common/Logging/LogC.h"
 #include "Common/MemoryUtil.h"
+#include "Common/PointerWrap.h"
 #include "Core/Config/GraphicsSettings.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/Config/SYSCONFSettings.h"
@@ -28,6 +31,7 @@
 #include "DolphinLibretro/Common/OptionsC.h"
 #include "DolphinLibretro/Common/PatchManager.h"
 #include "DolphinLibretro/Input.h"
+#include "DolphinLibretro/Log.h"
 #include "DolphinLibretro/VR.h"
 #include "VideoCommon/GBAScreens.h"
 #include "VideoCommon/VideoConfig.h"
@@ -323,6 +327,131 @@ void libretro_settings_apply_clocks(void)
          (float)patch_manager_gpu_clock());
 }
 
+/* ---- In a netplay session */
+
+/* A setting the game can tell apart: only one of the first three is there. label is the option's
+ * of one that is read once, as the game starts, NULL for the others. */
+typedef struct shared_setting
+{
+   config_bool_t *is_on;
+   config_int_t *number;
+   config_float_t *factor;
+   const char *label;
+} shared_setting_t;
+
+static const shared_setting_t s_shared_settings[] = {
+   { NULL, &MAIN_CPU_CORE, NULL, "CPU Core" },
+   { &MAIN_CPU_THREAD, NULL, NULL, "Dual Core Mode" },
+   { &MAIN_ACCURATE_CPU_CACHE, NULL, NULL, "Accurate CPU cache" },
+   { &MAIN_MMU, NULL, NULL, "Enable MMU" },
+   { &MAIN_DSP_HLE, NULL, NULL, "DSP HLE" },
+   { &MAIN_OVERCLOCK_ENABLE, NULL, NULL, NULL },
+   { NULL, NULL, &MAIN_OVERCLOCK, NULL },
+   { &MAIN_VI_OVERCLOCK_ENABLE, NULL, NULL, NULL },
+   { NULL, NULL, &MAIN_VI_OVERCLOCK, NULL },
+   { NULL, NULL, &MAIN_SYNC_GPU_OVERCLOCK, NULL },
+   { &MAIN_ENABLE_CHEATS, NULL, NULL, NULL },
+   { &MAIN_FAST_DISC_SPEED, NULL, NULL, NULL },
+   /* what the CPU reads of the picture */
+   { &GFX_HACK_EFB_ACCESS_ENABLE, NULL, NULL, NULL },
+   { &GFX_HACK_EFB_DEFER_INVALIDATION, NULL, NULL, NULL },
+   { &GFX_HACK_EFB_EMULATE_FORMAT_CHANGES, NULL, NULL, NULL },
+   { &GFX_HACK_BBOX_ENABLE, NULL, NULL, NULL },
+   { &GFX_PERF_QUERIES_ENABLE, NULL, NULL, NULL },
+   { &GFX_HACK_SKIP_EFB_COPY_TO_RAM, NULL, NULL, NULL },
+   { &GFX_HACK_SKIP_XFB_COPY_TO_RAM, NULL, NULL, NULL },
+   { &GFX_HACK_DEFER_EFB_COPIES, NULL, NULL, NULL },
+   { &GFX_HACK_FORCE_PROGRESSIVE, NULL, NULL, NULL },
+   /* how wide a patch makes it, which is for the eye only */
+   { NULL, &GFX_SUGGESTED_ASPECT_RATIO, NULL, NULL }
+};
+
+static bool is_in_session(void)
+{
+   unsigned index;
+   return libretro_environ_cb(RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX, &index);
+}
+
+static bool is_shared(const void *setting)
+{
+   size_t i;
+   for (i = 0; i < COUNT(s_shared_settings); i++)
+      if (       (const void*)s_shared_settings[i].is_on == setting
+            || (const void*)s_shared_settings[i].factor == setting)
+         return true;
+   return false;
+}
+
+/* The JIT of one kind of CPU is that of the other */
+static int32_t shared_cpu_core(int32_t core)
+{
+   return core == CPU_CORE_JITARM64 ? CPU_CORE_JIT64 : core;
+}
+
+static const char *shared_value_name(const shared_setting_t *shared, int32_t value)
+{
+   if (shared->is_on)
+      return value ? "enabled" : "disabled";
+   switch (value)
+   {
+      case CPU_CORE_INTERPRETER:
+         return "the interpreter";
+      case CPU_CORE_CACHED_INTERPRETER:
+         return "the cached interpreter";
+      default:
+         return "the JIT";
+   }
+}
+
+void libretro_settings_do_shared(pointer_wrap_t *p)
+{
+   char differ[512];
+   size_t i;
+   differ[0] = '\0';
+   common_config_guard_begin();
+   for (i = 0; i < COUNT(s_shared_settings); i++)
+   {
+      const shared_setting_t *const shared = &s_shared_settings[i];
+      if (shared->factor)
+      {
+         const float own = config_get_float(shared->factor);
+         float factor    = own;
+         POINTER_WRAP_DO(p, factor);
+         if (pointer_wrap_is_read(p) && factor != own)
+            config_set_float(CONFIG_LAYER_CURRENT_RUN, shared->factor, factor);
+      }
+      else
+      {
+         const int32_t own = shared->is_on ? config_get_bool(shared->is_on)
+            : shared->label ? shared_cpu_core(config_get_int(shared->number))
+            : config_get_int(shared->number);
+         int32_t value     = own;
+         POINTER_WRAP_DO(p, value);
+         if (!pointer_wrap_is_read(p) || value == own)
+            continue;
+         if (!shared->label && shared->is_on)
+            config_set_bool(CONFIG_LAYER_CURRENT_RUN, shared->is_on, value != 0);
+         else if (!shared->label)
+            config_set_int(CONFIG_LAYER_CURRENT_RUN, shared->number, value);
+         else
+         {
+            char one[80];
+            snprintf(one, sizeof(one), "%s%s (%s)", differ[0] ? ", " : "", shared->label,
+                  shared_value_name(shared, value));
+            strlcat(differ, one, sizeof(differ));
+         }
+      }
+   }
+   common_config_guard_end();
+   if (differ[0])
+   {
+      char text[700];
+      snprintf(text, sizeof(text), "Netplay: you will not stay in step with the host. Set these "
+            "core options as he has them, and start the game again: %s", differ);
+      libretro_log_frontend(RETRO_LOG_WARN, text, 12000);
+   }
+}
+
 /* ---- While the game runs */
 
 static void update_wiimotes(void)
@@ -345,11 +474,14 @@ static void update_wiimotes(void)
 
 void libretro_settings_update(void)
 {
+   /* What the game can tell apart stays for a session, and changes after it */
+   const bool stays = is_in_session();
    size_t i;
    for (i = 0; i < COUNT(s_bool_options); i++)
    {
       const bool_option_t *const option = &s_bool_options[i];
-      if (option->is_live && libretro_options_is_updated(option->key))
+      if (       option->is_live && !(stays && is_shared(option->setting))
+            && libretro_options_is_updated(option->key))
          config_set_bool(CONFIG_LAYER_BASE, option->setting,
                libretro_options_get_cached_bool(option->key, option->def));
    }
@@ -364,7 +496,8 @@ void libretro_settings_update(void)
       load_anti_aliasing();
    if (libretro_options_is_updated(libretro_option_gfx_settings_gpu_texture_decoding))
       load_texture_decoding();
-   if (libretro_options_is_updated(libretro_option_core_cpu_clock_rate))
+   if (       !stays && !libretro_is_guest()
+         && libretro_options_is_updated(libretro_option_core_cpu_clock_rate))
       set_clock(CONFIG_LAYER_CURRENT_RUN);
    if (libretro_options_is_updated(libretro_option_sysconf_gc_gba_screens))
       gba_screens_set_shown(

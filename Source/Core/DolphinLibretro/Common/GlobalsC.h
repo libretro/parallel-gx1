@@ -39,6 +39,8 @@ void libretro_reset_run(void);
 /* The game is closed: what there was of a netplay session's host goes, and the player's own files
  * are written again */
 void libretro_leave_session(void);
+/* Whether he joined one with this game, in which it stays the host's */
+bool libretro_is_guest(void);
 
 /* Whether the field that is run is ahead of time and taken back afterwards, by loading a state from
  * before it: what it has the host do cannot be, and is done when it is run again. Changes between

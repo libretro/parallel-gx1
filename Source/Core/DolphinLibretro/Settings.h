@@ -8,6 +8,8 @@
 
 RETRO_BEGIN_DECLS
 
+struct pointer_wrap;
+
 /* The emulator's settings, from the core's options */
 
 /* A game loads: all of them. game_card is the path of its own memory card, NULL for the shared
@@ -23,6 +25,11 @@ void libretro_settings_apply_clocks(void);
 
 /* retro_run: the options that changed, of those that need nothing but their setting changed */
 void libretro_settings_update(void);
+
+/* For who joins a netplay session: what the game can tell apart of the settings. Read, they are in
+ * place of the player's own until the game is closed, and he is told of those that only a start of
+ * the game can change. */
+void libretro_settings_do_shared(struct pointer_wrap *p);
 
 RETRO_END_DECLS
 

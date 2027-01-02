@@ -152,7 +152,7 @@ static bool s_has_run;
 /* In front of a state for who joins a netplay session, which has what is outside one as well, as
  * the memory cards: the game goes on with the host's there. What it writes then is the host's too,
  * and the player's own files stay as they are until the game is closed. */
-#define SHARED_MAGIC 0x52414853u
+#define SHARED_MAGIC 0x32414853u
 static bool s_is_guest;
 static char s_own_triforce_folder[PATH_MAX_LENGTH];
 
@@ -166,6 +166,34 @@ static bool is_netplay_client(void)
 static void guest_folder(char *path, size_t size, const char *name)
 {
    snprintf(path, size, "%sNetplay%s", common_file_user_path(D_USER_IDX), name);
+}
+
+bool libretro_is_guest(void)
+{
+   return s_is_guest;
+}
+
+/* Who plays along has the same settings, which are in front as much of the
+ * state goes by them. The size is for the host, who keeps his. */
+static void do_shared_settings(pointer_wrap_t *p)
+{
+   uint8_t *const size_at = pointer_wrap_skip(p, sizeof(uint32_t));
+   uint32_t size          = 0;
+   if (size_at && pointer_wrap_is_read(p))
+   {
+      memcpy(&size, size_at, sizeof(size));
+      if (p->is_outdated)
+      {
+         pointer_wrap_skip(p, size);
+         return;
+      }
+   }
+   libretro_settings_do_shared(p);
+   if (size_at && p->mode == POINTER_WRAP_WRITE)
+   {
+      size = (uint32_t)(*p->ptr_current - size_at - sizeof(size));
+      memcpy(size_at, &size, sizeof(size));
+   }
 }
 
 static void become_guest(core_system_t *system)
@@ -960,6 +988,7 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
       p.is_shared   = true;
       p.is_outdated = mode == POINTER_WRAP_READ && !s_is_guest;
       POINTER_WRAP_DO(&p, shared_magic);
+      do_shared_settings(&p);
    }
    p.is_held    = is_held;
    p.is_rewound = is_rewound;
