@@ -44,6 +44,7 @@
 #include "Core/HW/SystemTimers.h"
 
 #include "AudioCommon/FieldAudio.h"
+#include "Common/PointerWrap.h"
 #include "Common/Timer.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/CoreTiming.h"
@@ -211,6 +212,13 @@ s64 st_rtc_utc_ms(const system_timers_t *st)
 {
    return (st->rtc_time - st->rtc_utc_offset) * 1000
       + st_rtc_elapsed(st) / (s64)(st->cpu_core_clock / 1000);
+}
+
+void st_do_rtc(system_timers_t *st, pointer_wrap_t *p)
+{
+   POINTER_WRAP_DO(p, st->rtc_time);
+   POINTER_WRAP_DO(p, st->rtc_ticks);
+   POINTER_WRAP_DO(p, st->rtc_utc_offset);
 }
 
 /* Made, set up and gone */

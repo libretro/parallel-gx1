@@ -13,6 +13,7 @@
 RETRO_BEGIN_DECLS
 
 struct ct_event_type;
+struct pointer_wrap;
 
 /* GameCube                   MHz
  * flipper <-> ARAM bus:      81 (DSP)
@@ -82,6 +83,10 @@ void st_construct(system_timers_t* st, core_system_t* system, u32* decrementer,
 void st_pre_init(system_timers_t* st);
 void st_init(system_timers_t* st);
 void st_shutdown(system_timers_t* st);
+
+/* The RTC, for states that are loaded while the game runs on (pointer_wrap_t's is_in_play): who
+ * loads it was started at another time, and can be in another time zone */
+void st_do_rtc(system_timers_t* st, struct pointer_wrap* p);
 void st_change_ppc_clock(system_timers_t* st, st_mode_t mode);
 
 static INLINE u32 st_ticks_per_second(const system_timers_t* st)

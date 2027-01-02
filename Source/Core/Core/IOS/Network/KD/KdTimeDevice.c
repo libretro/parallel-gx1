@@ -4,10 +4,9 @@
 #include "Core/IOS/Network/KD/KdTimeDevice.h"
 
 #include <stdlib.h>
-#include <time.h>
 
 #include "Common/Logging/LogC.h"
-#include "Common/TimeUtil.h"
+#include "Common/PointerWrap.h"
 #include "Core/HW/SystemTimers.h"
 #include "Core/SystemC.h"
 
@@ -28,27 +27,18 @@ typedef struct kd_time_device
    int64_t difference;
 } kd_time_device_t;
 
-/* The console's clock is in local time, so this is it as if UTC were that: the time zone's
- * difference off it */
-static int64_t clock_utc(const kd_time_device_t *device, int64_t *dst)
+/* The console's clock is in local time, so this is it without what that was ahead of UTC when the
+ * game was started */
+static int64_t clock_utc(const kd_time_device_t *device)
 {
-   const time_t clock =
-         (time_t)(uint32_t)st_rtc_time(core_system_timers(device->base.kernel->system));
-   struct tm parts;
-   uint32_t time;
-
-   common_gm_time(clock, &parts);
-   time = (uint32_t)mktime(&parts);
-   *dst = parts.tm_isdst == 1 ? 3600 : 0;
-   return time;
+   const system_timers_t *const timers = core_system_timers(device->base.kernel->system);
+   return st_rtc_time(timers) - timers->rtc_utc_offset;
 }
 
 uint64_t ios_kd_time_utc(const ios_device_t *device)
 {
    const kd_time_device_t *const kd = (const kd_time_device_t*)device;
-   int64_t dst;
-   const int64_t time = clock_utc(kd, &dst);
-   return (uint64_t)(time + kd->difference - dst);
+   return (uint64_t)(clock_utc(kd) + kd->difference);
 }
 
 static ios_reply_t kd_time_ioctl(ios_device_t *device, const ios_ioctl_request_t *request)
@@ -64,12 +54,8 @@ static ios_reply_t kd_time_ioctl(ios_device_t *device, const ios_ioctl_request_t
          mem_write_u64(memory, ios_kd_time_utc(device), request->buffer_out + 4);
          break;
       case KD_SET_UNIVERSAL_TIME:
-      {
-         int64_t dst;
-         const int64_t time = clock_utc(kd, &dst);
-         kd->difference     = (int64_t)mem_read_u64(memory, request->buffer_in) - (time - dst);
+         kd->difference = (int64_t)mem_read_u64(memory, request->buffer_in) - clock_utc(kd);
          break;
-      }
       case KD_SET_RTC_COUNTER:
          kd->rtc = mem_read_u32(memory, request->buffer_in);
          break;
@@ -90,10 +76,20 @@ static ios_reply_t kd_time_ioctl(ios_device_t *device, const ios_ioctl_request_t
    return ios_reply(result);
 }
 
+static void kd_time_do_state(ios_device_t *device, pointer_wrap_t *p)
+{
+   kd_time_device_t *const kd = (kd_time_device_t*)device;
+   ios_device_do_state(device, p);
+   if (!p->is_in_play)
+      return;
+   POINTER_WRAP_DO(p, kd->rtc);
+   POINTER_WRAP_DO(p, kd->difference);
+}
+
 ios_device_t *ios_kd_time_device_new(ios_kernel_t *kernel)
 {
    static const ios_device_ops_t ops = {
-      NULL, NULL, NULL, NULL, NULL, NULL, NULL, kd_time_ioctl, NULL, NULL, false
+      NULL, kd_time_do_state, NULL, NULL, NULL, NULL, NULL, kd_time_ioctl, NULL, NULL, false
    };
    kd_time_device_t *const kd = (kd_time_device_t*)malloc(sizeof(*kd));
 
