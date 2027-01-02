@@ -38,6 +38,9 @@ bool rfile_append(const char *path, const void *data, size_t len);
  * error */
 bool rfile_save(const char *path, const void *data, size_t len);
 bool rfile_save_atomic(const char *path, const void *data, size_t len);
+/* As rfile_save_atomic(), and it is on the disk before it takes the other's place, so a power loss
+ * leaves one or the other. It waits for the disk: not for a thread the game waits for. */
+bool rfile_save_lasting(const char *path, const void *data, size_t len);
 
 /* An instance of the core that only runs ahead for another, which has the same files, leaves them
  * as they are: nothing is opened to be made, and what is written, here or with Common/FileUtil.h,

@@ -220,6 +220,48 @@ play z enabled file=GAME,12,10 run=200 old=c000,22 oops=c000,99 run=200 read=c00
 check "a save after an older state" "$got" "read c000 22222222222222222222222222222222"
 unset AHEAD
 
+# What a power loss would leave of a card's file is what was saved, of either
+# kind (powerloss.c). Where the disk does not take a save, its file stays as it
+# was and nothing else is left there, and it is written again later.
+if [ "$(uname -s)" = Linux ]; then
+   $CC -std=c89 -pedantic -Wall -Wextra -O2 -shared -fPIC -o "$OUT/powerloss.so" \
+      "$HERE/powerloss.c" -ldl
+   export POWERLOSS=$DIR/left POWERLOSS_FAILS=0
+   mkdir -p "$POWERLOSS"
+   lossy() {
+      LD_PRELOAD=$OUT/powerloss.so
+      export LD_PRELOAD
+      play "$@"
+      unset LD_PRELOAD
+   }
+   left() { # <file>
+      cmp -s "$1" "$POWERLOSS/$(basename "$1")" && echo all || echo "not all"
+   }
+   lossy p disabled write=a000,11
+   set -- "$DIR"/p/save/card.*.raw
+   check "a card after a power loss" "$(left "$1")" all
+   lossy p disabled write=c000,22 run=1000 write=e000,33 run=5
+   check "a card written twice after a power loss" "$(left "$1")" all
+   POWERLOSS_FAILS=1
+   lossy p disabled write=a000,44 run=1000
+   check "a card the disk did not take at first" "$(left "$1") $(page p 0xa000)" "all 44"
+
+   POWERLOSS_FAILS=0
+   lossy q enabled file=GAME,12,10
+   set -- "$DIR"/q/save/User/GC/*/"Card A"/*.gci
+   check "a save after a power loss" "$(left "$1") $(saved "$1" 16)" "all 0"
+   lossy q enabled file=GAME,12,20 run=200
+   check "a save written again after a power loss" "$(left "$1") $(saved "$1" 32)" "all 0"
+   POWERLOSS_FAILS=99
+   lossy q enabled file=GAME,12,30 run=200
+   check "a save the disk does not take" "$(left "$1") $(saved "$1" 32)" "all 0"
+   check "the files there" "$(ls "$(dirname "$1")")" "$(basename "$1")"
+   POWERLOSS_FAILS=1
+   lossy q enabled file=GAME,12,40 run=200
+   check "a save the disk did not take at first" "$(left "$1") $(saved "$1" 64)" "all 0"
+   unset POWERLOSS POWERLOSS_FAILS
+fi
+
 # Who joins a netplay session has the host's card, of either kind whatever
 # its own is, and nothing of it gets into its own files. What was written
 # last before is in them.

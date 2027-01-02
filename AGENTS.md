@@ -535,7 +535,8 @@ delivery summary, not in the commit message.
   `Tools/stutter/memcard.sh <core>` runs `memcard.c`'s program, which
   reads and writes the memory card in slot A, over several sessions with
   states saved and loaded between and while the slot is empty, and checks
-  the card's serial number, its contents and its file; it must print PASS.
+  the card's serial number, its contents and its file, on Linux also what a
+  power loss would leave of it (`powerloss.c`); it must print PASS.
   Run it for any change to the memory cards, the EXI channels' savestates
   or where the core keeps its files.
   `Tools/stutter/gbadev.sh <core> [reference core]` runs `gbadev.c`'s two

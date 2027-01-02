@@ -618,9 +618,9 @@ static void gci_memcard_write_jobs(gci_memcard_t *card)
       else
       {
          /* The entry, then the blocks: replaced whole or left as it was, a save is never half
-          * written */
+          * written, nor is it after a power loss */
          const int64_t size = MEMCARD_DENTRY_SIZE + (int64_t)job->num_blocks * MEMCARD_BLOCK_SIZE;
-         job->failed        = !rfile_save_atomic(job->filename, &job->entry, size);
+         job->failed        = !rfile_save_lasting(job->filename, &job->entry, size);
          if (job->failed)
             common_log(CARD_LOG(COMMON_LOG_LERROR), "Failed to save data to %s", job->filename);
       }

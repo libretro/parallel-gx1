@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <file/file_path.h>
 #include <retro_atomic.h>
 #include <rthreads/rthreads.h>
 #include <streams/file_stream.h>
@@ -115,7 +116,7 @@ static void raw_memcard_flush_thread(void *data)
    while (running)
    {
       RFILE *file;
-      bool whole;
+      bool whole, written;
 
       /* Stopped: once more, then the end */
       running = frame_clock_wait_until(frame_clock_now() + FLUSH_INTERVAL_FRAMES,
@@ -140,10 +141,20 @@ static void raw_memcard_flush_thread(void *data)
                card->filename);
          return;
       }
-      if (!raw_memcard_write_changes(card, file, whole))
+      written = raw_memcard_write_changes(card, file, whole);
+      if (!rfile_close(file) || (written && !path_sync(card->filename)))
+      {
+         /* which blocks the disk has is not known: all of them the next time */
+         memset(card->dirty_blocks, 0xff, sizeof(card->dirty_blocks));
+         written = false;
+      }
+      if (!written)
+      {
          common_flag_set(&card->dirty, true);
-      rfile_close(file);
-      if (running)
+         common_log(CARD_LOG(COMMON_LOG_LERROR), "Failed to write memory card %s",
+               card->filename);
+      }
+      else if (running)
          common_log(COMMON_LOG_LNOTICE, COMMON_LOG_CORE, __FILE__, __LINE__,
                "Wrote to Memory Card %c", card->base.slot == EXI_SLOT_A ? 'A' : 'B');
    }

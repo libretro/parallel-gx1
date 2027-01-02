@@ -196,6 +196,22 @@ bool rfile_save_atomic(const char *path, const void *data, size_t len)
    return !rfile_may_write(path) || filestream_write_file_atomic(path, data, (int64_t)len);
 }
 
+bool rfile_save_lasting(const char *path, const void *data, size_t len)
+{
+   char temp_path[PATH_MAX_LENGTH];
+   int result;
+   if (!rfile_may_write(path))
+      return true;
+   if (!filestream_atomic_temp_name(temp_path, sizeof(temp_path), path))
+      return false;
+   result = filestream_finish_atomic_temp(path, temp_path,
+         filestream_write_file(temp_path, data, (int64_t)len) && path_sync(temp_path));
+   /* whole, but the old one could not be replaced: without that one it is all there is */
+   if (result == 1 && path_is_valid(path))
+      filestream_delete(temp_path);
+   return result == 0;
+}
+
 bool rfile_loan_begin(rfile_loan_t *loan, const char *path)
 {
    int64_t map_size = 0;
