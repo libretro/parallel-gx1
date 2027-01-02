@@ -1360,6 +1360,17 @@ void libretro_input_reset_ports(void)
    update_descriptors();
 }
 
+void libretro_input_do_state(pointer_wrap_t *p)
+{
+   int i;
+   for (i = 0; i < CONTROLLERS; i++)
+   {
+      cemu_container_do_expressions(input_config_controller(pad_get_config(), i), p);
+      cemu_container_do_expressions(input_config_controller(pad_get_gba_config(), i), p);
+      cemu_container_do_expressions(input_config_controller(wiimotes_config(), i), p);
+   }
+}
+
 /* ---- In a netplay session, where what the ports' RetroPads do goes to all, and nothing else */
 
 static void warn_of_real_wiimotes(void)

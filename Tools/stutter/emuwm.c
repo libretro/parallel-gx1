@@ -359,6 +359,8 @@ static size_t save(uint8_t *data)
    p.is_in_play = s_is_in_play;
    p.is_rewound = s_is_rewound;
    wiimote_emu_do_state(s_remote, &p);
+   if (s_is_in_play)
+      cemu_container_do_expressions(s_remote, &p);
    return (size_t)(end - data);
 }
 
@@ -370,6 +372,8 @@ static bool load(uint8_t *data, size_t size)
    p.is_in_play = s_is_in_play;
    p.is_rewound = s_is_rewound;
    wiimote_emu_do_state(s_remote, &p);
+   if (s_is_in_play)
+      cemu_container_do_expressions(s_remote, &p);
    return pointer_wrap_is_read(&p) && end == data + size;
 }
 
@@ -668,6 +672,53 @@ static void test_ahead(void)
    s_is_rewound = false;
 }
 
+/* A remote whose controls press themselves, by all that an expression can keep */
+static void make_busy_remote(void)
+{
+   make_remote();
+   attach(WM_EXTENSION_NONE, false);
+   control(WIIMOTE_EMU_GROUP_DPAD, 0, "timer(0.4) > 0.5");
+   control(WIIMOTE_EMU_GROUP_DPAD, 1, "pulse(timer(0.31) > 0.5, 0.2)");
+   control(WIIMOTE_EMU_GROUP_DPAD, 2, "toggle(timer(0.17) > 0.5)");
+   control(WIIMOTE_EMU_GROUP_DPAD, 3, "hold(timer(0.9) > 0.3, 0.25)");
+   control(WIIMOTE_EMU_GROUP_BUTTONS, 0, "$a += 0.07, $a %= 1, $a > 0.5");
+   control(WIIMOTE_EMU_GROUP_BUTTONS, 1, "tap(timer(0.2) > 0.5, 0.5)");
+   control(WIIMOTE_EMU_GROUP_BUTTONS, 2, "smooth(timer(0.8) > 0.5, 0.5) > 0.6");
+   control(WIIMOTE_EMU_GROUP_BUTTONS, 3, "relative(1 - 2 * (timer(1.5) > 0.5), 1) > 0.4");
+   s_source->ops->linked(s_source);
+   set_mode(0x30);
+}
+
+static void test_expressions(unsigned seed)
+{
+   static uint8_t state[STATE_SIZE];
+   uint32_t hash_before, hash_other;
+   size_t size;
+   int i;
+
+   s_is_in_play = true;
+   for (i = 0; i < 20; i++)
+   {
+      make_busy_remote();
+      point(40 + (int)((seed * 31 + (unsigned)i * 17) % 90));
+      size        = save(state);
+      hash_before = point(60);
+      free_remote();
+      frame_clock_advance(123456);
+      make_busy_remote();
+      point(3 + i);
+      hash_other = point(60);
+      check("its controls are not pressed alike otherwise", hash_other != hash_before);
+      check("a state is read whole", load(state, size));
+      check("expressions go on from a state in play", point(60) == hash_before);
+      /* and others than the state has stay as they are */
+      control(WIIMOTE_EMU_GROUP_DPAD, 0, "0");
+      check("a state with other expressions is read whole", load(state, size));
+      free_remote();
+   }
+   s_is_in_play = false;
+}
+
 /* What the player's controls are in the middle of */
 static void test_controls(void)
 {
@@ -764,6 +815,7 @@ int main(int argc, char **argv)
       test_extensions();
       test_controls();
       test_ahead();
+      test_expressions(seed);
    }
    test_random(seed);
    return s_failures ? 1 : 0;

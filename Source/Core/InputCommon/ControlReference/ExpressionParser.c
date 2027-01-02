@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "Common/PointerWrap.h"
 #include "Common/ValueText.h"
 #include "InputCommon/ControlReference/FunctionExpression.h"
 #include "InputCommon/ControllerInterface/ControllerInterface.h"
@@ -863,6 +864,59 @@ void expr_update_references(expr_t *expr, expr_env_t *env)
       case EXPR_FUNCTION:
       default:
          expr_function_update_references((expr_function_t *)expr, env);
+         return;
+   }
+}
+
+void expr_do_state(expr_t *expr, pointer_wrap_t *p)
+{
+   switch (expr->kind)
+   {
+      case EXPR_CONTROL:
+      case EXPR_LITERAL:
+         return;
+      case EXPR_BINARY:
+      case EXPR_COMPOUND_ASSIGNMENT:
+      {
+         binary_expr_t *const e = (binary_expr_t *)expr;
+         expr_do_state(e->lhs, p);
+         expr_do_state(e->rhs, p);
+         return;
+      }
+      case EXPR_VARIABLE:
+      {
+         variable_expr_t *const e = (variable_expr_t *)expr;
+         ControlState value = e->variable ? e->variable->value : 0.0;
+         POINTER_WRAP_DO(p, value);
+         if (e->variable && pointer_wrap_is_read(p))
+            e->variable->value = value;
+         return;
+      }
+      case EXPR_HOTKEY:
+      {
+         hotkey_expr_t *const e = (hotkey_expr_t *)expr;
+         bool suppressing = e->suppressing;
+         pointer_wrap_do_bool(p, &e->is_blocked);
+         pointer_wrap_do_bool(p, &suppressing);
+         if (!pointer_wrap_is_read(p))
+            return;
+         if (suppressing)
+            hotkey_enable_suppression(e, false);
+         else
+            hotkey_release_suppression(e);
+         return;
+      }
+      case EXPR_COALESCE:
+      {
+         coalesce_expr_t *const e = (coalesce_expr_t *)expr;
+         expr_do_state(e->lhs, p);
+         if (e->rhs)
+            expr_do_state(e->rhs, p);
+         return;
+      }
+      case EXPR_FUNCTION:
+      default:
+         expr_function_do_state((expr_function_t *)expr, p);
          return;
    }
 }

@@ -17,6 +17,8 @@ RETRO_BEGIN_DECLS
 /* A control's mapping expression: controls, variables, literals, operators and functions, parsed
  * into a tree of nodes that reads the controls bound to it or sets them. */
 
+struct pointer_wrap;
+
 /* A parsed expression; the receiver of one owns it */
 typedef struct expr expr_t;
 
@@ -80,6 +82,8 @@ void expr_set_value(expr_t *expr, ControlState state);
 int expr_count_num_controls(const expr_t *expr);
 /* Binds the expression's controls and variables to those of env */
 void expr_update_references(expr_t *expr, expr_env_t *env);
+/* What the expression keeps from one reading to the next, for a state */
+void expr_do_state(expr_t *expr, struct pointer_wrap *p);
 /* Frees the expression; null is none */
 void expr_free(expr_t *expr);
 

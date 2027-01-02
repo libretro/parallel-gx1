@@ -97,6 +97,11 @@ ControlState expr_function_get_value(expr_function_t *function);
 void expr_function_set_value(expr_function_t *function, ControlState value);
 expr_t *expr_function_get_lvalue(expr_function_t *function);
 int expr_function_count_num_controls(const expr_function_t *function);
+/* A time of the core's clock, for a state: where the state is gone back to the clock has gone on,
+ * and elsewhere it is another one, in which the time is as long ago */
+void expr_do_time(struct pointer_wrap *p, int64_t *time_us);
+/* As expr_do_state */
+void expr_function_do_state(expr_function_t *function, struct pointer_wrap *p);
 void expr_function_update_references(expr_function_t *function, expr_env_t *env);
 /* Frees the function and its arguments */
 void expr_function_free(expr_function_t *function);

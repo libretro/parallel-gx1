@@ -495,6 +495,9 @@ void cemu_container_load(cemu_container_t *container, struct ini_section *sectio
                          const char *base);
 void cemu_container_save(cemu_container_t *container, struct ini_section *section,
                          const char *base);
+/* What the expressions of all its controls and settings keep, for a state. Read where they are
+ * others than those the state was made with, it is passed over. */
+void cemu_container_do_expressions(cemu_container_t *container, struct pointer_wrap *p);
 void cemu_container_update_references(cemu_container_t *container, expr_env_t *env);
 
 void cemu_attachments_init(cemu_group_t *group, const char *name);

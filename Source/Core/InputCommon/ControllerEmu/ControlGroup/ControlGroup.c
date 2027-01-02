@@ -7,6 +7,7 @@
 
 #include "Common/FrameClock.h"
 #include "Common/Logging/LogC.h"
+#include "Common/PointerWrap.h"
 #include "InputCommon/ControllerEmu/ControllerEmu.h"
 #include "InputCommon/ControllerInterface/ControllerInterface.h"
 
@@ -840,6 +841,61 @@ void cemu_container_save(cemu_container_t *container, struct ini_section *sectio
    int i;
    for (i = 0; i < container->num_groups; i++)
       cemu_group_save(container->groups[i], section, base);
+}
+
+static void do_expressions(cemu_container_t *container, pointer_wrap_t *p)
+{
+   int i;
+   int j;
+   uint32_t k;
+   for (i = 0; i < container->num_groups; i++)
+   {
+      cemu_group_t *const group = container->groups[i];
+      if (group->enabled_setting)
+         control_ref_do_state(&group->enabled.input, p);
+      for (j = 0; j < group->num_controls; j++)
+         control_ref_do_state(&group->controls[j]->ref, p);
+      for (j = 0; j < group->num_numeric_settings; j++)
+         control_ref_do_state(&group->numeric_settings[j]->value->input, p);
+      if (group->type != CEMU_GROUP_ATTACHMENTS)
+         continue;
+      control_ref_do_state(&group->u.attachments.selection_value.input, p);
+      for (k = 0; k < group->u.attachments.count; k++)
+         do_expressions(group->u.attachments.items[k], p);
+   }
+}
+
+void cemu_container_do_expressions(cemu_container_t *container, pointer_wrap_t *p)
+{
+   uint8_t *const size_at = pointer_wrap_skip(p, sizeof(uint32_t));
+   uint8_t *end;
+   uint32_t size          = 0;
+   uint32_t own_size;
+   pointer_wrap_t measure;
+
+   if (!pointer_wrap_is_read(p))
+   {
+      do_expressions(container, p);
+      if (size_at && p->mode == POINTER_WRAP_WRITE)
+      {
+         size = (uint32_t)(*p->ptr_current - size_at - sizeof(size));
+         memcpy(size_at, &size, sizeof(size));
+      }
+      return;
+   }
+   if (!size_at)
+      return;
+   memcpy(&size, size_at, sizeof(size));
+   end = *p->ptr_current;
+   pointer_wrap_init(&measure, &end, 0, POINTER_WRAP_MEASURE);
+   measure.is_held    = p->is_held;
+   measure.is_rewound = p->is_rewound;
+   do_expressions(container, &measure);
+   own_size = (uint32_t)(end - *p->ptr_current);
+   if (size == own_size)
+      do_expressions(container, p);
+   else
+      pointer_wrap_skip(p, size);
 }
 
 void cemu_container_update_references(cemu_container_t *container, expr_env_t *env)

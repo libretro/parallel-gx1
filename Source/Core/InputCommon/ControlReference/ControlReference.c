@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "Common/PointerWrap.h"
 #include "Common/Quiesce.h"
 
 #if defined(_MSC_VER)
@@ -108,6 +109,16 @@ void control_ref_update(control_ref_t *ref, expr_env_t *env)
       }
       delete_binding(next);
    }
+   quiesce_exit(ciface_input_quiesce());
+}
+
+void control_ref_do_state(control_ref_t *ref, pointer_wrap_t *p)
+{
+   const binding_t *b;
+   quiesce_enter(ciface_input_quiesce());
+   b = peek_binding(ref);
+   if (b && b->parsed)
+      expr_do_state(b->parsed, p);
    quiesce_exit(ciface_input_quiesce());
 }
 

@@ -1044,7 +1044,10 @@ static bool do_state(uint8_t **data, size_t size, enum pointer_wrap_mode mode, b
    if (p.mode == mode)
       si_do_links(core_system_serial_interface(system), &p, is_rewound);
    if (p.mode == mode && p.is_in_play)
+   {
       st_do_rtc(core_system_timers(system), &p);
+      libretro_input_do_state(&p);
+   }
    if (p.mode == mode)
       do_state_in_play(system, &p, context);
    if (p.mode == POINTER_WRAP_READ && context == RETRO_SAVESTATE_CONTEXT_NORMAL)

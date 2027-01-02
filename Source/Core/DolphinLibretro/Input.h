@@ -63,6 +63,9 @@ void libretro_input_update(void);
 void libretro_input_apply_options(void);
 /* Sets every port up again */
 void libretro_input_reset_ports(void);
+/* What the controls of all controllers are in the middle of, for states that are loaded while the
+ * game runs on */
+void libretro_input_do_state(struct pointer_wrap *p);
 /* For who joins a netplay session: each port's controller and its mappings. Read, they are in place
  * of the player's own until the session ends. */
 void libretro_input_do_shared(struct pointer_wrap *p);

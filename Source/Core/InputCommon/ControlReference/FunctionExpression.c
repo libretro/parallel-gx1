@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "Common/FrameClock.h"
+#include "Common/PointerWrap.h"
 
 /* Keeps a stateful function's own call out of the dispatch, which then needs no frame of its own */
 #if defined(__GNUC__)
@@ -433,6 +434,49 @@ int expr_function_count_num_controls(const expr_function_t *f)
    for (i = 0; i < f->arg_count; i++)
       result += expr_count_num_controls(f->args[i]);
    return result;
+}
+
+void expr_do_time(pointer_wrap_t *p, int64_t *time_us)
+{
+   const int64_t now = clock_now();
+   int64_t age       = now - *time_us;
+   POINTER_WRAP_DO(p, age);
+   if (pointer_wrap_goes_back(p))
+      POINTER_WRAP_DO(p, *time_us);
+   else if (pointer_wrap_is_read(p))
+      *time_us = now - age;
+}
+
+static bool has_state(const expr_function_t *f)
+{
+   switch (f->function_kind)
+   {
+      case EXPR_FUNCTION_TOGGLE:
+      case EXPR_FUNCTION_TIMER:
+      case EXPR_FUNCTION_SMOOTH:
+      case EXPR_FUNCTION_HOLD:
+      case EXPR_FUNCTION_TAP:
+      case EXPR_FUNCTION_RELATIVE:
+      case EXPR_FUNCTION_PULSE:
+         return true;
+      default:
+         return false;
+   }
+}
+
+void expr_function_do_state(expr_function_t *f, pointer_wrap_t *p)
+{
+   uint32_t i;
+   if (has_state(f))
+   {
+      pointer_wrap_do_bool(p, &f->released);
+      pointer_wrap_do_bool(p, &f->state);
+      POINTER_WRAP_DO(p, f->taps);
+      POINTER_WRAP_DO(p, f->value);
+      expr_do_time(p, &f->time);
+   }
+   for (i = 0; i < f->arg_count; i++)
+      expr_do_state(f->args[i], p);
 }
 
 void expr_function_update_references(expr_function_t *f, expr_env_t *env)

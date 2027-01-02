@@ -42,6 +42,8 @@ void control_ref_deinit(control_ref_t *ref);
 
 /* An input's value, or, for an output, 0 once its controls are set to state */
 ControlState control_ref_state(control_ref_t *ref, ControlState state);
+/* What its expression keeps from one reading to the next, for a state */
+void control_ref_do_state(control_ref_t *ref, struct pointer_wrap *p);
 int control_ref_bound_count(const control_ref_t *ref);
 /* Binds the expression to the devices in env. Builds a new binding and swaps it in. */
 void control_ref_update(control_ref_t *ref, expr_env_t *env);
